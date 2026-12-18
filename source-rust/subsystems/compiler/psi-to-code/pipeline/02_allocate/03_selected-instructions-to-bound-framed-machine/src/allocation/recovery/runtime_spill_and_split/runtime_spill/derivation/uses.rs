@@ -674,6 +674,9 @@ pub(super) fn collect_victim_uses<'source>(
                                         | SelectedInstructionKind::PackedStore128Indexed {
                                             ..
                                         }
+                                        | SelectedInstructionKind::PackedStore256Indexed {
+                                            ..
+                                        }
                                         | SelectedInstructionKind::PackedStore64Indexed {
                                             ..
                                         } => 0,

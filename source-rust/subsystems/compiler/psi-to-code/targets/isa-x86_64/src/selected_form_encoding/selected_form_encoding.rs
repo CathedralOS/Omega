@@ -379,6 +379,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
             | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
             | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
             | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
             | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }
             | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
@@ -391,6 +392,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedStore32Indexed
             | SelectedInstructionKind::PackedLoad128Indexed { .. }
             | SelectedInstructionKind::PackedStore128Indexed { .. }
+            | SelectedInstructionKind::PackedStore64Indexed { .. }
+            | SelectedInstructionKind::PackedLoad256Indexed { .. }
+            | SelectedInstructionKind::PackedStore256Indexed { .. }
             | SelectedInstructionKind::PackedAlignRightBytesU8x16Reg { .. }
             | SelectedInstructionKind::PackedCmpEqU8x16Reg
             | SelectedInstructionKind::PackedCmpGtI8x16Reg
@@ -467,6 +471,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
             | SelectedInstructionKind::PackedSraI16x16Reg { .. }
             | SelectedInstructionKind::PackedSraI32x8Reg { .. }
+            | SelectedInstructionKind::PackedSllI32x8Reg { .. }
             | SelectedInstructionKind::PackedMinI32x8Reg
             | SelectedInstructionKind::PackedMaxI32x8Reg
             | SelectedInstructionKind::PackedSrlI32x8Reg { .. }
@@ -532,6 +537,8 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpGtU16x8Reg
             | SelectedInstructionKind::PackedSubHalvingU16x8Reg
             | SelectedInstructionKind::PackedShiftLanesI16x8Reg
+            | SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
+            | SelectedInstructionKind::PackedSseBinary128Reg { .. }
             | SelectedInstructionKind::PackedShiftLanesU16x8Reg
             | SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | SelectedInstructionKind::PackedAbsF32x4Reg

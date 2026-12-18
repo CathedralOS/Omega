@@ -549,16 +549,10 @@ pub(super) fn unary_reg_spec(
             source_xmm: s,
             count,
         },
-        Kind::PackedShiftLeftU32x4Reg { count } => Insn::VpslldImm {
-            destination_xmm: d,
-            source_xmm: s,
-            count,
-        },
-        Kind::PackedShiftRightArithmeticI32x4Reg { count } => Insn::VpsradImm {
-            destination_xmm: d,
-            source_xmm: s,
-            count,
-        },
+        Kind::PackedShiftLeftU32x4Reg { count } => Insn::ShiftLeftDoublewords { xmm: d, count },
+        Kind::PackedShiftRightArithmeticI32x4Reg { count } => {
+            Insn::ShiftRightArithmeticDoublewords { xmm: d, count }
+        }
         Kind::PackedShiftRightLogicalU32x4Reg { count } => Insn::VpsrldImm {
             destination_xmm: d,
             source_xmm: s,
@@ -609,5 +603,22 @@ pub(super) fn unary_reg_spec(
             right_xmm: s,
         },
     };
-    Ok(pure_spec(vec![insn], operands, 1))
+    // SSE immediate shifts overwrite their input. If allocation tied the
+    // last use to the result, the shift is already in place.
+    let instructions = if s != d
+        && matches!(
+            insn,
+            Insn::ShiftLeftDoublewords { .. } | Insn::ShiftRightArithmeticDoublewords { .. }
+        ) {
+        vec![
+            Insn::CopyPacked {
+                destination_xmm: d,
+                source_xmm: s,
+            },
+            insn,
+        ]
+    } else {
+        vec![insn]
+    };
+    Ok(pure_spec(instructions, operands, 1))
 }

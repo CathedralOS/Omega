@@ -296,6 +296,7 @@ impl SelectedInstructionKind {
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
             | Self::PackedStore128Indexed { .. }
+            | Self::PackedStore256Indexed { .. }
             | Self::PackedStore64Indexed { .. }
             | Self::PackedStore128Pair { .. }
             | Self::PackedStore512 { .. }
@@ -502,6 +503,7 @@ impl SelectedInstructionKind {
             | Self::PackedNarrowI16x16ToU8x32Reg
             | Self::PackedSraI16x16Reg { .. }
             | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedSllI32x8Reg { .. }
             | Self::PackedMinI32x8Reg
             | Self::PackedMaxI32x8Reg
             | Self::PackedSrlI32x8Reg { .. }
@@ -563,6 +565,8 @@ impl SelectedInstructionKind {
             | Self::PackedSubHalvingU16x8Reg
             | Self::PackedShiftLanesI16x8Reg
             | Self::PackedShiftLanesU16x8Reg
+            | Self::PackedShiftLeftUniformI16x8Reg
+            | Self::PackedSseBinary128Reg { .. }
             | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedAbsF32x4Reg
             | Self::PackedAbsF64x2Reg
@@ -665,6 +669,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad32ZeroExtend { .. }
             | Self::PackedLoad32ZeroExtendIndexed
             | Self::PackedLoad128Indexed { .. }
+            | Self::PackedLoad256Indexed { .. }
             | Self::PackedLoad128Pair { .. }
             | Self::PackedLoad512 { .. }
             | Self::PackedBroadcastLoad64To256 { .. }
@@ -1395,6 +1400,8 @@ impl SelectedInstructionKind {
             | Self::PackedStore32Indexed
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedStore128Indexed { .. }
+            | Self::PackedLoad256Indexed { .. }
+            | Self::PackedStore256Indexed { .. }
             | Self::PackedStore64Indexed { .. }
             | Self::PackedMaterializeZero
             | Self::PackedMaterializeZero256
@@ -1567,6 +1574,7 @@ impl SelectedInstructionKind {
             | Self::PackedNarrowI16x16ToU8x32Reg
             | Self::PackedSraI16x16Reg { .. }
             | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedSllI32x8Reg { .. }
             | Self::PackedMinI32x8Reg
             | Self::PackedMaxI32x8Reg
             | Self::PackedSrlI32x8Reg { .. }
@@ -1628,6 +1636,8 @@ impl SelectedInstructionKind {
             | Self::PackedSubHalvingU16x8Reg
             | Self::PackedShiftLanesI16x8Reg
             | Self::PackedShiftLanesU16x8Reg
+            | Self::PackedShiftLeftUniformI16x8Reg
+            | Self::PackedSseBinary128Reg { .. }
             | Self::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedAbsF32x4Reg
             | Self::PackedAbsF64x2Reg

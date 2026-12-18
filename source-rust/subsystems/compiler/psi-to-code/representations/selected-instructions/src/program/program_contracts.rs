@@ -29,6 +29,7 @@ pub struct SelectedProgramContracts {
     execution: Option<target_vocabulary::NativeExecutionFacts>,
     allow_opportunistic_vector_registers: bool,
     allow_auto_vectorization: bool,
+    x86_deployment_features: target::X86FeatureSet,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>,
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
@@ -129,6 +130,7 @@ impl SelectedProgramContracts {
             execution,
             allow_opportunistic_vector_registers: true,
             allow_auto_vectorization: false,
+            x86_deployment_features: target::X86FeatureSet::EMPTY,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
@@ -288,6 +290,16 @@ impl SelectedProgramContracts {
         self.allow_auto_vectorization && self.allow_opportunistic_vector_registers
     }
 
+    /// Conversions exposed by inlining use the same deployment guarantees as selection.
+    pub const fn with_x86_deployment_features(mut self, features: target::X86FeatureSet) -> Self {
+        self.x86_deployment_features = features;
+        self
+    }
+
+    pub const fn x86_deployment_features(&self) -> target::X86FeatureSet {
+        self.x86_deployment_features
+    }
+
     pub const fn profile(&self) -> Option<TargetProfile> {
         self.profile
     }
@@ -315,7 +327,7 @@ impl SelectedProgramContracts {
     /// replacement remains visible without rehashing either roster's body.
     pub fn identity_bytes(&self) -> [u8; 32] {
         let mut digest = crate::digest_encoder::DomainDigestEncoder::new(
-            b"omega.selected-program-contracts.v4\0",
+            b"omega.selected-program-contracts.v5\0",
         );
         digest.raw(&self.borrowed_storage_layouts.identity_bytes());
         digest.raw(&self.metadata_identity);
@@ -338,6 +350,9 @@ impl SelectedProgramContracts {
             u8::from(self.allow_opportunistic_vector_registers)
                 | (u8::from(self.allow_auto_vectorization) << 1),
         );
+        for feature in self.x86_deployment_features.iter() {
+            digest.byte(feature.tag());
+        }
         digest.finish()
     }
 }

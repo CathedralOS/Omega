@@ -175,17 +175,21 @@ pub(crate) fn promote_and_simplify_with_contracts(
         &keys,
         gpr64_class,
     );
+    use selected_instruction_analyses::auto_vectorize::LoopIsa;
     let conversions = contracts
         .filter(|contracts| contracts.allows_auto_vectorization())
-        .and_then(|contracts| contracts.profile())
-        .and_then(target::target_profile_baseline_features)
-        .filter(|features| {
-            matches!(features, target::TargetBaselineFeatures::Aarch64(neon)
-            if neon.contains(target::Aarch64TargetFeature::Neon))
+        .map(|contracts| {
+            LoopIsa::for_target(contracts.profile(), contracts.x86_deployment_features())
         })
-        .map(|_| selected_instructions::SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
+        .filter(|isa| *isa != LoopIsa::Unavailable)
+        .map(|isa| {
+            (
+                isa,
+                selected_instructions::SelectedSelectionConstraints {
+                    keys: keys.clone(),
+                    fixed_inputs: Vec::new(),
+                },
+            )
         });
     let run = |function: &mut SelectedFunction| {
         if is_checked_assembly_function(contracts, function.machine) {
@@ -206,7 +210,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
         // Inlining and packed promotion can expose a sign extension that
         // selection saw as a conversion helper. The original scalar path
         // remains responsible for the last partial vector.
-        if let Some(constraints) = &conversions {
+        if let Some((isa, constraints)) = &conversions {
             use selected_instruction_analyses::auto_vectorize::{
                 LoopPass, VectorizationError, vectorize_scalar_loops,
             };
@@ -214,7 +218,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             vectorize_scalar_loops(
                 function,
                 inputs.structural.as_ref(),
-                LoopPass::PromotedConversions,
+                LoopPass::PromotedConversions { isa: *isa },
                 constraints,
                 environment.constraints(),
             )
@@ -238,8 +242,9 @@ pub(crate) fn promote_and_simplify_with_contracts(
     Ok(())
 }
 
-/// Upgrade surviving scalar byte-copy and zero-fill loops to their 256-bit AVX
-/// forms when the target provides them. Runs only inside `promote_and_simplify`
+/// Upgrade surviving scalar byte-copy and zero-fill loops on AVX2 deployments.
+/// The x86 register catalog also lists YMM forms for SSE-only deployments.
+/// Runs only inside `promote_and_simplify`
 /// (which is gated on `allows_opportunistic_vector_registers()` and
 /// `SelectedPackedVectorPromotion`), keeping `UefiX64`, interrupt handlers,
 /// and no-vector builds free of VEX instructions and YMM clobbers.
@@ -249,6 +254,14 @@ fn promote_avx_byte_loops(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) {
+    if !contracts.is_some_and(|contracts| {
+        contracts
+            .x86_deployment_features()
+            .with_implied()
+            .contains(target::X86TargetFeature::Avx2)
+    }) {
+        return;
+    }
     let (Some(vector_copy_key), Some(vector_zero_key)) =
         (keys.vector_copy_bytes, keys.vector_zero_bytes)
     else {

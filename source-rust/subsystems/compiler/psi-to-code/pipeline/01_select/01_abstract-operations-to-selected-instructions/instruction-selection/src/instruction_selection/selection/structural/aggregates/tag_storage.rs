@@ -161,7 +161,7 @@ impl TagRead<'_> {
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let result = transport_register(builder, self.place, self.offset)?;
         let key = builder.word_binary_constraint(kind)?;
-        builder.emit(kind, key, &[left, right, result], self.provenance.clone())?;
+        builder.emit_integer(kind, key, &[left, right, result], self.provenance.clone())?;
         Ok(result)
     }
 }

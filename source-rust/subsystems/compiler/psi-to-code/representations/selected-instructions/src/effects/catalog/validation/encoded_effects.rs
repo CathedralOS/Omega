@@ -508,7 +508,9 @@ pub(super) fn validate_encoded_effects(
             64_u16,
             true,
         )),
-        MachineSemanticKind::PackedLoad256 | MachineSemanticKind::PackedLoad128Pair => Some((
+        MachineSemanticKind::PackedLoad256
+        | MachineSemanticKind::PackedLoad256Indexed
+        | MachineSemanticKind::PackedLoad128Pair => Some((
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1,
             true,
             32_u16,
@@ -542,7 +544,9 @@ pub(super) fn validate_encoded_effects(
             64,
             true,
         )),
-        MachineSemanticKind::PackedStore256 | MachineSemanticKind::PackedStore128Pair => Some((
+        MachineSemanticKind::PackedStore256
+        | MachineSemanticKind::PackedStore256Indexed
+        | MachineSemanticKind::PackedStore128Pair => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,
             32,

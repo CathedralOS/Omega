@@ -21,6 +21,23 @@ use optimization_core::AcceptedObligationFactIdentity;
 use register_model::{RegisterConstraintKey, RegisterUnitId};
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
+/// Two-operand integer instructions that overwrite their left XMM input.
+/// Only doubleword multiplication requires SSE4.1. The others require SSE2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SseIntegerOp {
+    AddBytes,
+    SubBytes,
+    AddWords,
+    SubWords,
+    MulLowWords,
+    AddDoublewords,
+    SubDoublewords,
+    MulLowDoublewords,
+    And,
+    Or,
+    Xor,
+}
+
 /// Two vector operands and a vector result. Pair accumulation widens adjacent
 /// lanes of the first operand before adding them to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -619,6 +636,14 @@ pub enum SelectedInstructionKind {
         byte_offset: i32,
         scale: u8,
     },
+    PackedLoad256Indexed {
+        byte_offset: i32,
+        scale: u8,
+    },
+    PackedStore256Indexed {
+        byte_offset: i32,
+        scale: u8,
+    },
     PackedStore64Indexed {
         byte_offset: i32,
         scale: u8,
@@ -859,6 +884,9 @@ pub enum SelectedInstructionKind {
     PackedSraI32x8Reg {
         count: u8,
     },
+    PackedSllI32x8Reg {
+        count: u8,
+    },
     PackedMinI32x8Reg,
     PackedMaxI32x8Reg,
     PackedSrlI32x8Reg {
@@ -929,6 +957,12 @@ pub enum SelectedInstructionKind {
     PackedSubHalvingU16x8Reg,
     PackedShiftLanesI16x8Reg,
     PackedShiftLanesU16x8Reg,
+    /// Shift each halfword left by the unsigned low 64 bits of the count vector.
+    /// Counts of 16 or more zero every lane.
+    PackedShiftLeftUniformI16x8Reg,
+    PackedSseBinary128Reg {
+        operation: SseIntegerOp,
+    },
     PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
         count: u8,
     },
@@ -1574,6 +1608,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedStore32Indexed
             | $crate::SelectedInstructionKind::PackedLoad128Indexed { .. }
             | $crate::SelectedInstructionKind::PackedStore128Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedLoad256Indexed { .. }
+            | $crate::SelectedInstructionKind::PackedStore256Indexed { .. }
             | $crate::SelectedInstructionKind::PackedStore64Indexed { .. }
             | $crate::SelectedInstructionKind::PackedLoad128Pair { .. }
             | $crate::SelectedInstructionKind::PackedStore128Pair { .. }
@@ -1760,6 +1796,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
             | $crate::SelectedInstructionKind::PackedSraI16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSllI32x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedMinI32x8Reg
             | $crate::SelectedInstructionKind::PackedMaxI32x8Reg
             | $crate::SelectedInstructionKind::PackedSrlI32x8Reg { .. }
@@ -1824,6 +1861,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubHalvingU16x8Reg
             | $crate::SelectedInstructionKind::PackedShiftLanesI16x8Reg
             | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
+            | $crate::SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
+            | $crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg { .. }
             | $crate::SelectedInstructionKind::PackedAbsF32x4Reg
             | $crate::SelectedInstructionKind::PackedAbsF64x2Reg

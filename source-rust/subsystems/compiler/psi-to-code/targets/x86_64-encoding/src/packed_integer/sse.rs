@@ -111,6 +111,10 @@ impl Instruction {
             destination_xmm,
             source_xmm,
         }
+        | Self::MulLowDoublewords {
+            destination_xmm,
+            source_xmm,
+        }
         | Self::MinBytesSigned {
             destination_xmm,
             source_xmm,
@@ -158,6 +162,7 @@ impl Instruction {
             let op3 = match self {
                 Self::AbsWordsSigned { .. } => 0x1d,
                 Self::MulHighRoundScaleWords { .. } => 0x0b,
+                Self::MulLowDoublewords { .. } => 0x40,
                 Self::CompareEqualQuadwords { .. } => 0x29,
                 Self::CompareGreaterQuadwordsSigned { .. } => 0x37,
                 Self::MinBytesSigned { .. } => 0x38,
@@ -233,6 +238,10 @@ impl Instruction {
                 destination_xmm,
                 source_xmm,
             } => (0x66, 0xfe, destination_xmm, source_xmm, true, None),
+            Self::SubDoublewords {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0xfa, destination_xmm, source_xmm, true, None),
             Self::AddQuadwords {
                 destination_xmm,
                 source_xmm,
@@ -393,6 +402,37 @@ impl Instruction {
                 }
                 (0x66, 0x71, 6, xmm, true, Some(count))
             }
+            Self::ShiftLeftWordsUniform {
+                destination_xmm,
+                count_xmm,
+            } => (0x66, 0xf1, destination_xmm, count_xmm, true, None),
+            Self::MoveQuadFromGpr {
+                destination_xmm,
+                source_gpr,
+            } => (0x66, 0x6e, destination_xmm, source_gpr, true, None),
+            Self::CopyPacked {
+                destination_xmm,
+                source_xmm,
+            } => (0x66, 0x6f, destination_xmm, source_xmm, true, None),
+            Self::CopyLowQuadZeroExtend {
+                destination_xmm,
+                source_xmm,
+            } => (0xf3, 0x7e, destination_xmm, source_xmm, true, None),
+            Self::ShuffleLowWords {
+                destination_xmm,
+                source_xmm,
+                control,
+            } => (0xf2, 0x70, destination_xmm, source_xmm, true, Some(control)),
+            Self::ShuffleHighWords {
+                destination_xmm,
+                source_xmm,
+                control,
+            } => (0xf3, 0x70, destination_xmm, source_xmm, true, Some(control)),
+            Self::ShuffleDoublewords {
+                destination_xmm,
+                source_xmm,
+                control,
+            } => (0x66, 0x70, destination_xmm, source_xmm, true, Some(control)),
             Self::ShiftRightLogicalWords { xmm, count } => {
                 if count >= 16 {
                     return None;
@@ -416,6 +456,12 @@ impl Instruction {
                     return None;
                 }
                 (0x66, 0x72, 6, xmm, true, Some(count))
+            }
+            Self::ShiftRightArithmeticDoublewords { xmm, count } => {
+                if count >= 32 {
+                    return None;
+                }
+                (0x66, 0x72, 4, xmm, true, Some(count))
             }
             Self::ShiftRightLogicalDoublewords { xmm, count } => {
                 if count >= 32 {
@@ -452,7 +498,8 @@ impl Instruction {
         let mut encoded_byte_count: usize = 0;
         instruction_bytes[encoded_byte_count] = prefix;
         encoded_byte_count += 1;
-        let rex = 0x40 | ((reg >> 3) << 2) | (rm >> 3);
+        let wide = matches!(self, Self::MoveQuadFromGpr { .. });
+        let rex = 0x40 | ((wide as u8) << 3) | ((reg >> 3) << 2) | (rm >> 3);
         if rex != 0x40 {
             instruction_bytes[encoded_byte_count] = rex;
             encoded_byte_count += 1;
@@ -553,6 +600,24 @@ impl Instruction {
             return Some((Self::StoreDwordFromGpr { base, source_gpr }, tail));
         }
         let bytes = rest_after_prefix;
+        if let [
+            rex @ (0x48 | 0x49 | 0x4c | 0x4d),
+            0x0f,
+            0x6e,
+            modrm,
+            tail @ ..,
+        ] = bytes
+            && prefix == 0x66
+            && modrm >> 6 == 3
+        {
+            return Some((
+                Self::MoveQuadFromGpr {
+                    destination_xmm: ((rex & 4) << 1) | ((modrm >> 3) & 7),
+                    source_gpr: ((rex & 1) << 3) | (modrm & 7),
+                },
+                tail,
+            ));
+        }
         let (reg_high, rm_high, bytes) = match bytes {
             [rex @ (0x41 | 0x44 | 0x45), rest @ ..] => ((rex & 4) << 1, (rex & 1) << 3, rest),
             _ => (0, 0, bytes),
@@ -561,7 +626,7 @@ impl Instruction {
             0x0f,
             0x38,
             op3 @ (0x1d | 0x0b | 0x29 | 0x37 | 0x38 | 0x39 | 0x3a | 0x3b | 0x3c | 0x3d | 0x3e
-            | 0x3f),
+            | 0x3f | 0x40),
             modrm,
             rest @ ..,
         ] = bytes
@@ -575,6 +640,10 @@ impl Instruction {
                         source_xmm,
                     },
                     0x0b => Self::MulHighRoundScaleWords {
+                        destination_xmm,
+                        source_xmm,
+                    },
+                    0x40 => Self::MulLowDoublewords {
                         destination_xmm,
                         source_xmm,
                     },
@@ -629,8 +698,53 @@ impl Instruction {
         };
         let reg = reg_high | ((modrm >> 3) & 7);
         let rm = rm_high | (modrm & 7);
+        if modrm >> 6 == 3 && *opcode == 0x70 {
+            let (&control, tail) = rest.split_first()?;
+            let shuffle = match prefix {
+                0xf2 => Self::ShuffleLowWords {
+                    destination_xmm: reg,
+                    source_xmm: rm,
+                    control,
+                },
+                0xf3 => Self::ShuffleHighWords {
+                    destination_xmm: reg,
+                    source_xmm: rm,
+                    control,
+                },
+                0x66 => Self::ShuffleDoublewords {
+                    destination_xmm: reg,
+                    source_xmm: rm,
+                    control,
+                },
+                _ => return None,
+            };
+            return Some((shuffle, tail));
+        }
+        if (prefix, *opcode, modrm >> 6) == (0xf3, 0x7e, 3) {
+            return Some((
+                Self::CopyLowQuadZeroExtend {
+                    destination_xmm: reg,
+                    source_xmm: rm,
+                },
+                rest,
+            ));
+        }
         if (prefix, modrm >> 6) == (0x66, 3) {
             return match opcode {
+                0x6f => Some((
+                    Self::CopyPacked {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xf1 => Some((
+                    Self::ShiftLeftWordsUniform {
+                        destination_xmm: reg,
+                        count_xmm: rm,
+                    },
+                    rest,
+                )),
                 0xfd => Some((
                     Self::AddWords {
                         destination_xmm: reg,
@@ -675,6 +789,13 @@ impl Instruction {
                 )),
                 0xfe => Some((
                     Self::AddDoublewords {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    rest,
+                )),
+                0xfa => Some((
+                    Self::SubDoublewords {
                         destination_xmm: reg,
                         source_xmm: rm,
                     },
@@ -964,6 +1085,13 @@ impl Instruction {
                 0x72 if reg == 6 => {
                     let (&count, tail) = rest.split_first()?;
                     (count < 32).then_some((Self::ShiftLeftDoublewords { xmm: rm, count }, tail))
+                }
+                0x72 if reg == 4 => {
+                    let (&count, tail) = rest.split_first()?;
+                    (count < 32).then_some((
+                        Self::ShiftRightArithmeticDoublewords { xmm: rm, count },
+                        tail,
+                    ))
                 }
                 0x72 if reg == 2 => {
                     let (&count, tail) = rest.split_first()?;

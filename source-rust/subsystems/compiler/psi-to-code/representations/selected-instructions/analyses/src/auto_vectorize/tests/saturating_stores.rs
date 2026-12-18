@@ -178,7 +178,7 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
             vectorize_scalar_loops(
                 function,
                 Some(&structural),
-                LoopPass::PromotedConversions,
+                LoopPass::PromotedConversions { isa: LoopIsa::Neon },
                 available,
                 &catalog,
             )
@@ -301,7 +301,7 @@ fn only_an_invariant_choice_of_the_same_word_can_scale_before_saturation() {
         vectorize_scalar_loops(
             function,
             Some(&structural),
-            LoopPass::PromotedConversions,
+            LoopPass::PromotedConversions { isa: LoopIsa::Neon },
             &constraints,
             &catalog,
         )

@@ -1245,6 +1245,14 @@ fn validate_non_return_effects(
             None,
         )
         | (
+            SelectedInstructionKind::PackedLoad256Indexed { .. },
+            MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        )
+        | (
             SelectedInstructionKind::PackedLoad128Indexed { .. },
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
@@ -1345,7 +1353,8 @@ fn validate_non_return_effects(
             None,
         )
         | (
-            SelectedInstructionKind::PackedStore128Pair { .. },
+            SelectedInstructionKind::PackedStore128Pair { .. }
+            | SelectedInstructionKind::PackedStore256Indexed { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 32,
@@ -2100,4 +2109,58 @@ fn validate_non_return_effects(
         return Err(NonReturnControlEffect(instruction));
     }
     Ok(())
+}
+
+#[test]
+fn indexed_ymm_transfers_require_the_encoded_index_read() {
+    use selected_instructions::{
+        MachineAlternativeFamily as Family, MachineAlternativeKey, SelectedInstructionKind as Kind,
+    };
+
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let physical = environment.physical();
+    let [base, index, vector] =
+        ["rdi", "r9", "ymm3"].map(|name| physical.model().view_named(name).unwrap().id);
+    let encode = |kind, family, operands: &[RegisterViewId]| {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        isa_x86_64::encode_x86_64_selected_form(physical, kind, key, operands).unwrap()
+    };
+    let instruction = SelectedInstructionId(0);
+    let check = |kind, effects: &MachineEncodedEffects| {
+        validate_non_return_effects(Architecture::X86_64, instruction, kind, effects, None)
+    };
+    for (indexed, indexed_family, direct, direct_family) in [
+        (
+            Kind::PackedLoad256Indexed {
+                byte_offset: 32,
+                scale: 4,
+            },
+            Family::PackedLoad256Indexed,
+            Kind::PackedLoad256 { byte_offset: 32 },
+            Family::PackedLoad256,
+        ),
+        (
+            Kind::PackedStore256Indexed {
+                byte_offset: 32,
+                scale: 2,
+            },
+            Family::PackedStore256Indexed,
+            Kind::PackedStore256 { byte_offset: 32 },
+            Family::PackedStore256,
+        ),
+    ] {
+        let indexed_encoding = encode(indexed, indexed_family, &[base, index, vector]);
+        let direct_encoding = encode(direct, direct_family, &[base, vector]);
+        let indexed_effects = &indexed_encoding.footprint().encoded;
+        let direct_effects = &direct_encoding.footprint().encoded;
+        assert_eq!(check(indexed, indexed_effects), Ok(()));
+        assert_eq!(check(direct, direct_effects), Ok(()));
+        let mismatch = Err(WholeFunctionExitContractError::NonReturnMemoryEffect(
+            instruction,
+        ));
+        assert_eq!(check(indexed, direct_effects), mismatch);
+        assert_eq!(check(direct, indexed_effects), mismatch);
+    }
 }

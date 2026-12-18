@@ -4,7 +4,7 @@
 //! longest consumer path to its inputs and keeps all external inputs live
 //! up to entry. A shared producer contributes its issue cost exactly once.
 
-use super::{AeGraph, Architecture, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
+use super::{AeGraph, DpExtraction, EClassId, ENode, OpCost, TargetCostModel};
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
 
 #[derive(Default)]
@@ -55,7 +55,7 @@ pub(super) fn vector_roots(
     model: &TargetCostModel,
     roots: &[EClassId],
 ) -> bool {
-    model.arch == Architecture::Aarch64
+    model.prices_simd()
         && roots.iter().all(|&root| {
             plan.class_cost(graph, root)
                 .is_some_and(|cost| cost.vec_regs_needed != 0)
@@ -140,6 +140,7 @@ pub(in super::super) fn placed_score(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use target::Architecture;
 
     fn arm_bytes(node: ENode) -> Option<u32> {
         Some(if matches!(node, ENode::ExternalVec(_)) {
@@ -254,6 +255,135 @@ mod tests {
             } else {
                 assert!(candidate.is_none());
                 assert_eq!((next_instruction, next_register), (2, 6));
+            }
+        }
+    }
+
+    #[test]
+    fn x86_scores_parallel_products_without_introducing_an_integer_mla() {
+        use crate::aegraph::{EmitRows, byte_cost};
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+
+        let mut graph = AeGraph::with_capacity(8);
+        let [left, right, scale, bias] =
+            [0, 1, 2, 3].map(|index| graph.add(ENode::ExternalVec(VirtualRegisterId(index))));
+        let first = graph.add(ENode::VecMulI32x4(left, right));
+        let second = graph.add(ENode::VecMulI32x4(scale, bias));
+        let sum = ENode::VecAddU32x4(first, second);
+        let root = graph.add(sum);
+        let fused = ENode::VecMulAddI32x4 {
+            lhs: left,
+            rhs: right,
+            addend: second,
+        };
+        assert!(graph.add_equivalent(root, fused));
+        let mut model = TargetCostModel::for_architecture(Architecture::X86_64);
+        for target in [
+            NativeTarget::linux_x64(),
+            NativeTarget::macos_x64(),
+            NativeTarget::windows_x64(),
+        ] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let rows = EmitRows::resolve(
+                &environment,
+                &environment.selected_keys(),
+                target.architecture,
+            )
+            .unwrap();
+            let caps = rows.rewrite_caps(&[], None);
+            assert!(!caps.has_vec_mul_add_i16x8 && !caps.has_vec_mul_add_i32x4);
+            assert!(!rows.can_emit_node(fused, &[]));
+            let plan = DpExtraction::solve_legal_roots(
+                &graph,
+                &model,
+                &[root],
+                |node| rows.can_emit_node(node, &[]),
+                |node| byte_cost::node_bytes(&graph, &rows, node),
+            )
+            .unwrap();
+            let cost = plan.class_cost(&graph, root).unwrap();
+            assert_eq!(graph.node(cost.best_node), sum);
+            assert_eq!(cost.cycle_cost, 5);
+            let schedule = plan.schedule_roots(&graph, &[root]);
+            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 20);
+            // Four inputs are simultaneously live at entry.
+            let budget = model.target_vec_reg_budget;
+            model.target_vec_reg_budget = 3;
+            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 48);
+            model.target_vec_reg_budget = budget;
+        }
+    }
+
+    #[test]
+    fn x86_shared_product_must_pay_for_every_live_output_copy() {
+        use crate::aegraph::{EmitRows, RegionScratch, optimize_pure_region};
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{SelectedInstructionId, SelectedInstructionProvenance};
+        use target::NativeTarget;
+
+        let target = NativeTarget::linux_x64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+        let gpr = environment
+            .constraint(keys.materialize_i64)
+            .unwrap()
+            .operands[0]
+            .class;
+        let model = TargetCostModel::for_architecture(target.architecture);
+        // Independent products take max(3, count) cycles. Sharing costs
+        // four cycles through the last copy, even though it saves bytes.
+        for count in [2u32, 5] {
+            let region = (0..count)
+                .map(|index| {
+                    rows.build_instruction(
+                        ENode::VecMulI32x4(EClassId(0), EClassId(1)),
+                        VirtualRegisterId(2 + index),
+                        SelectedInstructionId(index),
+                        SelectedInstructionProvenance::default(),
+                        |child| Some(VirtualRegisterId(child.0)),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>();
+            let capacity = count as usize + 2;
+            let mut uses = vec![1; capacity];
+            uses[..2].fill(count);
+            let mut next_instruction = count;
+            let mut next_register = count + 2;
+            let result = optimize_pure_region(
+                &region,
+                None,
+                capacity,
+                &uses,
+                &vec![None; capacity],
+                &vec![None; capacity],
+                &vec![true; capacity],
+                &rows,
+                &model,
+                gpr,
+                &mut next_instruction,
+                &mut next_register,
+                &mut Vec::new(),
+                &mut RegionScratch::new(capacity),
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            );
+            if count == 2 {
+                assert!(result.is_none());
+                assert_eq!((next_instruction, next_register), (2, 4));
+            } else {
+                let (emitted, _) = result.unwrap();
+                assert_eq!(emitted.len(), count as usize);
+                assert_eq!(emitted[0].kind, SelectedInstructionKind::PackedMulI32x4Reg);
+                assert!(
+                    emitted[1..]
+                        .iter()
+                        .all(|row| row.kind == SelectedInstructionKind::PackedCopy128Reg)
+                );
             }
         }
     }

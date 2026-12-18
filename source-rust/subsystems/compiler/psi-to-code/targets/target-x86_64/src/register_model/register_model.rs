@@ -119,6 +119,8 @@ pub use operation_keys::X86_64_PACKED_AES_DECRYPT_LAST_ROUND;
 pub use operation_keys::X86_64_PACKED_AES_DECRYPT_ROUND;
 pub use operation_keys::X86_64_PACKED_AES_ENCRYPT_LAST_ROUND;
 pub use operation_keys::X86_64_PACKED_AES_ENCRYPT_ROUND;
+pub use operation_keys::X86_64_PACKED_BINARY_128_TIED_LEFT_REG;
+pub use operation_keys::X86_64_PACKED_NARROW_I32X4_TO_I16X4_WRAPPING_REG;
 pub use operation_keys::X86_64_PACKED_SHA256_MESSAGE1;
 pub use operation_keys::X86_64_PACKED_SHA256_MESSAGE2;
 pub use operation_keys::X86_64_PACKED_SHA256_ROUNDS2;
@@ -293,7 +295,8 @@ pub use operation_keys::{
     X86_64_INLINE_ASSEMBLY_DEFAULT, X86_64_LINUX_SYSTEM_CALL, x86_64_required_register_constraints,
 };
 pub use operation_keys::{
-    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_512, X86_64_PACKED_STORE_512,
+    X86_64_PACKED_COPY_512_REG, X86_64_PACKED_LOAD_256_INDEXED, X86_64_PACKED_LOAD_512,
+    X86_64_PACKED_STORE_256_INDEXED, X86_64_PACKED_STORE_512,
 };
 pub use packed_memory::{X86_64_LOAD_PACKED, X86_64_STORE_PACKED};
 pub(crate) use physical_model::{

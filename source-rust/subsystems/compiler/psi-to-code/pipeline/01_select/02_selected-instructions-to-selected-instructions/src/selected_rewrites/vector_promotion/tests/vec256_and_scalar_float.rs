@@ -898,7 +898,16 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
             ownership: Vec::new(),
         });
 
-    promote_and_simplify(std::slice::from_mut(&mut function), &env).unwrap();
+    let contracts = selected_instructions::SelectedProgramContracts::default()
+        .with_x86_deployment_features(target::X86FeatureSet::from_feature(
+            target::X86TargetFeature::Avx2,
+        ));
+    promote_and_simplify_with_contracts(
+        std::slice::from_mut(&mut function),
+        &env,
+        Some(&contracts),
+    )
+    .unwrap();
 
     let kinds: Vec<_> = function.blocks[0]
         .instructions

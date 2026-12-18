@@ -442,7 +442,7 @@ pub fn encode(
                 _ => unreachable!(),
             };
             if alignment_bytes == 1 {
-                crate::frame_protocol::encode_vex_frame_memory_signed(
+                crate::frame_protocol::encode_frame_memory_signed(
                     physical,
                     req.data_or_addr,
                     disp,
@@ -462,7 +462,7 @@ pub fn encode(
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
                 bytes.extend_from_slice(
-                    &crate::frame_protocol::encode_vex_pointer_memory(
+                    &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
                         scratch,

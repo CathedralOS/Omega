@@ -807,18 +807,17 @@ pub fn x86_64_register_constraint_catalog(
     fixed_rax_pair!(X86_64_REMAINDER_I64);
     fixed_rax_pair!(X86_64_DIVIDE_I64);
     fixed_rax_pair!(X86_64_REMAINDER_U64);
-    constraints.push(RegisterInstructionConstraint {
-        id: RegisterConstraintId(0),
-        key: X86_64_SHIFT_I64,
-        operands: vec![
+    // The baseline shift reads CL after the input has been copied to the
+    // destination. Keep that destination distinct from the live count.
+    constraints.push(condition_clobbering_row(
+        RegisterConstraintId(0),
+        X86_64_SHIFT_I64,
+        vec![
             allocatable(0, Access::Use, GPR64),
-            allocatable(1, Access::Use, GPR64),
-            allocatable(2, Access::Def, GPR64),
+            fixed(1, Access::Use, "rcx"),
+            super::early_clobber(allocatable(2, Access::Def, GPR64)),
         ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
-    });
+    ));
     for key in [X86_64_DIVIDE_U64, X86_64_SATURATING_DIVIDE_SIGNED] {
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),

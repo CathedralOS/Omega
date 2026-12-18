@@ -1060,6 +1060,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedStore128Indexed { .. } => {
             MachineSemanticKind::PackedStore128Indexed
         }
+        SelectedInstructionKind::PackedLoad256Indexed { .. } => {
+            MachineSemanticKind::PackedLoad256Indexed
+        }
+        SelectedInstructionKind::PackedStore256Indexed { .. } => {
+            MachineSemanticKind::PackedStore256Indexed
+        }
         SelectedInstructionKind::PackedStore64Indexed { .. } => {
             MachineSemanticKind::PackedStore64Indexed
         }
@@ -1399,6 +1405,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedSraI16x16Reg
         }
         SelectedInstructionKind::PackedSraI32x8Reg { .. } => MachineSemanticKind::PackedSraI32x8Reg,
+        SelectedInstructionKind::PackedSllI32x8Reg { .. } => MachineSemanticKind::PackedSllI32x8Reg,
         SelectedInstructionKind::PackedMinI32x8Reg => MachineSemanticKind::PackedMinI32x8Reg,
         SelectedInstructionKind::PackedMaxI32x8Reg => MachineSemanticKind::PackedMaxI32x8Reg,
         SelectedInstructionKind::PackedSrlI32x8Reg { .. } => MachineSemanticKind::PackedSrlI32x8Reg,
@@ -1541,6 +1548,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedShiftLanesU16x8Reg => {
             MachineSemanticKind::PackedShiftLanesU16x8Reg
         }
+        SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg => {
+            MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
+        }
+        SelectedInstructionKind::PackedSseBinary128Reg { .. } => MachineSemanticKind::PackedSseBinary128Reg,
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg {
             ..
         } => MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg,

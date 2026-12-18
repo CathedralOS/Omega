@@ -361,6 +361,10 @@ fn append_saturating(
     Ok(())
 }
 
+fn append_shift_by_cl(bytes: &mut Vec<u8>, digit: u8, destination: u8) {
+    bytes.extend([rex64(0, 0, destination), 0xd3, modrm(3, digit, destination)]);
+}
+
 fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Result<(), Error> {
     let shape = TrappingShape::of(form);
     if !shape.accepts_registers(regs) {
@@ -379,9 +383,7 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
         append_trap_unless(bytes, JB);
         rr64(bytes, 0x89, regs[0], regs[2]);
     };
-    let sh_cl = |bytes: &mut Vec<u8>, digit: u8, dst: u8| {
-        bytes.extend([rex64(0, 0, dst), 0xd3, modrm(3, digit, dst)]);
-    };
+
     match shape {
         TrappingShape::OverflowFlag(a) => {
             arith(bytes, a);
@@ -438,20 +440,20 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
         }
         TrappingShape::ShiftLeftRoundTrip { signed } => {
             sh_check(bytes, 64);
-            sh_cl(bytes, 4, regs[2]);
+            append_shift_by_cl(bytes, 4, regs[2]);
             rr64(bytes, 0x89, regs[2], regs[3]);
-            sh_cl(bytes, if signed { 7 } else { 5 }, regs[3]);
+            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, regs[3]);
             rr64(bytes, 0x39, regs[0], regs[3]);
             append_trap_unless(bytes, JE);
         }
         TrappingShape::ShiftLeftRange { width, check } => {
             sh_check(bytes, width);
-            sh_cl(bytes, 4, regs[2]);
+            append_shift_by_cl(bytes, 4, regs[2]);
             append_range_check(bytes, check, regs[2], regs[3]);
         }
         TrappingShape::ShiftRight { width, signed } => {
             sh_check(bytes, width);
-            sh_cl(bytes, if signed { 7 } else { 5 }, regs[2]);
+            append_shift_by_cl(bytes, if signed { 7 } else { 5 }, regs[2]);
         }
         TrappingShape::Convert(check) => {
             if let Some(check) = check {
@@ -878,17 +880,20 @@ pub(crate) fn encode_unchecked(
         | Kind::WrappingShiftRightU64
         | exact_shift_i64_pair_pattern!()
         | Kind::ExactShiftRightU64 { .. } => {
-            // BMI2 3-address flag-preserving variable shifts (VEX.LZ.{66,F3,F2}.0F38.W1 F7 /r):
-            //   SHLX (pp=1), SARX (pp=2), SHRX (pp=3): dst = src <op> (count & 63).
-            let pp: u8 = match kind {
-                Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 1,
-                Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 3,
-                _ => 2,
+            // BMI2 is optional on every hosted target. The baseline 64-bit
+            // shift reads the low six bits of CL. Narrow wrapping operations
+            // have already reduced their counts to the source word width.
+            let [source, count, destination] = [regs[0], regs[1], regs[2]];
+            if count != 1 || destination == count || destination == source {
+                return Err(Error::EncodedFormMismatch);
+            }
+            let digit = match kind {
+                Kind::WrappingShiftLeftI64 | Kind::ExactShiftLeftI64 { .. } => 4,
+                Kind::WrappingShiftRightU64 | Kind::ExactShiftRightU64 { .. } => 5,
+                _ => 7,
             };
-            let [src, count, dst] = [regs[0], regs[1], regs[2]];
-            let vex1 = (((!(dst >> 3)) & 1) << 7) | 0x40 | (((!(src >> 3)) & 1) << 5) | 0x02;
-            let vex2 = 0x80 | (((!count) & 0x0f) << 3) | pp;
-            bytes.extend([0xc4, vex1, vex2, 0xf7, modrm(3, dst, src)]);
+            rr64(&mut bytes, 0x89, source, destination);
+            append_shift_by_cl(&mut bytes, digit, destination);
         }
         Kind::MultiplyAddI64
         | Kind::CompareShiftedI64 { .. }
@@ -1064,16 +1069,16 @@ pub(crate) fn footprint(
         | Kind::AddShiftedLeftI64 { .. }
         | Kind::WrappingAddI64
         | Kind::ExactAddI64 { .. }
-        | Kind::SelectI64 { .. }
-        | Kind::WrappingShiftLeftI64
-        | Kind::WrappingShiftRightI64
-        | Kind::WrappingShiftRightU64
-        | exact_shift_i64_pair_pattern!()
-        | Kind::ExactShiftRightU64 { .. } => (vec![0, 1], vec![2], false),
+        | Kind::SelectI64 { .. } => (vec![0, 1], vec![2], false),
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 if alternative.variant == 0 => {
             (vec![], vec![2], true)
         }
-        Kind::ExactSubtractI64 { .. }
+        Kind::WrappingShiftLeftI64
+        | Kind::WrappingShiftRightI64
+        | Kind::WrappingShiftRightU64
+        | exact_shift_i64_pair_pattern!()
+        | Kind::ExactShiftRightU64 { .. }
+        | Kind::ExactSubtractI64 { .. }
         | Kind::WrappingSubtractI64
         | Kind::ExactMultiplyI64 { .. }
         | Kind::WrappingMultiplyI64

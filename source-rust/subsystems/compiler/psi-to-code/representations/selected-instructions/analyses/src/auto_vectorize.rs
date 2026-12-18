@@ -1,15 +1,13 @@
 //! Proof-driven auto-vectorization (v1) for canonical counted scalar loops.
 //!
 //! Transforms plain unit-stride elementwise scalar loops over disjoint slices
-//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into 16-byte vectors followed by
-//! the original scalar tail. On NEON, independent integer maps and wrapping
-//! word reductions can issue two or four vectors per iteration before the
-//! one-vector cleanup loop. See [`reduction`] for the scalar recurrence proof.
-//! NEON can share one byte offset
-//! across all vector accesses. Entry guards and scalar cleanup always use
-//! element indices. A narrowing word-to-halfword map instead indexes
-//! full groups from zero. Its two bases absorb the starting element and
-//! any proved source offset once, leaving scales 16 and 8 in the loop.
+//! (`u8`, `i16`/`u16`, `i32`/`u32`, `f32`) into full vectors followed by the
+//! original scalar tail. Independent integer maps can process two or four
+//! vectors per backedge before single-vector cleanup. Hosted x86 uses scaled
+//! element indices and selects 32-byte integer vectors only with guaranteed
+//! AVX2. NEON shares a byte offset, or a group counter for narrowing, and
+//! can also unroll wrapping word reductions. See [`reduction`] for the
+//! scalar recurrence proof.
 //!
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
@@ -23,7 +21,7 @@
 //! 3. **Pure vectorizable element ops:** Every element computation is a pure
 //!    DAG of 128-bit encodable elementwise ops (`u8` add/sub/and/or/xor,
 //!    `i16`/`u16` add/sub/mul/and/or/xor, `i32`/`u32` add/sub/mul/and/or/xor,
-//!    `f32` nearest-even add/sub/mul). On NEON, wrapping and bitwise operations
+//!    `f32` nearest-even add/sub/mul). Wrapping and bitwise operations
 //!    may also consume an integer broadcast once before the vector body.
 //!    Simplified signed subword conversions use two shifts per i32 vector.
 //! 4. **No side effects / calls / traps:** The loop body contains zero calls,
@@ -51,6 +49,7 @@ mod narrow_integer_tests;
 mod reduction;
 mod saturating;
 mod unroll;
+mod x86;
 
 /// Dense bitset indexed by `VirtualRegisterId`.
 struct VregSet(Vec<bool>);
@@ -395,6 +394,32 @@ enum BasePointerSource {
 }
 
 impl BasePointerSource {
+    // Address folding may leave a field displacement on an indexed instruction
+    // instead of forming the projected pointer first. Preserve it exactly. The
+    // disjoint-field proof must still match the recorded offset and root.
+    fn indexed_field(self, displacement: i32) -> Option<Self> {
+        if displacement == 0 {
+            return Some(self);
+        }
+        let Self::Direct { ptr_vreg } = self else {
+            return None;
+        };
+        Some(Self::Field {
+            root: ptr_vreg,
+            byte_offset: displacement.try_into().ok()?,
+        })
+    }
+
+    // Leave space in disp32 for the last transfer of a four-YMM group.
+    fn sib_displacement(self) -> i32 {
+        match self {
+            Self::Field { byte_offset, .. } if byte_offset <= i32::MAX as u32 - 3 * 32 => {
+                byte_offset as i32
+            }
+            _ => 0,
+        }
+    }
+
     fn root_vreg(self) -> VirtualRegisterId {
         match self {
             Self::Descriptor { desc_vreg } => desc_vreg,
@@ -501,15 +526,75 @@ struct VectorizableLoop {
     narrow: Option<NarrowStore>,
 }
 
+impl VectorizableLoop {
+    // A store or accumulator consumes its inputs after the full DAG.
+    // The same lifetimes price unrolling and protect destructive SSE operands.
+    fn last_uses(&self) -> Vec<usize> {
+        let mut last_use = vec![0; self.dag.len()];
+        for (position, node) in self.dag.iter().enumerate() {
+            match *node {
+                VecDagNode::Binary { lhs, rhs, .. } => {
+                    last_use[lhs] = position;
+                    last_use[rhs] = position;
+                }
+                VecDagNode::SignExtend { input, .. } => last_use[input] = position,
+                VecDagNode::Broadcast(_) | VecDagNode::Load { .. } => {}
+            }
+        }
+        last_use[self.root] = self.dag.len();
+        if let LoopOutput::Reduce(sum) = self.output
+            && let Some(multiplier) = sum.multiplier
+        {
+            last_use[multiplier] = self.dag.len();
+        }
+        last_use
+    }
+}
+
+/// Features here come from the deployment, never from the compiler host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopIsa {
+    Unavailable,
+    Neon,
+    X86(target::X86FeatureSet),
+}
+
+impl LoopIsa {
+    pub fn for_target(
+        profile: Option<target::TargetProfile>,
+        features: target::X86FeatureSet,
+    ) -> Self {
+        use target::{TargetBaselineFeatures, TargetProfile};
+        match profile {
+            Some(TargetProfile::LinuxX64 | TargetProfile::MacosX64 | TargetProfile::WindowsX64) => {
+                Self::X86(
+                    features
+                        .union(target::X86FeatureSet::BASELINE_X86_64)
+                        .with_implied(),
+                )
+            }
+            Some(profile)
+                if matches!(target::target_profile_baseline_features(profile),
+                Some(TargetBaselineFeatures::Aarch64(features)) if features.contains(target::Aarch64TargetFeature::Neon)) =>
+            {
+                Self::Neon
+            }
+            _ => Self::Unavailable,
+        }
+    }
+}
+
 /// Selection handles ordinary maps. Inlining and packed promotion can expose
 /// signed conversions that were still calls at selection time.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LoopPass {
     Selection {
         allow_vector128_copy: bool,
-        has_neon: bool,
+        isa: LoopIsa,
     },
-    PromotedConversions,
+    PromotedConversions {
+        isa: LoopIsa,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -796,6 +881,41 @@ struct VectorMemory {
     load: RegisterConstraintKey,
     store: RegisterConstraintKey,
     indexed: bool,
+    x86: bool,
+    wide: bool,
+}
+
+impl VectorMemory {
+    fn sign_extension(
+        self,
+        count: u8,
+        constraints: &SelectedSelectionConstraints,
+    ) -> [(SelectedInstructionKind, Option<RegisterConstraintKey>); 2] {
+        let keys = &constraints.keys;
+        if self.wide {
+            [
+                (
+                    SelectedInstructionKind::PackedSllI32x8Reg { count },
+                    keys.packed_copy_256_reg,
+                ),
+                (
+                    SelectedInstructionKind::PackedSraI32x8Reg { count },
+                    keys.packed_copy_256_reg,
+                ),
+            ]
+        } else {
+            [
+                (
+                    SelectedInstructionKind::PackedShiftLeftU32x4Reg { count },
+                    keys.packed_shift_left_u32x4_reg,
+                ),
+                (
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count },
+                    keys.packed_shift_right_i32x4_reg,
+                ),
+            ]
+        }
+    }
 }
 
 #[cfg(test)]
@@ -816,7 +936,16 @@ fn vectorize_scalar_loops_with_policy(
         structural,
         LoopPass::Selection {
             allow_vector128_copy: allow_copies,
-            has_neon,
+            isa: if has_neon {
+                LoopIsa::Neon
+            } else if catalog.architecture() == target::Architecture::X86_64 {
+                LoopIsa::X86(
+                    target::X86FeatureSet::from_feature(target::X86TargetFeature::Avx)
+                        .with_implied(),
+                )
+            } else {
+                LoopIsa::Unavailable
+            },
         },
         constraints,
         catalog,
@@ -830,20 +959,21 @@ pub fn vectorize_scalar_loops(
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), VectorizationError> {
-    let (allow_vector128_copy, has_neon) = match pass {
+    let (allow_vector128_copy, isa) = match pass {
         LoopPass::Selection {
             allow_vector128_copy,
-            has_neon,
-        } => (allow_vector128_copy, has_neon),
-        LoopPass::PromotedConversions => (true, true),
+            isa,
+        } => (allow_vector128_copy, isa),
+        LoopPass::PromotedConversions { isa } => (true, isa),
     };
-    // Read-only reductions do not require an exclusive destination.
-    // Keep the cheap rejection for other functions without writable inputs.
-    if function.blocks.len() < 2 {
+    if isa == LoopIsa::Unavailable || function.blocks.len() < 2 {
         return Ok(());
     }
+    let x86 = matches!(isa, LoopIsa::X86(_));
+    // Only NEON implements read-only reductions. All maps need an
+    // exclusive output, including those exposed after promotion.
     let may_reduce = || {
-        has_neon
+        isa == LoopIsa::Neon
             && function
                 .instructions()
                 .any(|inst| inst.kind == SelectedInstructionKind::WrappingAddI64)
@@ -865,26 +995,33 @@ pub fn vectorize_scalar_loops(
     let gpr_class = load128_row.operands[0].class;
     let vec128_class = load128_row.operands[1].class;
 
-    let broadcast_class =
-        (has_neon && constraints.keys.packed_broadcast_gpr.is_some()).then_some(gpr_class);
+    let broadcast_class = constraints
+        .keys
+        .packed_broadcast_gpr
+        .is_some()
+        .then_some(gpr_class);
     // The indexed 128-bit forms share the packed indexed memory rows.
     let memory = match (
-        has_neon,
         constraints.keys.packed_load32_indexed,
         constraints.keys.packed_store32_indexed,
     ) {
-        (true, Some(load), Some(store)) => VectorMemory {
+        (Some(load), Some(store)) => VectorMemory {
             load,
             store,
             indexed: true,
+            x86,
+            wide: false,
         },
+        _ if x86 => return Ok(()),
         _ => VectorMemory {
             load: load128_key,
             store: store128_key,
             indexed: false,
+            x86,
+            wide: false,
         },
     };
-    if pass == LoopPass::PromotedConversions
+    if matches!(pass, LoopPass::PromotedConversions { .. })
         && (!memory.indexed
             || !function.instructions().any(|instruction| {
                 signed_lane_width(instruction.kind).is_some()
@@ -930,6 +1067,22 @@ pub fn vectorize_scalar_loops(
         .as_ref()
         .ok_or(VectorizationError::MalformedLoop)?;
     for candidate in candidates {
+        let (memory, vector_class) = match isa {
+            LoopIsa::X86(features) => {
+                let Some(plan) = x86::plan(
+                    &candidate,
+                    features,
+                    memory,
+                    vec128_class,
+                    constraints,
+                    catalog,
+                ) else {
+                    continue;
+                };
+                plan
+            }
+            _ => (memory, vec128_class),
+        };
         transform_loop(
             function,
             &candidate,
@@ -938,7 +1091,7 @@ pub fn vectorize_scalar_loops(
             catalog,
             memory,
             gpr_class,
-            vec128_class,
+            vector_class,
             &mut next_inst_id,
         )?;
     }
@@ -1261,7 +1414,9 @@ fn analyze_loop_at_header(
     let header = &function.blocks[header_idx];
     let header_src_block = match header.origin {
         SelectedBlockOrigin::Source(source) => source,
-        SelectedBlockOrigin::Operation { source, .. } if pass == LoopPass::PromotedConversions => {
+        SelectedBlockOrigin::Operation { source, .. }
+            if matches!(pass, LoopPass::PromotedConversions { .. }) =>
+        {
             source
         }
         _ => return Err("header_not_source"),
@@ -1287,7 +1442,7 @@ fn analyze_loop_at_header(
 
     // Keep both arms of a proved invariant choice in the liveness checks.
     // Only the symbolic walk below treats the two identical reads as one.
-    let promoted = pass == LoopPass::PromotedConversions;
+    let promoted = matches!(pass, LoopPass::PromotedConversions { .. });
     let mut diamond = None;
     const MAX_CHAIN_BLOCKS: usize = 8;
     let mut loop_blocks = [SelectedBlockId(0); MAX_CHAIN_BLOCKS];
@@ -1364,10 +1519,13 @@ fn analyze_loop_at_header(
                     byte_size: 1 | 2 | 4,
                 } if byte_offset == 0 || promoted => has_unit_stride_store = true,
                 SelectedInstructionKind::StoreIndexed {
-                    byte_offset: 0,
+                    byte_offset,
                     byte_size,
                     scale,
-                } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                } if (byte_offset == 0 || promoted && byte_offset > 0)
+                    && byte_size == scale
+                    && matches!(byte_size, 1 | 2 | 4) =>
+                {
                     has_unit_stride_store = true;
                 }
                 SelectedInstructionKind::Load8Indexed
@@ -1379,11 +1537,14 @@ fn analyze_loop_at_header(
                     has_unit_stride_load = true;
                 }
                 SelectedInstructionKind::LoadIndexed {
-                    byte_offset: 0,
+                    byte_offset,
                     byte_size,
                     scale,
                     ..
-                } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                } if (byte_offset == 0 || promoted && byte_offset > 0)
+                    && byte_size == scale
+                    && matches!(byte_size, 1 | 2 | 4) =>
+                {
                     has_unit_stride_load = true;
                 }
                 SelectedInstructionKind::MaterializeI64 { .. } => has_uniform_definition = true,
@@ -1420,6 +1581,13 @@ fn analyze_loop_at_header(
                 .packed_narrow_i32x4_to_i16x4_saturating_reg
                 .is_some());
     if has_select
+        && matches!(
+            pass,
+            LoopPass::Selection {
+                isa: LoopIsa::Neon,
+                ..
+            } | LoopPass::PromotedConversions { isa: LoopIsa::Neon }
+        )
         && reloads == 0
         && has_unit_stride_load
         && let Some(candidate) = absolute_difference::recognize(
@@ -1445,8 +1613,13 @@ fn analyze_loop_at_header(
         }
         None
     } else {
-        if !matches!(pass, LoopPass::Selection { has_neon: true, .. })
-            || matches!(limit, LoopLimit::Constant(end) if !(4..=(u64::MAX >> 2)).contains(&end))
+        if !matches!(
+            pass,
+            LoopPass::Selection {
+                isa: LoopIsa::Neon,
+                ..
+            }
+        ) || matches!(limit, LoopLimit::Constant(end) if !(4..=(u64::MAX >> 2)).contains(&end))
             || constraints.keys.packed_load32_indexed.is_none()
             || constraints.keys.packed_store32_indexed.is_none()
         {
@@ -1766,6 +1939,12 @@ fn analyze_loop_at_header(
                             iv_aliases.insert(dst);
                         } else if iv_incremented_to == Some(src) {
                             iv_incremented_to = Some(dst);
+                        } else if let Some((masked, source)) = masked_count
+                            && src == masked
+                        {
+                            // A fixed count register (CL on x86) can require a copy.
+                            // Preserve both the width and the original invariant.
+                            masked_count = Some((dst, source));
                         } else if let Some(&node) = dag_of.get(&src) {
                             dag_of.insert(dst, node);
                         } else if let Some(&entry) = desc_loads.get(&src) {
@@ -2030,11 +2209,14 @@ fn analyze_loop_at_header(
                         dag_of.insert(dst, node_idx);
                     }
                     SelectedInstructionKind::LoadIndexed {
-                        byte_offset: 0,
+                        byte_offset,
                         byte_size,
                         scale,
                         ..
-                    } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                    } if (byte_offset == 0 || promoted && byte_offset > 0)
+                        && byte_size == scale
+                        && matches!(byte_size, 1 | 2 | 4) =>
+                    {
                         if inst.operands.len() != 3 {
                             return None;
                         }
@@ -2064,6 +2246,7 @@ fn analyze_loop_at_header(
                             source_offset = Some(offset);
                         }
                         let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                        let base = base.indexed_field(byte_offset)?;
                         let place = desc_place.or_else(|| {
                             resolve_memory_place(function, place_index, inst.id, base)
                         })?;
@@ -2210,7 +2393,10 @@ fn analyze_loop_at_header(
                         {
                             WordShift::LowFiveBits(source)
                         } else {
-                            let register = live_in(count)?;
+                            let register = match uniform.get(&count) {
+                                Some(UniformInteger::Register(original)) => *original,
+                                _ => live_in(count)?,
+                            };
                             let definition = entry?
                                 .instructions
                                 .iter()
@@ -2402,10 +2588,13 @@ fn analyze_loop_at_header(
 
                     // 12. Single unit-stride element store.
                     SelectedInstructionKind::StoreIndexed {
-                        byte_offset: 0,
+                        byte_offset,
                         byte_size,
                         scale,
-                    } if byte_size == scale && matches!(byte_size, 1 | 2 | 4) => {
+                    } if (byte_offset == 0 || promoted && byte_offset > 0)
+                        && byte_size == scale
+                        && matches!(byte_size, 1 | 2 | 4) =>
+                    {
                         if store_info.is_some() || inst.operands.len() != 3 {
                             return None;
                         }
@@ -2416,6 +2605,7 @@ fn analyze_loop_at_header(
                             return None;
                         }
                         let (base, desc_place) = resolve_base(base_reg, &desc_loads)?;
+                        let base = base.indexed_field(byte_offset)?;
                         let narrowing = can_narrow
                             && matches!(byte_size, 1 | 2)
                             && inferred_elem_size == Some(4);
@@ -2620,7 +2810,12 @@ fn analyze_loop_at_header(
     {
         return Err("requires_narrow_store");
     }
-    if narrow.is_some() && (dag.len() != 1 || store_root != 0) {
+    if let Some(narrow) = narrow
+        && (dag.len() != 1
+            || store_root != 0
+            || matches!(dst_base, BasePointerSource::Field { .. })
+            || matches!(narrow.source, BasePointerSource::Field { .. }))
+    {
         return Err("unproved_narrow_store");
     }
     let elem_size = if narrow.is_some() { 4 } else { store_size };
@@ -2793,10 +2988,20 @@ fn transform_loop(
     catalog: &PreparedRegisterConstraintCatalog,
     memory: VectorMemory,
     gpr_class: RegisterClassId,
-    vec128_class: RegisterClassId,
+    vector_class: RegisterClassId,
     next_inst_id: &mut u32,
 ) -> Result<(), VectorizationError> {
-    let vl = lp.domain.vector_lanes();
+    let vector_bytes: u32 = if memory.wide { 32 } else { 16 };
+    let vl = u64::from(vector_bytes) / u64::from(lp.domain.elem_size());
+    let vec128_class = row(
+        catalog,
+        constraints
+            .keys
+            .packed_load_128
+            .ok_or(VectorizationError::MalformedLoop)?,
+    )?
+    .operands[1]
+        .class;
     let shift = lp.domain.index_shift();
     let op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
         operations: vec![lp.owner_op],
@@ -2815,6 +3020,14 @@ fn transform_loop(
             .map_err(|_| VectorizationError::MalformedLoop)?,
     );
 
+    let vector_ty = if memory.wide {
+        ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 256)
+                .map_err(|_| VectorizationError::MalformedLoop)?,
+        )
+    } else {
+        vec128_ty
+    };
     let op_cont_edge = |target_block: SelectedBlockId| SelectedSuccessor {
         block: target_block,
         source_target: lp.header_src_block,
@@ -2836,7 +3049,7 @@ fn transform_loop(
     // A narrowing map uses four-word groups. Base pointers absorb the
     // (possibly unaligned) initial index, so one group counter indexes
     // both the 16-byte read and 8-byte write at their native scales.
-    let group_index = lp.narrow.is_some();
+    let group_index = lp.narrow.is_some() && !memory.x86;
     let byte_output = lp.narrow.is_some_and(NarrowStore::is_byte);
     let single_vector =
         !group_index && matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
@@ -2844,7 +3057,8 @@ fn transform_loop(
     // by 2 or 4. Keep the offset in bytes so every address is base + offset.
     // Byte lanes already use that unit, including on both scalar edges.
     // Only wider lanes need a scale guard and a conversion back on exit.
-    let byte_index = !group_index
+    let byte_index = !memory.x86
+        && !group_index
         && memory.indexed
         && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
     let advance_bytes =
@@ -3168,7 +3382,7 @@ fn transform_loop(
             )?);
             LoopLimit::Register(groups)
         }
-    } else if advance_bytes {
+    } else if advance_bytes || (memory.x86 && needs_remaining) {
         match lp.limit {
             LoopLimit::Constant(_) if shift == 0 => cutoff,
             LoopLimit::Constant(end) => constant_limit(
@@ -3190,12 +3404,11 @@ fn transform_loop(
                     catalog,
                     op_prov.clone(),
                 )?);
-                LoopLimit::Register(to_bytes(
-                    function,
-                    &mut preheader_insts,
-                    bound,
-                    next_inst_id,
-                )?)
+                LoopLimit::Register(if memory.x86 {
+                    bound
+                } else {
+                    to_bytes(function, &mut preheader_insts, bound, next_inst_id)?
+                })
             }
         }
     } else {
@@ -3227,6 +3440,9 @@ fn transform_loop(
         match base {
             BasePointerSource::Direct { ptr_vreg } => {
                 base_ptr_map.insert(base, ptr_vreg);
+            }
+            BasePointerSource::Field { root, .. } if memory.x86 && base.sib_displacement() != 0 => {
+                base_ptr_map.insert(base, root);
             }
             BasePointerSource::Field { root, byte_offset } => {
                 let instruction = alloc_inst(next_inst_id);
@@ -3287,7 +3503,7 @@ fn transform_loop(
             } else {
                 narrow.source_offset
             };
-            for index in offset.into_iter().chain(std::iter::once(lp.iv)) {
+            for index in offset.into_iter().chain(group_index.then_some(lp.iv)) {
                 let instruction = alloc_inst(next_inst_id);
                 let adjusted = push_vreg(function, gpr_class, u64_ty, instruction, 2)?;
                 preheader_insts.push(build_inst(
@@ -3331,14 +3547,15 @@ fn transform_loop(
     // Wider offsets that cannot be advanced safely in bytes still share a
     // single element-to-byte conversion per iteration.
     let mut body_insts = Vec::new();
-    let byte_off_vreg = if group_index || byte_index || shift == 0 {
+    let byte_off_vreg = if memory.x86 || group_index || byte_index || shift == 0 {
         initial_offset
     } else {
         to_bytes(function, &mut body_insts, lp.iv, next_inst_id)?
     };
 
     // Select register-offset memory directly while both operands are known.
-    // Even one-vector bodies must not fold a 2- or 4-byte scale into a Q access.
+    // Only x86 can scale a vector access by the scalar element width.
+    let scale = if memory.x86 { lp.domain.elem_size() } else { 1 };
     let emit_access = |function: &mut SelectedFunction,
                        instructions: &mut Vec<SelectedInstruction>,
                        base: BasePointerSource,
@@ -3366,14 +3583,21 @@ fn transform_loop(
             address
         };
         let instruction = alloc_inst(next_inst_id);
+        let byte_offset = if memory.x86 {
+            base.sib_displacement()
+        } else {
+            0
+        };
         let (value, role, key, kind) = match store_value {
             None => {
                 let operand = if memory.indexed { 2 } else { 1 };
-                let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, operand)?;
-                let kind = if memory.indexed {
+                let loaded = push_vreg(function, vector_class, vector_ty, instruction, operand)?;
+                let kind = if memory.wide {
+                    SelectedInstructionKind::PackedLoad256Indexed { byte_offset, scale }
+                } else if memory.indexed {
                     SelectedInstructionKind::PackedLoad128Indexed {
-                        byte_offset: 0,
-                        scale: if group_index { 16 } else { 1 },
+                        byte_offset,
+                        scale: if group_index { 16 } else { scale },
                     }
                 } else {
                     SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
@@ -3391,7 +3615,7 @@ fn transform_loop(
                 memory.store,
                 SelectedInstructionKind::PackedStore32Indexed,
             ),
-            Some(value) if group_index => (
+            Some(value) if lp.narrow.is_some() && !memory.wide => (
                 value,
                 SelectedMemoryAccessRole::WritePlace,
                 constraints
@@ -3400,14 +3624,16 @@ fn transform_loop(
                     .ok_or(VectorizationError::MalformedLoop)?,
                 SelectedInstructionKind::PackedStore64Indexed {
                     byte_offset: 0,
-                    scale: 8,
+                    scale: if memory.x86 { 2 } else { 8 },
                 },
             ),
             Some(value) => {
-                let kind = if memory.indexed {
+                let kind = if memory.wide && lp.narrow.is_none() {
+                    SelectedInstructionKind::PackedStore256Indexed { byte_offset, scale }
+                } else if memory.indexed {
                     SelectedInstructionKind::PackedStore128Indexed {
-                        byte_offset: 0,
-                        scale: 1,
+                        byte_offset,
+                        scale: if lp.narrow.is_some() { 2 } else { scale },
                     }
                 } else {
                     SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
@@ -3442,36 +3668,30 @@ fn transform_loop(
             origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
             place,
             byte_offset,
-            byte_count: if group_index && store_value.is_some() {
-                if byte_output { 4 } else { 8 }
+            byte_count: if lp.narrow.is_some() && store_value.is_some() {
+                if byte_output { 4 } else { vector_bytes / 2 }
             } else {
-                16
+                vector_bytes
             },
             role,
         });
         Ok(value)
     };
+    let last_use = if memory.x86 || advance_bytes {
+        lp.last_uses()
+    } else {
+        Vec::new()
+    };
     let mut dag_vregs: Vec<VirtualRegisterId> = Vec::with_capacity(lp.dag.len());
-    for node in &lp.dag {
+    for (position, node) in lp.dag.iter().enumerate() {
         match node {
             VecDagNode::SignExtend { input, shift } => {
                 // Shift the retained sign bit to bit 31, then replicate it
                 // back down each lane. Wrapping preserves the low bits.
                 let mut source = dag_vregs[*input];
-                for (kind, key) in [
-                    (
-                        SelectedInstructionKind::PackedShiftLeftU32x4Reg { count: *shift },
-                        constraints.keys.packed_shift_left_u32x4_reg,
-                    ),
-                    (
-                        SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg {
-                            count: *shift,
-                        },
-                        constraints.keys.packed_shift_right_i32x4_reg,
-                    ),
-                ] {
+                for (kind, key) in memory.sign_extension(*shift, constraints) {
                     let instruction = alloc_inst(next_inst_id);
-                    let result = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+                    let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
                     body_insts.push(build_inst(
                         instruction,
                         kind,
@@ -3519,17 +3739,26 @@ fn transform_loop(
                     }
                 };
                 let instruction = alloc_inst(next_inst_id);
-                let vector = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+                let vector = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                let lane_bytes = lp.domain.elem_size();
+                let (kind, key) = if memory.wide {
+                    (
+                        SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes },
+                        constraints.keys.packed_load_256,
+                    )
+                } else {
+                    (
+                        SelectedInstructionKind::PackedBroadcastGpr {
+                            lane_bytes,
+                            half_width: false,
+                        },
+                        constraints.keys.packed_broadcast_gpr,
+                    )
+                };
                 vec_preheader.instructions.push(build_inst(
                     instruction,
-                    SelectedInstructionKind::PackedBroadcastGpr {
-                        lane_bytes: lp.domain.elem_size(),
-                        half_width: false,
-                    },
-                    constraints
-                        .keys
-                        .packed_broadcast_gpr
-                        .ok_or(VectorizationError::MalformedLoop)?,
+                    kind,
+                    key.ok_or(VectorizationError::MalformedLoop)?,
                     &[scalar, vector],
                     catalog,
                     op_prov.clone(),
@@ -3537,13 +3766,35 @@ fn transform_loop(
                 dag_vregs.push(vector);
             }
             VecDagNode::Binary { op, lhs, rhs } => {
-                let (kind, key) = op
-                    .kind_and_key(constraints)
+                let (kind, key) = memory
+                    .binary(*op, constraints)
                     .ok_or(VectorizationError::MalformedLoop)?;
-                let vlhs = dag_vregs[*lhs];
-                let vrhs = dag_vregs[*rhs];
+                let (left, right, copy) =
+                    if matches!(kind, SelectedInstructionKind::PackedSseBinary128Reg { .. }) {
+                        x86::destructive_inputs(lp, &last_use, position, *op, *lhs, *rhs)
+                    } else {
+                        (*lhs, *rhs, false)
+                    };
+                let mut vlhs = dag_vregs[left];
+                let vrhs = dag_vregs[right];
+                if copy {
+                    let instruction = alloc_inst(next_inst_id);
+                    let scratch = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    body_insts.push(build_inst(
+                        instruction,
+                        SelectedInstructionKind::PackedCopy128Reg,
+                        constraints
+                            .keys
+                            .packed_copy_128_reg
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[vlhs, scratch],
+                        catalog,
+                        op_prov.clone(),
+                    )?);
+                    vlhs = scratch;
+                }
                 let op_id = alloc_inst(next_inst_id);
-                let vres = push_vreg(function, vec128_class, vec128_ty, op_id, 2)?;
+                let vres = push_vreg(function, vector_class, vector_ty, op_id, 2)?;
                 let op_inst = build_inst(
                     op_id,
                     kind,
@@ -3600,6 +3851,40 @@ fn transform_loop(
                 Kind::PackedNarrowI32x4ToI16x4SaturatingReg,
                 keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
             ),
+            NarrowConversion::Wrapping(_) if memory.wide => {
+                // PACKSSDW is exact only after every low halfword was sign extended.
+                // Packing a duplicate input and restoring linear order puts all
+                // eight original low halves in the first XMM lane.
+                for (kind, key) in memory.sign_extension(16, constraints) {
+                    let instruction = alloc_inst(next_inst_id);
+                    let result = push_vreg(function, vector_class, vector_ty, instruction, 1)?;
+                    body_insts.push(build_inst(
+                        instruction,
+                        kind,
+                        key.ok_or(VectorizationError::MalformedLoop)?,
+                        &[stored, result],
+                        catalog,
+                        op_prov.clone(),
+                    )?);
+                    stored = result;
+                }
+                let instruction = alloc_inst(next_inst_id);
+                let packed = push_vreg(function, vector_class, vector_ty, instruction, 2)?;
+                body_insts.push(build_inst(
+                    instruction,
+                    Kind::PackedPackI32x8ToI16x16Reg,
+                    keys.packed_add_f32x8_reg
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    &[stored, stored, packed],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                stored = packed;
+                (
+                    Kind::PackedExtractLow128Of256Reg,
+                    keys.packed_extract_128_of_256_reg,
+                )
+            }
             NarrowConversion::Wrapping(_) => (
                 Kind::PackedNarrowI32x4ToI16x4WrappingReg,
                 keys.packed_narrow_i32x4_to_i16x4_wrapping_reg,
@@ -3703,7 +3988,7 @@ fn transform_loop(
             )?;
         }
         // Low16(value << count) equals Low16(Low16(value) << count).
-        // SSHL zeros a halfword for counts 16..31. Masking to four
+        // SSHL and PSLLW zero a halfword for counts 16..31. Masking to four
         // bits here would incorrectly turn those into shifts 0..15.
         if let NarrowConversion::Wrapping(Some(shift)) = narrow.conversion {
             let amount = match shift {
@@ -3722,23 +4007,40 @@ fn transform_loop(
                     masked
                 }
             };
-            let broadcast = packed(
+            // PSLLW consumes one unsigned low quadword count. Broadcasting
+            // would make even a shift by one exceed the lane width.
+            let (count_kind, count_key, shift_kind, shift_key) = if memory.x86 {
+                (
+                    Kind::PackedFromGpr64ZeroExtend,
+                    keys.packed_from_gpr64_zero_extend,
+                    Kind::PackedShiftLeftUniformI16x8Reg,
+                    keys.packed_binary_128_tied_left_reg,
+                )
+            } else {
+                (
+                    Kind::PackedBroadcastGpr {
+                        lane_bytes: 2,
+                        half_width: false,
+                    },
+                    keys.packed_broadcast_gpr,
+                    Kind::PackedShiftLanesI16x8Reg,
+                    keys.packed_shift_lanes_i16x8_reg,
+                )
+            };
+            let count = packed(
                 function,
                 &mut vec_preheader.instructions,
-                Kind::PackedBroadcastGpr {
-                    lane_bytes: 2,
-                    half_width: false,
-                },
-                keys.packed_broadcast_gpr,
+                count_kind,
+                count_key,
                 &[amount],
                 next_inst_id,
             )?;
             stored = packed(
                 function,
                 &mut body_insts,
-                Kind::PackedShiftLanesI16x8Reg,
-                keys.packed_shift_lanes_i16x8_reg,
-                &[stored, broadcast],
+                shift_kind,
+                shift_key,
+                &[stored, count],
                 next_inst_id,
             )?;
         }
@@ -3817,6 +4119,7 @@ fn transform_loop(
         };
         if let LoopLimit::Register(limit) = lp.limit
             && !advance_bytes
+            && !memory.x86
             && !group_index
         {
             compare_remaining(function, &mut body_insts, limit, next_inst_id)?;
@@ -3895,13 +4198,14 @@ fn transform_loop(
             },
         });
     }
-    // Group offsets and cutoffs both count bytes. Other induction units
-    // cannot share this backedge or its single-vector cleanup guard.
-    if advance_bytes {
+    // The group guard and the single-vector cleanup must use the same units.
+    if advance_bytes || (memory.x86 && lp.narrow.is_none() && !single_vector) {
         unroll::GroupLoop {
+            memory,
             candidate: lp,
             bases: &base_ptr_map,
             dag_vregs: &dag_vregs,
+            last_use: &last_use,
             place_index,
             counter,
             cutoff: backedge_cutoff,
@@ -4655,44 +4959,50 @@ mod tests {
                 let mut scratch = SelectedInvariantScratch::new();
                 verify_selected_function_invariants_with_scratch(&func, &mut scratch)
                     .expect("vectorized function must satisfy all selected-function invariants");
-                assert!(
-                    has_instruction(&func, |kind| if target == NativeTarget::macos_arm64() {
-                        matches!(
-                            kind,
-                            SelectedInstructionKind::PackedLoad128Indexed {
-                                byte_offset: 0,
-                                scale: 1
-                            }
-                        )
-                    } else {
-                        matches!(
-                            kind,
-                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 }
-                        )
-                    }),
-                    "expected PackedLoad128 on {target:?}"
-                );
-                assert!(
-                    has_instruction(&func, |k| k == expected_op),
-                    "expected {expected_op:?} on {target:?}"
-                );
-                assert!(
-                    has_instruction(&func, |kind| if target == NativeTarget::macos_arm64() {
-                        matches!(
-                            kind,
-                            SelectedInstructionKind::PackedStore128Indexed {
-                                byte_offset: 0,
-                                scale: 1
-                            }
-                        )
-                    } else {
-                        matches!(
-                            kind,
-                            SelectedInstructionKind::PackedStore128 { byte_offset: 0 }
-                        )
-                    }),
-                    "expected PackedStore128 on {target:?}"
-                );
+                let (scale, operation) = if target == NativeTarget::linux_x64() {
+                    use SelectedInstructionKind::PackedSseBinary128Reg;
+                    use selected_instructions::instructions::SseIntegerOp;
+                    match kind {
+                        TestLoopKind::U8Add => (
+                            1,
+                            PackedSseBinary128Reg {
+                                operation: SseIntegerOp::AddBytes,
+                            },
+                        ),
+                        TestLoopKind::I16Add => (
+                            2,
+                            PackedSseBinary128Reg {
+                                operation: SseIntegerOp::AddWords,
+                            },
+                        ),
+                        TestLoopKind::I32Mul => (
+                            4,
+                            PackedSseBinary128Reg {
+                                operation: SseIntegerOp::MulLowDoublewords,
+                            },
+                        ),
+                        TestLoopKind::F32Add => (4, expected_op),
+                        _ => unreachable!(),
+                    }
+                } else {
+                    (1, expected_op)
+                };
+                for expected in [
+                    SelectedInstructionKind::PackedLoad128Indexed {
+                        byte_offset: 0,
+                        scale,
+                    },
+                    operation,
+                    SelectedInstructionKind::PackedStore128Indexed {
+                        byte_offset: 0,
+                        scale,
+                    },
+                ] {
+                    assert!(
+                        has_instruction(&func, |kind| kind == expected),
+                        "expected {expected:?} on {target:?}"
+                    );
+                }
             }
         }
     }
@@ -5440,11 +5750,36 @@ mod tests {
         assert_eq!(function, before);
     }
 
+    fn conversion_targets() -> impl Iterator<Item = (NativeTarget, LoopIsa)> {
+        use target::{TargetProfile, X86FeatureSet, X86TargetFeature};
+        let profiles = [
+            TargetProfile::LinuxX64,
+            TargetProfile::MacosX64,
+            TargetProfile::WindowsX64,
+        ];
+        std::iter::once((NativeTarget::macos_arm64(), LoopIsa::Neon)).chain(
+            profiles.into_iter().flat_map(|profile| {
+                [X86TargetFeature::Sse4_1, X86TargetFeature::Avx2].map(|feature| {
+                    (
+                        profile.native_target(),
+                        LoopIsa::for_target(Some(profile), X86FeatureSet::from_feature(feature)),
+                    )
+                })
+            }),
+        )
+    }
+
     #[test]
-    fn narrowing_uses_one_group_index_and_requires_a_proved_shift_and_distinct_parameters() {
+    fn narrowing_shares_one_index_and_requires_a_proved_shift_and_distinct_parameters() {
+        for (target, isa) in conversion_targets() {
+            check_narrowing(target, isa);
+        }
+    }
+
+    fn check_narrowing(target: NativeTarget, isa: LoopIsa) {
         use SelectedInstructionKind as Kind;
         let (mut original, structural, constraints, catalog) =
-            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::TruncatedCopy);
+            build_loop_fixture(target, TestLoopKind::TruncatedCopy);
         let keys = &constraints.keys;
         let destination = VirtualRegisterId(0);
         let source = VirtualRegisterId(1);
@@ -5552,7 +5887,7 @@ mod tests {
             vectorize_scalar_loops(
                 function,
                 Some(&structural),
-                LoopPass::PromotedConversions,
+                LoopPass::PromotedConversions { isa },
                 available,
                 &catalog,
             )
@@ -5565,42 +5900,83 @@ mod tests {
             &mut SelectedInvariantScratch::new(),
         )
         .unwrap();
+        let x86 = matches!(isa, LoopIsa::X86(_));
+        let wide = matches!(isa, LoopIsa::X86(features) if features.contains(target::X86TargetFeature::Avx2));
+        let shift = if x86 {
+            Kind::PackedShiftLeftUniformI16x8Reg
+        } else {
+            Kind::PackedShiftLanesI16x8Reg
+        };
         let body = packed
             .blocks
             .iter()
-            .find(|block| {
-                block
-                    .instructions
-                    .iter()
-                    .any(|inst| matches!(inst.kind, Kind::PackedStore64Indexed { .. }))
-            })
+            .find(|block| block.instructions.iter().any(|inst| inst.kind == shift))
             .unwrap();
+        assert_eq!(packed.blocks[1], original.blocks[1]);
         let load = &body.instructions[0];
-        let store = &body.instructions[3];
-        assert_eq!(
-            load.kind,
-            Kind::PackedLoad128Indexed {
-                byte_offset: 0,
-                scale: 16
-            }
-        );
-        assert_eq!(
-            body.instructions[1].kind,
-            Kind::PackedNarrowI32x4ToI16x4WrappingReg
-        );
-        assert_eq!(body.instructions[2].kind, Kind::PackedShiftLanesI16x8Reg);
+        let (shift_index, width) = if wide {
+            assert_eq!(
+                load.kind,
+                Kind::PackedLoad256Indexed {
+                    byte_offset: 0,
+                    scale: 4
+                }
+            );
+            assert_eq!(
+                body.instructions[1].kind,
+                Kind::PackedSllI32x8Reg { count: 16 }
+            );
+            assert_eq!(
+                body.instructions[2].kind,
+                Kind::PackedSraI32x8Reg { count: 16 }
+            );
+            assert_eq!(body.instructions[3].kind, Kind::PackedPackI32x8ToI16x16Reg);
+            assert_eq!(body.instructions[4].kind, Kind::PackedExtractLow128Of256Reg);
+            (5, 32)
+        } else {
+            assert_eq!(
+                load.kind,
+                Kind::PackedLoad128Indexed {
+                    byte_offset: 0,
+                    scale: if x86 { 4 } else { 16 }
+                }
+            );
+            assert_eq!(
+                body.instructions[1].kind,
+                Kind::PackedNarrowI32x4ToI16x4WrappingReg
+            );
+            (2, 16)
+        };
+        let shifted = &body.instructions[shift_index];
+        assert_eq!(shifted.kind, shift);
+        if x86 {
+            let amount = shifted.operands[1].virtual_register;
+            assert!(packed.instructions().any(|instruction| instruction.kind
+                == Kind::PackedFromGpr64ZeroExtend
+                && instruction.vreg_uses().eq([count])
+                && instruction.vreg_defs().eq([amount])));
+            assert_eq!(load.operands[1].virtual_register, index);
+        }
+        let store = &body.instructions[shift_index + 1];
         assert_eq!(
             store.kind,
-            Kind::PackedStore64Indexed {
-                byte_offset: 0,
-                scale: 8
+            if wide {
+                Kind::PackedStore128Indexed {
+                    byte_offset: 0,
+                    scale: 2,
+                }
+            } else {
+                Kind::PackedStore64Indexed {
+                    byte_offset: 0,
+                    scale: if x86 { 2 } else { 8 },
+                }
             }
         );
         assert_eq!(
             load.operands[1].virtual_register,
             store.operands[1].virtual_register
         );
-        for (instruction, place, width) in [(load, 2, 16), (store, 1, 8)] {
+        for (instruction, place, width) in [(load, 2, width), (store, 1, width / 2)] {
             let access = packed
                 .memory_accesses
                 .iter()
@@ -5647,10 +6023,44 @@ mod tests {
         let mask = body_mask.blocks[3].instructions.remove(0);
         body_mask.blocks[1].instructions.insert(1, mask);
         run(&mut body_mask, &constraints);
-        assert!(has_instruction(&body_mask, |kind| matches!(
-            kind,
-            Kind::PackedShiftLanesI16x8Reg
-        )));
+        assert!(has_instruction(&body_mask, |kind| kind == shift));
+        if x86 {
+            let count_move = body_mask
+                .instructions()
+                .find(|instruction| instruction.kind == Kind::PackedFromGpr64ZeroExtend)
+                .unwrap();
+            let masked = count_move.operands[0].virtual_register;
+            assert!(body_mask.instructions().any(|instruction| instruction.kind
+                == Kind::BitwiseAndI64Mask { width: 5 }
+                && instruction.vreg_uses().eq([limit])
+                && instruction.vreg_defs().eq([masked])));
+        }
+        for mask_in_body in [false, true] {
+            let mut copy = original.clone();
+            let register = &copy.virtual_registers[count.0 as usize];
+            let (class, scalar_type) = (register.class, register.scalar_type);
+            let pinned =
+                push_vreg(&mut copy, class, scalar_type, SelectedInstructionId(106), 1).unwrap();
+            copy.blocks[1].instructions[1].operands[1].virtual_register = pinned;
+            copy.blocks[1]
+                .instructions
+                .insert(1, make(106, Kind::CopyI64, keys.copy_i64, &[count, pinned]));
+            if mask_in_body {
+                let mask = copy.blocks[3].instructions.remove(0);
+                copy.blocks[1].instructions.insert(1, mask);
+            }
+            let mut wrong_mask = copy.clone();
+            let mask = wrong_mask
+                .blocks
+                .iter_mut()
+                .flat_map(|block| &mut block.instructions)
+                .find(|instruction| instruction.id == SelectedInstructionId(101))
+                .unwrap();
+            mask.kind = Kind::BitwiseAndI64Mask { width: 4 };
+            unchanged(wrong_mask, &constraints);
+            run(&mut copy, &constraints);
+            assert!(has_instruction(&copy, |kind| kind == shift));
+        }
         let mut varying = original.clone();
         varying.blocks[1].instructions[1].operands[1].virtual_register = index;
         unchanged(varying, &constraints);
@@ -5666,10 +6076,16 @@ mod tests {
     }
 
     #[test]
-    fn signed_field_maps_need_two_disjoint_bounded_ranges_and_neon_shifts() {
+    fn signed_field_maps_need_two_disjoint_bounded_ranges_and_packed_shifts() {
+        for (target, isa) in conversion_targets() {
+            check_signed_fields(target, isa);
+        }
+    }
+
+    fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
         use SelectedInstructionKind as Kind;
         let (mut original, structural, constraints, catalog) =
-            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::TruncatedCopy);
+            build_loop_fixture(target, TestLoopKind::TruncatedCopy);
         let projected = VirtualRegisterId(1);
         let root = VirtualRegisterId(0);
         let place = PlaceId::new(1).unwrap();
@@ -5740,6 +6156,34 @@ mod tests {
             obligation,
             accepted_fact,
         };
+        if matches!(isa, LoopIsa::X86(_)) {
+            // The x86 address fold absorbs the write-side shift and add
+            // into the scalar SIB address before the conversion pass.
+            let body = &mut original.blocks[1].instructions;
+            let position = body
+                .iter()
+                .position(|instruction| matches!(instruction.kind, Kind::Store { .. }))
+                .unwrap();
+            let store = &body[position];
+            let indexed = build_inst(
+                store.id,
+                Kind::StoreIndexed {
+                    byte_offset: 0,
+                    byte_size: 4,
+                    scale: 4,
+                },
+                constraints.keys.store_indexed.unwrap(),
+                &[
+                    root,
+                    VirtualRegisterId(4),
+                    store.operands[1].virtual_register,
+                ],
+                &catalog,
+                store.provenance.clone(),
+            )
+            .unwrap();
+            body.splice(position - 2..=position, [indexed]);
+        }
         for (conversion, displacement, capacity, shift_available, expected) in [
             (Kind::SignExtendI16, adjacent, end, true, Some(16)),
             (Kind::SignExtendI8, adjacent + 8, end, true, Some(24)),
@@ -5757,6 +6201,9 @@ mod tests {
                 match &mut instruction.kind {
                     Kind::ZeroExtendU8 => instruction.kind = conversion,
                     Kind::Store { byte_offset, .. } => *byte_offset = displacement,
+                    Kind::StoreIndexed { byte_offset, .. } => {
+                        *byte_offset = displacement.try_into().unwrap()
+                    }
                     _ => {}
                 }
             }
@@ -5774,7 +6221,7 @@ mod tests {
             vectorize_scalar_loops(
                 &mut function,
                 Some(&structural),
-                LoopPass::PromotedConversions,
+                LoopPass::PromotedConversions { isa },
                 &available,
                 &catalog,
             )
@@ -5785,16 +6232,66 @@ mod tests {
                     &mut SelectedInvariantScratch::new(),
                 )
                 .unwrap();
-                assert_byte_induction(&function, 2);
-                let body = packed_body(&function);
-                assert_eq!(
-                    body.instructions[1].kind,
-                    Kind::PackedShiftLeftU32x4Reg { count }
-                );
-                assert_eq!(
-                    body.instructions[2].kind,
-                    Kind::PackedShiftRightArithmeticI32x4Reg { count }
-                );
+                assert_eq!(function.blocks[1], before.blocks[1]);
+                let wide = matches!(isa, LoopIsa::X86(features) if features.contains(target::X86TargetFeature::Avx2));
+                let body = if wide {
+                    function
+                        .blocks
+                        .iter()
+                        .find(|block| {
+                            block.instructions.iter().any(|instruction| {
+                                matches!(instruction.kind, Kind::PackedStore256Indexed { .. })
+                            })
+                        })
+                        .unwrap()
+                } else {
+                    packed_body(&function)
+                };
+                let (left, right) = if wide {
+                    (
+                        Kind::PackedSllI32x8Reg { count },
+                        Kind::PackedSraI32x8Reg { count },
+                    )
+                } else {
+                    (
+                        Kind::PackedShiftLeftU32x4Reg { count },
+                        Kind::PackedShiftRightArithmeticI32x4Reg { count },
+                    )
+                };
+                assert_eq!(body.instructions[1].kind, left);
+                assert_eq!(body.instructions[2].kind, right);
+                if isa == LoopIsa::Neon {
+                    assert_byte_induction(&function, 2);
+                } else {
+                    assert!(matches!(
+                        body.instructions[0].kind,
+                        Kind::PackedLoad128Indexed {
+                            scale: 4,
+                            byte_offset: 0
+                        } | Kind::PackedLoad256Indexed {
+                            scale: 4,
+                            byte_offset: 0
+                        }
+                    ));
+                    let store = &body.instructions[3];
+                    let byte_offset = displacement.try_into().unwrap();
+                    assert_eq!(
+                        store.kind,
+                        if wide {
+                            Kind::PackedStore256Indexed {
+                                scale: 4,
+                                byte_offset,
+                            }
+                        } else {
+                            Kind::PackedStore128Indexed {
+                                scale: 4,
+                                byte_offset,
+                            }
+                        }
+                    );
+                    assert_eq!(store.operands[0].virtual_register, root);
+                    assert_eq!(store.operands[1].virtual_register, VirtualRegisterId(4));
+                }
                 assert_eq!(
                     function
                         .memory_access(body.instructions[0].id)

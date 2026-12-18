@@ -18,7 +18,7 @@
     strength-reduction saturation (`rewrites.rs`), and compares single- and multi-root
     schedules using sharing-aware, register-pressure-aware extraction
     (`dp_extract/dp_extract.rs`).
-  - Ranks AArch64 SIMD placements on dependency length, issue demand and
+  - Ranks AArch64 and x86-64 SIMD placements on dependency length, issue demand and
     estimated spills before encoded bytes. Other regions keep size first.
 */
 
@@ -1864,7 +1864,9 @@ fn optimize_pure_region(
     // currently in the region).
     let mut baseline_cycles: u32 = 0;
     let mut checked_arithmetic = Vec::new();
-    let vector_region = model.arch == Architecture::Aarch64
+    // Price regions made entirely of untied Vec128 rows. Destructive
+    // SSE operands and wider registers remain graph boundaries.
+    let vector_region = model.prices_simd()
         && region.iter().all(|instruction| {
             instruction
                 .operands
@@ -5235,6 +5237,14 @@ mod tests {
         assert_eq!(x86.table.lea_3op.latency, 1);
         assert_eq!(x86.table.mul.latency, 3);
         assert_eq!(x86.table.select.latency, 2);
+        assert_eq!(
+            x86.table.vec_int_fma.latency,
+            x86.table.vec_int_mul.latency + x86.table.vec_int_alu.latency
+        );
+        assert_eq!(
+            x86.table.vec_int_fma.recip_throughput_q4,
+            x86.table.vec_int_mul.recip_throughput_q4 + x86.table.vec_int_alu.recip_throughput_q4
+        );
         assert!(x86.spill_penalty_per_reg >= arm.spill_penalty_per_reg);
         assert!(x86.vec_spill_penalty_per_reg >= arm.vec_spill_penalty_per_reg);
     }

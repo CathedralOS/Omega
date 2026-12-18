@@ -922,6 +922,10 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedBroadcastLoad128To256
             | MachineSemanticKind::PackedBroadcastGpr256 => return self.rows.packed_load_256,
             MachineSemanticKind::PackedStore256 => return self.rows.packed_store_256,
+            MachineSemanticKind::PackedLoad256Indexed => return self.rows.packed_load_256_indexed,
+            MachineSemanticKind::PackedStore256Indexed => {
+                return self.rows.packed_store_256_indexed;
+            }
             MachineSemanticKind::PackedExtractLow128Of256Reg
             | MachineSemanticKind::PackedExtractHigh128Of256Reg => {
                 return self.rows.packed_extract_128_of_256_reg;
@@ -1006,6 +1010,7 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedSraI16x16Reg
             | MachineSemanticKind::PackedSraI32x8Reg
+            | MachineSemanticKind::PackedSllI32x8Reg
             | MachineSemanticKind::PackedSrlI32x8Reg
             | MachineSemanticKind::PackedSllI16x16Reg
             | MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
@@ -1030,6 +1035,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedShiftLanesI16x8Reg
             | MachineSemanticKind::PackedShiftLanesU16x8Reg => {
                 return self.rows.packed_shift_lanes_i16x8_reg;
+            }
+            MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
+            | MachineSemanticKind::PackedSseBinary128Reg => {
+                return self.rows.packed_binary_128_tied_left_reg;
             }
             MachineSemanticKind::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
             | MachineSemanticKind::PackedRoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg

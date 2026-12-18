@@ -523,6 +523,8 @@ impl<'a> BlockDisjointInfo<'a> {
                     | SelectedInstructionKind::PackedStore32Indexed
                     | SelectedInstructionKind::PackedLoad128Indexed { .. }
                     | SelectedInstructionKind::PackedStore128Indexed { .. }
+                    | SelectedInstructionKind::PackedLoad256Indexed { .. }
+                    | SelectedInstructionKind::PackedStore256Indexed { .. }
                     | SelectedInstructionKind::PackedStore64Indexed { .. }
             )
             && !mid.operands.is_empty()

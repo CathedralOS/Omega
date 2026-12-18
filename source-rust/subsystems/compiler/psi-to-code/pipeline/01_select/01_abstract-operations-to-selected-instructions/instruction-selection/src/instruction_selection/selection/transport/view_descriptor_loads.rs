@@ -987,6 +987,7 @@ fn is_plain_store_instruction(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::StoreIndexed { .. }
             | SelectedInstructionKind::PackedStore32Indexed
             | SelectedInstructionKind::PackedStore128Indexed { .. }
+            | SelectedInstructionKind::PackedStore256Indexed { .. }
             | SelectedInstructionKind::PackedStore64Indexed { .. }
             | SelectedInstructionKind::StoreEncodedScalar
             | SelectedInstructionKind::StorePacked { .. }

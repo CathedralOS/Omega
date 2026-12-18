@@ -84,7 +84,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             }
             let offset = i32::try_from(slot.offset_bytes)
                 .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            append_xmm_memory_signed(&mut prologue, xmm, 4, offset, 16, false, false)?;
+            append_xmm_memory_signed(&mut prologue, xmm, 4, offset, 16, false)?;
             record(
                 &mut prologue_steps,
                 &prologue,
@@ -109,7 +109,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             }
             let offset = i32::try_from(slot.offset_bytes)
                 .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            append_xmm_memory_signed(&mut epilogue, xmm, 4, offset, 16, true, false)?;
+            append_xmm_memory_signed(&mut epilogue, xmm, 4, offset, 16, true)?;
             record(
                 &mut epilogue_steps,
                 &epilogue,
@@ -327,17 +327,7 @@ pub(crate) fn encode_frame_memory_signed(
     byte_size: u8,
     load: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
-    encode_memory_signed(model, view, 4, displacement, byte_size, load, false)
-}
-
-pub(crate) fn encode_vex_frame_memory_signed(
-    model: &ValidatedPhysicalRegisterModel,
-    view: RegisterViewId,
-    displacement: i32,
-    byte_size: u8,
-    load: bool,
-) -> Result<Vec<u8>, X86_64FrameProtocolError> {
-    encode_memory_signed(model, view, 4, displacement, byte_size, load, true)
+    encode_memory_signed(model, view, 4, displacement, byte_size, load)
 }
 
 pub fn encode_x86_64_pointer_memory(
@@ -357,28 +347,6 @@ pub fn encode_x86_64_pointer_memory(
         displacement,
         byte_size,
         load,
-        false,
-    )
-}
-
-pub(crate) fn encode_vex_pointer_memory(
-    model: &ValidatedPhysicalRegisterModel,
-    view: RegisterViewId,
-    base: RegisterViewId,
-    offset_bytes: u32,
-    byte_size: u8,
-    load: bool,
-) -> Result<Vec<u8>, X86_64FrameProtocolError> {
-    let displacement =
-        i32::try_from(offset_bytes).map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-    encode_memory_signed(
-        model,
-        view,
-        register_code(model, base)?,
-        displacement,
-        byte_size,
-        load,
-        true,
     )
 }
 
@@ -389,49 +357,24 @@ fn append_xmm_memory_signed(
     displacement: i32,
     byte_size: u8,
     load: bool,
-    vex_xmm: bool,
 ) -> Result<(), X86_64FrameProtocolError> {
-    if vex_xmm {
-        let pp: u8 = match byte_size {
-            4 => 2,  // F3: vmovss
-            8 => 3,  // F2: vmovsd
-            16 => 0, // none: vmovups
-            _ => {
-                return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
-                    byte_size,
-                ));
-            }
-        };
-        let r_inv = (!(number >> 3) & 1) << 7;
-        if base < 8 {
-            bytes.extend_from_slice(&[0xc5, r_inv | 0x78 | pp]);
-        } else {
-            let b_inv = (!(base >> 3) & 1) << 5;
-            bytes.extend_from_slice(&[0xc4, r_inv | 0x40 | b_inv | 0x01, 0x78 | pp]);
+    // Spills, frame preservation and UEFI entry prologues must all work
+    // on baseline x86-64, including when CR4.OSXSAVE is clear.
+    match byte_size {
+        4 => bytes.push(0xf3), // MOVSS
+        8 => bytes.push(0xf2), // MOVSD
+        16 => {}               // MOVUPS
+        _ => {
+            return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+                byte_size,
+            ));
         }
-        bytes.push(if load { 0x10 } else { 0x11 });
-    } else {
-        // Use baseline SSE2 movss/movsd/movups so frame preservation and
-        // UEFI entry prologues execute cleanly when CR4.OSXSAVE is clear.
-        let prefix = match byte_size {
-            4 => Some(0xf3),
-            8 => Some(0xf2),
-            16 => None,
-            _ => {
-                return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
-                    byte_size,
-                ));
-            }
-        };
-        if let Some(prefix) = prefix {
-            bytes.push(prefix);
-        }
-        let rex = 0x40 | ((number >> 3) << 2) | (base >> 3);
-        if rex != 0x40 {
-            bytes.push(rex);
-        }
-        bytes.extend_from_slice(&[0x0f, if load { 0x10 } else { 0x11 }]);
     }
+    let rex = 0x40 | ((number >> 3) << 2) | (base >> 3);
+    if rex != 0x40 {
+        bytes.push(rex);
+    }
+    bytes.extend_from_slice(&[0x0f, if load { 0x10 } else { 0x11 }]);
     append_signed_memory_operand(bytes, number, base, displacement);
     Ok(())
 }
@@ -443,22 +386,13 @@ fn encode_memory_signed(
     displacement: i32,
     byte_size: u8,
     load: bool,
-    vex_xmm: bool,
 ) -> Result<Vec<u8>, X86_64FrameProtocolError> {
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
     let mut bytes = Vec::with_capacity(12);
     if let Some(number) = xmm_register_code(model, view)? {
-        append_xmm_memory_signed(
-            &mut bytes,
-            number,
-            base,
-            displacement,
-            byte_size,
-            load,
-            vex_xmm,
-        )?;
+        append_xmm_memory_signed(&mut bytes, number, base, displacement, byte_size, load)?;
         return Ok(bytes);
     }
     let register = register_code(model, view)?;

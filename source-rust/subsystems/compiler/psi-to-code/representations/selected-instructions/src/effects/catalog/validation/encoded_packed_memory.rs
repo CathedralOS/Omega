@@ -403,6 +403,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             (declaration.semantic, byte_count),
             (MachineSemanticKind::PackedLoad32ZeroExtendIndexed, 4)
                 | (MachineSemanticKind::PackedLoad128Indexed, 16)
+                | (MachineSemanticKind::PackedLoad256Indexed, 32)
         ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorLoadBytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
@@ -540,6 +541,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             (declaration.semantic, byte_count),
             (MachineSemanticKind::PackedStore32Indexed, 4)
                 | (MachineSemanticKind::PackedStore128Indexed, 16)
+                | (MachineSemanticKind::PackedStore256Indexed, 32)
                 | (MachineSemanticKind::PackedStore64Indexed, 8)
                 | (MachineSemanticKind::PackedStore128Pair, 32)
         ) && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1

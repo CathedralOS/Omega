@@ -1634,7 +1634,7 @@ fn baseline_simd_skips_empty_selections_and_promotes_when_selected() {
 }
 
 #[test]
-fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_enabled() {
+fn byte_loops_require_avx2_deployment_and_opportunistic_vector_promotion() {
     let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = environment.selected_keys();
     let copy_row = environment.constraint(keys.copy_bytes.unwrap()).unwrap();
@@ -1684,9 +1684,18 @@ fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_e
     ]);
     selected_instructions::compaction::renumber_function(&mut callee);
 
-    // Positive: hosted x86-64 with opportunistic vector registers and
-    // SelectedPackedVectorPromotion upgrades both byte loops to AVX and emits VZeroUpper.
-    let hosted = program(NativeTarget::linux_x64(), vec![callee.clone()]);
+    let deployment = |feature, allow_vectors| {
+        let mut hosted = program(NativeTarget::linux_x64(), vec![callee.clone()]);
+        let plan = Arc::make_mut(&mut hosted.plan);
+        plan.contracts = Arc::new(
+            (*plan.contracts)
+                .clone()
+                .with_x86_deployment_features(target::X86FeatureSet::from_feature(feature))
+                .with_opportunistic_vector_registers(allow_vectors),
+        );
+        hosted
+    };
+    let hosted = deployment(target::X86TargetFeature::Avx2, true);
     let promo_sel = selections(&[Optimization::SelectedPackedVectorPromotion]);
     let run = run_structural_rewrites(
         &hosted,
@@ -1719,36 +1728,34 @@ fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_e
     }
     assert_eq!(validate_structural_rewrites(&run), Ok(()));
 
-    // Negative twin 1: UefiX64 / no-vector interrupt contract keeps both loops
-    // scalar and VEX-free even when SelectedPackedVectorPromotion is requested.
-    let mut restricted = program(NativeTarget::linux_x64(), vec![callee]);
-    let restricted_plan = Arc::make_mut(&mut restricted.plan);
-    restricted_plan.contracts = Arc::new(
-        (*restricted_plan.contracts)
-            .clone()
-            .with_opportunistic_vector_registers(false),
-    );
-    let restricted_run = run_structural_rewrites(
-        &restricted,
-        custody(&environment, &restricted),
-        &environment,
-        &promo_sel,
-    )
-    .unwrap()
-    .unwrap();
-    let restricted_kinds: Vec<_> = restricted_run.output().functions[0].blocks[0]
-        .instructions
-        .iter()
-        .map(|inst| inst.kind)
-        .collect();
-    assert!(restricted_kinds.contains(&SelectedInstructionKind::ZeroBytes));
-    assert!(restricted_kinds.contains(&SelectedInstructionKind::CopyBytes));
-    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorZeroBytes));
-    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorCopyBytes));
-    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VZeroUpper));
-    assert_eq!(validate_structural_rewrites(&restricted_run), Ok(()));
+    // SSE-only deployments and AVX2 entries without vector permission
+    // must both keep scalar byte loops and avoid VZEROUPPER.
+    for restricted in [
+        deployment(target::X86TargetFeature::Sse4_1, true),
+        deployment(target::X86TargetFeature::Avx2, false),
+    ] {
+        let restricted_run = run_structural_rewrites(
+            &restricted,
+            custody(&environment, &restricted),
+            &environment,
+            &promo_sel,
+        )
+        .unwrap()
+        .unwrap();
+        let restricted_kinds: Vec<_> = restricted_run.output().functions[0].blocks[0]
+            .instructions
+            .iter()
+            .map(|inst| inst.kind)
+            .collect();
+        assert!(restricted_kinds.contains(&SelectedInstructionKind::ZeroBytes));
+        assert!(restricted_kinds.contains(&SelectedInstructionKind::CopyBytes));
+        assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorZeroBytes));
+        assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorCopyBytes));
+        assert!(!restricted_kinds.contains(&SelectedInstructionKind::VZeroUpper));
+        assert_eq!(validate_structural_rewrites(&restricted_run), Ok(()));
+    }
 
-    // Negative twin 2: disabling SelectedPackedVectorPromotion leaves both loops scalar.
+    // Disabling SelectedPackedVectorPromotion leaves both loops scalar.
     assert!(
         run_structural_rewrites(
             &hosted,

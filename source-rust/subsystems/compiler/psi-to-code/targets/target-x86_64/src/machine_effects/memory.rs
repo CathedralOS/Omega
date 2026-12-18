@@ -169,6 +169,9 @@ macro_rules! declared_semantics {
             | Semantic::PackedStore32Indexed
             | Semantic::PackedLoad128Indexed
             | Semantic::PackedStore128Indexed
+            | Semantic::PackedStore64Indexed
+            | Semantic::PackedLoad256Indexed
+            | Semantic::PackedStore256Indexed
             | Semantic::CopyBytes
             | Semantic::VectorCopyBytes
             | Semantic::StreamingCopy
@@ -775,25 +778,35 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(5, Some(7)),
         ),
-        Semantic::PackedLoad128Indexed => (
+        Semantic::PackedLoad128Indexed | Semantic::PackedLoad256Indexed => (
             MachineMemoryEffect::PackedVectorLoadBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1],
             vec![2],
             MachineEncodedMemoryEffect::PackedVectorLoadBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count: if matches!(semantic, Semantic::PackedLoad256Indexed) {
+                    32
+                } else {
+                    16
+                },
             },
             crate::encoder_resolved(5, Some(10)),
         ),
-        Semantic::PackedStore128Indexed => (
+        Semantic::PackedStore64Indexed
+        | Semantic::PackedStore128Indexed
+        | Semantic::PackedStore256Indexed => (
             MachineMemoryEffect::PackedVectorStoreBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2],
             vec![],
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
-                byte_count: 16,
+                byte_count: match semantic {
+                    Semantic::PackedStore64Indexed => 8,
+                    Semantic::PackedStore256Indexed => 32,
+                    _ => 16,
+                },
             },
             crate::encoder_resolved(5, Some(10)),
         ),
