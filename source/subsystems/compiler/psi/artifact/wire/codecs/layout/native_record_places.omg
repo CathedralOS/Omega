@@ -649,6 +649,7 @@ machine record_layout(
                         access: prior.access,
                         first: prior.first,
                         extent: prior.extent,
+                        element_storage: prior.element_storage,
                         element: prior.element,
                         first_case: prior.first_case,
                         case_count: prior.case_count,
