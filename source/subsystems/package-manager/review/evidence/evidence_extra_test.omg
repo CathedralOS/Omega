@@ -1302,3 +1302,48 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
     ranges[10u64].end = ranges[11u64].end;
     assert_true(|car|::validate_disjoint_callback_ranges(@mutable ranges[..], 300u64) == |car|::CALL_ERR_CALLBACK_OVERLAP);
 }
+
+machine init_256_borrow_paths_loop(
+    hashes: @mutable [u64],
+    idx: u64
+)
+    requires hashes.length == 256u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            hashes[idx] = (255u64 - idx) * 5u64 + 1u64;
+            init_256_borrow_paths_loop(hashes, idx + 1u64)
+        }
+    }
+}
+
+public machine test_trait_requirement_borrow_paths_heapsort_256()
+    satisfies EvidenceExtraTests::run
+    crashes? Trap
+{
+    let req: |pcv|::TraitRequirementSummary = |pcv|::TraitRequirementSummary {
+        admitted_same_stack_bytes: 0u64,
+        parameter_count: 2u64,
+        struct_pos_start: 0u64,
+        struct_pos_len: 1u64,
+        trait_is_boundary: true,
+        has_default_realization: false,
+        service_reach_is_installation_bound: false,
+        has_service_reach: false,
+        has_return_type: true
+    };
+    let struct_pos: [u32; 1] = [0u32];
+    let origins: [|pcv|::BorrowOriginSummary; 1] = [|pcv|::BorrowOriginSummary { input_count: 1u64, result_path_start: 0u64, result_path_len: 256u64, param_index: 0u32, is_projected: true, has_param_index: false, has_projected_paths: true }];
+    mutable hashes: [u64; 256];
+    mutable scratch: [u64; 256];
+    init_256_borrow_paths_loop(@mutable hashes[..], 0u64);
+
+    // 256 reverse-ordered unique projected borrow result paths pass via heapsort.
+    assert_true(|pcv|::validate_trait_requirement_surface(req, @struct_pos[..], @origins[..], @hashes[..], @mutable scratch[..]) == |pcv|::PUB_OK);
+
+    // Non-adjacent duplicate among 256 reverse-ordered borrow paths fails closed.
+    hashes[255u64] = hashes[0u64];
+    assert_true(|pcv|::validate_trait_requirement_surface(req, @struct_pos[..], @origins[..], @hashes[..], @mutable scratch[..]) == |pcv|::PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID);
+}

@@ -432,3 +432,53 @@ public machine test_check_handoffs_cache_and_capture_batch_policy(
     bufs.requested[0u64] = 1u64;
     require_true(bufs.requested[0u64] == 1u64);
 }
+
+machine init_256_command_targets_loop(
+    req: @mutable [u64],
+    acc: @mutable [u64],
+    idx: u64
+)
+    requires req.length == 256u64 && acc.length == 128u64 && idx <= 256u64
+    terminates by 256u64 - idx
+{
+    transition idx < 256u64 {
+        false -> {},
+        true -> {
+            req[idx] = (255u64 - idx) * 2u64 + 10u64;
+            match idx < 128u64 {
+                true -> {
+                    // Half overlap with requested, half new odd targets.
+                    acc[idx] = match (idx % 2u64) == 0u64 {
+                        true -> idx * 2u64 + 10u64,
+                        false -> idx * 2u64 + 11u64
+                    };
+                },
+                false -> {}
+            };
+            init_256_command_targets_loop(req, acc, idx + 1u64)
+        }
+    }
+}
+
+public machine test_augment_command_targets_heapsort_256_reverse_and_dedup(
+    bufs: @mutable Bufs
+)
+    satisfies ProjectServicesAndCommandStateTests::run
+    crashes? Trap
+{
+    mutable req256: [u64; 256];
+    mutable acc128: [u64; 128];
+    mutable out320: [u64; 320];
+    init_256_command_targets_loop(@mutable req256[..], @mutable acc128[..], 0u64);
+
+    // 256 reverse-ordered requested + 128 accepted (64 overlap + 64 new) -> 320 sorted unique targets.
+    let res: |ps|::AugmentResult = |ps|::augment_command_targets(@req256[..], 256u64, @acc128[..], false, 0u64, @mutable out320[..]);
+    require_true(res.status == |ps|::AUGMENT_OK && res.len == 320u64);
+    require_true(out320[0u64] == 10u64 && out320[1u64] == 12u64 && out320[2u64] == 13u64 && out320[319u64] == 520u64);
+
+    // Duplicate in reverse-ordered requested rejected cleanly.
+    req256[255u64] = req256[0u64];
+    let dup_res: |ps|::AugmentResult = |ps|::augment_command_targets(@req256[..], 256u64, @acc128[..], false, 0u64, @mutable out320[..]);
+    require_true(dup_res.status == |ps|::AUGMENT_ERR_DUPLICATE && dup_res.len == 0u64);
+    require_true(bufs.requested.length == 3u64);
+}

@@ -997,49 +997,117 @@ public machine validate_trait_requirement_surface(
         }
     }
 
-    machine insert_u64(
-        buf: @mutable [u64],
-        pos: u64,
-        key: u64
-    ) -> u64
-        requires pos < buf.length
-        terminates by pos
+    machine is_u64_non_decreasing(
+        buf: @[u64],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= buf.length && idx >= 1u64 && idx <= n
+        terminates by n - idx
     {
-        transition pos > 0u64 {
-            false -> {
-                buf[0] = key;
-                0u64
-            },
+        transition idx < n {
+            false -> true,
+            true ->
+                match buf[idx - 1u64] <= buf[idx] {
+                    true -> is_u64_non_decreasing(buf, n, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine sift_down_u64(
+        buf: @mutable [u64],
+        root: u64,
+        end: u64,
+        steps_left: u64
+    )
+        requires end <= buf.length && root < end
+        terminates by steps_left
+    {
+        transition steps_left > 0u64 && root < 9223372036854775807u64 {
+            false -> {},
             true -> {
-                let prev: u64 = buf[pos - 1u64];
-                match prev > key {
-                    false -> {
-                        buf[pos] = key;
-                        pos
-                    },
+                let left: u64 = root * 2u64 + 1u64;
+                match left < end {
+                    false -> {},
                     true -> {
-                        buf[pos] = prev;
-                        insert_u64(buf, pos - 1u64, key)
+                        let right: u64 = left + 1u64;
+                        let best_l: u64 = match buf[left] > buf[root] {
+                            true -> left,
+                            false -> root
+                        };
+                        let best: u64 = match right < end && best_l < end {
+                            true ->
+                                match buf[right] > buf[best_l] {
+                                    true -> right,
+                                    false -> best_l
+                                },
+                            false -> best_l
+                        };
+                        match best != root && best < end {
+                            false -> {},
+                            true -> {
+                                let tmp: u64 = buf[root];
+                                buf[root] = buf[best];
+                                buf[best] = tmp;
+                                sift_down_u64(buf, best, end, steps_left - 1u64)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine sort_u64(
+    machine build_heap_u64(
         buf: @mutable [u64],
         n: u64,
-        i: u64
-    ) -> u64
-        requires n <= buf.length && i <= n
-        terminates by n - i
+        remaining: u64
+    )
+        requires n <= buf.length && remaining <= n
+        terminates by remaining
     {
-        transition i < n {
-            false -> i,
+        transition remaining > 0u64 {
+            false -> {},
             true -> {
-                let key: u64 = buf[i];
-                let _p: u64 = insert_u64(buf, i, key);
-                sort_u64(buf, n, i + 1u64)
+                let root: u64 = remaining - 1u64;
+                sift_down_u64(buf, root, n, n);
+                build_heap_u64(buf, n, root)
+            }
+        }
+    }
+
+    machine drain_heap_u64(
+        buf: @mutable [u64],
+        end: u64
+    )
+        requires end <= buf.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1u64;
+                let tmp: u64 = buf[0u64];
+                buf[0u64] = buf[last];
+                buf[last] = tmp;
+                sift_down_u64(buf, 0u64, last, last);
+                drain_heap_u64(buf, last)
+            }
+        }
+    }
+
+    machine heapsort_u64(
+        buf: @mutable [u64],
+        n: u64
+    )
+        requires n <= buf.length
+    {
+        match n <= 1u64 || is_u64_non_decreasing(buf, n, 1u64) {
+            true -> {},
+            false -> {
+                build_heap_u64(buf, n, n / 2u64);
+                drain_heap_u64(buf, n);
             }
         }
     }
@@ -1079,7 +1147,7 @@ public machine validate_trait_requirement_surface(
                 match path_len <= 1u64 {
                     true -> PUB_OK,
                     false -> {
-                        let _s: u64 = sort_u64(scratch, path_len, 1u64);
+                        heapsort_u64(scratch, path_len);
                         match has_adj_dup(scratch, path_len, 1u64) {
                             true -> PUB_ERR_TRAIT_BORROW_ORIGIN_INVALID,
                             false -> PUB_OK
