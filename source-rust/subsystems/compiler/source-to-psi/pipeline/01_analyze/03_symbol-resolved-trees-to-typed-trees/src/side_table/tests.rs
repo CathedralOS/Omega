@@ -162,6 +162,33 @@ fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
 }
 
 #[test]
+fn arithmetic_peers_land_all_anonymous_match_arms() {
+    let typed = parse_resolve_and_type(
+        "
+        machine glow(height:f32, brazier:bool)->f32 {
+            height + match brazier {true -> 0.0, false -> 28.0}
+        }
+        machine count(total:u32, first:bool)->u32 {
+            total + match first {true -> 23, false -> 34}
+        }
+    ",
+    );
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    // Both arms and the match itself must share the peer's carrier.
+    for target in [TypeId::F32, TypeId::U32] {
+        assert_eq!(
+            typed
+                .typed
+                .coercions
+                .iter()
+                .filter(|entry| entry.target_type == target)
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
 fn incompatible_match_arms_report_the_offending_expression() {
     for (arms, offending, expected, found) in [
         (

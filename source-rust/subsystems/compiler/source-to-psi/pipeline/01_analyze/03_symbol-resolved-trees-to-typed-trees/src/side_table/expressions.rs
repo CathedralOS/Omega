@@ -78,6 +78,30 @@ impl<'input> SideTableTyper<'input> {
         true
     }
 
+    // A binary peer can supply the first concrete destination only after
+    // the entire match has been typed. Land each normal predecessor too.
+    fn land_numeric_arms(&mut self, expression: ExpressionHandle, expected: TypeId) {
+        let ast = self.ast;
+        let mut land = |value: ExpressionHandle| {
+            if let Some(actual) = self
+                .dense_index
+                .expression_slot(value)
+                .and_then(|slot| self.typed.expression_type(slot))
+            {
+                self.apply_expected_type(value, expected, actual);
+            }
+        };
+        match ast.expressions.expression(expression) {
+            ExpressionNode::Match(branch) => {
+                for arm in ast.expressions.match_arms(branch.arms) {
+                    land(arm.value);
+                }
+            }
+            ExpressionNode::Block(block) if block.tail.is_valid() => land(block.tail),
+            _ => {}
+        }
+    }
+
     pub(super) fn apply_at_destination(
         &mut self,
         expression: ExpressionHandle,
@@ -113,6 +137,7 @@ impl<'input> SideTableTyper<'input> {
                         source_type: actual,
                         target_type: expected,
                     });
+                    self.land_numeric_arms(expression, expected);
                 }
                 return Some(expected);
             }
@@ -125,6 +150,7 @@ impl<'input> SideTableTyper<'input> {
                         source_type: actual,
                         target_type: expected,
                     });
+                    self.land_numeric_arms(expression, expected);
                 }
                 return Some(expected);
             }
