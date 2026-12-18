@@ -148,3 +148,48 @@ public machine obs_is_u64_count(
 ) -> bool {
     |s_obs|::is_u64_count(ty)
 }
+
+public machine obs_scalar_application_read_equation_slice(
+    entries: @[|s_obs|::ScalarApplicationEntry],
+    is_read_op: bool,
+    application_id: u64,
+    result_value_id: u64,
+    result_has_scalar: bool,
+    result_carrier: |s_obs|::ScalarType
+) -> |s_obs|::ReadEquationResult {
+    |s_obs|::scalar_application_read_equation_slice(entries, is_read_op, application_id, result_value_id, result_has_scalar, result_carrier)
+}
+
+public machine obs_layout_observation_bound_slice(
+    entries: @[|s_obs|::ScalarApplicationEntry],
+    application_id: u64,
+    subject_carrier: |s_obs|::ScalarType
+) -> |s_obs|::AlignmentBoundFact {
+    |s_obs|::layout_observation_bound_slice(entries, application_id, subject_carrier)
+}
+
+public machine obs_structural_observation_bound_slice(
+    path: @[|s_obs|::ReadProjection],
+    subject_carrier: |s_obs|::ScalarType
+) -> |s_obs|::AlignmentBoundFact {
+    |s_obs|::structural_observation_bound_slice(path, subject_carrier)
+}
+
+public machine obs_fresh_inline_alignment_slice(
+    producers: @[|s_obs|::PlaceProducer],
+    place_id: u64,
+    lead_step: |s_obs|::PathStep,
+    path_len: u64,
+    max_hops: u64
+) -> |s_obs|::InlineAlignmentResult {
+    |s_obs|::fresh_inline_alignment_slice(producers, place_id, lead_step, path_len, max_hops)
+}
+
+public machine obs_scalar_read_endpoint_slice(
+    types: @[|s_obs|::TypeDecl],
+    fields: @[|s_obs|::FieldDecl],
+    root_type_id: u64,
+    path: @[|s_obs|::ReadProjection]
+) -> |s_obs|::ReadEndpointResult {
+    |s_obs|::scalar_read_endpoint_slice(types, fields, root_type_id, path)
+}
