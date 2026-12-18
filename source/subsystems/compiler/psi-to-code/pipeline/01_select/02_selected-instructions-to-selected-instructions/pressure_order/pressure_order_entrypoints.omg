@@ -2,6 +2,7 @@
 // direct modules (`discovery`, `feedback`, `interactions`, `latency`,
 // `predicates`, and `pressure_order`).
 
+use {compiler_foundation}/optimization-selections/selections.omg;
 use discovery.omg as po_disc;
 use feedback.omg as po_fb;
 use interactions.omg as po_inter;
@@ -274,4 +275,212 @@ public machine po_schedule_predicate_trace_slices(
 public machine po_mode_ready(
 ) -> |po_core|::ScheduleMode {
     |po_core|::mode_ready()
+}
+
+public machine po_carried_input_slices(
+    body_rows: @[|po_core|::SelectedRow],
+    body_count: u64,
+    call_index: u64,
+    edge_rows: @[|po_core|::SelectedRow],
+    edge_count: u64,
+    bindings: @[|po_fb|::EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool
+) -> u32
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+{
+    |po_fb|::carried_input_slices(body_rows, body_count, call_index, edge_rows, edge_count, bindings, binding_count, header_branches_to_body)
+}
+
+public machine po_check_predicate_plan_slices(
+    events: @[u8],
+    event_count: u64,
+    trace_operator: u8,
+    tests: @[|po_pred|::PredicateTest],
+    test_count: u64,
+    trace_lazy: @[u32],
+    trace_lazy_count: u64,
+    plan_steps: @[|po_pred|::PredicateStep],
+    plan_step_count: u64,
+    plan_operator: u8,
+    plan_lazy: @[u32],
+    plan_lazy_count: u64,
+    budget: u64,
+    event_test_slots: @mutable [u64],
+    test_ready: @mutable [bool]
+) -> |po_pred|::PredicateCheckResult {
+    |po_pred|::check_predicate_plan_slices(
+        events,
+        event_count,
+        trace_operator,
+        tests,
+        test_count,
+        trace_lazy,
+        trace_lazy_count,
+        plan_steps,
+        plan_step_count,
+        plan_operator,
+        plan_lazy,
+        plan_lazy_count,
+        budget,
+        event_test_slots,
+        test_ready
+    )
+}
+
+public machine po_measure_live_pressure_cost_slice(
+    rows: @[|po_core|::SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    use_counts: @mutable [u64],
+    defined_flags: @mutable [bool]
+) -> |po_core|::PressureCost
+    requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length
+{
+    |po_core|::measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, use_counts, defined_flags)
+}
+
+public machine po_plan_reduction_schedule_slice(
+    rows: @[|po_core|::SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    mode: |po_core|::ScheduleMode,
+    out_rows: @mutable [|po_core|::SelectedRow],
+    def_positions: @mutable [u32],
+    use_counts: @mutable [u64],
+    leaves: @mutable [u32],
+    inputs: @mutable [|po_core|::LeafInput]
+) -> |po_core|::SchedulePlanResult
+    requires row_count <= rows.length
+        && row_count <= out_rows.length
+        && register_count <= def_positions.length
+        && register_count <= use_counts.length
+        && row_count <= leaves.length
+        && row_count <= inputs.length
+{
+    |po_core|::plan_reduction_schedule_slice(rows, row_count, terminator_use, register_count, mode, out_rows, def_positions, use_counts, leaves, inputs)
+}
+
+public machine po_verify_reduction_certificate_slice(
+    before: @[|po_core|::SelectedRow],
+    candidate: @[|po_core|::SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    reassociated: bool,
+    scheduled: bool,
+    use_counts: @mutable [u64],
+    defined_flags: @mutable [bool],
+    source_call_id: @mutable [u32],
+    before_leaves: @mutable [u32],
+    candidate_leaves: @mutable [u32]
+) -> bool
+    requires row_count <= before.length
+        && row_count <= candidate.length
+        && register_count <= use_counts.length
+        && register_count <= defined_flags.length
+        && register_count <= source_call_id.length
+        && row_count <= before_leaves.length
+        && row_count <= candidate_leaves.length
+{
+    |po_core|::verify_reduction_certificate_slice(
+        before,
+        candidate,
+        row_count,
+        terminator_use,
+        register_count,
+        reassociated,
+        scheduled,
+        use_counts,
+        defined_flags,
+        source_call_id,
+        before_leaves,
+        candidate_leaves
+    )
+}
+
+public machine po_evaluate_reduction_candidate_slice(
+    before: @[|po_core|::SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    mode: |po_core|::ScheduleMode,
+    budget: |po_core|::ReductionBudget,
+    out_rows: @mutable [|po_core|::SelectedRow],
+    def_positions: @mutable [u32],
+    use_counts: @mutable [u64],
+    defined_flags: @mutable [bool],
+    leaves_scratch_a: @mutable [u32],
+    leaves_scratch_b: @mutable [u32],
+    leaf_inputs: @mutable [|po_core|::LeafInput]
+) -> |po_core|::ReductionDecision
+    requires row_count <= before.length
+        && row_count <= out_rows.length
+        && register_count <= def_positions.length
+        && register_count <= use_counts.length
+        && register_count <= defined_flags.length
+        && row_count <= leaves_scratch_a.length
+        && row_count <= leaves_scratch_b.length
+        && row_count <= leaf_inputs.length
+{
+    |po_core|::evaluate_reduction_candidate_slice(
+        before,
+        row_count,
+        terminator_use,
+        register_count,
+        mode,
+        budget,
+        out_rows,
+        def_positions,
+        use_counts,
+        defined_flags,
+        leaves_scratch_a,
+        leaves_scratch_b,
+        leaf_inputs
+    )
+}
+
+public machine po_apply_selected_reduction_slice(
+    selected: |selections|::OptimizationSelections,
+    rule: u8,
+    before: @[|po_core|::SelectedRow],
+    row_count: u64,
+    terminator_use: u32,
+    register_count: u64,
+    budget: |po_core|::ReductionBudget,
+    out_rows: @mutable [|po_core|::SelectedRow],
+    def_positions: @mutable [u32],
+    use_counts: @mutable [u64],
+    defined_flags: @mutable [bool],
+    leaves_scratch_a: @mutable [u32],
+    leaves_scratch_b: @mutable [u32],
+    leaf_inputs: @mutable [|po_core|::LeafInput]
+) -> |po_core|::ReductionDecision
+    requires row_count <= before.length
+        && row_count <= out_rows.length
+        && register_count <= def_positions.length
+        && register_count <= use_counts.length
+        && register_count <= defined_flags.length
+        && row_count <= leaves_scratch_a.length
+        && row_count <= leaves_scratch_b.length
+        && row_count <= leaf_inputs.length
+{
+    |po_core|::apply_selected_reduction_slice(
+        selected,
+        rule,
+        before,
+        row_count,
+        terminator_use,
+        register_count,
+        budget,
+        out_rows,
+        def_positions,
+        use_counts,
+        defined_flags,
+        leaves_scratch_a,
+        leaves_scratch_b,
+        leaf_inputs
+    )
 }
