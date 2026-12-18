@@ -1658,3 +1658,216 @@ public machine test_wired_all_direct_abstract_operations_entrypoints(
     require_ok(!|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_SHARED_BORROW));
     require_ok(bufs.ws.reached.length > 0u64);
 }
+
+machine fill_atomic_fan_in_graph(
+    idx: u64,
+    writer_count: u64,
+    blocks: @mutable [|ac|::BlockSpan],
+    ops: @mutable [|ac|::AtomicOpRow],
+    preds: @mutable [u64],
+    events: @mutable [|ac|::AtomicEventInfo],
+    alts: @mutable [|ac|::AtomicResidencySource]
+)
+    requires idx <= writer_count && writer_count + 2u64 <=
+    blocks.length
+        && writer_count + 1u64 <= ops.length
+        && writer_count + writer_count <= preds.length
+        && writer_count <= events.length
+        && writer_count <= alts.length
+        && writer_count <= 70u64
+    terminates by writer_count - idx
+{
+    transition idx < writer_count {
+        true -> {
+            let block_idx: u64 = idx + 1u64;
+            let op_id: u32 = (idx as u32) + 100u32;
+            blocks[block_idx] = |ac|::BlockSpan {
+                op_start: idx,
+                op_count: 1u64,
+                pred_start: idx,
+                pred_count: 1u64
+            };
+            ops[idx] = |ac|::AtomicOpRow {
+                psi_operation: op_id,
+                is_atomic_event: true,
+                observes_resident: false,
+                joins_modification_order: true,
+                location_id: 7u32,
+                invalidates_location: false
+            };
+            // Each writer block has entry block 0 as its predecessor.
+            preds[idx] = 0u64;
+            // Join block (block_idx = writer_count + 1) has all writer blocks as predecessors.
+            preds[writer_count + idx] = block_idx;
+            events[idx] = |ac|::AtomicEventInfo {
+                psi_operation: op_id,
+                block_idx: block_idx as u32,
+                position: 0u32,
+                location_id: 7u32,
+                joins_modification_order: true
+            };
+            alts[idx] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: op_id };
+            fill_atomic_fan_in_graph(idx + 1u64, writer_count, blocks, ops, preds, events, alts)
+        },
+        false -> {}
+    }
+}
+
+public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
+    bufs: @mutable AoTestBufs
+)
+    satisfies AbstractOperationsTests::run
+    crashes? Trap
+{
+    // 72 blocks (0 = entry, 1..70 = 70 distinct atomic writer blocks, 71 = join reader block).
+    // Exceeds legacy MAX_BLOCKS (16), MAX_REACHED (32), and the 64-bit bitmask ceiling simultaneously.
+    require_ok(bufs.ws.reached.length == 32u64);
+    mutable blocks: [|ac|::BlockSpan; 72];
+    mutable ops: [|ac|::AtomicOpRow; 71];
+    mutable preds: [u64; 140];
+    mutable events: [|ac|::AtomicEventInfo; 70];
+    mutable alts: [|ac|::AtomicResidencySource; 70];
+    mutable visited: [bool; 72];
+    mutable pending: [u64; 73];
+    mutable reached: [|ac|::ReachingWrite; 70];
+    mutable covered: [u8; 70];
+    let empty_dom: [bool; 0] = [];
+
+    blocks[0u64] = |ac|::BlockSpan {
+        op_start: 0u64,
+        op_count: 0u64,
+        pred_start: 0u64,
+        pred_count: 0u64
+    };
+    fill_atomic_fan_in_graph(0u64, 70u64, @mutable blocks[..], @mutable ops[..], @mutable preds[..], @mutable events[..], @mutable alts[..]);
+    blocks[71u64] = |ac|::BlockSpan {
+        op_start: 70u64,
+        op_count: 1u64,
+        pred_start: 70u64,
+        pred_count: 70u64
+    };
+    ops[70u64] = |ac|::AtomicOpRow {
+        psi_operation: 999u32,
+        is_atomic_event: true,
+        observes_resident: true,
+        joins_modification_order: false,
+        location_id: 7u32,
+        invalidates_location: false
+    };
+
+    // Positive: compute all 70 distinct reaching writes across 72 blocks.
+    let res: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
+        @blocks[..],
+        @ops[..],
+        @preds[..],
+        0u64,
+        71u64,
+        0u64,
+        7u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable reached[..]
+    );
+    require_ok(!res.capacity_exceeded && res.count == 70u64);
+    require_ok(reached[0u64].kind == |ac|::WRITE_ATOMIC && reached[0u64].block_or_op == 1u32);
+    require_ok(reached[69u64].kind == |ac|::WRITE_ATOMIC && reached[69u64].block_or_op == 70u32);
+
+    // Positive: PathAlternatives covering all 70 reaching writes (> 64-bit mask) passes.
+    let edge_all: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
+        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+        operation: 0u32,
+        alt_start: 0u64,
+        alt_count: 70u64
+    };
+    let viol_ok: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+        true,
+        71u32,
+        0u32,
+        7u32,
+        edge_all,
+        @events[..],
+        @alts[..],
+        @empty_dom[..],
+        72u64,
+        @reached[..],
+        res.count,
+        res.capacity_exceeded,
+        @mutable covered[..]
+    );
+    require_ok(viol_ok == |ac|::VIOL_NONE);
+
+    // Negative twin 1: omitting the 70th reaching write fails closed.
+    let edge_missing_one: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
+        kind: |ac|::EDGE_PATH_ALTERNATIVES,
+        operation: 0u32,
+        alt_start: 0u64,
+        alt_count: 69u64
+    };
+    let viol_missing: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+        true,
+        71u32,
+        0u32,
+        7u32,
+        edge_missing_one,
+        @events[..],
+        @alts[..],
+        @empty_dom[..],
+        72u64,
+        @reached[..],
+        res.count,
+        res.capacity_exceeded,
+        @mutable covered[..]
+    );
+    require_ok(viol_missing == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+
+    // Negative twin 2: undersized reached_out (64 < 70) flags capacity_exceeded instead of
+    // silently dropping writes, and residency verification fails closed.
+    mutable small_reached: [|ac|::ReachingWrite; 64];
+    let res_overflow: |ac|::ReachingWritesOutcome = |aoe|::compute_atomic_reaching_writes_with_scratch(
+        @blocks[..],
+        @ops[..],
+        @preds[..],
+        0u64,
+        71u64,
+        0u64,
+        7u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable small_reached[..]
+    );
+    require_ok(res_overflow.capacity_exceeded);
+    let viol_overflow: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+        true,
+        71u32,
+        0u32,
+        7u32,
+        edge_all,
+        @events[..],
+        @alts[..],
+        @empty_dom[..],
+        72u64,
+        @small_reached[..],
+        res_overflow.count,
+        res_overflow.capacity_exceeded,
+        @mutable covered[..]
+    );
+    require_ok(viol_overflow == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+
+    // Negative twin 3: undersized covered_scratch fails closed.
+    let viol_small_cov: u32 = |aoe|::check_atomic_residency_edge_with_scratch(
+        true,
+        71u32,
+        0u32,
+        7u32,
+        edge_all,
+        @events[..],
+        @alts[..],
+        @empty_dom[..],
+        72u64,
+        @reached[..],
+        res.count,
+        res.capacity_exceeded,
+        @mutable covered[0u64..64u64]
+    );
+    require_ok(viol_small_cov == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+}
