@@ -89,6 +89,24 @@ public machine rm_range_valid(
     |rv|::range_valid(r, pool_len)
 }
 
+public machine rm_sort_dedup_u16(
+    vals: @mutable [u16],
+    len: u64
+) -> u64
+    requires len <= vals.length
+    ensures result <= len
+{
+    |rv|::sort_dedup_u16(vals, len)
+}
+
+public machine rm_view_footprints_overlap(
+    a: |rv|::RegisterView,
+    b: |rv|::RegisterView,
+    unit_pool: @[u16]
+) -> bool {
+    |rv|::view_footprints_overlap(a, b, unit_pool)
+}
+
 // 7. reservation_profiles.omg
 public machine rm_validate_register_reservation_profile(
     enc: @mutable |dde|::DomainDigestEncoder,

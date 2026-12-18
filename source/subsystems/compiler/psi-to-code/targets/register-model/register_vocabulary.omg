@@ -253,7 +253,12 @@ public machine u16_slices_eq(
     }
 }
 
-// Insertion sort + in-place dedup of `vals[0..len]`, returning deduplicated length.
+const U16_INSERTION_CUTOFF: u64 = 24u64;
+const U16_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
+// Sort + in-place dedup of `vals[0..len]`, returning deduplicated length:
+// O(N) strictly-sorted / non-decreasing fast paths, insertion sort for small
+// slices (`<= 24`), and O(N log N) in-place max-heapsort for larger slices.
 public machine sort_dedup_u16(
     vals: @mutable [u16],
     len: u64
@@ -267,8 +272,21 @@ public machine sort_dedup_u16(
             match is_strictly_sorted(@vals[..], len, 1u64) {
                 true -> len,
                 _ -> {
-                    sort_outer(vals, len, 1u64);
-                    dedup_walk(vals, len, 1u64, 1u64)
+                    match is_non_decreasing(@vals[..], len, 1u64) {
+                        true -> dedup_walk(vals, len, 1u64, 1u64),
+                        _ -> {
+                            match len <= U16_INSERTION_CUTOFF {
+                                true -> {
+                                    sort_outer(vals, len, 1u64);
+                                },
+                                _ -> {
+                                    heapify_u16(vals, len, len / 2u64);
+                                    extract_u16(vals, len);
+                                }
+                            };
+                            dedup_walk(vals, len, 1u64, 1u64)
+                        }
+                    }
                 }
             }
     }
@@ -285,6 +303,24 @@ public machine sort_dedup_u16(
             true ->
                 match vals[element_index - 1u64] < vals[element_index] {
                     true -> is_strictly_sorted(vals, len, element_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine is_non_decreasing(
+        vals: @[u16],
+        len: u64,
+        element_index: u64
+    ) -> bool
+        requires len <= vals.length && element_index >= 1u64 && element_index <= len
+        terminates by len - element_index
+    {
+        transition element_index < len {
+            true ->
+                match vals[element_index - 1u64] <= vals[element_index] {
+                    true -> is_non_decreasing(vals, len, element_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -341,6 +377,85 @@ public machine sort_dedup_u16(
         }
     }
 
+    machine sift_down_u16(
+        vals: @mutable [u16],
+        root: u64,
+        heap_len: u64,
+        fuel: u64
+    )
+        requires heap_len <= vals.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 && root <= U16_HEAPSORT_MAX_ROOT {
+            true -> {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                transition left < heap_len {
+                    true -> {
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len {
+                            true ->
+                                match vals[right] > vals[left] {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition vals[largest] > vals[root] {
+                            true -> {
+                                let saved: u16 = vals[root];
+                                vals[root] = vals[largest];
+                                vals[largest] = saved;
+                                sift_down_u16(vals, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine heapify_u16(
+        vals: @mutable [u16],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= vals.length && remaining <= count
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down_u16(vals, idx, count, 64u64);
+                heapify_u16(vals, count, idx)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_u16(
+        vals: @mutable [u16],
+        end: u64
+    )
+        requires end <= vals.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let max_val: u16 = vals[0u64];
+                vals[0u64] = vals[last];
+                vals[last] = max_val;
+                sift_down_u16(vals, 0u64, last, 64u64);
+                extract_u16(vals, last)
+            },
+            false -> {}
+        }
+    }
+
     machine dedup_walk(
         vals: @mutable [u16],
         len: u64,
@@ -385,7 +500,12 @@ public machine view_footprints_overlap(
             let aw: @[u16] = unit_pool[a.write_units.start..a.write_units.end];
             let bu: @[u16] = unit_pool[b.units.start..b.units.end];
             let bw: @[u16] = unit_pool[b.write_units.start..b.write_units.end];
-            any_in(au, bu, bw, 0u64) || any_in(aw, bu, bw, 0u64)
+            let a_same_writes: bool = (a.write_units.start == a.units.start && a.write_units.end == a.units.end) || u16_slices_eq(au, aw);
+            let b_same_writes: bool = (b.write_units.start == b.units.start && b.write_units.end == b.units.end) || u16_slices_eq(bu, bw);
+            transition a_same_writes && b_same_writes && au.length == 1u64 && bu.length == 1u64 {
+                true -> au[0u64] == bu[0u64],
+                false -> any_in(au, bu, bw, b_same_writes, 0u64) || (!a_same_writes && any_in(aw, bu, bw, b_same_writes, 0u64))
+            }
         },
         _ -> false
     }
@@ -394,6 +514,7 @@ public machine view_footprints_overlap(
         src: @[u16],
         bu: @[u16],
         bw: @[u16],
+        b_same_writes: bool,
         unit_index: u64
     ) -> bool
         requires unit_index <= src.length
@@ -402,9 +523,9 @@ public machine view_footprints_overlap(
         transition unit_index < src.length {
             true -> {
                 let unit_id: u16 = src[unit_index];
-                transition u16_slice_contains_linear(bu, unit_id) || u16_slice_contains_linear(bw, unit_id) {
+                transition u16_slice_contains_linear(bu, unit_id) || (!b_same_writes && u16_slice_contains_linear(bw, unit_id)) {
                     true -> true,
-                    _ -> any_in(src, bu, bw, unit_index + 1u64)
+                    _ -> any_in(src, bu, bw, b_same_writes, unit_index + 1u64)
                 }
             },
             _ -> false

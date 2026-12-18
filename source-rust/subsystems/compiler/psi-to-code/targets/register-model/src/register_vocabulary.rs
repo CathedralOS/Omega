@@ -71,17 +71,19 @@ impl RegisterUnitList {
                 vec.sort_unstable();
             }
             vec.dedup();
-            Self::from_slice(&vec)
+            Self::from(vec)
         } else {
             let slice = &mut stack[..len];
             if len > 1 {
                 if !slice.is_sorted() {
                     slice.sort_unstable();
                 }
-                let mut write = 0usize;
-                for read in 0..len {
-                    if write == 0 || slice[read] != slice[write - 1] {
-                        slice[write] = slice[read];
+                let mut write = 1usize;
+                for read in 1..len {
+                    if slice[read] != slice[write - 1] {
+                        if write != read {
+                            slice[write] = slice[read];
+                        }
                         write += 1;
                     }
                 }
@@ -302,10 +304,25 @@ pub struct RegisterView {
 
 impl RegisterView {
     pub fn footprints_overlap(&self, other: &RegisterView) -> bool {
-        self.units
-            .iter()
-            .chain(&self.write_units)
-            .any(|unit| other.units.contains(unit) || other.write_units.contains(unit))
+        if let ([a_unit], [a_write], [b_unit], [b_write]) = (
+            self.units.as_slice(),
+            self.write_units.as_slice(),
+            other.units.as_slice(),
+            other.write_units.as_slice(),
+        ) && a_unit == a_write
+            && b_unit == b_write
+        {
+            return a_unit == b_unit;
+        }
+        let other_has_distinct_writes = other.write_units != other.units;
+        let other_contains = |unit: &RegisterUnitId| {
+            other.units.contains(unit)
+                || (other_has_distinct_writes && other.write_units.contains(unit))
+        };
+        if self.units.iter().any(other_contains) {
+            return true;
+        }
+        self.write_units != self.units && self.write_units.iter().any(other_contains)
     }
 }
 
@@ -405,5 +422,41 @@ mod tests {
         assert_eq!(many.len(), 20);
         assert_eq!(many[0], RegisterUnitId(0));
         assert_eq!(many[19], RegisterUnitId(19));
+    }
+
+    #[test]
+    fn view_footprints_overlap_covers_single_exact_and_distinct_write_units() {
+        use super::{RegisterClassId, RegisterView, RegisterViewId, RegisterWriteSemantics};
+
+        let make_view = |id: u16, units: &[u16], write_units: &[u16]| RegisterView {
+            id: RegisterViewId(id),
+            name: format!("r{id}"),
+            class: RegisterClassId(0),
+            units: units.iter().copied().map(RegisterUnitId).collect(),
+            write_units: write_units.iter().copied().map(RegisterUnitId).collect(),
+            bits: 64,
+            write_semantics: RegisterWriteSemantics::ExactView,
+            allocatable: true,
+        };
+
+        let r0 = make_view(0, &[0], &[0]);
+        let r1 = make_view(1, &[1], &[1]);
+        let r0_alias = make_view(2, &[0], &[0]);
+        assert!(r0.footprints_overlap(&r0_alias));
+        assert!(!r0.footprints_overlap(&r1));
+
+        // Distinct write_units (e.g. ZeroExtendsParent): read units are disjoint from r1,
+        // but write_units touch unit 1.
+        let low32 = make_view(3, &[2], &[2, 1]);
+        assert!(low32.footprints_overlap(&r1));
+        assert!(r1.footprints_overlap(&low32));
+        assert!(!low32.footprints_overlap(&r0));
+
+        // Multi-unit identical read/write views.
+        let wide_a = make_view(4, &[4, 5], &[4, 5]);
+        let wide_b = make_view(5, &[5, 6], &[5, 6]);
+        let wide_c = make_view(6, &[7, 8], &[7, 8]);
+        assert!(wide_a.footprints_overlap(&wide_b));
+        assert!(!wide_a.footprints_overlap(&wide_c));
     }
 }
