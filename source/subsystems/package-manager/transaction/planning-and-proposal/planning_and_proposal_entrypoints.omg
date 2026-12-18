@@ -12,3 +12,40 @@ public machine planning_and_proposal_is_network_source(
 ) -> bool {
     |tp|::is_network_source(source)
 }
+
+public machine planning_and_proposal_admit_package_command(
+    input: @|cl|::CommandAdmissionInput
+) -> u8 {
+    |cl|::admit_package_command(input)
+}
+
+public machine planning_and_proposal_resolve_command_targets_into(
+    requested: @[u64],
+    accepted: @[u64],
+    has_host_target: bool,
+    host_target: u64,
+    scratch_req: @mutable [u64],
+    output: @mutable [u64]
+) -> |cl|::TargetResolveOutcome
+    ensures result.count <= output.length
+{
+    |cl|::resolve_command_targets_into(requested, accepted, has_host_target, host_target, scratch_req, output)
+}
+
+public machine planning_and_proposal_validate_completion_reviews(
+    reviews: @[|cl|::CompletionReviewReceipt],
+    expected_targets: @[u64],
+    command_identity_token: u64
+) -> u8 {
+    |cl|::validate_completion_reviews(reviews, expected_targets, command_identity_token)
+}
+
+public machine planning_and_proposal_format_published_footer(
+    package_count: u64,
+    target_count: u64,
+    output: @mutable [u8]
+) -> |cl|::FooterWriteOutcome
+    ensures result.written <= output.length
+{
+    |cl|::format_published_footer(package_count, target_count, output)
+}
