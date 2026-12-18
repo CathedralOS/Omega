@@ -109,7 +109,7 @@ class Route:
             record = self.publish(path, data)
             record.update(producer_sha256=key[0], request_sha256=key[1])
             if previous is not None:
-                record["reused_from"] = os.path.relpath(original, self.work.parent)
+                record["reused_from"] = Path(os.path.relpath(original, self.work.parent)).as_posix()
             elif cache is not None:
                 cache[key] = path, record["sha256"]
 

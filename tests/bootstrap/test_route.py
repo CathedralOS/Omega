@@ -90,7 +90,7 @@ class RouteTests(unittest.TestCase):
             source = root / "old-matrix" / "native-native-native"
             r = Route(args, source)
             r.host = Program(Path(sys.executable))
-            script = b'print("stage")'
+            script = b'import sys; sys.stdout.buffer.write(b"stage\\n")'
 
             def check_start():
                 checkpoint = json.loads((source / "result.json").read_text())
