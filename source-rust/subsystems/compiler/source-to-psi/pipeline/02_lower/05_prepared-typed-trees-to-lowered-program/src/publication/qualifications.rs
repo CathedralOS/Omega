@@ -598,17 +598,26 @@ impl Qualifications {
                 let name = self.identities.intern(&issuer.name);
                 let declaration = NominalDeclarationIdentity::new(name);
                 match issuer.kind {
-                    RouteKind::Boundary => {
+                    RouteKind::Boundary { ref applications } => {
                         let semantic = self
                             .identities
                             .intern(&format!("side_table::boundary::{}", issuer.name));
-                        ordered.push((
-                            StructuralEstablishmentRoute::ExactMachine {
-                                declaration: NominalDeclarationIdentity::new(semantic),
-                                machine_identity: name,
-                            },
-                            Vec::new(),
-                        ));
+                        let mut add_route = |machine_identity| {
+                            ordered.push((
+                                StructuralEstablishmentRoute::ExactMachine {
+                                    declaration: NominalDeclarationIdentity::new(semantic),
+                                    machine_identity,
+                                },
+                                Vec::new(),
+                            ));
+                        };
+                        if applications.is_empty() {
+                            add_route(name);
+                        } else {
+                            for application in applications {
+                                add_route(self.identities.intern(application));
+                            }
+                        }
                     }
                     RouteKind::Exact => {
                         if issuer.bodies.is_empty() {
@@ -707,7 +716,7 @@ impl Qualifications {
                                 requirement_identity: name,
                             },
                         ),
-                        RouteKind::Exact | RouteKind::Boundary => return Err(unsupported()),
+                        RouteKind::Exact | RouteKind::Boundary { .. } => return Err(unsupported()),
                     };
                     bound.push((description, route));
                 }

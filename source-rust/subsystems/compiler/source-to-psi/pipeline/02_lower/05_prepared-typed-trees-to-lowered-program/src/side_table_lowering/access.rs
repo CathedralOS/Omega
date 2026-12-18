@@ -49,7 +49,7 @@ pub(crate) struct Issuer {
 
 pub(crate) enum RouteKind {
     Exact,
-    Boundary,
+    Boundary { applications: Vec<String> },
     Requirement { boundary: bool },
 }
 
@@ -440,7 +440,19 @@ fn issuer(context: &SideTableContext<'_>, route: ExpressionHandle) -> Option<Iss
                 }
             }
             let route_kind = if declaration.boundary || declaration.bodyless {
-                RouteKind::Boundary
+                // An issuer names the resolved declaration, including its closed
+                // applications. Never select an overload by its spelling alone.
+                let origin = crate::declare::boundary_sources::BoundaryOrigin::Authored(
+                    declaration.name.source_span(),
+                );
+                let applications = context
+                    .boundaries
+                    .rows
+                    .values()
+                    .filter(|row| row.declaration.origin == origin)
+                    .map(|row| row.declaration.callable.clone())
+                    .collect();
+                RouteKind::Boundary { applications }
             } else {
                 RouteKind::Exact
             };

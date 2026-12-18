@@ -389,7 +389,7 @@ pub(crate) fn lower_declarations_and_signatures(
             boundary_name,
             signature,
             crate::declare::boundary_sources::BoundaryOrigin::Authored(
-                machine_decl.name.source_span().source_id,
+                machine_decl.name.source_span(),
             ),
         );
         if let Some(state) = first_state {

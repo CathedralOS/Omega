@@ -233,6 +233,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
         callers.sort_unstable_by_key(|&(slot, spec)| (slot, spec.map(SpecId::zero_based_index)));
     }
 
+    let mut application_counts = vec![0usize; generic_machines.len()];
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -288,9 +289,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
         let Some(target_symbol) = call_target_symbol else {
             continue;
         };
-        let Some(&(symbol_id, item_handle, total_params)) = generic_machines
+        let Some((machine_slot, &(symbol_id, item_handle, total_params))) = generic_machines
             .iter()
-            .find(|&&(sym, _, _)| sym == target_symbol)
+            .enumerate()
+            .find(|&(_, &(symbol, _, _))| symbol == target_symbol)
         else {
             continue;
         };
@@ -741,7 +743,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     &boundary_name,
                     signature,
                     crate::declare::boundary_sources::BoundaryOrigin::Authored(
-                        machine_decl.name.source_span().source_id,
+                        machine_decl.name.source_span(),
                     ),
                 );
                 if let Some(state) = first_state.as_ref() {
@@ -777,6 +779,20 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         terminal_psi::TerminalCallableTermination::Terminates {
                             premises: Vec::new(),
                         };
+                }
+                // Keep the template owner and entry for access checks. Only the callable
+                // distinguishes closed applications, in deterministic call-site order.
+                // Repeated uses of an existing specialization reuse its boundary above.
+                application_counts[machine_slot] += 1;
+                let ordinal = application_counts[machine_slot];
+                if ordinal > 1 {
+                    let declaration = &mut context
+                        .boundaries
+                        .rows
+                        .get_mut(boundary_id)
+                        .expect("just allocated boundary")
+                        .declaration;
+                    declaration.callable = format!("{}#{ordinal}", declaration.callable);
                 }
                 registered_specializations.push((
                     symbol_id,

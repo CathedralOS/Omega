@@ -11,7 +11,7 @@ use terminal_psi::{
 /// A synthesized float operator has no authored source location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BoundaryOrigin {
-    Authored(source_text::SourceId),
+    Authored(source_text::SourceSpan),
     FloatOperator,
     #[default]
     Other,
