@@ -1760,3 +1760,286 @@ public machine test_pressure_order_unbounded_slices()
     );
     require_true(!over_chain.admitted);
 }
+
+public machine test_latency_and_feedback_unbounded_slices()
+    satisfies PressureOrderTests::run
+    crashes? Trap
+{
+    // 1. Latency scheduling on a 1032-row block (> LATENCY_MAX_BLOCK_ROWS = 1024) using in-place cycle permutation.
+    mutable block: [|lat|::LatencyRow; 1032];
+    fill_copy_prefix(@mutable block[..], 0u64, 1026u64);
+    build_latency_arithmetic_window(@mutable block[1026u64..1031u64]);
+    block[1031u64] = block[1026u64];
+    block[1031u64].defined_register = 7u32;
+
+    let budget: |lat|::LatencyBudget = |po_ep|::po_clamp_latency_budget(4096u64, 4096u64, 8u64, 8u64);
+    let trial: |lat|::LatencyTrial = |lat|::LatencyTrial {
+        distance: |lat|::SCHEDULE_DISTANCE_NEAR,
+        has_machine_filter: false,
+        machine_id: 0u64
+    };
+    // Legacy wrapper enforces LATENCY_MAX_BLOCK_ROWS = 1024.
+    let legacy_res: |lat|::LatencyApplyOutcome = |lat|::apply_latency_schedule_block(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    require_true(legacy_res.windows_changed == 0u64 && block[1027u64].kind == |po|::KIND_WRAPPING_ADD_I64);
+
+    // Slice entrypoint lifts the 1024-row cap and schedules the window in place.
+    let slice_res: |lat|::LatencyApplyOutcome = |po_ep|::po_apply_latency_schedule_block_slices(7u64, 1u64, @mutable block[..], 1032u64, budget, trial);
+    require_true(slice_res.windows_changed == 1u64 && slice_res.next_budget.remaining_commits == 7u64);
+    require_true(block[1026u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1027u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64 && block[1028u64].kind == |po|::KIND_WRAPPING_MULTIPLY_I64
+        && block[1029u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1030u64].kind == |po|::KIND_WRAPPING_ADD_I64 && block[1031u64].defined_register == 7u32);
+    require_true(block[0u64].instruction_id == 0u32 && block[1031u64].instruction_id == 1031u32);
+
+    // 2. Feedback callee serial work over 80 registers (> MAX_CALLEE_REGS=64) and 40 rows (> MAX_CALLEE_ROWS=32).
+    mutable callee_rows: [|fb|::CalleeRow; 40];
+    fill_callee_or_chain(@mutable callee_rows[..], 0u64, 40u64);
+    mutable has_depth: [bool; 80];
+    mutable depths: [u64; 80];
+    mutable small_has_depth: [bool; 32];
+    mutable small_depths: [u64; 32];
+    // Dirty scratch before call to verify clear_depth_scratch resets it cleanly.
+    has_depth[79u64] = true;
+    depths[79u64] = 999u64;
+
+    // Legacy wrapper rejects >64 regs / >32 rows; undersized scratch fails closed.
+    require_true(!|fb|::has_serial_work(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32));
+    require_true(!|po_ep|::po_has_serial_work_slices(
+        1u64,
+        80u64,
+        true,
+        1u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable small_has_depth[..],
+        @mutable small_depths[..]
+    ));
+    require_true(|po_ep|::po_has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 41u32, @mutable has_depth[..], @mutable depths[..]));
+    // Unrelated dirty reg 79 was cleared -> returns false.
+    require_true(!|po_ep|::po_has_serial_work_slices(1u64, 80u64, true, 1u32, @callee_rows[..], 40u64, true, 79u32, @mutable has_depth[..], @mutable depths[..]));
+    // Reg 70 used only in final OR (depth 1) -> returns false.
+    require_true(!|po_ep|::po_has_serial_work_slices(
+        1u64,
+        80u64,
+        true,
+        70u32,
+        @callee_rows[..],
+        40u64,
+        true,
+        41u32,
+        @mutable has_depth[..],
+        @mutable depths[..]
+    ));
+
+    // 3. Feedback exchange planning over 40 body rows (> MAX_BODY_ROWS=32) and 40 edge bindings (> MAX_EDGE_BINDINGS=32).
+    mutable body40: [|po|::SelectedRow; 40];
+    fill_body_prefix_copies(@mutable body40[..], 0u64, 36u64);
+    body40[36u64] = |po|::SelectedRow {
+        instruction_id: 36u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: 1u32,
+        right_use: 3u32,
+        defined_register: 8u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+    body40[37u64] = |po|::SelectedRow {
+        instruction_id: 37u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: 8u32,
+        right_use: 5u32,
+        defined_register: 9u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+    body40[38u64] = |po|::SelectedRow {
+        instruction_id: 38u32,
+        kind: |po|::KIND_BITWISE_XOR_I64,
+        left_use: 9u32,
+        right_use: 7u32,
+        defined_register: 10u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 0u64,
+        is_movable_reduction: true,
+        is_direct_scalar_call: false
+    };
+    body40[39u64] = |po|::SelectedRow {
+        instruction_id: 39u32,
+        kind: |po|::KIND_CALL_SCALAR,
+        left_use: 10u32,
+        right_use: |po|::NO_REGISTER,
+        defined_register: 0u32,
+        clobber_mask: 0u64,
+        implicit_use_mask: 2u64,
+        is_movable_reduction: false,
+        is_direct_scalar_call: true
+    };
+    mutable bindings40: [|fb|::EdgeBinding; 40];
+    fill_dummy_bindings(@mutable bindings40[..], 0u64, 39u64);
+    bindings40[39u64] = |fb|::EdgeBinding { argument: 0u32, parameter: 3u32 };
+    let empty_edge: [|po|::SelectedRow; 0] = [];
+    mutable mentions: [u64; 12] = [
+        2u64,
+        1u64,
+        0u64,
+        2u64,
+        0u64,
+        1u64,
+        0u64,
+        2u64,
+        2u64,
+        2u64,
+        2u64,
+        0u64
+    ];
+    mutable origins: [|fb|::VregOrigin; 12];
+    origins[3u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    origins[7u64] = |fb|::VregOrigin {
+        is_block_param: true,
+        block_id: 0u32,
+        is_inst_scratch: false,
+        scratch_inst_id: 0u32
+    };
+    origins[8u64] = |fb|::VregOrigin {
+        is_block_param: false,
+        block_id: 0u32,
+        is_inst_scratch: true,
+        scratch_inst_id: 36u32
+    };
+    origins[9u64] = |fb|::VregOrigin {
+        is_block_param: false,
+        block_id: 0u32,
+        is_inst_scratch: true,
+        scratch_inst_id: 37u32
+    };
+
+    let fb_legacy: |fb|::FeedbackExchangePlan = |fb|::plan_feedback_exchange(
+        @body40[..],
+        40u64,
+        @empty_edge[..],
+        0u64,
+        @bindings40[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(!fb_legacy.found);
+
+    let fb_slice: |fb|::FeedbackExchangePlan = |po_ep|::po_plan_feedback_exchange_slices(
+        @body40[..],
+        40u64,
+        @empty_edge[..],
+        0u64,
+        @bindings40[..],
+        40u64,
+        true,
+        true,
+        @mentions[..],
+        @origins[..],
+        12u64
+    );
+    require_true(fb_slice.found && fb_slice.first_row == 36u64 && fb_slice.last_row == 38u64 && fb_slice.feedback_reg == 3u32 && fb_slice.independent_reg == 7u32);
+    require_true(|fb|::apply_feedback_exchange(@mutable body40[..], 40u64, fb_slice));
+    require_true(body40[36u64].right_use == 7u32 && body40[38u64].right_use == 3u32);
+
+    machine fill_copy_prefix(
+        dst: @mutable [|lat|::LatencyRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= dst.length && idx <= count && count <= 2048u64
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                mutable r: |lat|::LatencyRow = |lat|::empty_latency_row();
+                r.instruction_id = idx as u32;
+                r.kind = |po|::KIND_COPY_I64;
+                dst[idx] = r;
+                fill_copy_prefix(dst, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_callee_or_chain(
+        dst: @mutable [|fb|::CalleeRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= dst.length && idx <= count && count <= 40u64
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                dst[idx] = |fb|::CalleeRow {
+                    kind: |po|::KIND_BITWISE_OR_I64,
+                    left_use: (idx + 1u64) as u32,
+                    right_use: match idx == 39u64 {
+                        true -> 70u32,
+                        false -> 60u32
+                    },
+                    defined_register: (idx + 2u64) as u32
+                };
+                fill_callee_or_chain(dst, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_body_prefix_copies(
+        dst: @mutable [|po|::SelectedRow],
+        idx: u64,
+        count: u64
+    )
+        requires count <= dst.length && idx <= count && count <= 64u64
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                dst[idx] = |po|::SelectedRow {
+                    instruction_id: idx as u32,
+                    kind: |po|::KIND_COPY_I64,
+                    left_use: 11u32,
+                    right_use: |po|::NO_REGISTER,
+                    defined_register: 11u32,
+                    clobber_mask: 0u64,
+                    implicit_use_mask: 0u64,
+                    is_movable_reduction: false,
+                    is_direct_scalar_call: false
+                };
+                fill_body_prefix_copies(dst, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_dummy_bindings(
+        dst: @mutable [|fb|::EdgeBinding],
+        idx: u64,
+        count: u64
+    )
+        requires count <= dst.length && idx <= count && count <= 64u64
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                dst[idx] = |fb|::EdgeBinding { argument: 11u32, parameter: 11u32 };
+                fill_dummy_bindings(dst, idx + 1u64, count)
+            }
+        }
+    }
+}

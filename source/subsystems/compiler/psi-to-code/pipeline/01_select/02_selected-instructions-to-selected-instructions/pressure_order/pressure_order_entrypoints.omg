@@ -99,6 +99,54 @@ public machine po_has_serial_work(
     |po_fb|::has_serial_work(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg)
 }
 
+public machine po_has_serial_work_slices(
+    block_count: u64,
+    register_count: u64,
+    ids_are_positions: bool,
+    entry_param_reg: u32,
+    rows: @[|po_fb|::CalleeRow],
+    row_count: u64,
+    is_return: bool,
+    return_reg: u32,
+    has_depth: @mutable [bool],
+    depths: @mutable [u64]
+) -> bool
+    requires row_count <= rows.length
+{
+    |po_fb|::has_serial_work_slices(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg, has_depth, depths)
+}
+
+public machine po_plan_feedback_exchange_slices(
+    body_rows: @[|po_core|::SelectedRow],
+    body_count: u64,
+    edge_rows: @[|po_core|::SelectedRow],
+    edge_count: u64,
+    bindings: @[|po_fb|::EdgeBinding],
+    binding_count: u64,
+    header_branches_to_body: bool,
+    callee_has_serial_work: bool,
+    mentions: @[u64],
+    origins: @[|po_fb|::VregOrigin],
+    reg_count: u64
+) -> |po_fb|::FeedbackExchangePlan
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+    requires reg_count <= mentions.length && reg_count <= origins.length
+{
+    |po_fb|::plan_feedback_exchange_slices(
+        body_rows,
+        body_count,
+        edge_rows,
+        edge_count,
+        bindings,
+        binding_count,
+        header_branches_to_body,
+        callee_has_serial_work,
+        mentions,
+        origins,
+        reg_count
+    )
+}
+
 public machine po_compute_extra_savings(
     single_left: u64,
     single_right: u64,
@@ -115,6 +163,19 @@ public machine po_clamp_latency_budget(
     commits: u64
 ) -> |po_lat|::LatencyBudget {
     |po_lat|::clamp_latency_budget(visits, checks, candidates, commits)
+}
+
+public machine po_apply_latency_schedule_block_slices(
+    machine_id: u64,
+    block_count: u64,
+    rows: @mutable [|po_lat|::LatencyRow],
+    row_count: u64,
+    budget: |po_lat|::LatencyBudget,
+    trial: |po_lat|::LatencyTrial
+) -> |po_lat|::LatencyApplyOutcome
+    requires row_count <= rows.length
+{
+    |po_lat|::apply_latency_schedule_block_slices(machine_id, block_count, rows, row_count, budget, trial)
 }
 
 public machine po_trace_fits_budget(

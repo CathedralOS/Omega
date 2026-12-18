@@ -719,9 +719,14 @@ public machine validate_latency_order(
                                             false -> false,
                                             true -> {
                                                 let row: LatencyRow = rows[row_idx];
-                                                match check_earlier_unseen(rows, row_start, pos, row, seen, 0u64) {
-                                                    false -> false,
-                                                    true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos))
+                                                let earlier_unseen_mask: u64 = ((1u64 << pos) - 1u64) & ~seen;
+                                                match earlier_unseen_mask == 0u64 {
+                                                    true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos)),
+                                                    false ->
+                                                        match check_earlier_unseen(rows, row_start, pos, row, seen, 0u64) {
+                                                            false -> false,
+                                                            true -> walk_order(rows, row_start, row_count, order, step + 1u64, seen | (1u64 << pos))
+                                                        }
                                                 }
                                             }
                                         }
@@ -734,7 +739,9 @@ public machine validate_latency_order(
     }
 }
 
-public machine apply_latency_schedule_block(
+// Unbounded block latency scheduler using zero-scratch in-place cycle permutation.
+// Lifts `LATENCY_MAX_BLOCK_ROWS = 1024`.
+public machine apply_latency_schedule_block_slices(
     machine_id: u64,
     block_count: u64,
     rows: @mutable [LatencyRow],
@@ -753,7 +760,7 @@ public machine apply_latency_schedule_block(
                 remaining_candidates: budget.remaining_candidates,
                 remaining_commits: budget.remaining_commits
             };
-            match (trial.has_machine_filter && trial.machine_id != machine_id) || block_count != 1u64 || row_count > LATENCY_MAX_BLOCK_ROWS {
+            match (trial.has_machine_filter && trial.machine_id != machine_id) || block_count != 1u64 || row_count > 4294967295u64 {
                 true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: after_fn_visit },
                 false ->
                     match row_count > after_fn_visit.remaining_visits {
@@ -811,48 +818,64 @@ public machine apply_latency_schedule_block(
         }
     }
 
-    machine copy_window_out(
-        rows: @[LatencyRow],
+    machine follow_cycle(
+        rows: @mutable [LatencyRow],
         start: u64,
         win_len: u64,
-        index: u64,
-        scratch: @mutable [LatencyRow]
-    )
-        requires start <= rows.length && win_len <= rows.length - start && win_len <= scratch.length && index <= win_len
-        terminates by win_len - index
+        order: @[u64],
+        cycle_start: u64,
+        dst: u64,
+        placed: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && dst < win_len
+        terminates by steps_remaining
     {
-        transition index < win_len {
-            false -> {},
+        transition steps_remaining > 0u64 {
+            false -> placed,
             true -> {
-                scratch[index] = rows[start + index];
-                copy_window_out(rows, start, win_len, index + 1u64, scratch)
+                let src: u64 = order[dst];
+                match src == cycle_start || src >= win_len || src >= LATENCY_WIDTH || dst >= rows.length - start || src > 18446744073709551615u64 - start {
+                    true -> placed,
+                    false -> {
+                        let dst_idx: u64 = start + dst;
+                        let src_idx: u64 = start + src;
+                        match dst_idx < rows.length && src_idx < rows.length {
+                            false -> placed,
+                            true -> {
+                                let tmp: LatencyRow = rows[dst_idx];
+                                rows[dst_idx] = rows[src_idx];
+                                rows[src_idx] = tmp;
+                                follow_cycle(rows, start, win_len, order, cycle_start, src, placed | (1u64 << src), steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    machine write_permuted_window(
-        scratch: @[LatencyRow],
-        order: @[u64],
+    machine permute_window_in_place(
+        rows: @mutable [LatencyRow],
         start: u64,
         win_len: u64,
-        index: u64,
-        rows: @mutable [LatencyRow]
+        order: @[u64],
+        slot_idx: u64,
+        placed: u64
     )
-        requires start <= rows.length && win_len <= rows.length - start && win_len <= scratch.length && win_len <= order.length && index <= win_len
-        terminates by win_len - index
+        requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && slot_idx <= win_len
+        terminates by win_len - slot_idx
     {
-        transition index < win_len {
+        transition slot_idx < win_len {
             false -> {},
-            true -> {
-                let src: u64 = order[index];
-                match src < win_len {
-                    true -> {
-                        rows[start + index] = scratch[src];
-                    },
-                    false -> {}
-                };
-                write_permuted_window(scratch, order, start, win_len, index + 1u64, rows)
-            }
+            true ->
+                match (placed & (1u64 << slot_idx)) != 0u64 {
+                    true -> permute_window_in_place(rows, start, win_len, order, slot_idx + 1u64, placed),
+                    false -> {
+                        let next_placed: u64 = follow_cycle(rows, start, win_len, order, slot_idx, slot_idx, placed | (1u64 << slot_idx), win_len);
+                        permute_window_in_place(rows, start, win_len, order, slot_idx + 1u64, next_placed)
+                    }
+                }
         }
     }
 
@@ -861,7 +884,7 @@ public machine apply_latency_schedule_block(
         row_count: u64,
         index: u64
     )
-        requires row_count <= rows.length && row_count <= LATENCY_MAX_BLOCK_ROWS && index <= row_count
+        requires row_count <= rows.length && row_count <= 4294967295u64 && index <= row_count
         terminates by row_count - index
     {
         transition index < row_count {
@@ -881,7 +904,7 @@ public machine apply_latency_schedule_block(
         distance: u64,
         windows_changed: u64
     ) -> LatencyApplyOutcome
-        requires row_count <= rows.length && row_count <= LATENCY_MAX_BLOCK_ROWS && start <= row_count && windows_changed <= start
+        requires row_count <= rows.length && row_count <= 4294967295u64 && start <= row_count && windows_changed <= start
         terminates by row_count - start
     {
         transition start < row_count && budget.remaining_candidates > 0u64 {
@@ -910,40 +933,7 @@ public machine apply_latency_schedule_block(
                                             false -> {
                                                 let visits_after: u64 = budget.remaining_visits - work;
                                                 let candidates_after: u64 = budget.remaining_candidates - 1u64;
-                                                mutable order: [u64; 32] = [
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64,
-                                                    0u64
-                                                ];
+                                                mutable order: [u64; 32];
                                                 let planned: LatencyPlanOutcome = plan_latency_window(rows, start, win_len, distance, @mutable order[..]);
                                                 match planned.changed && planned.order_len <= LATENCY_WIDTH {
                                                     false -> {
@@ -967,42 +957,7 @@ public machine apply_latency_schedule_block(
                                                         match is_valid {
                                                             false -> scan_windows(rows, row_count, end, next_b, distance, windows_changed),
                                                             true -> {
-                                                                mutable scratch: [LatencyRow; 32] = [
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row(),
-                                                                    empty_latency_row()
-                                                                ];
-                                                                copy_window_out(rows, start, win_len, 0u64, @mutable scratch[..]);
-                                                                write_permuted_window(@scratch[..], @order[..], start, win_len, 0u64, rows);
+                                                                permute_window_in_place(rows, start, win_len, @order[..], 0u64, 0u64);
                                                                 scan_windows(rows, row_count, end, next_b, distance, windows_changed + 1u64)
                                                             }
                                                         }
@@ -1017,5 +972,34 @@ public machine apply_latency_schedule_block(
                     }
                 }
         }
+    }
+}
+
+public machine apply_latency_schedule_block(
+    machine_id: u64,
+    block_count: u64,
+    rows: @mutable [LatencyRow],
+    row_count: u64,
+    budget: LatencyBudget,
+    trial: LatencyTrial
+) -> LatencyApplyOutcome
+    requires row_count <= rows.length
+{
+    match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
+        true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
+        false ->
+            match row_count > LATENCY_MAX_BLOCK_ROWS {
+                true ->
+                    LatencyApplyOutcome {
+                        windows_changed: 0u64,
+                        next_budget: LatencyBudget {
+                            remaining_visits: budget.remaining_visits - 1u64,
+                            remaining_checks: budget.remaining_checks,
+                            remaining_candidates: budget.remaining_candidates,
+                            remaining_commits: budget.remaining_commits
+                        }
+                    },
+                false -> apply_latency_schedule_block_slices(machine_id, block_count, rows, row_count, budget, trial)
+            }
     }
 }
