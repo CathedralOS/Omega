@@ -3832,9 +3832,9 @@ written inline with no sharing table.
 | Publication | Commits the published artifact identity to the exact declaration metadata and optional operation evidence. |
 
 Each codec-emitted envelope opens with an eight-byte magic and a `u16` format
-marker; the semantic module and debug map envelopes then carry the shared `u16`
-vocabulary marker (143). A receiver rejects an unknown magic or stale marker
-before reading any counted table. The installation record `PSIINST\0` is emitted
+marker. A “yes” in the vocabulary column means the shared `u16` vocabulary
+marker (143) follows immediately. A receiver rejects an unknown magic or stale
+marker before reading any counted table. The installation record `PSIINST\0` is emitted
 outside this codec.
 
 <!-- envelope-markers -->
@@ -3843,6 +3843,7 @@ outside this codec.
 | semantic module | `PSITERM\0` | 325 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
+| operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | interface summary | `PSISUM\0\0` | 1 | yes |
 | aligned machine summary view | `PSIALN\0\0` | 1 | yes |
