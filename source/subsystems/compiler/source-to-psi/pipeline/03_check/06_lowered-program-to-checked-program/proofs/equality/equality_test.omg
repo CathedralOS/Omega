@@ -588,7 +588,12 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     // 0: Const(7) (f), 1: Var(0), 2..51: 50 nested Apply(0, i-1), 52: Const(999) (absent).
     mutable nodes: [|abs|::TermNode; 256];
     nodes[0u64] = make_const(7u64);
-    nodes[1u64] = |abs|::TermNode { kind: |abs|::TERM_VAR, payload: 0u64, left: |abs|::NO_TERM, right: |abs|::NO_TERM };
+    nodes[1u64] = |abs|::TermNode {
+        kind: |abs|::TERM_VAR,
+        payload: 0u64,
+        left: |abs|::NO_TERM,
+        right: |abs|::NO_TERM
+    };
     fill_apply_chain_loop(@mutable nodes[..], 0u64, 2u64, 52u64);
     nodes[52u64] = make_const(999u64);
 
@@ -609,11 +614,27 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     assert_true(!|abs|::mentions_with_scratch(@nodes[..], 53u64, 1u64, 51u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[0u64..52u64]));
 
     // shift_term_with_scratch: delta == 0 fast path allocates zero nodes.
-    let zero_shift: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(@mutable nodes[..], 53u64, 51u64, 0u64, 0u64, @mutable walk_stack[..], @mutable walk_results[..]);
+    let zero_shift: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(
+        @mutable nodes[..],
+        53u64,
+        51u64,
+        0u64,
+        0u64,
+        @mutable walk_stack[..],
+        @mutable walk_results[..]
+    );
     assert_true(zero_shift.ok && zero_shift.handle == 51u64 && zero_shift.next_len == 53u64);
 
     // shift_term_with_scratch by +2 at depth 50 -> structurally equal under shift +2, not +1.
-    let shifted: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(@mutable nodes[..], 53u64, 51u64, 0u64, 2u64, @mutable walk_stack[..], @mutable walk_results[..]);
+    let shifted: |abs|::ArenaWriteResult = |abs|::shift_term_with_scratch(
+        @mutable nodes[..],
+        53u64,
+        51u64,
+        0u64,
+        2u64,
+        @mutable walk_stack[..],
+        @mutable walk_results[..]
+    );
     assert_true(shifted.ok && shifted.next_len <= 256u64);
     assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 2u64, @mutable eq_stack[..]));
     assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], shifted.next_len, 51u64, shifted.handle, 1u64, @mutable eq_stack[..]));
@@ -653,3 +674,120 @@ public machine test_unbounded_deep_term_equality_mentions_shift_and_abstraction(
     assert_true(|abs|::mentions_with_scratch(@dag[..], 42u64, 0u64, 40u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
 }
 
+public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps()
+    satisfies EqualityTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abs|::TermNode; 64];
+    // 0: op (+), 1..4: operands with payloads 10, 20, 30, 40
+    nodes[0u64] = make_const(1u64);
+    nodes[1u64] = make_const(10u64);
+    nodes[2u64] = make_const(20u64);
+    nodes[3u64] = make_const(30u64);
+    nodes[4u64] = make_const(40u64);
+
+    // Already sorted right-nested tree: op(10, op(20, op(30, 40)))
+    nodes[5u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 3u64
+    };
+    nodes[6u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 5u64,
+        right: 4u64
+    };
+    nodes[7u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 2u64
+    };
+    nodes[8u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 7u64,
+        right: 6u64
+    };
+    nodes[9u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 1u64
+    };
+    nodes[10u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 9u64,
+        right: 8u64
+    };
+
+    // Strictly reverse right-nested tree: op(40, op(30, op(20, 10))) -> 6 inversions
+    nodes[11u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 2u64
+    };
+    nodes[12u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 11u64,
+        right: 1u64
+    };
+    nodes[13u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 3u64
+    };
+    nodes[14u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 13u64,
+        right: 12u64
+    };
+    nodes[15u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 0u64,
+        right: 4u64
+    };
+    nodes[16u64] = |abs|::TermNode {
+        kind: |abs|::TERM_APPLY,
+        payload: 0u64,
+        left: 15u64,
+        right: 14u64
+    };
+
+    mutable ops: [u64; 8];
+    mutable stack: [|rear|::FlattenFrame; 16];
+
+    // Sorted fast path: 0 swaps, operands [1, 2, 3, 4].
+    let r_sorted: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        17u64,
+        0u64,
+        true,
+        10u64,
+        @mutable ops[..],
+        @mutable stack[..]
+    );
+    assert_true(r_sorted.ok && r_sorted.operand_count == 4u64 && r_sorted.commute_swaps == 0u64 && r_sorted.next_len <= 64u64);
+    assert_true(ops[0u64] == 1u64 && ops[1u64] == 2u64 && ops[2u64] == 3u64 && ops[3u64] == 4u64);
+
+    // Reverse input: exact 6 swaps, sorted operands [1, 2, 3, 4].
+    let r_rev: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        r_sorted.next_len,
+        0u64,
+        true,
+        16u64,
+        @mutable ops[..],
+        @mutable stack[..]
+    );
+    assert_true(r_rev.ok && r_rev.operand_count == 4u64 && r_rev.commute_swaps == 6u64);
+    assert_true(ops[0u64] == 1u64 && ops[1u64] == 2u64 && ops[2u64] == 3u64 && ops[3u64] == 4u64);
+}

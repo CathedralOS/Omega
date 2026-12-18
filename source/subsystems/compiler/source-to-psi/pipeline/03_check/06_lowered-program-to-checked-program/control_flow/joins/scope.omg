@@ -525,48 +525,122 @@ public machine in_scope(
     in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, @mutable stack[..])
 }
 
-machine insert_u64_asc(
-    arr: @mutable [u64],
-    pos: u64,
-    val: u64
-)
-    requires pos < arr.length
-    terminates by pos
+machine u64_asc_is_sorted(
+    arr: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= arr.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
 {
-    match pos == 0u64 {
+    transition idx < count {
+        false -> true,
+        true ->
+            match arr[idx - 1u64] <= arr[idx] {
+                false -> false,
+                true -> u64_asc_is_sorted(arr, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_u64_asc(
+    arr: @mutable [u64],
+    heap_count: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_count <= arr.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+        false -> {},
         true -> {
-            arr[0u64] = val;
-        },
-        false -> {
-            let prev: u64 = arr[pos - 1u64];
-            match val < prev {
+            let left: u64 = (root * 2u64) + 1u64;
+            match left < heap_count && left < arr.length {
+                false -> {},
                 true -> {
-                    arr[pos] = prev;
-                    insert_u64_asc(arr, pos - 1u64, val)
-                },
-                false -> {
-                    arr[pos] = val;
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < arr.length {
+                        true ->
+                            match arr[left] < arr[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < arr.length && arr[root] < arr[best] {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64_asc(arr, heap_count, best, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
                 }
             }
         }
     }
 }
 
-machine sort_u64_asc(
+machine build_u64_asc_heap(
     arr: @mutable [u64],
-    idx: u64,
-    count: u64
+    heap_count: u64,
+    remaining: u64
 )
-    requires idx <= count && count <= arr.length
-    terminates by count - idx
+    requires heap_count <= arr.length
+    requires remaining <= heap_count
+    terminates by remaining
 {
-    match idx < count {
+    transition remaining > 0u64 {
         false -> {},
         true -> {
-            let val: u64 = arr[idx];
-            insert_u64_asc(arr, idx, val);
-            sort_u64_asc(arr, idx + 1u64, count)
+            let root: u64 = remaining - 1u64;
+            sift_down_u64_asc(arr, heap_count, root, 64u64);
+            build_u64_asc_heap(arr, heap_count, root)
         }
+    }
+}
+
+machine drain_u64_asc_heap(
+    arr: @mutable [u64],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            sift_down_u64_asc(arr, last, 0u64, 64u64);
+            drain_u64_asc_heap(arr, last)
+        }
+    }
+}
+
+machine sort_u64_asc(
+    arr: @mutable [u64],
+    _idx: u64,
+    count: u64
+)
+    requires count <= arr.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false ->
+            match u64_asc_is_sorted(@arr[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    build_u64_asc_heap(arr, count, count / 2u64);
+                    drain_u64_asc_heap(arr, count);
+                }
+            }
     }
 }
 
