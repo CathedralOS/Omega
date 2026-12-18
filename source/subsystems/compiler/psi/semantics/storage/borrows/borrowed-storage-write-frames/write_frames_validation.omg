@@ -636,7 +636,10 @@ public machine forwarded_arg_targets_finish_slot(
                         false -> total,
                         true -> {
                             let next: u64 = slot_start + 1u64;
-                            insertion_sort(targets, slot_start, total, next);
+                            match is_non_decreasing(targets, next, total) {
+                                true -> {},
+                                false -> heapsort_targets(@mutable targets[slot_start..total])
+                            };
                             dedup_sorted(targets, slot_start, total, next, next)
                         }
                     };
@@ -668,45 +671,115 @@ public machine forwarded_arg_targets_finish_slot(
         }
     }
 
-    machine insert_down(
-        targets: @mutable [ForwardedArgTarget],
-        start: u64,
-        pos: u64
-    )
-        requires start <= pos && pos < targets.length
-        terminates by pos - start
+    machine is_non_decreasing(
+        targets: @[ForwardedArgTarget],
+        pos: u64,
+        end: u64
+    ) -> bool
+        requires pos > 0u64 && pos <= end && end <= targets.length
+        terminates by end - pos
     {
-        transition pos > start {
+        transition pos < end {
+            false -> true,
+            true -> {
+                transition arg_target_less(targets[pos], targets[pos - 1u64]) {
+                    true -> false,
+                    false -> is_non_decreasing(targets, pos + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine sift_down_targets(
+        arr: @mutable [ForwardedArgTarget],
+        heap_len: u64,
+        root: u64,
+        fuel: u64
+    )
+        requires heap_len <= arr.length && root < heap_len
+        terminates by fuel
+    {
+        transition fuel > 0u64 {
             false -> {},
             true -> {
-                let prev: ForwardedArgTarget = targets[pos - 1u64];
-                let curr: ForwardedArgTarget = targets[pos];
-                transition arg_target_less(curr, prev) {
+                let rem_m1: u64 = (heap_len - root) - 1u64;
+                match root < rem_m1 {
                     false -> {},
                     true -> {
-                        targets[pos - 1u64] = curr;
-                        targets[pos] = prev;
-                        insert_down(targets, start, pos - 1u64)
+                        let tail: u64 = rem_m1 - root;
+                        let left: u64 = heap_len - tail;
+                        let best: u64 = match tail > 1u64 {
+                            true -> {
+                                let right: u64 = heap_len - (tail - 1u64);
+                                match arg_target_less(arr[left], arr[right]) {
+                                    true -> right,
+                                    false -> left
+                                }
+                            },
+                            false -> left
+                        };
+                        match arg_target_less(arr[root], arr[best]) {
+                            false -> {},
+                            true -> {
+                                let tmp: ForwardedArgTarget = arr[root];
+                                arr[root] = arr[best];
+                                arr[best] = tmp;
+                                sift_down_targets(arr, heap_len, best, fuel - 1u64)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    machine insertion_sort(
-        targets: @mutable [ForwardedArgTarget],
-        start: u64,
-        end: u64,
-        idx: u64
+    machine heapify_targets(
+        arr: @mutable [ForwardedArgTarget],
+        len: u64,
+        remaining: u64
     )
-        requires start <= idx && idx <= end && end <= targets.length
-        terminates by end - idx
+        requires len <= arr.length && remaining <= len
+        terminates by remaining
     {
-        transition idx < end {
+        transition remaining > 0u64 {
             false -> {},
             true -> {
-                insert_down(targets, start, idx);
-                insertion_sort(targets, start, end, idx + 1u64)
+                let root: u64 = remaining - 1u64;
+                sift_down_targets(arr, len, root, 64u64);
+                heapify_targets(arr, len, root)
+            }
+        }
+    }
+
+    machine extract_targets(
+        arr: @mutable [ForwardedArgTarget],
+        heap_len: u64
+    )
+        requires heap_len <= arr.length
+        terminates by heap_len
+    {
+        transition heap_len > 1u64 {
+            false -> {},
+            true -> {
+                let last: u64 = heap_len - 1u64;
+                let tmp: ForwardedArgTarget = arr[0u64];
+                arr[0u64] = arr[last];
+                arr[last] = tmp;
+                sift_down_targets(arr, last, 0u64, 64u64);
+                extract_targets(arr, last)
+            }
+        }
+    }
+
+    machine heapsort_targets(
+        arr: @mutable [ForwardedArgTarget]
+    ) {
+        let len: u64 = arr.length;
+        transition len > 1u64 {
+            false -> {},
+            true -> {
+                heapify_targets(arr, len, len / 2u64);
+                extract_targets(arr, len)
             }
         }
     }

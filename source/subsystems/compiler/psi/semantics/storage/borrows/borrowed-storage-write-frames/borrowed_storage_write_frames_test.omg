@@ -966,3 +966,187 @@ public machine test_structural_locals_and_referents_unbounded_slices()
         }
     }
 }
+
+public machine test_forwarded_arg_targets_heapsort_slot_isolation()
+    satisfies BorrowedStorageWriteFramesTests::run
+    crashes? Trap
+{
+    mutable cursor: |wf|::ForwardedArgTargetsCursor = |wf|::ForwardedArgTargetsCursor { slot_count: 0u64, target_count: 0u64 };
+    mutable offsets: [u32; 5];
+    mutable targets: [|wf|::ForwardedArgTarget; 128];
+    assert_true(|ep|::forwarded_arg_targets_init(@mutable cursor, @mutable offsets[..]));
+
+    // Slot 0: 4 sentinel targets (must not be disturbed by heapsorting Slot 1).
+    let s0_a: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+        kind: |wf|::ARG_TARGET_OPAQUE,
+        formal: 9u32,
+        field_path_id: 99u64
+    };
+    let s0_b: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+        kind: |wf|::ARG_TARGET_EXACT,
+        formal: 2u32,
+        field_path_id: 5u64
+    };
+    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_a));
+    assert_true(|ep|::forwarded_arg_targets_push(@mutable cursor, @mutable targets[..], s0_b));
+    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+
+    // Slot 1: 72 unsorted targets (48 unique + 24 duplicates) across all 3 kinds.
+    push_unsorted_72(@mutable cursor, @mutable targets[..], 0u64);
+    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+
+    // Slot 2: 24 non-decreasing targets (12 unique, each duplicated twice) -> non-decreasing fast path.
+    push_non_decreasing_24(@mutable cursor, @mutable targets[..], 0u64);
+    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+
+    // Slot 3: 12 strictly sorted targets -> strictly-sorted fast path.
+    push_strict_12(@mutable cursor, @mutable targets[..], 0u64);
+    assert_true(|ep|::forwarded_arg_targets_finish_slot(@mutable cursor, @mutable offsets[..], @mutable targets[..]));
+
+    assert_true(cursor.slot_count == 4u64 && cursor.target_count == 74u64);
+
+    // Verify Slot 0 untouched.
+    let sp0: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 0u32);
+    assert_true(sp0.start == 0u64 && sp0.end == 2u64);
+    assert_true(|wf|::arg_target_eq(targets[0u64], s0_b) && |wf|::arg_target_eq(targets[1u64], s0_a));
+
+    // Verify Slot 1 has all 48 unique targets in exact lexicographical order at [2..50).
+    let sp1: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 1u32);
+    assert_true(sp1.start == 2u64 && sp1.end == 50u64);
+    verify_slot1_48(@targets[..], 0u64);
+
+    // Verify Slot 2 compacted from 24 -> 12 at [50..62).
+    let sp2: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 2u32);
+    assert_true(sp2.start == 50u64 && sp2.end == 62u64);
+    verify_linear_12(@targets[..], 50u64, 0u64);
+
+    // Verify Slot 3 kept 12 strictly sorted targets at [62..74).
+    let sp3: |wf|::ForwardedArgSlotSpan = |ep|::forwarded_arg_targets_slot_span(@cursor, @offsets[..], 3u32);
+    assert_true(sp3.start == 62u64 && sp3.end == 74u64);
+    verify_linear_12(@targets[..], 62u64, 0u64);
+
+    machine make_target_from_rank(
+        rank: u64
+    ) -> |wf|::ForwardedArgTarget
+        requires rank < 48u64
+    {
+        let kind_u64: u64 = rank / 16u64;
+        let rem: u64 = rank % 16u64;
+        let formal_u64: u64 = rem / 4u64;
+        let field_id: u64 = (rem % 4u64) * 10u64 + 1u64;
+        |wf|::ForwardedArgTarget {
+            kind: kind_u64 as u8,
+            formal: formal_u64 as u32,
+            field_path_id: field_id
+        }
+    }
+
+    machine push_unsorted_72(
+        cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+        targets: @mutable [|wf|::ForwardedArgTarget],
+        i: u64
+    )
+        requires i <= 72u64
+        crashes? Trap
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let rank: u64 = match i < 48u64 {
+                    true -> (i * 29u64 + 7u64) % 48u64,
+                    false -> ((i - 48u64) * 17u64 + 5u64) % 48u64
+                };
+                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, make_target_from_rank(rank)));
+                push_unsorted_72(cursor, targets, i + 1u64)
+            }
+        }
+    }
+
+    machine push_non_decreasing_24(
+        cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+        targets: @mutable [|wf|::ForwardedArgTarget],
+        i: u64
+    )
+        requires i <= 24u64
+        crashes? Trap
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            false -> {},
+            true -> {
+                let k: u64 = i / 2u64;
+                let t: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+                    kind: |wf|::ARG_TARGET_WHOLE,
+                    formal: k as u32,
+                    field_path_id: k * 3u64
+                };
+                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, t));
+                push_non_decreasing_24(cursor, targets, i + 1u64)
+            }
+        }
+    }
+
+    machine push_strict_12(
+        cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+        targets: @mutable [|wf|::ForwardedArgTarget],
+        i: u64
+    )
+        requires i <= 12u64
+        crashes? Trap
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            false -> {},
+            true -> {
+                let t: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+                    kind: |wf|::ARG_TARGET_WHOLE,
+                    formal: i as u32,
+                    field_path_id: i * 3u64
+                };
+                assert_true(|ep|::forwarded_arg_targets_push(cursor, targets, t));
+                push_strict_12(cursor, targets, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_slot1_48(
+        targets: @[|wf|::ForwardedArgTarget],
+        i: u64
+    )
+        requires targets.length >= 50u64 && i <= 48u64
+        crashes? Trap
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            false -> {},
+            true -> {
+                assert_true(|wf|::arg_target_eq(targets[2u64 + i], make_target_from_rank(i)));
+                verify_slot1_48(targets, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_linear_12(
+        targets: @[|wf|::ForwardedArgTarget],
+        base: u64,
+        i: u64
+    )
+        requires base <= 100u64 && base + 12u64 <= targets.length && i <= 12u64
+        crashes? Trap
+        terminates by 12u64 - i
+    {
+        transition i < 12u64 {
+            false -> {},
+            true -> {
+                let expected: |wf|::ForwardedArgTarget = |wf|::ForwardedArgTarget {
+                    kind: |wf|::ARG_TARGET_WHOLE,
+                    formal: i as u32,
+                    field_path_id: i * 3u64
+                };
+                assert_true(|wf|::arg_target_eq(targets[base + i], expected));
+                verify_linear_12(targets, base, i + 1u64)
+            }
+        }
+    }
+}
