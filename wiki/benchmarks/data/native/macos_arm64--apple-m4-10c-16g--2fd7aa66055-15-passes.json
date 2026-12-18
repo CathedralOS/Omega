@@ -1,0 +1,259 @@
+{
+  "revision": "2fd7aa660551e908c2d16b6f4a371e9ca1bb5bb2",
+  "date": "2026-12-18",
+  "os": "macOS 27.0.1",
+  "rust": "1.100.1",
+  "machine": "Apple M4 (10 cores, 16 GiB)",
+  "method": "All five Omega kernels used the same 15 optimization passes on the listed revision. The raw timings include the pass list. Sample build times are unchanged from the prior run. Rust used rustc -O, ARM NEON for SIMD and the benchmark profile for the lexer in table mode. Run order alternated after one warmup. Runtime excludes startup. Build time includes linking.",
+  "samples": [
+    {
+      "label": "Numerical",
+      "kind": "runtime",
+      "work": "6,400,000 steps",
+      "iterations": 25000,
+      "seed": 1337,
+      "checksum": "4220119318516040904",
+      "omega_ms": [
+        42.938834,
+        42.936334,
+        43.344042,
+        43.351167,
+        43.463083,
+        43.517167,
+        42.9965,
+        43.013875,
+        43.627958,
+        43.601709
+      ],
+      "rust_ms": [
+        61.514916,
+        61.654583,
+        62.0615,
+        62.382417,
+        62.371792,
+        62.297625,
+        61.526166,
+        61.891416,
+        62.18725,
+        62.464708
+      ]
+    },
+    {
+      "label": "Aggregate memory",
+      "kind": "runtime",
+      "work": "2,560,000 records",
+      "iterations": 10000,
+      "seed": 4242,
+      "checksum": "407038399449500783",
+      "omega_ms": [
+        5.986167,
+        5.974584,
+        6.06225,
+        5.973792,
+        5.969958,
+        6.029333,
+        5.987792,
+        5.994209,
+        6.009417,
+        6.10675
+      ],
+      "rust_ms": [
+        3.755833,
+        3.722208,
+        3.742333,
+        3.778042,
+        3.762709,
+        3.816208,
+        3.911916,
+        3.777667,
+        3.8835,
+        3.751917
+      ]
+    },
+    {
+      "label": "Function calls",
+      "kind": "runtime",
+      "work": "5,120,000 dispatches",
+      "iterations": 40000,
+      "seed": 7777,
+      "checksum": "14097135984413816762",
+      "omega_ms": [
+        41.574458,
+        42.173042,
+        41.750667,
+        41.734458,
+        41.933708,
+        41.463542,
+        41.470708,
+        41.994667,
+        42.209667,
+        41.866
+      ],
+      "rust_ms": [
+        32.838584,
+        32.923417,
+        33.189792,
+        33.200083,
+        33.231083,
+        33.068834,
+        32.880125,
+        32.973083,
+        33.152708,
+        33.31175
+      ]
+    },
+    {
+      "label": "SIMD",
+      "kind": "runtime",
+      "work": "10,240,000 lanes",
+      "iterations": 40000,
+      "seed": 9001,
+      "checksum": "9325280819600760624",
+      "omega_ms": [
+        2.559125,
+        2.558417,
+        2.559625,
+        2.56025,
+        2.591209,
+        2.559875,
+        2.564291,
+        2.547833,
+        2.592667,
+        2.559584
+      ],
+      "rust_ms": [
+        1.817667,
+        1.828541,
+        1.81425,
+        1.89675,
+        1.834583,
+        1.820958,
+        1.814708,
+        1.826417,
+        1.857,
+        1.823625
+      ]
+    },
+    {
+      "label": "Lexer",
+      "kind": "runtime",
+      "work": "130,150,000 bytes",
+      "iterations": 400,
+      "seed": null,
+      "checksum": "18232661176523922053",
+      "tokens": 39982400,
+      "corpus": [
+        "build.omg",
+        "arena_slab.omg",
+        "flat_ir.omg",
+        "program.omg"
+      ],
+      "omega_ms": [
+        113.411625,
+        115.257208,
+        115.620208,
+        115.888792,
+        116.482958,
+        114.217459,
+        120.235458,
+        116.671291,
+        116.354792,
+        116.192958
+      ],
+      "rust_ms": [
+        89.921583,
+        91.248417,
+        91.423084,
+        91.020458,
+        90.496709,
+        89.858625,
+        90.555958,
+        91.666625,
+        92.233125,
+        91.415041
+      ]
+    },
+    {
+      "label": "Empty program",
+      "kind": "build",
+      "work": "Fresh build",
+      "omega_ms": [
+        94.258625,
+        90.908125,
+        91.609708,
+        92.327458,
+        90.981625,
+        92.040125
+      ],
+      "rust_ms": [
+        76.921083,
+        76.164584,
+        75.852042,
+        75.608709,
+        77.130667,
+        75.033542
+      ]
+    },
+    {
+      "label": "Prime sieve",
+      "kind": "build",
+      "work": "Fresh build",
+      "omega_ms": [
+        508.212417,
+        509.895083,
+        501.64825,
+        506.415667,
+        508.855125,
+        505.390875
+      ],
+      "rust_ms": [
+        98.670375,
+        97.913542,
+        97.280416,
+        97.195167,
+        98.784333,
+        98.713666
+      ]
+    },
+    {
+      "label": "Mandelbrot",
+      "kind": "build",
+      "work": "Fresh build",
+      "omega_ms": [
+        535.760208,
+        543.764083,
+        541.808792,
+        543.971584,
+        536.066958,
+        542.28525
+      ],
+      "rust_ms": [
+        93.494459,
+        95.08325,
+        91.7395,
+        93.338583,
+        94.159833,
+        91.941875
+      ]
+    }
+  ],
+  "compiler_revision": "ef89ea1a3bf1e4410ecea1b09614a6ece17e934e",
+  "previous": "macos_arm64--apple-m4-10c-16g--2fd7aa66055.json",
+  "optimization_passes": [
+    "ControlFlowCleanup",
+    "SparseConditionalConstantPropagation",
+    "CopyPropagation",
+    "GlobalValueNumbering",
+    "DeadPureScalarElimination",
+    "ProofCheckElision",
+    "SelectedAcyclicCallInlining",
+    "SelectedPackedVectorPromotion",
+    "SelectedScalarCleanup",
+    "SelectedStoredLoadForwarding",
+    "SelectedAddressOffsetFold",
+    "LoopInvariantScalarMotion",
+    "TargetInstructionFusion",
+    "TargetScalarCleanup",
+    "PostAllocPeephole"
+  ]
+}
