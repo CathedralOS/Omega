@@ -1156,3 +1156,39 @@ public machine test_owned_backedge_preserves_snapshots_and_parallel_swaps()
     second.words[11u64] = 19u64;
     require_true(rotate_records(fixed, first, second, 5u64));
 }
+
+// Inline copies can pass the cached address of their result directly to
+// a call. The original record must still be intact after the call returns.
+data InlineRecord [copy] {
+    words: [u64; 6];
+}
+
+machine change_inline_snapshot(
+    snapshot: @mutable InlineRecord
+) {
+    snapshot.words[5u64] = 41u64;
+}
+
+machine preserve_inline_record(
+    original: InlineRecord,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    mutable snapshot: InlineRecord = original;
+    change_inline_snapshot(@mutable snapshot);
+    transition {
+        snapshot.words[5u64] != 41u64 || original.words[5u64] != 23u64 -> false,
+        remaining > 0u64 -> preserve_inline_record(original, remaining - 1u64),
+        _ -> true
+    }
+}
+
+public machine test_inline_copy_keeps_a_mutable_call_argument_private()
+    satisfies SharedParametersTests::run
+    crashes? Trap
+{
+    mutable original: InlineRecord;
+    original.words[5u64] = 23u64;
+    require_true(preserve_inline_record(original, 2u64));
+}

@@ -690,6 +690,26 @@ fn obligation_origins(
         .map_or(&[], |table| table.obligation_origins())
 }
 
+/// Block order is execution order. A later pass can insert a release with
+/// a fresh ID before an earlier operation. Try the dense offset first, then
+/// check the same block for an exact ID, including across those insertions.
+fn block_contains_operation(
+    operations: &[terminal_psi::Operation],
+    operation_id: semantic_vocabulary::OperationId,
+) -> bool {
+    let Some(first) = operations.first() else {
+        return false;
+    };
+    let offset = operation_id.get().checked_sub(first.id.get());
+    offset
+        .and_then(|index| usize::try_from(index).ok())
+        .and_then(|index| operations.get(index))
+        .is_some_and(|operation| operation.id == operation_id)
+        || operations
+            .iter()
+            .any(|operation| operation.id == operation_id)
+}
+
 /// The optimization unit is an independent inventory of admitted checks. A
 /// comparison of downstream tables alone cannot see a missing first table.
 fn verify_accepted_site_facts(
@@ -743,12 +763,7 @@ fn verify_accepted_site_facts(
                                 .machine(site.machine)?
                                 .block(&id)
                         })
-                        .is_some_and(|block| {
-                            block
-                                .operations
-                                .binary_search_by_key(&op, |operation| operation.id)
-                                .is_ok()
-                        })
+                        .is_some_and(|block| block_contains_operation(&block.operations, op))
             }
             (
                 SealedSiteOwner::Terminator(block),
@@ -1207,6 +1222,29 @@ mod fact_transport_accounting_tests {
     use super::*;
     use operation_evidence::value_ranges::{MachineValueRanges, ProvedValueRanges, ValueRange};
     use semantic_vocabulary::{MachineId, ValueId};
+
+    #[test]
+    fn sealed_site_lookup_respects_execution_order_and_block_membership() {
+        use semantic_vocabulary::OperationId;
+        use terminal_psi::{Operation, OperationKind, OperationResult};
+
+        let operation = |id| {
+            Operation::unsuspended(
+                OperationId::new(id).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BooleanConstant { value: true },
+            )
+        };
+        // The middle instruction was inserted after its neighbours were numbered.
+        let block = [operation(1), operation(5), operation(2), operation(3)];
+        for row in &block {
+            assert!(block_contains_operation(&block, row.id));
+        }
+        let other_block = [operation(4)];
+        assert!(!block_contains_operation(&block, other_block[0].id));
+        assert!(!block_contains_operation(&other_block, block[2].id));
+        assert!(!block_contains_operation(&[], block[0].id));
+    }
 
     fn sample_proved_ranges(max_parameter: i128) -> ProvedValueRanges {
         let machine = MachineId::new(1).expect("machine id");
