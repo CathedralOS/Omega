@@ -309,7 +309,8 @@ public machine check_single_subject_exhaustiveness(
 }
 
 // Checks multi-axis finite pattern-matrix exhaustiveness and guard mutation stability
-// via `exhaustiveness/matrix_search` and `exhaustiveness/subjects_and_stability`.
+// via `exhaustiveness/matrix_search` and `exhaustiveness/subjects_and_stability` using
+// legacy 64-entry guard worklist / 64-step / 16-axis stack buffers.
 public machine check_matrix_exhaustiveness(
     axes: @[|exh_mat|::FiniteAxis],
     arm_ranges: @[|exh_mat|::ArmRange],
@@ -321,17 +322,54 @@ public machine check_matrix_exhaustiveness(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
+    mutable mutation_worklist: [u32; 64];
+    mutable assignment: [u64; MATRIX_AXIS_CAPACITY];
+    check_matrix_exhaustiveness_with_scratch(
+        axes,
+        arm_ranges,
+        constraints,
+        guard_expr_nodes,
+        guard_root_index,
+        @mutable mutation_worklist[..],
+        64u64,
+        @mutable assignment[..],
+        work_budget,
+        span_start,
+        span_end,
+        typed
+    )
+}
+
+// Checks multi-axis finite pattern-matrix exhaustiveness and guard mutation stability
+// with caller-supplied guard worklist, guard step budget, and axis assignment scratch,
+// lifting the legacy 64-node guard and 16-axis caps while failing closed on undersized
+// or out-of-range guard inputs.
+public machine check_matrix_exhaustiveness_with_scratch(
+    axes: @[|exh_mat|::FiniteAxis],
+    arm_ranges: @[|exh_mat|::ArmRange],
+    constraints: @[|exh_mat|::ArmConstraint],
+    guard_expr_nodes: @[|exh_subj|::GuardExprNode],
+    guard_root_index: u32,
+    mutation_worklist: @mutable [u32],
+    guard_step_budget: u64,
+    assignment: @mutable [u64],
+    work_budget: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
     typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
     let pass_plan: |exh_subj|::CoveragePassPlan = |exh_subj|::plan_coverage_binding_passes(axes.length);
     match pass_plan.needs_extra_passes {
         true -> {},
         false -> {}
     };
-    let guard_mutates: bool = match guard_expr_nodes.length > 0u64 && guard_expr_nodes.length <= 1048576u64 {
-        true -> {
-            mutable mutation_worklist: [u32; 64];
-            |exh_subj|::check_guard_storage_mutation_risk(guard_expr_nodes, guard_root_index, @mutable mutation_worklist[..], 64u64)
-        },
+    let guard_mutates: bool = match guard_expr_nodes.length > 0u64 {
+        true ->
+            match guard_expr_nodes.length <= 1048576u64 && mutation_worklist.length >= 1u64 && mutation_worklist.length <= 1048576u64 && guard_step_budget <= 1048576u64 {
+                true -> |exh_subj|::check_guard_storage_mutation_risk(guard_expr_nodes, guard_root_index, mutation_worklist, guard_step_budget),
+                false -> true
+            },
         false -> false
     };
     transition guard_mutates {
@@ -340,14 +378,7 @@ public machine check_matrix_exhaustiveness(
             false
         },
         false -> {
-            mutable assignment: [u64; MATRIX_AXIS_CAPACITY];
-            let matrix_result: |exh_mat|::MatrixResult = |exh_mat|::first_uncovered_assignment(
-                axes,
-                arm_ranges,
-                constraints,
-                @mutable assignment[..],
-                work_budget
-            );
+            let matrix_result: |exh_mat|::MatrixResult = |exh_mat|::first_uncovered_assignment(axes, arm_ranges, constraints, assignment, work_budget);
             transition matrix_result.status == 0u8 {
                 true -> true,
                 false -> {
