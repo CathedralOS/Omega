@@ -1,0 +1,736 @@
+//! Generic argument canonicalization, trait/service satisfaction, and symbol/machine binding tables.
+
+use super::*;
+
+impl<'a> SideTableContext<'a> {
+    pub(in super::super) fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
+            return match self.prepared.const_value(const_id)? {
+                PreparedConstValue::Uint(v) => Some(v),
+                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                _ => None,
+            };
+        }
+        let arg_ty = TypeId::new(raw_arg)?;
+        self.resolve_const_type_arg_u64(arg_ty)
+    }
+
+    pub(super) fn canonicalize_generic_arg(
+        &self,
+        raw_arg: u32,
+        spec_type_args: &[u32],
+        depth: u8,
+    ) -> (CanonicalGenericArg, bool) {
+        if depth > 8 {
+            return (CanonicalGenericArg::Raw(raw_arg), false);
+        }
+        if let Some(const_value) = self.resolve_raw_const_arg_u64(raw_arg) {
+            return (CanonicalGenericArg::ConstU64(const_value), false);
+        }
+        if let Some(arg_type) = TypeId::new(raw_arg)
+            && let Some(arg_row) = self.typed.type_pool.row(arg_type)
+        {
+            match arg_row.kind {
+                TypeKind::GenericParam => {
+                    if let Some(&concrete_raw) = spec_type_args.get(arg_row.data_second as usize)
+                        && concrete_raw != raw_arg
+                    {
+                        let (canonical, _) =
+                            self.canonicalize_generic_arg(concrete_raw, &[], depth + 1);
+                        return (canonical, true);
+                    }
+                }
+                TypeKind::GenericInstance => {
+                    let owner_symbol = arg_row.data_first;
+                    let nested_raw = self
+                        .typed
+                        .type_pool
+                        .arguments_slice(arg_row.data_second, arg_row.data_third);
+                    let mut nested_args = Vec::with_capacity(nested_raw.len());
+                    let mut substituted_any = false;
+                    for &nested_arg in nested_raw {
+                        let (canonical, substituted) =
+                            self.canonicalize_generic_arg(nested_arg, spec_type_args, depth + 1);
+                        nested_args.push(canonical);
+                        substituted_any |= substituted;
+                    }
+                    return (
+                        CanonicalGenericArg::GenericInstance {
+                            owner_symbol,
+                            args: nested_args,
+                        },
+                        substituted_any,
+                    );
+                }
+                _ => {}
+            }
+        }
+        (CanonicalGenericArg::Raw(raw_arg), false)
+    }
+
+    pub(super) fn canonicalize_generic_args(
+        &self,
+        raw_args: &[u32],
+        spec_type_args: &[u32],
+    ) -> (Vec<CanonicalGenericArg>, bool) {
+        let mut canonical = Vec::with_capacity(raw_args.len());
+        let mut substituted_any = false;
+        for &raw_arg in raw_args {
+            let (arg, substituted) = self.canonicalize_generic_arg(raw_arg, spec_type_args, 0);
+            canonical.push(arg);
+            substituted_any |= substituted;
+        }
+        (canonical, substituted_any)
+    }
+
+    pub(crate) fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
+        if let Some(length) = self.typed.type_pool.const_u64_value(arg_ty) {
+            return Some(length);
+        }
+        let row = self.typed.type_pool.row(arg_ty)?;
+        match row.kind {
+            TypeKind::ConstInteger => {
+                Some(u64::from(row.data_second) | (u64::from(row.data_third) << 32))
+            }
+            TypeKind::Data => {
+                let symbol_id = row.data_first;
+                if let Some(val) = self.prepared.symbol_const_value(symbol_id) {
+                    return match val {
+                        PreparedConstValue::Uint(v) => Some(v),
+                        PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                        _ => None,
+                    };
+                }
+                if let Some(item_handle) = self.item_for_symbol(symbol_id)
+                    && let Item::Const(const_def) = self.syntax.items.item(item_handle)
+                    && let syntax_trees::expression::ExpressionNode::Integer(lit) =
+                        self.syntax.expressions.expression(const_def.value())
+                {
+                    return lit.value_u64();
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn evaluate_const_u64_expression(
+        &self,
+        expr_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_params: bool,
+        depth: usize,
+    ) -> Option<u64> {
+        if depth >= 16 {
+            return None;
+        }
+        let from_prepared = |val: PreparedConstValue| match val {
+            PreparedConstValue::Uint(length) => Some(length),
+            PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+            _ => None,
+        };
+        if let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
+            && let Some(val) = self
+                .prepared
+                .expression_const_value(expr_slot)
+                .and_then(from_prepared)
+        {
+            return Some(val);
+        }
+        match self.syntax.expressions.expression(expr_handle) {
+            syntax_trees::expression::ExpressionNode::Integer(lit) => lit.value_u64(),
+            syntax_trees::expression::ExpressionNode::Name { .. } => {
+                let symbol = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expr_handle)?;
+                if let Some(value) = self.prepared.symbol_const_value(symbol.raw()) {
+                    return from_prepared(value);
+                }
+                if let Some(item) = self.item_for_symbol(symbol.raw())
+                    && let Item::Const(constant) = self.syntax.items.item(item)
+                {
+                    return self.evaluate_const_u64_expression(constant.value(), false, depth + 1);
+                }
+                if use_alias_const_params {
+                    return self
+                        .active_alias_const_params
+                        .iter()
+                        .find_map(|&(parameter, value)| (parameter == symbol).then_some(value));
+                }
+                None
+            }
+            syntax_trees::expression::ExpressionNode::Binary(binary) => {
+                let lhs = self.evaluate_const_u64_expression(
+                    binary.left,
+                    use_alias_const_params,
+                    depth + 1,
+                )?;
+                let rhs = self.evaluate_const_u64_expression(
+                    binary.right,
+                    use_alias_const_params,
+                    depth + 1,
+                )?;
+                match binary.operator {
+                    syntax_trees::expression::BinaryOperator::Add => lhs.checked_add(rhs),
+                    syntax_trees::expression::BinaryOperator::Subtract => lhs.checked_sub(rhs),
+                    syntax_trees::expression::BinaryOperator::Multiply => lhs.checked_mul(rhs),
+                    syntax_trees::expression::BinaryOperator::Divide => lhs.checked_div(rhs),
+                    syntax_trees::expression::BinaryOperator::Modulo => lhs.checked_rem(rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseAnd => Some(lhs & rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseOr => Some(lhs | rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseXor => Some(lhs ^ rhs),
+                    syntax_trees::expression::BinaryOperator::ShiftLeft => {
+                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shl(s))
+                    }
+                    syntax_trees::expression::BinaryOperator::ShiftRight => {
+                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shr(s))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn trait_name_for_record(&self, record_id: StructuralTypeId) -> Option<&str> {
+        self.trait_records
+            .iter()
+            .find(|(entry_id, _)| *entry_id == record_id)
+            .map(|(_, name)| name.as_str())
+    }
+
+    pub(in super::super) fn conformance_owner(&self, handle: ItemHandle) -> Option<SymbolId> {
+        self.resolved
+            .conformance_trait(self.resolved.item_symbol(self.dense_index, handle)?)
+    }
+
+    pub(in super::super) fn trait_satisfies(&self, supplied: SymbolId, required: SymbolId) -> bool {
+        if supplied == required {
+            return true;
+        }
+        let mut pending = vec![(supplied, required)];
+        let mut cursor = 0;
+        while let Some(&(implementation, requirement)) = pending.get(cursor) {
+            cursor += 1;
+            if implementation == requirement {
+                return true;
+            }
+            if let Some(definition) = self.trait_definition(implementation) {
+                let parents = self
+                    .syntax
+                    .type_references
+                    .type_reference_handles(definition.parents);
+                for parent in parents.iter().copied().chain(definition.refines) {
+                    if let Some(symbol) = self.resolved.type_symbol(self.dense_index, parent)
+                        && !pending.contains(&(symbol, requirement))
+                    {
+                        pending.push((symbol, requirement));
+                    }
+                }
+            }
+            if let Some(base) = self
+                .trait_definition(requirement)
+                .and_then(|definition| definition.refines)
+                && let Some(symbol) = self.resolved.type_symbol(self.dense_index, base)
+                && !pending.contains(&(implementation, symbol))
+            {
+                pending.push((implementation, symbol));
+            }
+        }
+        false
+    }
+
+    pub(in super::super) fn conformance_satisfies_trait(
+        &self,
+        handle: ItemHandle,
+        required: SymbolId,
+    ) -> bool {
+        self.conformance_owner(handle)
+            .is_some_and(|owner| self.trait_satisfies(owner, required))
+    }
+
+    pub(in super::super) fn boundary_requirement(
+        &self,
+        conformance: ItemHandle,
+        method: &str,
+    ) -> Option<super::super::BoundaryRequirement> {
+        let owner = self.conformance_owner(conformance)?;
+        let mut visited = Vec::new();
+        let mut found = None;
+        self.find_boundary_requirement_in_trait(owner, method, &mut visited, &mut found)?;
+        found
+    }
+
+    pub(super) fn find_boundary_requirement_in_trait(
+        &self,
+        owner: SymbolId,
+        method: &str,
+        visited: &mut Vec<SymbolId>,
+        found: &mut Option<super::super::BoundaryRequirement>,
+    ) -> Option<()> {
+        if visited.contains(&owner) {
+            return Some(());
+        }
+        visited.push(owner);
+        let item = self.item_for_symbol(owner.raw())?;
+        let Item::Trait(definition) = self.syntax.items.item(item) else {
+            return None;
+        };
+        if !definition.is_boundary {
+            return None;
+        }
+        for &handle in self.syntax.items.state_signatures(definition.machines) {
+            if self
+                .syntax
+                .items
+                .state_signature(handle)
+                .name
+                .as_str(self.syntax)
+                == method
+            {
+                let candidate = super::super::BoundaryRequirement {
+                    owner,
+                    signature: handle,
+                };
+                match found {
+                    None => *found = Some(candidate),
+                    Some(existing) if *existing == candidate => {}
+                    Some(_) => return None,
+                }
+            }
+        }
+        for &parent in self
+            .syntax
+            .type_references
+            .type_reference_handles(definition.parents)
+        {
+            let Some(parent_symbol) = self.resolved.type_symbol(self.dense_index, parent) else {
+                continue;
+            };
+            let Some(parent_item) = self.item_for_symbol(parent_symbol.raw()) else {
+                continue;
+            };
+            let Item::Trait(parent_def) = self.syntax.items.item(parent_item) else {
+                continue;
+            };
+            if !parent_def.is_boundary || parent_def.name.as_str(self.syntax) == "Calling" {
+                continue;
+            }
+            self.find_boundary_requirement_in_trait(parent_symbol, method, visited, found)?;
+        }
+        Some(())
+    }
+
+    pub(in super::super) fn boundary_service(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<SymbolId> {
+        let symbol = self.resolved.type_symbol(self.dense_index, reference)?;
+        let item = self.item_for_symbol(symbol.raw())?;
+        match self.syntax.items.item(item) {
+            syntax_trees::item::Item::Trait(definition)
+                if definition.is_boundary && definition.type_parameters.is_empty() =>
+            {
+                Some(symbol)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in super::super) fn intern_service_key(
+        &mut self,
+        key: ServiceKey,
+    ) -> semantic_vocabulary::ServiceId {
+        let position = self
+            .service_keys
+            .iter()
+            .position(|entry| *entry == key)
+            .unwrap_or_else(|| {
+                self.service_keys.push(key);
+                self.service_keys.len() - 1
+            });
+        semantic_vocabulary::ServiceId::new((position + 1) as u64).expect("nonzero service id")
+    }
+
+    pub(crate) fn lower_service_reaches(
+        &mut self,
+        reaches: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let handles: Vec<TypeReferenceHandle> = self
+            .syntax
+            .type_references
+            .type_reference_handles(reaches)
+            .to_vec();
+        let mut services = Vec::with_capacity(handles.len());
+        for handle in handles {
+            if let Some(owner) = self.resolved.type_symbol(self.dense_index, handle) {
+                // Only the resolved builtin grants the intrinsic assembly authority.
+                if self.resolved.intrinsic(owner.raw())
+                    == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl)
+                {
+                    services.push(self.intern_service_key(ServiceKey::Intrinsic(
+                        IntrinsicService::MachineControl,
+                    )));
+                    continue;
+                }
+                let mut stack = vec![owner];
+                let mut depth = 0usize;
+                while let Some(sym) = stack.pop()
+                    && depth < 16
+                {
+                    depth += 1;
+                    services.push(self.intern_service_key(ServiceKey::Declaration(sym)));
+                    if let Some(item) = self.item_for_symbol(sym.raw())
+                        && let syntax_trees::item::Item::Trait(trait_def) =
+                            self.syntax.items.item(item)
+                        && trait_def.is_boundary
+                    {
+                        let parent_refs: Vec<_> = self
+                            .syntax
+                            .type_references
+                            .type_reference_handles(trait_def.parents)
+                            .to_vec();
+                        for parent_ref in parent_refs {
+                            if let Some(parent_sym) =
+                                self.resolved.type_symbol(self.dense_index, parent_ref)
+                            {
+                                stack.push(parent_sym);
+                            }
+                        }
+                    }
+                }
+            } else {
+                // An unbound term must not grant authority to any declared service.
+                services.push(self.intern_service_key(ServiceKey::Unresolved(handle)));
+            }
+        }
+        services.sort_unstable();
+        services.dedup();
+        services
+    }
+
+    pub(in super::super) fn authored_invocations(
+        &mut self,
+        invokes: arena::HandleSpan<TypeReferenceHandle>,
+        parameters: arena::HandleSpan<syntax_trees::item::StateParameterHandle>,
+    ) -> Option<AuthoredInvocations> {
+        let syntax = self.syntax;
+        let mut entries = AuthoredInvocations::default();
+        for &reference in syntax.type_references.type_reference_handles(invokes) {
+            if let syntax_trees::types::TypeReferenceNode::Named(name) =
+                syntax.type_references.type_reference(reference)
+            {
+                let mut position = 0u32;
+                let mut matched = false;
+                for &handle in syntax.items.state_parameters(parameters) {
+                    let parameter = syntax.items.state_parameter(handle);
+                    let runtime = parameter.relevance == language_core::BindingRelevance::Relevant;
+                    if parameter.name.as_str(syntax) == name.as_str(syntax) {
+                        if !runtime {
+                            return None;
+                        }
+                        entries.parameters.push(position);
+                        matched = true;
+                        break;
+                    }
+                    position = position.checked_add(u32::from(runtime))?;
+                }
+                if matched {
+                    continue;
+                }
+            }
+            let owner = self.boundary_service(reference)?;
+            entries
+                .services
+                .push(self.intern_service_key(ServiceKey::Declaration(owner)));
+        }
+        entries.parameters.sort_unstable();
+        entries.parameters.dedup();
+        entries.services.sort_unstable();
+        entries.services.dedup();
+        Some(entries)
+    }
+
+    pub(crate) fn lower_service_invokes(
+        &mut self,
+        invokes: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Vec<semantic_vocabulary::ServiceId> {
+        let handles: Vec<TypeReferenceHandle> = self
+            .syntax
+            .type_references
+            .type_reference_handles(invokes)
+            .to_vec();
+        let mut services = Vec::with_capacity(handles.len());
+        for handle in handles {
+            if let Some(owner) = self.boundary_service(handle) {
+                services.push(self.intern_service_key(ServiceKey::Declaration(owner)));
+            }
+        }
+        services.sort_unstable();
+        services.dedup();
+        services
+    }
+
+    #[inline]
+    pub(super) fn ensure_symbol_slot(&mut self, symbol_id: u32) -> Option<usize> {
+        if symbol_id == 0
+            || prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some()
+        {
+            return None;
+        }
+        let slot_index = (symbol_id - 1) as usize;
+        if self.symbol_to_record.len() <= slot_index {
+            let new_len = slot_index + 1;
+            self.symbol_to_record.resize(new_len, None);
+            self.symbol_to_machine.resize(new_len, None);
+            self.symbol_to_boundary.resize(new_len, None);
+            self.symbol_to_item.resize(new_len, None);
+            self.symbol_to_conformance_member.resize(new_len, None);
+        }
+        Some(slot_index)
+    }
+
+    pub(crate) fn bind_symbol_item(&mut self, symbol_id: u32, item_handle: ItemHandle) {
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_item[slot_index] = Some(item_handle);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn item_for_symbol(&self, symbol_id: u32) -> Option<ItemHandle> {
+        if symbol_id == 0 {
+            return None;
+        }
+        self.symbol_to_item
+            .get((symbol_id - 1) as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn bind_conformance_member(
+        &mut self,
+        symbol_id: u32,
+        conformance_item: ItemHandle,
+        member_index: usize,
+    ) {
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_conformance_member[slot_index] = Some((conformance_item, member_index));
+        }
+    }
+
+    pub(crate) fn machine_source_for_symbol(&self, symbol_id: u32) -> Option<MachineSource> {
+        if let Some((conformance_symbol_id, member_index)) =
+            prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
+        {
+            let conformance_item = self.item_for_symbol(conformance_symbol_id)?;
+            if let Some(index) = self
+                .defaults
+                .iter()
+                .position(|entry| entry.symbol == symbol_id)
+            {
+                return Some(MachineSource::TraitDefault {
+                    conformance_item,
+                    index,
+                });
+            }
+            if let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+                && member_index
+                    < self
+                        .syntax
+                        .items
+                        .conformance_members(conformance.members)
+                        .len()
+            {
+                return Some(MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                });
+            }
+            return None;
+        }
+        if let Some(item_handle) = self.item_for_symbol(symbol_id)
+            && matches!(self.syntax.items.item(item_handle), Item::Machine(_))
+        {
+            return Some(MachineSource::Item(item_handle));
+        }
+        if symbol_id == 0 {
+            return None;
+        }
+        self.symbol_to_conformance_member
+            .get((symbol_id - 1) as usize)
+            .copied()
+            .flatten()
+            .map(
+                |(conformance_item, member_index)| MachineSource::ConformanceMember {
+                    conformance_item,
+                    member_index,
+                },
+            )
+    }
+
+    pub(in super::super) fn machine_state(
+        &self,
+        source: MachineSource,
+        index: usize,
+    ) -> Option<&'a syntax_trees::item::State> {
+        if let MachineSource::TraitDefault {
+            index: default_index,
+            ..
+        } = source
+        {
+            return (index == 0).then(|| &self.defaults[default_index].state);
+        }
+        let machine = self.machine_decl(source)?;
+        let handle = *self.syntax.items.state_handles(machine.states).get(index)?;
+        Some(self.syntax.items.state(handle))
+    }
+
+    pub(crate) fn machine_decl(&self, source: MachineSource) -> Option<&'a Machine> {
+        match source {
+            MachineSource::TraitDefault { index, .. } => Some(&self.defaults.get(index)?.machine),
+            MachineSource::Item(item_handle) => match self.syntax.items.item(item_handle) {
+                Item::Machine(machine_decl) => Some(machine_decl),
+                _ => None,
+            },
+            MachineSource::ConformanceMember {
+                conformance_item,
+                member_index,
+            } => {
+                let Item::Conformance(conformance) = self.syntax.items.item(conformance_item)
+                else {
+                    return None;
+                };
+                let members = self.syntax.items.conformance_members(conformance.members);
+                match members.get(member_index)? {
+                    ConformanceMember::Machine(machine_decl)
+                    | ConformanceMember::TraitDefault {
+                        machine: machine_decl,
+                        ..
+                    }
+                    | ConformanceMember::Synthesized(machine_decl) => Some(machine_decl),
+                    ConformanceMember::Selection { .. } => None,
+                }
+            }
+        }
+    }
+
+    pub(crate) fn bind_symbol_record(&mut self, symbol_id: u32, record_id: StructuralTypeId) {
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_record[slot_index] = Some(record_id);
+        }
+    }
+
+    pub(crate) fn unbind_record(&mut self, symbol_id: u32) {
+        if symbol_id == 0 {
+            return;
+        }
+        if let Some(slot) = self.symbol_to_record.get_mut((symbol_id - 1) as usize) {
+            *slot = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn record_for_symbol(&self, symbol_id: u32) -> Option<StructuralTypeId> {
+        if symbol_id == 0 {
+            return None;
+        }
+        self.symbol_to_record
+            .get((symbol_id - 1) as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub(crate) fn bind_symbol_machine(&mut self, symbol_id: u32, machine_id: MachineId) {
+        if prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some() {
+            self.conformance_method_symbol_to_machine
+                .insert(symbol_id, machine_id);
+            return;
+        }
+        if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
+            self.symbol_to_machine[slot_index] = Some(machine_id);
+        }
+    }
+
+    pub(crate) fn bind_item_machine(&mut self, item_handle: ItemHandle, machine_id: MachineId) {
+        if let Some((_, existing)) = self
+            .item_to_machine
+            .iter_mut()
+            .find(|(handle, _)| *handle == item_handle)
+        {
+            *existing = machine_id;
+        } else {
+            self.item_to_machine.push((item_handle, machine_id));
+        }
+    }
+
+    pub(crate) fn machine_for_item_handle(&self, item_handle: ItemHandle) -> Option<MachineId> {
+        self.item_to_machine
+            .iter()
+            .find_map(|&(handle, machine_id)| (handle == item_handle).then_some(machine_id))
+    }
+
+    pub(in super::super) fn static_machine_source(&self, argument: u32) -> Option<MachineSource> {
+        let symbol =
+            if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
+                self.prepared.specialization(target)?.declaration_symbol_id
+            } else {
+                prepared_source::side_table::decode_spec_symbol(argument)?
+            };
+        let target = SymbolId::new(symbol)
+            .and_then(|member| self.resolved.selected_machine(member))
+            .map_or(symbol, SymbolId::raw);
+        self.machine_source_for_symbol(target)
+    }
+
+    pub(in super::super) fn trait_definition(
+        &self,
+        symbol: SymbolId,
+    ) -> Option<&'a syntax_trees::item::TraitDefinition> {
+        let Item::Trait(definition) = self.syntax.items.item(self.item_for_symbol(symbol.raw())?)
+        else {
+            return None;
+        };
+        Some(definition)
+    }
+
+    pub(in super::super) fn static_conformance(&self, argument: u32) -> Option<ItemHandle> {
+        let symbol = prepared_source::side_table::decode_spec_symbol(argument).or_else(|| {
+            let row = self.typed.type_pool.row(TypeId::new(argument)?)?;
+            (row.kind == TypeKind::Data).then_some(row.data_first)
+        })?;
+        let item = self.item_for_symbol(symbol)?;
+        matches!(self.syntax.items.item(item), Item::Conformance(_)).then_some(item)
+    }
+
+    pub(in super::super) fn callback_machine(
+        &self,
+        argument: u32,
+        spec_args: &[u32],
+    ) -> Option<MachineId> {
+        if let Some(target) = prepared_source::side_table::decode_spec_callable(argument) {
+            return self.machine_for_spec(target);
+        }
+        let source = self.static_machine_source(argument)?;
+        let candidates: Vec<&LoweredMachinePlan> = self
+            .machine_plans
+            .iter()
+            .filter(|plan| plan.state_index == 0 && plan.source == source)
+            .collect();
+        if candidates.len() == 1 {
+            return Some(candidates[0].machine_id);
+        }
+        let enclosing_non_cb_args: Vec<u32> = spec_args
+            .iter()
+            .copied()
+            .filter(|&arg| (arg & 0x4000_0000) == 0)
+            .collect();
+        candidates
+            .iter()
+            .find(|plan| {
+                plan.spec_id.is_some_and(|plan_spec| {
+                    self.prepared.specialization_type_args(plan_spec)
+                        == enclosing_non_cb_args.as_slice()
+                })
+            })
+            .map(|plan| plan.machine_id)
+    }
+}
