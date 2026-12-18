@@ -1121,7 +1121,7 @@ public machine map_io_error_kind_to_wasi(
     }
 }
 
-data PathSegmentSpan [copy] {
+public data PathSegmentSpan [copy] {
     start: u64;
     len: u64;
 }
@@ -1296,17 +1296,19 @@ machine emit_normalized_segments_loop(
     }
 }
 
-// Mirrors `wasm/mod.rs::normalize_rel_path`: collapses `.` / `..`, rejects
-// leading `/`, `:` in segments, and escapes above root with `WASI_P1_EACCES`.
-public machine normalize_wasi_rel_path(
+// Mirrors `wasm/mod.rs::normalize_rel_path` with caller-supplied segment scratch:
+// collapses `.` / `..`, rejects leading `/`, `:` in segments, and escapes above
+// root with `WASI_P1_EACCES`, and fails closed with `WASI_P1_EINVAL` when active
+// depth exceeds `segments.length`.
+public machine normalize_wasi_rel_path_with_scratch(
     raw: @[u8],
+    segments: @mutable [PathSegmentSpan],
     out_buf: @mutable [u8]
 ) -> WasiPathNormalizeResult {
     transition (raw.length > 0u64 && raw[0u64] == 47u8) {
         true -> WasiPathNormalizeResult { errno: WASI_P1_EACCES, length: 0u64 },
         false -> {
-            mutable segments: [PathSegmentSpan; 64];
-            let collected: CollectSegmentsResult = collect_rel_path_segments_loop(raw, 0u64, false, 0u64, false, @mutable segments[..], 0u64);
+            let collected: CollectSegmentsResult = collect_rel_path_segments_loop(raw, 0u64, false, 0u64, false, segments, 0u64);
             transition (collected.errno != WASI_P1_ESUCCESS) {
                 true -> WasiPathNormalizeResult { errno: collected.errno, length: 0u64 },
                 false -> {
@@ -1320,7 +1322,7 @@ public machine normalize_wasi_rel_path(
                                 }
                             },
                         false ->
-                            match collected.count > 64u64 {
+                            match collected.count > segments.length {
                                 true -> WasiPathNormalizeResult { errno: WASI_P1_EINVAL, length: 0u64 },
                                 false -> emit_normalized_segments_loop(raw, @segments[..], collected.count, 0u64, out_buf, 0u64)
                             }
@@ -1329,4 +1331,13 @@ public machine normalize_wasi_rel_path(
             }
         }
     }
+}
+
+// Mirrors `wasm/mod.rs::normalize_rel_path` with a 64-segment fixed stack scratch.
+public machine normalize_wasi_rel_path(
+    raw: @[u8],
+    out_buf: @mutable [u8]
+) -> WasiPathNormalizeResult {
+    mutable segments: [PathSegmentSpan; 64];
+    normalize_wasi_rel_path_with_scratch(raw, @mutable segments[..], out_buf)
 }
