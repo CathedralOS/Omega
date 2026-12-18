@@ -11,24 +11,32 @@ public data ProjectionResult [copy] {
     first_projected_depth: u64;
 }
 
-machine has_prefix_loop(
-    path: @[u8; 32],
-    prefix: @[u8; 32],
-    idx: u64,
-    prefix_len: u64
+machine has_prefix_slice_loop(
+    path: @[u8],
+    prefix: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= prefix_len
-    requires prefix_len <= 32u64
-    terminates by prefix_len - idx
+    requires idx <= prefix.length && prefix.length <= path.length
+    terminates by prefix.length - idx
 {
-    transition idx < prefix_len {
+    transition idx < prefix.length {
         false -> true,
         true -> {
             transition (path[idx] == prefix[idx]) {
-                true -> has_prefix_loop(path, prefix, idx + 1u64, prefix_len),
+                true -> has_prefix_slice_loop(path, prefix, idx + 1u64),
                 false -> false
             }
         }
+    }
+}
+
+machine path_starts_with_slice(
+    path: @[u8],
+    prefix: @[u8]
+) -> bool {
+    transition (prefix.length <= path.length) {
+        true -> has_prefix_slice_loop(path, prefix, 0u64),
+        false -> false
     }
 }
 
@@ -36,8 +44,8 @@ machine path_starts_with(
     path: |gp|::GitPath32,
     prefix: |gp|::GitPath32
 ) -> bool {
-    transition (prefix.len <= path.len && prefix.len <= 32u64) {
-        true -> has_prefix_loop(@path.bytes, @prefix.bytes, 0u64, prefix.len),
+    transition (prefix.len <= path.len && path.len <= 32u64) {
+        true -> path_starts_with_slice(@path.bytes[0u64..path.len], @prefix.bytes[0u64..prefix.len]),
         false -> false
     }
 }
@@ -73,27 +81,6 @@ machine partition_point_loop(
             }
         },
         false -> lo
-    }
-}
-
-machine count_slashes_from_loop(
-    src: @[u8; 32],
-    idx: u64,
-    end: u64,
-    acc: u64
-) -> u64
-    requires idx <= end
-    requires end <= 32u64
-    terminates by end - idx
-{
-    transition (idx < end && acc < 32u64) {
-        true -> {
-            transition (src[idx] == 47u8) {
-                true -> count_slashes_from_loop(src, idx + 1u64, end, acc + 1u64),
-                false -> count_slashes_from_loop(src, idx + 1u64, end, acc)
-            }
-        },
-        false -> acc
     }
 }
 
@@ -149,7 +136,7 @@ machine project_slice_loop(
                                 false -> {
                                     transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
                                         true -> {
-                                            let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64);
+                                            let depth: u64 = |gp|::count_slashes_slice(@entry.path.bytes[prefix.len..entry.path.len]);
                                             transition (depth > max_depth) {
                                                 true ->
                                                     ProjectionResult {
@@ -319,6 +306,278 @@ public machine project_member_subtree(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_span_row_to_slice(
+    path_pool: @[u8],
+    row: |gp|::GitEntrySpanRow,
+    target: @[u8]
+) -> u64 {
+    let ro: u64 = row.path_offset;
+    let rl: u64 = row.path_len;
+    transition (ro <= path_pool.length && rl <= path_pool.length - ro && ro <= 18446744073709551615u64 - rl) {
+        true -> |gp|::cmp_git_path_slice(@path_pool[ro..ro + rl], target),
+        false -> 2u64
+    }
+}
+
+machine cmp_two_span_rows(
+    path_pool: @[u8],
+    a: |gp|::GitEntrySpanRow,
+    b: |gp|::GitEntrySpanRow
+) -> u64 {
+    let ao: u64 = a.path_offset;
+    let al: u64 = a.path_len;
+    let bo: u64 = b.path_offset;
+    let bl: u64 = b.path_len;
+    transition (ao <= path_pool.length && al <= path_pool.length - ao && ao <= 18446744073709551615u64 - al && bo <= path_pool.length && bl <= path_pool.length - bo
+            && bo <= 18446744073709551615u64 - bl) {
+        true -> |gp|::cmp_git_path_slice(@path_pool[ao..ao + al], @path_pool[bo..bo + bl]),
+        false -> 2u64
+    }
+}
+
+machine span_entries_strictly_sorted_step(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition idx >= entries.length {
+        true -> true,
+        false -> {
+            let cur: |gp|::GitEntrySpanRow = entries[idx];
+            let co: u64 = cur.path_offset;
+            let cl: u64 = cur.path_len;
+            let valid_cur: bool = co <= path_pool.length && cl <= path_pool.length - co && co <= 18446744073709551615u64 - cl;
+            transition (valid_cur && cmp_two_span_rows(path_pool, entries[idx - 1u64], cur) == 0u64) {
+                false -> false,
+                true -> span_entries_strictly_sorted_step(path_pool, entries, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine span_entries_strictly_sorted(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow]
+) -> bool {
+    transition entries.length == 0u64 {
+        true -> true,
+        false -> {
+            let first: |gp|::GitEntrySpanRow = entries[0u64];
+            let fo: u64 = first.path_offset;
+            let fl: u64 = first.path_len;
+            let valid_first: bool = fo <= path_pool.length && fl <= path_pool.length - fo && fo <= 18446744073709551615u64 - fl;
+            transition valid_first {
+                false -> false,
+                true -> span_entries_strictly_sorted_step(path_pool, entries, 1u64)
+            }
+        }
+    }
+}
+
+machine partition_point_span_loop(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow],
+    lo: u64,
+    hi: u64,
+    prefix: @[u8]
+) -> u64
+    requires lo <= hi && hi <= entries.length
+    ensures result <= entries.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            transition (cmp_span_row_to_slice(path_pool, entries[mid], prefix) == 0u64) {
+                true -> {
+                    transition (mid < hi && hi - (mid + 1u64) < span) {
+                        true -> partition_point_span_loop(path_pool, entries, mid + 1u64, hi, prefix),
+                        false -> lo
+                    }
+                },
+                false -> {
+                    transition (mid >= lo && mid - lo < span) {
+                        true -> partition_point_span_loop(path_pool, entries, lo, mid, prefix),
+                        false -> lo
+                    }
+                }
+            }
+        },
+        false -> lo
+    }
+}
+
+machine project_span_slice_loop(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow],
+    idx: u64,
+    prefix: @[u8],
+    max_entries: u64,
+    max_depth: u64,
+    projected: u64,
+    scanned: u64,
+    first_depth: u64
+) -> ProjectionResult
+    requires idx <= entries.length
+    requires projected <= idx && scanned <= idx
+    terminates by entries.length - idx
+{
+    transition (idx >= entries.length) {
+        true -> ProjectionResult {
+                err: |gp|::GIT_OK,
+                projected_count: projected,
+                entries_scanned: scanned,
+                first_projected_depth: first_depth
+            },
+        false -> {
+            let entry: |gp|::GitEntrySpanRow = entries[idx];
+            let eo: u64 = entry.path_offset;
+            let el: u64 = entry.path_len;
+            transition (eo <= path_pool.length && el <= path_pool.length - eo && eo <= 18446744073709551615u64 - el) {
+                false ->
+                    ProjectionResult {
+                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                        projected_count: projected,
+                        entries_scanned: scanned + 1u64,
+                        first_projected_depth: first_depth
+                    },
+                true -> {
+                    let entry_path: @[u8] = @path_pool[eo..eo + el];
+                    transition (prefix.length > 0u64 && !path_starts_with_slice(entry_path, prefix)) {
+                        true ->
+                            ProjectionResult {
+                                err: |gp|::GIT_OK,
+                                projected_count: projected,
+                                entries_scanned: scanned + 1u64,
+                                first_projected_depth: first_depth
+                            },
+                        false -> {
+                            transition (entry.kind < |gp|::KIND_TREE || entry.kind > |gp|::KIND_GITLINK) {
+                                true ->
+                                    ProjectionResult {
+                                        err: |gp|::ERR_UNSUPPORTED_ENTRY,
+                                        projected_count: projected,
+                                        entries_scanned: scanned + 1u64,
+                                        first_projected_depth: first_depth
+                                    },
+                                false -> {
+                                    transition (entry.kind == |gp|::KIND_GITLINK) {
+                                        true ->
+                                            ProjectionResult {
+                                                err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
+                                                projected_count: projected,
+                                                entries_scanned: scanned + 1u64,
+                                                first_projected_depth: first_depth
+                                            },
+                                        false -> {
+                                            transition (prefix.length <= entry_path.length) {
+                                                true -> {
+                                                    let depth: u64 = |gp|::count_slashes_slice(@entry_path[prefix.length..entry_path.length]);
+                                                    transition (depth > max_depth) {
+                                                        true ->
+                                                            ProjectionResult {
+                                                                err: |gp|::ERR_TOO_DEEP,
+                                                                projected_count: projected,
+                                                                entries_scanned: scanned + 1u64,
+                                                                first_projected_depth: first_depth
+                                                            },
+                                                        false -> {
+                                                            transition (projected + 1u64 > max_entries) {
+                                                                true ->
+                                                                    ProjectionResult {
+                                                                        err: |gp|::ERR_TOO_MANY_FILES,
+                                                                        projected_count: projected,
+                                                                        entries_scanned: scanned + 1u64,
+                                                                        first_projected_depth: first_depth
+                                                                    },
+                                                                false -> {
+                                                                    let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
+                                                                    project_span_slice_loop(
+                                                                        path_pool,
+                                                                        entries,
+                                                                        idx + 1u64,
+                                                                        prefix,
+                                                                        max_entries,
+                                                                        max_depth,
+                                                                        projected + 1u64,
+                                                                        scanned + 1u64,
+                                                                        next_first_depth
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false ->
+                                                    ProjectionResult {
+                                                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                                                        projected_count: projected,
+                                                        entries_scanned: scanned + 1u64,
+                                                        first_projected_depth: first_depth
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded span-backed member subtree projection using O(log N) partition_point
+// and prefix break over arbitrary sorted repository slices.
+public machine project_member_subtree_slice(
+    path_pool: @[u8],
+    entries: @[|gp|::GitEntrySpanRow],
+    member_prefix: @[u8],
+    max_entries: u64,
+    max_depth: u64
+) -> ProjectionResult {
+    transition !span_entries_strictly_sorted(path_pool, entries) {
+        true -> ProjectionResult {
+                err: |gp|::ERR_DUPLICATE_PATH,
+                projected_count: 0u64,
+                entries_scanned: 0u64,
+                first_projected_depth: 0u64
+            },
+        false -> {
+            match entries.length == 0u64 {
+                true -> ProjectionResult {
+                        err: |gp|::GIT_OK,
+                        projected_count: 0u64,
+                        entries_scanned: 0u64,
+                        first_projected_depth: 0u64
+                    },
+                false -> {
+                    let start: u64 = match member_prefix.length == 0u64 || cmp_span_row_to_slice(path_pool, entries[0u64], member_prefix) != 0u64 {
+                        true -> 0u64,
+                        false -> {
+                            let last_index: u64 = entries.length - 1u64;
+                            match cmp_span_row_to_slice(path_pool, entries[last_index], member_prefix) == 0u64 {
+                                true -> entries.length,
+                                false ->
+                                    match last_index <= 1u64 {
+                                        true -> 1u64,
+                                        false -> partition_point_span_loop(path_pool, entries, 1u64, last_index, member_prefix)
+                                    }
+                            }
+                        }
+                    };
+                    project_span_slice_loop(path_pool, entries, start, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64)
                 }
             }
         }
