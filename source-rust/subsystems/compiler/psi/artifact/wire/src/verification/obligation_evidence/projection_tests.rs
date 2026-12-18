@@ -158,10 +158,13 @@ fn exact_shift_seals_require_the_shift_site_and_original_count() {
         EvidenceSealValidator::new(&module, &decoded.seals)
             .validate_all()
             .unwrap();
-        match &mut module.machines[0].blocks[0].operations[3].kind {
-            OperationKind::ExactIntegerShiftLeft { count, .. }
-            | OperationKind::ExactIntegerShiftRight { count, .. } => *count = replacement,
-            _ => unreachable!(),
+        if let OperationKind::ExactIntegerShiftLeft { count, .. }
+        | OperationKind::ExactIntegerShiftRight { count, .. } =
+            &mut module.machines[0].blocks[0].operations[3].kind
+        {
+            *count = replacement;
+        } else {
+            unreachable!()
         }
         let changed = EvidenceSealValidator::new(&module, &decoded.seals);
         assert!(matches!(

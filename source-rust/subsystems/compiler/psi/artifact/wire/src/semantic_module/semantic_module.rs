@@ -221,7 +221,13 @@ pub fn decode_closed_parts_within(
     crate::EvidenceSealValidator::validate_all_seals(&module, seals, false).map_err(|error| {
         match error {
             crate::EvidenceSealValidationError::Codec(error) => error,
-            refusal => CodecError::InvalidOperationEvidence(refusal.to_string()),
+            refusal @ (crate::EvidenceSealValidationError::ModuleIdentityMismatch
+            | crate::EvidenceSealValidationError::UnknownSelectedMachine(_)
+            | crate::EvidenceSealValidationError::DuplicateSeal { .. }
+            | crate::EvidenceSealValidationError::UnownedSeal { .. }
+            | crate::EvidenceSealValidationError::SealMismatch { .. }) => {
+                CodecError::InvalidOperationEvidence(refusal.to_string())
+            }
         }
     })?;
     types.record_callables(&module);

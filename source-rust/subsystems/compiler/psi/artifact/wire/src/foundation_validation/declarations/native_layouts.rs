@@ -100,7 +100,10 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                     .ok_or_else(|| fail("native layout lost its exact semantic application"))?,
             ),
             StructuralRecordStorage::Authored(_) => None,
-            _ => {
+            StructuralRecordStorage::Packed
+            | StructuralRecordStorage::FiniteFamily
+            | StructuralRecordStorage::AccessView(_)
+            | StructuralRecordStorage::Accessor(_) => {
                 return Err(fail(
                     "planned native layout has no authored semantic storage",
                 ));

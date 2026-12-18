@@ -83,7 +83,15 @@ pub(crate) fn validate(
                     &when_false.arguments,
                     &when_false.cleanup_actions,
                 ),
-                _ => {
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => {
                     return malformed(
                         "assembly adjacency requires a jump or conditional terminator",
                     );

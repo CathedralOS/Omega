@@ -331,7 +331,12 @@ fn forwarded_proof_formal<'a>(
     let (formals, position) = match received {
         ProofTerm::InvocationFormal { position } => (invocation_formals, *position),
         ProofTerm::Formal { position } => (block_formals, *position),
-        _ => return Err(Error::SourceCarrierMismatch),
+        ProofTerm::Mathematical { .. }
+        | ProofTerm::MathematicalApplication { .. }
+        | ProofTerm::Array { .. }
+        | ProofTerm::Construction { .. }
+        | ProofTerm::Scalar(_)
+        | ProofTerm::Projection { .. } => return Err(Error::SourceCarrierMismatch),
     };
     let source = formals
         .get(position as usize)

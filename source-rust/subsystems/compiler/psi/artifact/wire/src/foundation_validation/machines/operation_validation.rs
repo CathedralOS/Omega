@@ -146,16 +146,17 @@ fn validate_reference_origin_path(
                 if field.relevance.is_erased() {
                     return malformed("structural path cannot select an erased structural field");
                 }
-                match &field.field_type {
-                    StructuralFieldType::Structural(next) => *next,
-                    leaf => {
-                        let Some(declaration) = leaf.canonical_leaf_type().and_then(|leaf| {
+                if let StructuralFieldType::Structural(next) = &field.field_type {
+                    *next
+                } else {
+                    let Some(declaration) =
+                        field.field_type.canonical_leaf_type().and_then(|leaf| {
                             leaf.leaf_declaration(module.types.structural_types.iter())
-                        }) else {
-                            return malformed("structural path must retain structural custody");
-                        };
-                        declaration.id
-                    }
+                        })
+                    else {
+                        return malformed("structural path must retain structural custody");
+                    };
+                    declaration.id
                 }
             }
             (
@@ -727,22 +728,66 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
                 return malformed("atomic access result disagrees with its event");
             }
         }
-        _ => {
+        OperationKind::ReadScalarApplication { .. }
+        | OperationKind::StorageAddress { .. }
+        | OperationKind::StorageAlignment { .. }
+        | OperationKind::PrimitiveScalarRead { .. }
+        | OperationKind::ByteSequencePredicate { .. }
+        | OperationKind::ByteSequenceEqual { .. }
+        | OperationKind::SelectMachine { .. }
+        | OperationKind::IntegerConstant { .. }
+        | OperationKind::BooleanConstant { .. }
+        | OperationKind::IeeeFloatConstant { .. }
+        | OperationKind::FloatResultPolicy { .. }
+        | OperationKind::IeeeFloatCompare { .. }
+        | OperationKind::ScalarRepresentationView { .. }
+        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
+        | OperationKind::BooleanNot { .. }
+        | OperationKind::BooleanEqual { .. }
+        | OperationKind::IntegerEqual { .. }
+        | OperationKind::IntegerLessThan { .. }
+        | OperationKind::IntegerLessOrEqual { .. }
+        | OperationKind::IntegerBitwiseNot { .. }
+        | OperationKind::IntegerBitOp { .. }
+        | OperationKind::IntegerWiden { .. }
+        | OperationKind::IntegerExactCast { .. }
+        | OperationKind::IntegerBitwiseAnd { .. }
+        | OperationKind::IntegerBitwiseOr { .. }
+        | OperationKind::IntegerBitwiseXor { .. }
+        | OperationKind::WrappingIntegerShiftLeft { .. }
+        | OperationKind::WrappingIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerShiftLeft { .. }
+        | OperationKind::ExactIntegerShiftRight { .. }
+        | OperationKind::ExactIntegerAdd { .. }
+        | OperationKind::ExactIntegerSubtract { .. }
+        | OperationKind::ExactIntegerMultiply { .. }
+        | OperationKind::ExactIntegerDivide { .. }
+        | OperationKind::ExactIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerDivide { .. }
+        | OperationKind::WrappingIntegerRemainder { .. }
+        | OperationKind::SaturatingIntegerDivide { .. }
+        | OperationKind::SaturatingIntegerRemainder { .. }
+        | OperationKind::WrappingIntegerAdd { .. }
+        | OperationKind::SaturatingIntegerAdd { .. }
+        | OperationKind::WrappingIntegerSubtract { .. }
+        | OperationKind::SaturatingIntegerSubtract { .. }
+        | OperationKind::WrappingIntegerMultiply { .. }
+        | OperationKind::SaturatingIntegerMultiply { .. }
+        | OperationKind::TrappingInteger { .. } => {
             if !matches!(operation.result, OperationResult::Scalar(_)) {
                 return malformed("scalar operation declares a Unit result");
             }
             terminal_semantics::validate_goal_free_scalar_leaf_types(operation, scalar_index)
                 .map_err(|error| {
                     use terminal_semantics::OperationSemanticError;
-                    CodecError::MalformedStructuralFoundation(match error {
-                        OperationSemanticError::UnknownValue(_) => {
-                            "scalar leaf operand has no unique declared value"
-                        }
-                        OperationSemanticError::ResultShapeMismatch(_) => {
-                            "scalar leaf result type disagrees with its operation"
-                        }
-                        _ => "scalar leaf operand types disagree with its operation",
-                    })
+                    let message = if matches!(error, OperationSemanticError::UnknownValue(_)) {
+                        "scalar leaf operand has no unique declared value"
+                    } else if matches!(error, OperationSemanticError::ResultShapeMismatch(_)) {
+                        "scalar leaf result type disagrees with its operation"
+                    } else {
+                        "scalar leaf operand types disagree with its operation"
+                    };
+                    CodecError::MalformedStructuralFoundation(message)
                 })?;
         }
     }
@@ -816,12 +861,17 @@ pub(in crate::foundation_validation) fn callee_exact_payloadless_return(
         let Some(producer) = callee.structural_places.iter().find_map(|place| {
             (place.id == *source)
                 .then_some(place.kind)
-                .and_then(|kind| match kind {
-                    StructuralPlaceKind::OperationResult {
+                .and_then(|kind| {
+                    if let StructuralPlaceKind::OperationResult {
                         producer,
                         structural_type,
-                    } if structural_type == result.structural_type => Some(producer),
-                    _ => None,
+                    } = kind
+                        && structural_type == result.structural_type
+                    {
+                        Some(producer)
+                    } else {
+                        None
+                    }
                 })
         }) else {
             return false;

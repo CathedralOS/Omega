@@ -714,7 +714,12 @@ pub(crate) mod proof_term_wire {
                     children.extend(fields.iter().map(|field| &field.term))
                 }
                 ProofTerm::Array { elements, .. } => children.extend(elements),
-                _ => {}
+                ProofTerm::Mathematical { .. }
+                | ProofTerm::MathematicalApplication { .. }
+                | ProofTerm::Formal { .. }
+                | ProofTerm::InvocationFormal { .. }
+                | ProofTerm::Scalar(_)
+                | ProofTerm::Projection { .. } => {}
             }
         }
 

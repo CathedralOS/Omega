@@ -327,9 +327,12 @@ fn assert_every_rule_and_judgment_is_listed(rules: &[ProofRule]) {
     assert_eq!(tags, (0..=34).collect::<Vec<u8>>(), "a rule is missing");
     let mut judgments = rules
         .iter()
-        .filter_map(|rule| match rule {
-            ProofRule::Primitive(judgment) => Some(judgment_tag(*judgment)),
-            _ => None,
+        .filter_map(|rule| {
+            if let ProofRule::Primitive(judgment) = rule {
+                Some(judgment_tag(*judgment))
+            } else {
+                None
+            }
         })
         .collect::<Vec<_>>();
     judgments.sort_unstable();

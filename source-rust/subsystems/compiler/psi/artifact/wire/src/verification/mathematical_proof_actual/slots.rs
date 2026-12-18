@@ -215,7 +215,10 @@ fn contains_mathematical_with(
                 pending.extend(fields.iter().map(|field| &field.term))
             }
             ProofTerm::Array { elements, .. } => pending.extend(elements),
-            _ => {}
+            ProofTerm::Formal { .. }
+            | ProofTerm::InvocationFormal { .. }
+            | ProofTerm::Scalar(_)
+            | ProofTerm::Projection { .. } => {}
         }
     }
     false
@@ -354,35 +357,27 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
         }
         for block in &owner.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
-                let direct = match &operation.kind {
-                    OperationKind::Call {
-                        callee,
-                        erased_proof_arguments,
-                        ..
-                    } => Some((1, callee, erased_proof_arguments)),
-                    OperationKind::CallUnit {
-                        callee,
-                        erased_proof_arguments,
-                        ..
-                    } => Some((2, callee, erased_proof_arguments)),
-                    OperationKind::CallStructuralScalar {
-                        callee,
-                        erased_proof_arguments,
-                        ..
-                    } => Some((3, callee, erased_proof_arguments)),
-                    OperationKind::CallStructuralWithScalarArguments {
-                        callee,
-                        erased_proof_arguments,
-                        ..
-                    } => Some((4, callee, erased_proof_arguments)),
-                    _ => None,
-                };
+                let direct = operation.module_invocation().and_then(|invocation| {
+                    let kind = if matches!(operation.kind, OperationKind::Call { .. }) {
+                        1u8
+                    } else if matches!(operation.kind, OperationKind::CallUnit { .. }) {
+                        2u8
+                    } else if matches!(operation.kind, OperationKind::CallStructuralScalar { .. }) {
+                        3u8
+                    } else if matches!(
+                        operation.kind,
+                        OperationKind::CallStructuralWithScalarArguments { .. }
+                    ) {
+                        4u8
+                    } else {
+                        return None;
+                    };
+                    Some((kind, invocation.callee, invocation.erased_proof_arguments))
+                });
                 if let Some((kind, callee, actuals)) = direct {
-                    module
-                        .machine(*callee)
-                        .ok_or(Error::SourceCarrierMismatch)?;
+                    module.machine(callee).ok_or(Error::SourceCarrierMismatch)?;
                     let contract = module
-                        .invocation_machine_contract(*callee, operation.required_contract)
+                        .invocation_machine_contract(callee, operation.required_contract)
                         .ok_or(Error::SourceCarrierMismatch)?;
                     let formals = &contract.erased_proof_formals;
                     if has_mathematical_with(&carriers, formals)
@@ -480,7 +475,15 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                         )),
                     ],
                 ),
-                _ => (0, [None, None]),
+                Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. }
+                | Terminator::StructuralCase { .. }
+                | Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::PrivilegeExit { .. } => (0, [None, None]),
             };
             for (kind, edge, target, actuals) in edges[..edge_count].iter().flatten().copied() {
                 let destination =

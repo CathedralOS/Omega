@@ -119,7 +119,15 @@ fn validate_encodable_shape(declaration: &StructuralTypeDeclaration) -> Result<(
                 "resolved sum storage cannot replace its target policy application",
             ));
         }
-        _ => {}
+        StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. } => {}
     }
     if !declaration.requires.is_empty()
         && !matches!(

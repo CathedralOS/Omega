@@ -808,7 +808,12 @@ fn machine_place_types(
                     .structural()
                     .filter(|result| result.place == place.id)
                     .map(|result| result.structural_type),
-                _ => place.kind.produced_structural_type(),
+                StructuralPlaceKind::OperationResult { .. }
+                | StructuralPlaceKind::ByteSequenceLiteral { .. }
+                | StructuralPlaceKind::ProviderAttachment { .. }
+                | StructuralPlaceKind::TrivialAffineLocal { .. } => {
+                    place.kind.produced_structural_type()
+                }
             };
             (place.id, declaration)
         })

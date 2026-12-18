@@ -47,21 +47,22 @@ fn fixed_descriptor_establishment(
     operation: &Operation,
     shape: &StructuralTypeShape,
 ) -> bool {
-    let (source, element, region) = match &operation.kind {
-        OperationKind::EstablishElementView {
-            source,
-            element,
-            region,
-            ..
-        }
-        | OperationKind::EstablishMutableElementView {
-            source,
-            element,
-            region,
-            ..
-        } => (source, *element, *region),
-        _ => return false,
+    let (OperationKind::EstablishElementView {
+        source,
+        element,
+        region,
+        ..
+    }
+    | OperationKind::EstablishMutableElementView {
+        source,
+        element,
+        region,
+        ..
+    }) = &operation.kind
+    else {
+        return false;
     };
+    let (source, element, region) = (source, *element, *region);
     let extent = structural_place_type(machine, source.place)
         .and_then(|root| validate_structural_path(module, root, &source.path).ok())
         .and_then(|collection| {
@@ -263,25 +264,23 @@ pub(crate) fn validate_element_view_fixed_array(
         return malformed("element-view fixed array requires a shared reference result");
     };
     let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
-    if !module
-        .structural_type(*referent)
-        .is_some_and(|row| match &row.shape {
-            StructuralTypeShape::FixedArray {
-                element: array_element,
-                length: array_length,
-            } => {
-                array_length.literal() == Some(*extent)
-                    && match element {
-                        Some(element) => *array_element == element,
-                        None => module.structural_type(*array_element).is_some_and(|row| {
-                            row.shape
-                                == StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte))
-                        }),
-                    }
-            }
-            _ => false,
-        })
-    {
+    if !module.structural_type(*referent).is_some_and(|row| {
+        if let StructuralTypeShape::FixedArray {
+            element: array_element,
+            length: array_length,
+        } = &row.shape
+        {
+            array_length.literal() == Some(*extent)
+                && match element {
+                    Some(element) => *array_element == element,
+                    None => module.structural_type(*array_element).is_some_and(|row| {
+                        row.shape == StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(byte))
+                    }),
+                }
+        } else {
+            false
+        }
+    }) {
         return malformed(
             "element-view fixed array requires the view's element at its stated extent",
         );
@@ -391,11 +390,11 @@ fn validate_element_memberships(
     else {
         return malformed("universal membership requires an element-view carrier");
     };
-    let source = match &operation.kind {
-        OperationKind::EstablishElementView { source, .. }
-        | OperationKind::EstablishMutableElementView { source, .. }
-        | OperationKind::ElementViewSubslice { source, .. } => source,
-        _ => return malformed("universal membership has no view introduction"),
+    let (OperationKind::EstablishElementView { source, .. }
+    | OperationKind::EstablishMutableElementView { source, .. }
+    | OperationKind::ElementViewSubslice { source, .. }) = &operation.kind
+    else {
+        return malformed("universal membership has no view introduction");
     };
     let position = machine
         .blocks

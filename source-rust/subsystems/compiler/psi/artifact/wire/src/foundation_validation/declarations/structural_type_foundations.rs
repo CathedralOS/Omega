@@ -371,8 +371,21 @@ fn validate_field_decl(
         }
         // Erased fields retain a normalized type identity, even for byte sequences.
         StructuralFieldType::Erased { .. } => Ok(()),
-        _ if field.relevance.is_erased() => malformed(erased_msg),
-        _ => Ok(()),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Structural(_) => {
+            if field.relevance.is_erased() {
+                malformed(erased_msg)
+            } else {
+                Ok(())
+            }
+        }
     }
 }
 
@@ -412,7 +425,16 @@ fn validate_field_storage_envelope(shape: &StructuralTypeShape) -> Result<(), Co
             .iter()
             .flat_map(|case| &case.fields)
             .any(|field| field.storage.is_some()),
-        _ => false,
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Record { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => false,
     };
     if direct_storage || case_storage {
         return malformed("field storage requires an authored record envelope");

@@ -522,10 +522,12 @@ fn validate_provider_scalar_contract(
 }
 
 fn non_truth_conjuncts(proposition: &Proposition) -> impl Iterator<Item = &Proposition> {
-    let slice = match proposition {
-        Proposition::Conjunction(parts) => parts.as_slice(),
-        Proposition::Truth => &[],
-        proposition => std::slice::from_ref(proposition),
+    let slice = if let Proposition::Conjunction(parts) = proposition {
+        parts.as_slice()
+    } else if matches!(proposition, Proposition::Truth) {
+        &[]
+    } else {
+        std::slice::from_ref(proposition)
     };
     slice
         .iter()

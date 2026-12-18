@@ -30,7 +30,9 @@ pub(crate) fn machine(
             terminal_psi::TerminalMachineResult::Structural(r) if r.place == place => {
                 Some(r.structural_type)
             }
-            _ => None,
+            terminal_psi::TerminalMachineResult::Unit
+            | terminal_psi::TerminalMachineResult::Scalar(_)
+            | terminal_psi::TerminalMachineResult::Structural(_) => None,
         })
     };
     let value = |id| {
@@ -63,37 +65,41 @@ pub(crate) fn machine(
     for operation in machine.operations() {
         use terminal_psi::OperationKind;
         let (arguments, routes): (&[ScalarTerm], &[terminal_psi::CrashRouteBucket]) =
-            match &operation.kind {
-                OperationKind::Call {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                }
-                | OperationKind::CallUnit {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                }
-                | OperationKind::CallMachine {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                }
-                | OperationKind::CallStructuralScalar {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                }
-                | OperationKind::CallStructuralWithScalarArguments {
-                    erased_arguments,
-                    crash_continuations,
-                    ..
-                } => (erased_arguments, crash_continuations),
-                OperationKind::CallStructural {
-                    crash_continuations,
-                    ..
-                } => (&[], crash_continuations),
-                _ => (&[], &[]),
+            if let OperationKind::Call {
+                erased_arguments,
+                crash_continuations,
+                ..
+            }
+            | OperationKind::CallUnit {
+                erased_arguments,
+                crash_continuations,
+                ..
+            }
+            | OperationKind::CallMachine {
+                erased_arguments,
+                crash_continuations,
+                ..
+            }
+            | OperationKind::CallStructuralScalar {
+                erased_arguments,
+                crash_continuations,
+                ..
+            }
+            | OperationKind::CallStructuralWithScalarArguments {
+                erased_arguments,
+                crash_continuations,
+                ..
+            } = &operation.kind
+            {
+                (erased_arguments, crash_continuations)
+            } else if let OperationKind::CallStructural {
+                crash_continuations,
+                ..
+            } = &operation.kind
+            {
+                (&[], crash_continuations)
+            } else {
+                (&[], &[])
             };
         if !arguments.is_empty() {
             scratch_scalars.clear();
@@ -173,7 +179,16 @@ pub(crate) fn machine(
                     )?;
                 }
             }
-            _ => {}
+            Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. }
+            | Terminator::Jump { .. }
+            | Terminator::Conditional { .. }
+            | Terminator::StructuralCase { .. }
+            | Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. }
+            | Terminator::PrivilegeExit { .. } => {}
         }
     }
     Ok(())
@@ -262,9 +277,38 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
         return Ok(());
     }
     let module = analyses.module();
-    let mut propositions = vec![proposition];
+    enum ValidationStep<'a> {
+        Proposition(&'a Proposition),
+        PopBinder,
+    }
+    let mut work = vec![ValidationStep::Proposition(proposition)];
+    let mut bound_binders: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
     let mut scalars = Vec::new();
-    while let Some(proposition) = propositions.pop() {
+    while let Some(step) = work.pop() {
+        let proposition = match step {
+            ValidationStep::Proposition(proposition) => proposition,
+            ValidationStep::PopBinder => {
+                if !scalars.is_empty() {
+                    let scoped_root = |place| {
+                        bound_binders
+                            .iter()
+                            .rev()
+                            .find(|(binder, _)| *binder == place)
+                            .map(|(_, carrier)| *carrier)
+                            .or_else(|| root_type(place))
+                    };
+                    validate_terms_in_place(
+                        module,
+                        &mut scalars,
+                        returned_stores,
+                        &scoped_root,
+                        value_type,
+                    )?;
+                }
+                bound_binders.pop();
+                continue;
+            }
+        };
         match proposition {
             semantic_vocabulary::integer_math_comparison_operands!(left, right) => {
                 let mut pending = vec![left, right];
@@ -285,7 +329,13 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                 for value in &clause.values {
                     match (value.carrier, &value.operand) {
                         (ClauseCarrier::Structural(carrier), ClauseOperand::Input(subject)) => {
-                            let Some(root) = root_type(subject.root()) else {
+                            let Some(root) = bound_binders
+                                .iter()
+                                .rev()
+                                .find(|(binder, _)| *binder == subject.root())
+                                .map(|(_, bound_carrier)| *bound_carrier)
+                                .or_else(|| root_type(subject.root()))
+                            else {
                                 return malformed("Identity input has no readable declared root");
                             };
                             let Some(endpoint) = canonical_structural_path_tip(
@@ -356,16 +406,54 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
                 scalars.push((b, false));
             }
             Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
-                propositions.extend(items)
+                work.extend(items.iter().map(ValidationStep::Proposition));
             }
             Proposition::Implication {
                 premise,
                 conclusion,
             } => {
-                propositions.push(premise);
-                propositions.push(conclusion);
+                work.push(ValidationStep::Proposition(premise));
+                work.push(ValidationStep::Proposition(conclusion));
             }
-            _ => {}
+            Proposition::IsMere(inner) | Proposition::Squash(inner) | Proposition::Boxed(inner) => {
+                work.push(ValidationStep::Proposition(inner));
+            }
+            Proposition::Universal {
+                carrier,
+                binder,
+                body,
+            } => {
+                if module.structural_type(*carrier).is_none() {
+                    return malformed("universal proposition names an unknown carrier type");
+                }
+                if !scalars.is_empty() {
+                    let scoped_root = |place| {
+                        bound_binders
+                            .iter()
+                            .rev()
+                            .find(|(bound, _)| *bound == place)
+                            .map(|(_, bound_carrier)| *bound_carrier)
+                            .or_else(|| root_type(place))
+                    };
+                    validate_terms_in_place(
+                        module,
+                        &mut scalars,
+                        returned_stores,
+                        &scoped_root,
+                        value_type,
+                    )?;
+                }
+                bound_binders.push((*binder, *carrier));
+                work.push(ValidationStep::PopBinder);
+                work.push(ValidationStep::Proposition(body));
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::ContentConservation(_) => {}
         }
     }
     if scalars.is_empty() {

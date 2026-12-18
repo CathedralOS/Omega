@@ -283,9 +283,12 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
             .types
             .structural_types
             .iter()
-            .filter_map(|declaration| match declaration.shape {
-                StructuralTypeShape::Reference { referent, .. } => Some(referent),
-                _ => None,
+            .filter_map(|declaration| {
+                if let StructuralTypeShape::Reference { referent, .. } = declaration.shape {
+                    Some(referent)
+                } else {
+                    None
+                }
             })
             .collect::<Vec<_>>();
         if referenced_targets.len() > 1
