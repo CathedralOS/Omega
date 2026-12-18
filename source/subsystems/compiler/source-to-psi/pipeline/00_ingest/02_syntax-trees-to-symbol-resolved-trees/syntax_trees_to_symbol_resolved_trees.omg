@@ -14,7 +14,7 @@ use {stage02_declaration_targets_and_domains}/call_and_transition_targets.omg as
 use {stage02_declared_types}/declared_types.omg;
 use {stage02_deferred_bodies}/demand_closure_and_partition.omg as s2_14;
 use {stage02_domain_and_token_selections}/carrier_binder_domain_heads.omg as s2_15;
-use {stage02_generic_data_substitution}/constructor_and_pattern_uses.omg as s2_16;
+use {stage02_generic_data_substitution}/lowering/constructor_and_pattern_uses.omg as s2_16;
 use {stage02_machine_equations}/argument_closure_and_scan.omg as s2_17;
 use {stage02_machine_lowering}/machine_lowering.omg as s2_18;
 use {stage02_names}/domain_projections.omg as s2_19;

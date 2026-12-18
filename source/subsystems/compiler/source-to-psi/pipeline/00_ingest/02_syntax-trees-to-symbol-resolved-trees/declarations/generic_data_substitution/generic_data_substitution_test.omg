@@ -1,10 +1,10 @@
-use const_fact_and_initializer_fold.omg as gdc;
-use constructor_and_pattern_uses.omg as constructors;
+use lowering/const_fact_and_initializer_fold.omg as gdc;
+use lowering/constructor_and_pattern_uses.omg as constructors;
 use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg;
-use generic_data_substitution.omg as gds;
-use synthesis_and_arguments.omg as gdsa;
-use generic_data_substitution_entrypoints.omg as gdse;
+use substitution/substitution_model.omg as gds;
+use substitution/synthesis_and_arguments.omg as gdsa;
+use generic_data_substitution.omg as gdse;
 
 public trait GenericDataSubstitutionTests {
     machine run()
