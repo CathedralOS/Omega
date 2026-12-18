@@ -11,7 +11,7 @@
 use {omega}/language/core/process/program_launch.omg as authority;
 
 public const CONSOLE_MAX_ARGS: u64 = 127;
-public const CONSOLE_MAX_ENV: u64  = 64;
+public const CONSOLE_MAX_ENV: u64 = 64;
 
 public data ProcessErrorKind [copy] {
     case Other;
@@ -93,6 +93,16 @@ public data ProcessUnitOutcome [copy] {
 // Native console child-process service. Spawning reaches `ProgramLaunch`;
 // operations on already-spawned linear process and pipe handles reach `none`.
 public boundary trait ConsoleProcessService {
+    // Launch with no arguments or environment entries. Only the two paths
+    // lend storage to the provider.
+    machine spawn_empty(
+        executable: @[u8],
+        working_directory: @[u8],
+        stdio: StdioConfig
+    ) -> SpawnOutcome
+        blocks?
+        reaches |authority|::ProgramLaunch;
+
     machine spawn(
         executable: @[u8],
         arguments: @[@[u8]],
@@ -100,81 +110,119 @@ public boundary trait ConsoleProcessService {
         environment: @[@[u8]],
         stdio: StdioConfig
     ) -> SpawnOutcome
-    blocks?
-    reaches |authority|::ProgramLaunch;
+        blocks?
+        reaches |authority|::ProgramLaunch;
 
-    machine try_wait(child: ChildProcess) -> WaitPollOutcome
-    reaches none;
+    machine try_wait(
+        child: ChildProcess
+    ) -> WaitPollOutcome
+        reaches none;
 
-    machine wait(child: ChildProcess) -> WaitOutcome
-    blocks?
-    reaches none;
+    machine wait(
+        child: ChildProcess
+    ) -> WaitOutcome
+        blocks?
+        reaches none;
 
-    machine terminate(child: ChildProcess) -> WaitOutcome
-    blocks?
-    reaches none;
+    machine terminate(
+        child: ChildProcess
+    ) -> WaitOutcome
+        blocks?
+        reaches none;
 
-    machine write_pipe(pipe: @PipeWriter, bytes: @[u8]) -> PipeTransferOutcome
-    blocks?
-    reaches none;
+    machine write_pipe(
+        pipe: @PipeWriter,
+        bytes: @[u8]
+    ) -> PipeTransferOutcome
+        blocks?
+        reaches none;
 
-    machine read_pipe(pipe: @PipeReader, buffer: @mutable [u8], count: u64) -> PipeTransferOutcome
-    blocks?
-    reaches none;
+    machine read_pipe(
+        pipe: @PipeReader,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> PipeTransferOutcome
+        blocks?
+        reaches none;
 
-    machine close_writer(pipe: PipeWriter) -> ProcessUnitOutcome
-    reaches none;
+    machine close_writer(
+        pipe: PipeWriter
+    ) -> ProcessUnitOutcome
+        reaches none;
 
-    machine close_reader(pipe: PipeReader) -> ProcessUnitOutcome
-    reaches none;
+    machine close_reader(
+        pipe: PipeReader
+    ) -> ProcessUnitOutcome
+        reaches none;
 }
 
 // --- Pure portable constructors and validators ---
 
-public machine stdio_inherit() -> StdioConfig
-reaches none {
+public machine stdio_inherit(
+) -> StdioConfig
+    reaches none
+{
     StdioConfig {
         stdin: StreamMode::Inherit,
         stdout: StreamMode::Inherit,
-        stderr: StreamMode::Inherit,
+        stderr: StreamMode::Inherit
     }
 }
 
-public machine stdio_piped() -> StdioConfig
-reaches none {
+public machine stdio_piped(
+) -> StdioConfig
+    reaches none
+{
     StdioConfig {
         stdin: StreamMode::Pipe,
         stdout: StreamMode::Pipe,
-        stderr: StreamMode::Pipe,
+        stderr: StreamMode::Pipe
     }
 }
 
-public machine child_is_live(child: @ChildProcess) -> bool
-reaches none {
+public machine child_is_live(
+    child: @ChildProcess
+) -> bool
+    reaches none
+{
     child.handle != 0
 }
 
-public machine pipe_reader_is_open(pipe: @PipeReader) -> bool
-reaches none {
+public machine pipe_reader_is_open(
+    pipe: @PipeReader
+) -> bool
+    reaches none
+{
     pipe.handle != 0
 }
 
-public machine pipe_writer_is_open(pipe: @PipeWriter) -> bool
-reaches none {
+public machine pipe_writer_is_open(
+    pipe: @PipeWriter
+) -> bool
+    reaches none
+{
     pipe.handle != 0
 }
 
-public machine has_no_nul(bytes: @[u8]) -> bool
-reaches none {
+public machine has_no_nul(
+    bytes: @[u8]
+) -> bool
+    reaches none
+{
     walk(bytes, bytes.length)
-    machine walk(bytes: @[u8], remaining: u64) -> bool
-    requires remaining <= bytes.length
-    terminates by remaining {
+    machine walk(
+        bytes: @[u8],
+        remaining: u64
+    ) -> bool
+        requires remaining <= bytes.length
+        terminates by remaining
+    {
         transition remaining > 0 {
-            true -> match bytes[remaining - 1] == 0 {
-                true -> false,
-                false -> walk(bytes, remaining - 1)
-            },
+            true ->
+                match bytes[remaining - 1] == 0 {
+                    true -> false,
+                    false -> walk(bytes, remaining - 1)
+                },
             false -> true
         }
     }

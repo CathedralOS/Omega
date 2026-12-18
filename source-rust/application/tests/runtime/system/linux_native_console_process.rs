@@ -274,6 +274,26 @@ reaches |launch_auth|::ProgramLaunch {
     ok1 && ok2
 }
 
+machine test_empty_launch(executable: @[u8], expect_missing: bool) -> bool
+blocks?
+reaches |launch_auth|::ProgramLaunch {
+    transition blocks? |cp|::ConsoleProcessService::spawn_empty(executable, "", |cp|::stdio_inherit()) {
+        |cp|::SpawnOutcome::Error { kind } -> expect_missing && kind in |cp|::ProcessErrorKind::NotFound,
+        |cp|::SpawnOutcome::Ok { child } -> {
+            _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
+            _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
+            match blocks? |cp|::ConsoleProcessService::wait(child.process) {
+                |cp|::WaitOutcome::Ok { status } -> match status {
+                    |cp|::ExitStatus::Exited { code } -> !expect_missing && code == 0,
+                    _ -> false
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine main()
 blocks?
 reaches |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch
@@ -282,7 +302,9 @@ terminates? {
     let ok2: bool = blocks? test_env_and_cwd();
     let ok3: bool = blocks? test_try_wait_and_terminate();
     let ok4: bool = blocks? test_negatives();
-    transition ok1 && ok2 && ok3 && ok4 {
+    let launched: bool = blocks? test_empty_launch("/bin/true", false);
+    let missing: bool = blocks? test_empty_launch("/no/such/binary/cathedral", true);
+    transition ok1 && ok2 && ok3 && ok4 && launched && missing {
         true -> {
             |console|::Console::write_line("linux-console-process ok");
             |proc_exit|::ProcessExit::exit_process(0);
