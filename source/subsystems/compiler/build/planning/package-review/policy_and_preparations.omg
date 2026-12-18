@@ -469,7 +469,7 @@ public machine insert_accounted_service_sorted_unique(
                     match service_id == last_val {
                         true -> AccountedServicesMergeResult { ok: true, count: current_count },
                         false -> {
-                            let pos: u64 = lower_bound_u64(@out_services[0u64..current_count], service_id, 0u64, current_count, 64u64);
+                            let pos: u64 = lower_bound_u64(@out_services[0u64..current_count], service_id, 0u64, current_count);
                             match pos < current_count && out_services[pos] == service_id {
                                 true -> AccountedServicesMergeResult { ok: true, count: current_count },
                                 false ->
@@ -489,23 +489,32 @@ public machine insert_accounted_service_sorted_unique(
     }
 
     machine lower_bound_u64(
-        xs: @[u64],
-        target: u64,
-        low: u64,
-        high: u64,
-        steps: u64
+        values: @[u64],
+        target_value: u64,
+        low_index: u64,
+        high_index: u64
     ) -> u64
-        requires low <= high && high <= xs.length
-        ensures result <= xs.length
-        terminates by steps
+        requires low_index <= high_index && high_index <= values.length
+        ensures result <= values.length
+        terminates by high_index - low_index
     {
-        transition low < high && steps > 0u64 {
-            false -> low,
+        transition low_index < high_index {
+            false -> low_index,
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                match xs[mid] < target {
-                    true -> lower_bound_u64(xs, target, mid + 1u64, high, steps - 1u64),
-                    false -> lower_bound_u64(xs, target, low, mid, steps - 1u64)
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match values[mid_index] < target_value {
+                    true -> {
+                        let next_low: u64 = mid_index + 1u64;
+                        match next_low <= high_index && high_index - next_low < high_index - low_index {
+                            true -> lower_bound_u64(values, target_value, next_low, high_index),
+                            false -> high_index
+                        }
+                    },
+                    false ->
+                        match mid_index - low_index < high_index - low_index {
+                            true -> lower_bound_u64(values, target_value, low_index, mid_index),
+                            false -> low_index
+                        }
                 }
             }
         }
@@ -569,43 +578,36 @@ machine pp_compact_sorted_u64(
     }
 
     machine sift_down(
-        xs: @mutable [u64],
-        root: u64,
-        end: u64,
-        steps: u64
+        values: @mutable [u64],
+        root_index: u64,
+        heap_size: u64
     )
-        requires end <= xs.length && root <= end
-        terminates by steps
+        requires heap_size <= values.length && root_index < heap_size
+        terminates by heap_size - root_index
     {
-        transition steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left < end && root < end && left < 18446744073709551615u64 {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match values[right_child] > values[left_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                     false -> {},
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match xs[left] > xs[root] {
-                            true -> left,
-                            false -> root
-                        };
-                        let best: u64 = match right < end {
-                            true ->
-                                match xs[right] > xs[best_left] {
-                                    true -> right,
-                                    false -> best_left
-                                },
-                            false -> best_left
-                        };
-                        match best != root && best < end {
-                            true -> {
-                                let tmp: u64 = xs[root];
-                                xs[root] = xs[best];
-                                xs[best] = tmp;
-                                sift_down(xs, best, end, steps - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved_value: u64 = values[root_index];
+                        values[root_index] = values[largest_child];
+                        values[largest_child] = saved_value;
+                        sift_down(values, largest_child, heap_size)
                     }
                 }
             }
@@ -613,39 +615,39 @@ machine pp_compact_sorted_u64(
     }
 
     machine heapify(
-        xs: @mutable [u64],
-        rem: u64,
-        n: u64
+        values: @mutable [u64],
+        remaining_roots: u64,
+        heap_size: u64
     )
-        requires n <= xs.length && rem <= n
-        terminates by rem
+        requires heap_size <= values.length && remaining_roots <= heap_size
+        terminates by remaining_roots
     {
-        transition rem > 0u64 {
+        transition remaining_roots > 0u64 {
             false -> {},
             true -> {
-                let root: u64 = rem - 1u64;
-                sift_down(xs, root, n, 64u64);
-                heapify(xs, root, n)
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(values, root_index, heap_size);
+                heapify(values, root_index, heap_size)
             }
         }
     }
 
     machine drain(
-        xs: @mutable [u64],
-        end: u64
+        values: @mutable [u64],
+        heap_size: u64
     )
-        requires end <= xs.length
-        terminates by end
+        requires heap_size <= values.length
+        terminates by heap_size
     {
-        transition end > 1u64 {
+        transition heap_size > 1u64 {
             false -> {},
             true -> {
-                let last: u64 = end - 1u64;
-                let top: u64 = xs[0u64];
-                xs[0u64] = xs[last];
-                xs[last] = top;
-                sift_down(xs, 0u64, last, 64u64);
-                drain(xs, last)
+                let last_index: u64 = heap_size - 1u64;
+                let top_value: u64 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top_value;
+                sift_down(values, 0u64, last_index);
+                drain(values, last_index)
             }
         }
     }
@@ -787,29 +789,38 @@ machine binary_contains_sorted_u64(
     sorted_values: @[u64],
     target_value: u64
 ) -> bool {
-    search(sorted_values, target_value, 0u64, sorted_values.length, 64u64)
+    search(sorted_values, target_value, 0u64, sorted_values.length)
 
     machine search(
         rows: @[u64],
-        target: u64,
-        low: u64,
-        high: u64,
-        steps: u64
+        target_value: u64,
+        low_index: u64,
+        high_index: u64
     ) -> bool
-        requires low <= high && high <= rows.length
-        terminates by steps
+        requires low_index <= high_index && high_index <= rows.length
+        terminates by high_index - low_index
     {
-        transition low < high && steps > 0u64 {
+        transition low_index < high_index {
             false -> false,
             true -> {
-                let mid: u64 = low + (high - low) / 2u64;
-                let value: u64 = rows[mid];
-                match value == target {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let value: u64 = rows[mid_index];
+                match value == target_value {
                     true -> true,
                     false ->
-                        match value < target {
-                            true -> search(rows, target, mid + 1u64, high, steps - 1u64),
-                            false -> search(rows, target, low, mid, steps - 1u64)
+                        match value < target_value {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> search(rows, target_value, next_low, high_index),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match mid_index - low_index < high_index - low_index {
+                                    true -> search(rows, target_value, low_index, mid_index),
+                                    false -> false
+                                }
                         }
                 }
             }

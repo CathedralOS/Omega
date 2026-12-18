@@ -724,40 +724,34 @@ machine heapsort_crash_keys(
     machine sift_down_crash_key(
         heap_rows: @mutable [CrashRouteSummary],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match crash_key_less(heap_rows[left_child], heap_rows[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && crash_key_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match crash_key_less(heap_rows[left_child], heap_rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match crash_key_less(heap_rows[root_index], heap_rows[largest_child]) {
-                            true -> {
-                                let saved: CrashRouteSummary = heap_rows[root_index];
-                                heap_rows[root_index] = heap_rows[largest_child];
-                                heap_rows[largest_child] = saved;
-                                sift_down_crash_key(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: CrashRouteSummary = heap_rows[root_index];
+                        heap_rows[root_index] = heap_rows[largest_child];
+                        heap_rows[largest_child] = saved;
+                        sift_down_crash_key(heap_rows, heap_size, largest_child)
                     }
                 }
             }
@@ -776,7 +770,7 @@ machine heapsort_crash_keys(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_crash_key(heap_rows, heap_size, start_index, 64u64);
+                sift_down_crash_key(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
         }
@@ -796,7 +790,7 @@ machine heapsort_crash_keys(
                 let saved: CrashRouteSummary = heap_rows[0u64];
                 heap_rows[0u64] = heap_rows[last_index];
                 heap_rows[last_index] = saved;
-                sift_down_crash_key(heap_rows, last_index, 0u64, 64u64);
+                sift_down_crash_key(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
         }
@@ -1298,39 +1292,36 @@ machine heapsort_u32_ascending(
     }
 
     machine sift_down(
-        arr: @mutable [u32],
-        root: u64,
-        end: u64,
-        steps_remaining: u64
+        values: @mutable [u32],
+        root_index: u64,
+        heap_size: u64
     )
-        requires root < end && end <= arr.length
-        terminates by steps_remaining
+        requires root_index < heap_size && heap_size <= values.length
+        terminates by heap_size - root_index
     {
-        transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                transition left < end {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match values[right_child] > values[left_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                     false -> {},
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match right < end {
-                            true ->
-                                match arr[right] > arr[left] {
-                                    true -> right,
-                                    false -> left
-                                },
-                            false -> left
-                        };
-                        transition arr[best] > arr[root] {
-                            false -> {},
-                            true -> {
-                                let tmp: u32 = arr[root];
-                                arr[root] = arr[best];
-                                arr[best] = tmp;
-                                sift_down(arr, best, end, steps_remaining - 1u64)
-                            }
-                        }
+                        let saved_value: u32 = values[root_index];
+                        values[root_index] = values[largest_child];
+                        values[largest_child] = saved_value;
+                        sift_down(values, largest_child, heap_size)
                     }
                 }
             }
@@ -1338,39 +1329,39 @@ machine heapsort_u32_ascending(
     }
 
     machine build_heap(
-        arr: @mutable [u32],
-        end: u64,
-        pos: u64
+        values: @mutable [u32],
+        heap_size: u64,
+        remaining_roots: u64
     )
-        requires pos <= end && end <= arr.length
-        terminates by pos
+        requires remaining_roots <= heap_size && heap_size <= values.length
+        terminates by remaining_roots
     {
-        transition pos > 0u64 {
+        transition remaining_roots > 0u64 {
             false -> {},
             true -> {
-                let root: u64 = pos - 1u64;
-                sift_down(arr, root, end, 64u64);
-                build_heap(arr, end, root)
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(values, root_index, heap_size);
+                build_heap(values, heap_size, root_index)
             }
         }
     }
 
     machine drain_heap(
-        arr: @mutable [u32],
-        end: u64
+        values: @mutable [u32],
+        heap_size: u64
     )
-        requires end <= arr.length
-        terminates by end
+        requires heap_size <= values.length
+        terminates by heap_size
     {
-        transition end > 1u64 {
+        transition heap_size > 1u64 {
             false -> {},
             true -> {
-                let last: u64 = end - 1u64;
-                let tmp: u32 = arr[0u64];
-                arr[0u64] = arr[last];
-                arr[last] = tmp;
-                sift_down(arr, 0u64, last, 64u64);
-                drain_heap(arr, last)
+                let last_index: u64 = heap_size - 1u64;
+                let saved_value: u32 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = saved_value;
+                sift_down(values, 0u64, last_index);
+                drain_heap(values, last_index)
             }
         }
     }
@@ -1878,40 +1869,34 @@ machine heapsort_policy_rows(
     machine sift_down_policy_row(
         heap_rows: @mutable [ScopedPolicyRow],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match policy_row_less(heap_rows[left_child], heap_rows[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && policy_row_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match policy_row_less(heap_rows[left_child], heap_rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match policy_row_less(heap_rows[root_index], heap_rows[largest_child]) {
-                            true -> {
-                                let saved: ScopedPolicyRow = heap_rows[root_index];
-                                heap_rows[root_index] = heap_rows[largest_child];
-                                heap_rows[largest_child] = saved;
-                                sift_down_policy_row(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: ScopedPolicyRow = heap_rows[root_index];
+                        heap_rows[root_index] = heap_rows[largest_child];
+                        heap_rows[largest_child] = saved;
+                        sift_down_policy_row(heap_rows, heap_size, largest_child)
                     }
                 }
             }
@@ -1930,7 +1915,7 @@ machine heapsort_policy_rows(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_policy_row(heap_rows, heap_size, start_index, 64u64);
+                sift_down_policy_row(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
         }
@@ -1950,7 +1935,7 @@ machine heapsort_policy_rows(
                 let saved: ScopedPolicyRow = heap_rows[0u64];
                 heap_rows[0u64] = heap_rows[last_index];
                 heap_rows[last_index] = saved;
-                sift_down_policy_row(heap_rows, last_index, 0u64, 64u64);
+                sift_down_policy_row(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
         }
@@ -1982,19 +1967,18 @@ machine sorted_policy_prefix_contains(
 ) -> bool
     requires prefix_length <= sorted_rows.length
 {
-    bsearch_loop(sorted_rows, target_identity, 0u64, prefix_length, 64u64)
+    bsearch_loop(sorted_rows, target_identity, 0u64, prefix_length)
 
     machine bsearch_loop(
         rows: @[ScopedPolicyRow],
         target_key: u64,
         low_index: u64,
-        high_index: u64,
-        remaining_steps: u64
+        high_index: u64
     ) -> bool
         requires low_index <= high_index && high_index <= rows.length
-        terminates by remaining_steps
+        terminates by high_index - low_index
     {
-        transition low_index < high_index && remaining_steps > 0u64 {
+        transition low_index < high_index {
             false -> false,
             true -> {
                 let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -2003,8 +1987,18 @@ machine sorted_policy_prefix_contains(
                     true -> true,
                     false ->
                         match middle_key < target_key {
-                            true -> bsearch_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                            false -> bsearch_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                            true -> {
+                                let next_low: u64 = middle_index + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> bsearch_loop(rows, target_key, next_low, high_index),
+                                    false -> false
+                                }
+                            },
+                            false ->
+                                match middle_index - low_index < high_index - low_index {
+                                    true -> bsearch_loop(rows, target_key, low_index, middle_index),
+                                    false -> false
+                                }
                         }
                 }
             }

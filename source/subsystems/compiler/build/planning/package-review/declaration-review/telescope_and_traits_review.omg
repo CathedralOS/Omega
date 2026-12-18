@@ -442,40 +442,34 @@ machine heapsort_bounds(
     machine sift_down_bound(
         heap_rows: @mutable [ConformanceBoundRow],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match bound_less(heap_rows[left_child], heap_rows[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && bound_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match bound_less(heap_rows[left_child], heap_rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match bound_less(heap_rows[root_index], heap_rows[largest_child]) {
-                            true -> {
-                                let saved: ConformanceBoundRow = heap_rows[root_index];
-                                heap_rows[root_index] = heap_rows[largest_child];
-                                heap_rows[largest_child] = saved;
-                                sift_down_bound(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: ConformanceBoundRow = heap_rows[root_index];
+                        heap_rows[root_index] = heap_rows[largest_child];
+                        heap_rows[largest_child] = saved;
+                        sift_down_bound(heap_rows, heap_size, largest_child)
                     }
                 }
             }
@@ -494,7 +488,7 @@ machine heapsort_bounds(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_bound(heap_rows, heap_size, start_index, 64u64);
+                sift_down_bound(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
         }
@@ -514,7 +508,7 @@ machine heapsort_bounds(
                 let saved: ConformanceBoundRow = heap_rows[0u64];
                 heap_rows[0u64] = heap_rows[last_index];
                 heap_rows[last_index] = saved;
-                sift_down_bound(heap_rows, last_index, 0u64, 64u64);
+                sift_down_bound(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
         }
@@ -821,40 +815,34 @@ machine heapsort_quals(
     machine sift_down_qual(
         heap_rows: @mutable [ParameterQualificationRow],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match qual_less(heap_rows[left_child], heap_rows[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && qual_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match qual_less(heap_rows[left_child], heap_rows[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match qual_less(heap_rows[root_index], heap_rows[largest_child]) {
-                            true -> {
-                                let saved: ParameterQualificationRow = heap_rows[root_index];
-                                heap_rows[root_index] = heap_rows[largest_child];
-                                heap_rows[largest_child] = saved;
-                                sift_down_qual(heap_rows, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: ParameterQualificationRow = heap_rows[root_index];
+                        heap_rows[root_index] = heap_rows[largest_child];
+                        heap_rows[largest_child] = saved;
+                        sift_down_qual(heap_rows, heap_size, largest_child)
                     }
                 }
             }
@@ -873,7 +861,7 @@ machine heapsort_quals(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_qual(heap_rows, heap_size, start_index, 64u64);
+                sift_down_qual(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
         }
@@ -893,7 +881,7 @@ machine heapsort_quals(
                 let saved: ParameterQualificationRow = heap_rows[0u64];
                 heap_rows[0u64] = heap_rows[last_index];
                 heap_rows[last_index] = saved;
-                sift_down_qual(heap_rows, last_index, 0u64, 64u64);
+                sift_down_qual(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
         }
