@@ -107,32 +107,106 @@ machine edges_eq_in_order(
     }
 }
 
-machine insert_u64_down(
-    arr: @mutable [u64],
-    key: u64,
+machine u64_sorted_loop(
+    arr: @[u64],
+    count: u64,
     pos: u64
 ) -> bool
-    requires arr.length > 0u64 && pos < arr.length
-    terminates by pos
+    requires count <= arr.length && pos <= count
+    terminates by count - pos
 {
-    match pos > 0u64 {
-        false -> {
-            arr[0u64] = key;
-            true
-        },
+    transition pos < count {
+        false -> true,
+        true ->
+            match pos == 0u64 {
+                true -> u64_sorted_loop(arr, count, 1u64),
+                false ->
+                    match arr[pos] < arr[pos - 1u64] {
+                        true -> false,
+                        false -> u64_sorted_loop(arr, count, pos + 1u64)
+                    }
+            }
+    }
+}
+
+machine u64_sift_down(
+    arr: @mutable [u64],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires end <= arr.length && root < end
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
         true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: u64 = arr[prev_idx];
-            match prev <= key {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    arr[pos] = key;
-                    true
-                },
-                false -> {
-                    arr[pos] = prev;
-                    insert_u64_down(arr, key, prev_idx)
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match arr[root] < arr[left] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match arr[best_left] < arr[right] {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            u64_sift_down(arr, best, end, steps_remaining - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine u64_heapify_loop(
+    arr: @mutable [u64],
+    rem: u64,
+    count: u64
+)
+    requires count <= arr.length && rem <= count
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = rem - 1u64;
+            u64_sift_down(arr, idx, count, 64u64);
+            u64_heapify_loop(arr, idx, count)
+        }
+    }
+}
+
+machine u64_extract_loop(
+    arr: @mutable [u64],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            u64_sift_down(arr, 0u64, last, 64u64);
+            u64_extract_loop(arr, last)
         }
     }
 }
@@ -143,15 +217,18 @@ machine sort_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
 {
-    match (idx < len) && (idx < arr.length) {
-        false -> true,
+    let count: u64 = match len <= arr.length {
+        true -> len,
+        false -> arr.length
+    };
+    match count > 1u64 && !u64_sorted_loop(@arr[..], count, 1u64) {
         true -> {
-            let k: u64 = arr[idx];
-            _ = insert_u64_down(arr, k, idx);
-            sort_u64_loop(arr, len, idx + 1u64)
-        }
+            u64_heapify_loop(arr, count / 2u64, count);
+            u64_extract_loop(arr, count);
+            true
+        },
+        false -> true
     }
 }
 
