@@ -214,7 +214,7 @@ public machine test_vzeroupper_module_propagation_and_contracts()
     mutable offsets19: [u64; 19];
     mutable targets17: [u64; 17];
     mutable worklist18: [u64; 18];
-    let any18: bool = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+    let any18: bool = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         @fns18[..],
         @edges17[..],
         true,
@@ -227,6 +227,18 @@ public machine test_vzeroupper_module_propagation_and_contracts()
         @mutable worklist18[..]
     );
     require_true(any18 && dirty18[0u64] && dirty18[17u64] && foreign18[0u64] && foreign18[17u64]);
+    mutable dirty18_fp: [bool; 18];
+    mutable foreign18_fp: [bool; 18];
+    mutable internal18_fp: [bool; 18];
+    let any18_fp: bool = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_into(
+        @fns18[..],
+        @edges17[..],
+        true,
+        @mutable dirty18_fp[..],
+        @mutable foreign18_fp[..],
+        @mutable internal18_fp[..]
+    );
+    require_true(any18_fp && dirty18_fp[0u64] && dirty18_fp[17u64] && foreign18_fp[0u64] && foreign18_fp[17u64]);
 }
 
 public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
@@ -278,7 +290,7 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     mutable items18: [|vz|::BlockInstructionItem; 18];
     items18[17u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
     mutable out20: [|vz|::BlockInstructionItem; 20];
-    let res18: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
+    let res18: |vz|::VzeroupperSliceResult = |vpe|::vp_insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
     require_true(res18.inserted && !res18.overflow && res18.instruction_count == 20u64 && out20[17u64].kind_tag == |vz|::INST_VZEROUPPER && out20[18u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
         && out20[19u64].kind_tag == |vz|::INST_VZEROUPPER && res18.next_instruction_id == 302u32);
 }
@@ -351,7 +363,7 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     mutable mm_scratch: [|vz|::MovemaskChainEntry; 8];
     mutable site_scratch: [|vz|::FusedRewriteSite; 5];
     mutable tiny_out: [|vz|::BlockInstructionItem; 1];
-    let ov_fused: |vz|::MovemaskFusionSliceResult = |vz|::fuse_movemask_bitwise_block_into(
+    let ov_fused: |vz|::MovemaskFusionSliceResult = |vpe|::vp_fuse_movemask_bitwise_block_into(
         @items[..],
         true,
         true,
@@ -384,10 +396,10 @@ public machine test_vec_param_csr_span_and_fast_exit_gates()
     require_true(!|vp|::can_skip_vec_edge_resolution(4u64));
 
     let offsets: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
-    let b0: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 0u64);
-    let b1: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 1u64);
-    let b2: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 2u64);
-    let oob: |vp|::VecBlockParamSpan = |vp|::lookup_vec_param_csr_span(@offsets[..], 3u64);
+    let b0: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 0u64);
+    let b1: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 1u64);
+    let b2: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 2u64);
+    let oob: |vp|::VecBlockParamSpan = |vpe|::vp_lookup_vec_param_csr_span(@offsets[..], 3u64);
     require_true(b0.param_count == 0u64);
     require_true(b1.start_index == 0u64 && b1.param_count == 2u64);
     require_true(b2.start_index == 2u64 && b2.param_count == 1u64);
@@ -461,7 +473,7 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     mutable pred_masks: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
     mutable worklist: [u64; 4] = [3u64, 3u64, 3u64, 3u64];
     mutable in_worklist: [bool; 4] = [true, true, true, true];
-    |vp|::compute_chunk_liveness_with_scratch(
+    |vpe|::vp_compute_chunk_liveness_with_scratch(
         4u64,
         @succ_masks[..],
         @chunk_use_masks[..],
@@ -483,7 +495,7 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     mutable dfs_node: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
     mutable dfs_next_target: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
     mutable tarjan_stack: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    let scc_cycle: u64 = |vp|::compute_in_call_cycle_scc_with_scratch(
+    let scc_cycle: u64 = |vpe|::vp_compute_in_call_cycle_scc_with_scratch(
         8u64,
         @scc_succs[..],
         call_mask,
@@ -559,7 +571,7 @@ public machine test_vzeroupper_settlement_remapping_and_movemask_guards()
 
     mutable vz_out: [|vz|::BlockInstructionItem; 8];
     mutable pos_map: [u32; 5];
-    let vz_res: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_with_settlements_into(
+    let vz_res: |vz|::VzeroupperSliceResult = |vpe|::vp_insert_late_vzeroupper_block_with_settlements_into(
         @vz_in[..],
         true,
         true,
