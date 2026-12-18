@@ -7,6 +7,7 @@ use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
+use auto_vectorize_memory_index.omg as avm;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -1886,4 +1887,102 @@ public machine test_auto_vectorize_saturating_scale_and_clamp(
     require_true(!c_bad_cond.ok);
     let c_dup_lo: |avs|::ClampResult = |ae|::an_saturating_clamp(@entry[..], 1u32, @cmp_u8_lo, @sel_u8_lo, @cmp_i16_lo, @sel_i16_lo);
     require_true(!c_dup_lo.ok);
+}
+
+public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    require_true(bufs.tr_regs.length == 16u64);
+
+    // 1. CFG predecessor index: None, Single (including duplicate same-block edge), and Multiple.
+    let edges: [|avm|::CfgEdgeSpec; 4] = [
+        |avm|::CfgEdgeSpec { from_block: 0u32, to_block: 1u32 },
+        |avm|::CfgEdgeSpec { from_block: 0u32, to_block: 1u32 },
+        |avm|::CfgEdgeSpec { from_block: 1u32, to_block: 2u32 },
+        |avm|::CfgEdgeSpec { from_block: 3u32, to_block: 2u32 }
+    ];
+    mutable preds: [|avm|::BlockPredState; 4];
+    |ae|::an_build_loop_cfg_predecessors_into(4u64, @edges[..], @mutable preds[..]);
+    require_true(preds[0u64].kind == |avm|::PRED_NONE);
+    require_true(preds[1u64].kind == |avm|::PRED_SINGLE && preds[1u64].single_pred == 0u32);
+    require_true(preds[2u64].kind == |avm|::PRED_MULTIPLE);
+    require_true(preds[3u64].kind == |avm|::PRED_NONE);
+
+    // 2. Pointer origins: structural param -> CopyI64 -> AddressOffset, edge-bound Unknown, and cycle protection.
+    let vreg_inits: [|avm|::VregParamInitSpec; 6] = [
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: true, place_id: 10u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 },
+        |avm|::VregParamInitSpec { is_structural_param_undef_site: false, place_id: 0u32 }
+    ];
+    let defs: [|avm|::PointerDefInstSpec; 4] = [
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 1u32
+        },
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_ADDRESS_OFFSET,
+            byte_offset: 24u32,
+            src_vreg: 1u32,
+            has_def: true,
+            def_vreg: 2u32
+        },
+        // v3 defined twice -> becomes Unknown.
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 3u32
+        },
+        |avm|::PointerDefInstSpec {
+            kind: |avm|::PTR_DEF_COPY_I64,
+            byte_offset: 0u32,
+            src_vreg: 0u32,
+            has_def: true,
+            def_vreg: 3u32
+        }
+    ];
+    let edge_vregs: [u32; 1] = [4u32];
+    mutable origins: [|avm|::PointerOriginEntry; 6];
+    |avm|::build_pointer_origins_into(@vreg_inits[..], @defs[..], @edge_vregs[..], @mutable origins[..]);
+    let p_copy: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 1u32);
+    require_true(p_copy.found && p_copy.place_id == 10u32 && p_copy.byte_offset == 0u32);
+    let p_off: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 2u32);
+    require_true(p_off.found && p_off.place_id == 10u32 && p_off.byte_offset == 24u32);
+    let p_multi: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 3u32);
+    require_true(!p_multi.found);
+    let p_edge: |avm|::ProjectedParamResult = |ae|::an_projected_parameter(@origins[..], 4u32);
+    require_true(!p_edge.found);
+
+    // 3. Mixed-width parameter resolution: direct zero-offset projection AND preheader Load64 view descriptor.
+    let params: [|avd|::StructuralParamContract; 1] = [|avd|::StructuralParamContract { place_id: 10u32, access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW, has_type_decl: true, type_shape: |avd|::SHAPE_ELEMENT_VIEW, has_view_access: false, view_access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW }];
+    let entry_insts: [|avm|::PointerDefInstSpec; 1] = [|avm|::PointerDefInstSpec { kind: |avm|::PTR_DEF_LOAD64_ZERO, byte_offset: 0u32, src_vreg: 1u32, has_def: true, def_vreg: 5u32 }];
+    let mw_direct: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 1u32);
+    require_true(mw_direct.found && mw_direct.place_id == 10u32);
+    let mw_view: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 5u32);
+    require_true(mw_view.found && mw_view.place_id == 10u32);
+    // Negative twin: non-Direct base does not use the preheader Load64 fallback, and non-zero offset projection fails.
+    let mw_field_fail: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_FIELD, 5u32);
+    require_true(!mw_field_fail.found);
+    let mw_offset_fail: |avm|::ProjectedParamResult = |ae|::an_mixed_width_parameter(@origins[..], @entry_insts[..], @params[..], |avd|::BASE_PTR_DIRECT, 2u32);
+    require_true(!mw_offset_fail.found);
+
+    // 4. First-wins dense access_by_inst table.
+    let acc_rows: [|avm|::AccessRowInstSpec; 3] = [
+        |avm|::AccessRowInstSpec { inst_id: 2u32 },
+        |avm|::AccessRowInstSpec { inst_id: 0u32 },
+        |avm|::AccessRowInstSpec { inst_id: 2u32 }
+    ];
+    mutable acc_tbl: [u32; 4];
+    |avm|::build_access_by_inst_into(4u64, @acc_rows[..], @mutable acc_tbl[..]);
+    require_true(acc_tbl[0u64] == 1u32 && acc_tbl[1u64] == |avm|::NO_ACCESS_INDEX && acc_tbl[2u64] == 0u32 && acc_tbl[3u64] == |avm|::NO_ACCESS_INDEX);
 }

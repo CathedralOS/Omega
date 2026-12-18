@@ -165,12 +165,7 @@ pub(super) fn resolve_memory_place(
                 _ => {}
             }
         }
-        let Some((def_inst_id, next)) = place_index
-            .copy_or_load0_def_by_vreg
-            .get(cur.0 as usize)
-            .copied()
-            .flatten()
-        else {
+        let Some((def_inst_id, next)) = place_index.copy_or_load0_def(function, cur) else {
             break;
         };
         if let Some(access) = place_index.access(function, def_inst_id) {

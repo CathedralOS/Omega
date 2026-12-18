@@ -18,6 +18,7 @@ use simd_cost.omg as sc;
 use auto_vectorize_disjointness.omg as avd;
 use auto_vectorize_widening.omg as avw;
 use auto_vectorize_saturating.omg as avs;
+use auto_vectorize_memory_index.omg as avm;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -325,4 +326,31 @@ public machine an_saturating_clamp(
     sel2: @|avs|::SelectInstSpec
 ) -> |avs|::ClampResult {
     |avs|::saturating_clamp(entry_insts, word, cmp1, sel1, cmp2, sel2)
+}
+
+public machine an_build_loop_cfg_predecessors_into(
+    table_len: u64,
+    edges: @[|avm|::CfgEdgeSpec],
+    preds_out: @mutable [|avm|::BlockPredState]
+)
+    requires table_len <= preds_out.length
+{
+    |avm|::build_loop_cfg_predecessors_into(table_len, edges, preds_out);
+}
+
+public machine an_projected_parameter(
+    origins: @[|avm|::PointerOriginEntry],
+    register: u32
+) -> |avm|::ProjectedParamResult {
+    |avm|::projected_parameter(origins, register)
+}
+
+public machine an_mixed_width_parameter(
+    origins: @[|avm|::PointerOriginEntry],
+    entry_insts: @[|avm|::PointerDefInstSpec],
+    params: @[|avd|::StructuralParamContract],
+    base_kind: u8,
+    root_vreg: u32
+) -> |avm|::ProjectedParamResult {
+    |avm|::mixed_width_parameter(origins, entry_insts, params, base_kind, root_vreg)
 }
