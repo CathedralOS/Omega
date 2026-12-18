@@ -432,3 +432,152 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     assert_eq(|auth|::insert_directory_entry(unsorted_dir, 20u64, false).err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
     assert_eq(|auth|::resolve_parent_directory(unsorted_dir, 10u64).err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
 }
+
+machine fill_slice_bytes_loop(
+    buf: @mutable [u8],
+    ch: u8,
+    start: u64,
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && start <= buf.length && count <= buf.length - start
+    terminates by count - idx
+{
+    transition (idx < count) {
+        true -> {
+            buf[start + idx] = ch;
+            fill_slice_bytes_loop(buf, ch, start, idx + 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine insert_ascending_even_32_loop(
+    slots: @mutable [|auth|::DirectorySlot],
+    hdr: |auth|::DirectoryTableHeader,
+    idx: u64
+) -> |auth|::DirectoryTableHeader
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+    crashes? Trap
+{
+    transition (idx < 32u64) {
+        false -> hdr,
+        true -> {
+            let key: u64 = (idx + 1u64) * 10u64;
+            let is_tree: bool = (idx % 2u64) == 0u64;
+            let res: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, is_tree);
+            assert_eq(res.err, |auth|::AUTH_OK);
+            assert_eq(res.found_index, idx);
+            insert_ascending_even_32_loop(slots, res.header, idx + 1u64)
+        }
+    }
+}
+
+machine insert_interleaved_8_loop(
+    slots: @mutable [|auth|::DirectorySlot],
+    hdr: |auth|::DirectoryTableHeader,
+    idx: u64
+) -> |auth|::DirectoryTableHeader
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+    crashes? Trap
+{
+    transition (idx < 8u64) {
+        false -> hdr,
+        true -> {
+            let key: u64 = ((idx + 1u64) * 10u64) + 5u64;
+            let res: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, true);
+            assert_eq(res.err, |auth|::AUTH_OK);
+            insert_interleaved_8_loop(slots, res.header, idx + 1u64)
+        }
+    }
+}
+
+machine verify_strictly_ascending_40_loop(
+    slots: @[|auth|::DirectorySlot],
+    idx: u64
+)
+    requires slots.length >= 40u64 && idx <= 39u64
+    terminates by 39u64 - idx
+    crashes? Trap
+{
+    transition (idx < 39u64) {
+        false -> {},
+        true -> {
+            match slots[idx].key < slots[idx + 1u64].key {
+                true -> verify_strictly_ascending_40_loop(slots, idx + 1u64),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine test_unbounded_slice_commit_and_directory_table_40()
+    satisfies GitCommitAndTreeAuthTests::run
+    crashes? Trap
+{
+    // 1. Long branch ref name (> 64 bytes) passes verify_exact_git_revision_slice; SHA-256 matches case-insensitively.
+    mutable long_ref: [u8; 80];
+    fill_slice_bytes_loop(@mutable long_ref[..], 114u8, 0u64, 0u64, 80u64);
+    let sha256_low: [u8; 64] = fill_hex64(97u8, 64u64);
+    let sha256_up: [u8; 64] = fill_hex64(65u8, 64u64);
+    let sha256_b: [u8; 64] = fill_hex64(98u8, 64u64);
+    assert_eq(|auth|::verify_exact_git_revision_slice(@long_ref[..], @sha256_low[..]), |auth|::AUTH_OK);
+    assert_eq(|auth|::verify_exact_git_revision_slice(@sha256_up[..], @sha256_low[..]), |auth|::AUTH_OK);
+    assert_eq(|auth|::verify_exact_git_revision_slice(@sha256_b[..], @sha256_low[..]), |auth|::REV_ERR_MISMATCH);
+
+    // 2. Full 256-byte commit object payload (> 80-byte legacy cap) validates cleanly.
+    mutable payload: [u8; 256];
+    payload[0u64] = 116u8; // 't'
+    payload[1u64] = 114u8; // 'r'
+    payload[2u64] = 101u8; // 'e'
+    payload[3u64] = 101u8; // 'e'
+    payload[4u64] = 32u8; // ' '
+    fill_slice_bytes_loop(@mutable payload[..], 98u8, 5u64, 0u64, 64u64);
+    payload[69u64] = 10u8;
+    fill_slice_bytes_loop(@mutable payload[..], 120u8, 70u64, 0u64, 186u64);
+
+    let ok_hdr: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(@sha256_low[..], true, @sha256_b[..], @payload[..]);
+    assert_eq(ok_hdr.err, |auth|::AUTH_OK);
+    assert_eq(ok_hdr.algorithm, |auth|::ALG_SHA256);
+    assert_eq(ok_hdr.tree_oid_start, 5u64);
+    assert_eq(ok_hdr.tree_oid_len, 64u64);
+
+    // 3. 40-slot slice-backed DirectoryTable (5x legacy 8-slot cap): 32 fast-append + 8 bsearch inserts.
+    mutable slots: [|auth|::DirectorySlot; 40];
+    let h0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
+    let h32: |auth|::DirectoryTableHeader = insert_ascending_even_32_loop(@mutable slots[..], h0, 0u64);
+    assert_eq(h32.len, 32u64);
+    assert_eq(h32.fast_append_hits, 32u64);
+    assert_eq(h32.binary_search_hits, 0u64);
+
+    let h40: |auth|::DirectoryTableHeader = insert_interleaved_8_loop(@mutable slots[..], h32, 0u64);
+    assert_eq(h40.len, 40u64);
+    assert_eq(h40.fast_append_hits, 32u64);
+    assert_eq(h40.binary_search_hits, 8u64);
+    verify_strictly_ascending_40_loop(@slots[..], 0u64);
+
+    // 41st insert fails closed with capacity full.
+    let full: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], h40, 999u64, true);
+    assert_eq(full.err, |auth|::INSERT_ERR_CAPACITY_FULL);
+
+    // Last-entry parent resolution (key 320, blob) hits O(1) fast_parent_hits and refuses blob traversal.
+    let last_blob: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], h40, 320u64);
+    assert_eq(last_blob.err, |auth|::INSERT_ERR_TRAVERSES_BLOB);
+    assert_eq(last_blob.found_index, 39u64);
+    assert_eq(last_blob.header.fast_parent_hits, 1u64);
+
+    // Mid-table parent resolution (key 55, tree) finds exact index via O(log N) binary search.
+    let mid_tree: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], last_blob.header, 55u64);
+    assert_eq(mid_tree.err, |auth|::AUTH_OK);
+    assert_eq(mid_tree.found_index, 9u64);
+    assert_eq(slots[9u64].key, 55u64);
+    assert_eq(mid_tree.header.binary_search_hits, 9u64);
+
+    // Missing parent refused.
+    let miss: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], mid_tree.header, 9999u64);
+    assert_eq(miss.err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
+}
