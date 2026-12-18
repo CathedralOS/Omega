@@ -1,3 +1,4 @@
+use alpha_main.omg as alpha_app;
 use main.omg as app;
 use project_build/host_target.omg as hosted;
 use {omega}/build/dependency.omg;
@@ -61,6 +62,13 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arguments/options" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution" }));
+    let alpha_entry_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "execution/alpha_entry" });
+    let alpha_entry_reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, alpha_entry_dep, @alpha_entry_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
     _ = Build::dependency(
@@ -162,4 +170,5 @@ machine build(
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |alpha_app|::entry_start);
 }

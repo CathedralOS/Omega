@@ -1,0 +1,223 @@
+// Standalone-request Alpha CLI entry for `alpha_bootstrap::ProgramEntry`.
+// Reaches only `StandardInput`, `StandardOutput`, and `ProcessExit` (a strict
+// subset of the Alpha VM's `{StandardInput, StandardOutput, ProcessExit,
+// OsPageMemory}` ceiling per `bootstrap/alpha/SEMANTICS.md`), reading one
+// framed OCREQ V1 request from stdin and writing a canonical OCOUT V1 frame
+// to stdout per `wiki/spec/build/compiler_request.md`.
+
+use {compiler_facade}/standalone_request.omg as standalone;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+
+public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
+public const ALPHA_RESPONSE_CAPACITY: u64 = |standalone|::OCOUT_SOURCE_FRAME_BYTES;
+
+public const ALPHA_EXIT_REJECT: i32 = 1i32;
+public const ALPHA_EXIT_INCOMPLETE: i32 = 2i32;
+public const ALPHA_EXIT_INTERNAL_FAILURE: i32 = 3i32;
+
+public data StandaloneDispatchOutcome [copy] {
+    encoded: bool;
+    response_length: u64;
+    exit_code: i32;
+}
+
+data RequestReadOutcome [copy] {
+    ok: bool;
+    truncated: bool;
+    bytes_read: u64;
+}
+
+public machine handle_standalone_request(
+    request_bytes: @[u8],
+    truncated: bool,
+    response_output: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response_output.length
+    reaches none
+{
+    transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
+        true -> {
+            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                response_output,
+                |standalone|::HALT_INCOMPLETE,
+                |standalone|::SPACE_REQUEST,
+                26u32,
+                0u64,
+                0u32,
+                0u32,
+                |standalone|::OCREQ_STAGING_LIMIT_BYTES,
+                |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64
+            );
+            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+        },
+        false -> {
+            let structure: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(request_bytes);
+            transition structure.complete {
+                false -> {
+                    transition structure.has_malformed_offset {
+                        true -> {
+                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                response_output,
+                                |standalone|::HALT_REJECT,
+                                |standalone|::SPACE_REQUEST,
+                                1u32,
+                                structure.malformed_offset,
+                                0u32,
+                                0u32,
+                                0u64,
+                                0u64
+                            );
+                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                        },
+                        false -> {
+                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                                response_output,
+                                structure.outcome_tag,
+                                structure.outcome_space,
+                                structure.outcome_code,
+                                structure.outcome_coordinate,
+                                0u32,
+                                0u32,
+                                structure.outcome_limit,
+                                structure.outcome_requested
+                            );
+                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                        }
+                    }
+                },
+                true -> {
+                    // Fail closed with canonical OCOUT V1 InternalFailure until full
+                    // in-process standalone compilation over decoded OCREQ subjects is wired.
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_INTERNAL_FAILURE,
+                        |standalone|::SPACE_NONE,
+                        1u32,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        0u64
+                    );
+                    dispatch_result(encoded, ALPHA_EXIT_INTERNAL_FAILURE, response_output.length)
+                }
+            }
+        }
+    }
+}
+
+machine dispatch_result(
+    encoded: |standalone|::OcoutEncodeResult,
+    exit_code: i32,
+    capacity: u64
+) -> StandaloneDispatchOutcome
+    ensures result.response_length <= capacity
+    reaches none
+{
+    transition encoded.encoded && encoded.length <= capacity {
+        true -> StandaloneDispatchOutcome {
+                encoded: true,
+                response_length: encoded.length,
+                exit_code: exit_code
+            },
+        false -> StandaloneDispatchOutcome {
+                encoded: false,
+                response_length: 0u64,
+                exit_code: ALPHA_EXIT_INTERNAL_FAILURE
+            }
+    }
+}
+
+machine read_request_stream(
+    buffer: @mutable [u8],
+    filled: u64,
+    remaining: u64
+) -> RequestReadOutcome
+    requires filled <= buffer.length && remaining == buffer.length - filled && buffer.length == ALPHA_REQUEST_STAGING_CAPACITY
+    ensures result.bytes_read <= buffer.length
+    reaches |process|::StandardInput
+    blocks?
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> RequestReadOutcome { ok: true, truncated: true, bytes_read: filled },
+        false -> {
+            let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..]);
+            match step {
+                |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                |fs|::IoResult::Ok { count } -> {
+                    transition count == 0u64 {
+                        true -> RequestReadOutcome { ok: true, truncated: false, bytes_read: filled },
+                        false -> {
+                            transition count > 0u64 && count <= remaining {
+                                false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                                true -> blocks? read_request_stream(buffer, filled + count, remaining - count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_response_and_exit(
+    response: @[u8],
+    exit_code: i32
+)
+    reaches |process|::StandardOutput + |process_exit|::ProcessExit
+{
+    match response.length > 0u64 {
+        true -> {
+            _ = |console|::Console::write_stdout_bytes(response);
+        },
+        false -> {}
+    };
+    |process_exit|::ProcessExit::exit_process(exit_code);
+}
+
+public machine run()
+    reaches |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+{
+    mutable request_buffer: [u8; ALPHA_REQUEST_STAGING_CAPACITY];
+    mutable response_buffer: [u8; ALPHA_RESPONSE_CAPACITY];
+    let read_outcome: RequestReadOutcome = blocks? read_request_stream(@mutable request_buffer[..], 0u64, ALPHA_REQUEST_STAGING_CAPACITY);
+    transition read_outcome.ok {
+        false -> {
+            let fallback: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                @mutable response_buffer[..],
+                |standalone|::HALT_INTERNAL_FAILURE,
+                |standalone|::SPACE_NONE,
+                1u32,
+                0u64,
+                0u32,
+                0u32,
+                0u64,
+                0u64
+            );
+            transition fallback.encoded && fallback.length <= ALPHA_RESPONSE_CAPACITY {
+                true -> write_response_and_exit(@response_buffer[..fallback.length], ALPHA_EXIT_INTERNAL_FAILURE),
+                false -> write_response_and_exit(@response_buffer[..0u64], ALPHA_EXIT_INTERNAL_FAILURE)
+            }
+        },
+        true -> {
+            let outcome: StandaloneDispatchOutcome = handle_standalone_request(
+                @request_buffer[..read_outcome.bytes_read],
+                read_outcome.truncated,
+                @mutable response_buffer[..]
+            );
+            transition outcome.encoded && outcome.response_length <= ALPHA_RESPONSE_CAPACITY {
+                true -> write_response_and_exit(@response_buffer[..outcome.response_length], outcome.exit_code),
+                false -> write_response_and_exit(@response_buffer[..0u64], outcome.exit_code)
+            }
+        }
+    }
+}
