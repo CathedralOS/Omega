@@ -1399,7 +1399,7 @@ CLI_DEPENDENCIES = {
         'build_host_requests', 'stage01_data_and_domain_declarations',
         'psi_artifact_codec', 'omega_interpreter', 'psi_tokens',
         'build_host_native_bindings', 'prepared_source', 'lowered_program_names',
-        'checked_program', 'psi_artifact_wire',
+        'checked_program', 'psi_artifact_wire', 'backend_target',
     ),
     'build_entry': (
         'psi_service_surface',
@@ -2925,6 +2925,7 @@ CLI_DEPENDENCIES = {
         'backend_wasm_emit_and_component_wrap', 'backend_wasm_lower_function_and_coroutine',
         'backend_wasm_id_table_and_imports_exports', 'backend_wasm_lower_ops',
         'native_abstract_operations', 'function_identity', 'operation_operands', 'target_vocabulary',
+        'selected_analyses_dataflow',
     ),
     'canonical_native_pipeline': (
         'wire',
@@ -3019,6 +3020,7 @@ CLI_DEPENDENCIES = {
         'psi_application_identity_type_identity_index',
     ),
     'psi_artifact_codec': (
+        'psi_semantics_logical_providers',
         'psi_semantics_structural_projections',
         'psi_wire_block_wire',
         'psi_wire_machine_wire',
