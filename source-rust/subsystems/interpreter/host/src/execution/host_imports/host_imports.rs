@@ -991,7 +991,7 @@ pub(super) fn bind<'host>(
                     layouts,
                     clock.as_ref().cloned(),
                 )? {
-                    let timer = adapter.is_timer_poll();
+                    let timer = adapter.is_timer_wait();
                     instance.bind_import(*slot, adapter)?;
                     if timer {
                         installed.timers.push(*slot);
