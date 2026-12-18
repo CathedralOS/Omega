@@ -1426,50 +1426,103 @@ machine copy_u64_slice(
     }
 }
 
-machine sort_u64_insert_step(
-    items: @mutable [u64],
-    val: u64,
-    j: u64
-) -> u64
-    requires j < items.length
-    terminates by j
+machine is_u64_prefix_non_decreasing(
+    items: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length, idx <= len
+    terminates by len - idx
 {
-    transition j > 0 {
+    transition len > 0u64 && idx < len - 1u64 {
+        true ->
+            match items[idx] <= items[idx + 1u64] {
+                true -> is_u64_prefix_non_decreasing(items, len, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine sift_down_u64(
+    items: @mutable [u64],
+    root: u64,
+    end: u64,
+    steps_left: u64
+)
+    requires end <= items.length && root < end
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && root < 9223372036854775807u64 {
+        false -> {},
         true -> {
-            let prev: u64 = items[j - 1];
-            match prev > val {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
                 true -> {
-                    items[j] = prev;
-                    sort_u64_insert_step(items, val, j - 1)
-                },
-                false -> {
-                    items[j] = val;
-                    j
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match items[left] > items[root] {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match items[right] > items[best_l] {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    match best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: u64 = items[root];
+                            items[root] = items[best];
+                            items[best] = tmp;
+                            sift_down_u64(items, best, end, steps_left - 1u64)
+                        }
+                    }
                 }
             }
-        },
-        false -> {
-            items[0] = val;
-            0
         }
     }
 }
 
-machine sort_u64_loop(
+machine build_heap_u64(
     items: @mutable [u64],
     len: u64,
-    idx: u64
-) -> u64
-    requires len <= items.length, idx <= len
-    terminates by len - idx
+    remaining: u64
+)
+    requires len <= items.length && remaining <= len
+    terminates by remaining
 {
-    transition idx < len {
+    transition remaining > 0u64 {
+        false -> {},
         true -> {
-            let val: u64 = items[idx];
-            let _p: u64 = sort_u64_insert_step(items, val, idx);
-            sort_u64_loop(items, len, idx + 1)
-        },
-        false -> idx
+            let root: u64 = remaining - 1u64;
+            sift_down_u64(items, root, len, len);
+            build_heap_u64(items, len, root)
+        }
+    }
+}
+
+machine drain_heap_u64(
+    items: @mutable [u64],
+    end: u64
+)
+    requires end <= items.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            sift_down_u64(items, 0u64, last, last);
+            drain_heap_u64(items, last)
+        }
     }
 }
 
@@ -1479,9 +1532,46 @@ machine sort_u64_if_needed(
 ) -> u64
     requires len <= items.length
 {
-    transition len > 1 {
-        true -> sort_u64_loop(items, len, 1),
+    transition len > 1u64 && !is_u64_prefix_non_decreasing(items, len, 0u64) {
+        true -> {
+            build_heap_u64(items, len, len / 2u64);
+            drain_heap_u64(items, len);
+            len
+        },
         false -> len
+    }
+}
+
+machine binary_search_u64_prefix(
+    items: @[u64],
+    lo: u64,
+    span: u64,
+    target: u64
+) -> bool
+    requires lo <= items.length && span <= items.length - lo
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < items.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let v: u64 = items[mid];
+                    match v == target {
+                        true -> true,
+                        false ->
+                            match v < target {
+                                true -> binary_search_u64_prefix(items, mid + 1u64, span_m1 - half, target),
+                                false -> binary_search_u64_prefix(items, lo, half, target)
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1507,23 +1597,29 @@ machine has_adj_dup_u64(
 machine append_missing_accepted(
     accepted: @[u64],
     idx: u64,
+    sorted_prefix_len: u64,
     out: @mutable [u64],
     out_len: u64
 ) -> AugmentResult
-    requires idx <= accepted.length, out_len <= out.length
+    requires idx <= accepted.length, sorted_prefix_len <= out_len, out_len <= out.length
     ensures result.len <= out.length
     terminates by accepted.length - idx
 {
     transition idx < accepted.length {
         true -> {
             let t: u64 = accepted[idx];
-            match contains_u64_prefix(out, out_len, t, 0) {
-                true -> append_missing_accepted(accepted, idx + 1, out, out_len),
+            let in_prefix: bool = binary_search_u64_prefix(out, 0u64, sorted_prefix_len, t);
+            let present: bool = match in_prefix {
+                true -> true,
+                false -> contains_u64_prefix(out, out_len, t, sorted_prefix_len)
+            };
+            match present {
+                true -> append_missing_accepted(accepted, idx + 1, sorted_prefix_len, out, out_len),
                 false -> {
                     transition out_len < out.length {
                         true -> {
                             out[out_len] = t;
-                            append_missing_accepted(accepted, idx + 1, out, out_len + 1)
+                            append_missing_accepted(accepted, idx + 1, sorted_prefix_len, out, out_len + 1)
                         },
                         false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
                     }
@@ -1557,7 +1653,7 @@ public machine augment_command_targets(
                     match dup {
                         true -> AugmentResult { status: AUGMENT_ERR_DUPLICATE, len: 0 },
                         false -> {
-                            let aug: AugmentResult = append_missing_accepted(accepted, 0, out_targets, req_len);
+                            let aug: AugmentResult = append_missing_accepted(accepted, 0, req_len, out_targets, req_len);
                             match aug.status != AUGMENT_OK {
                                 true -> aug,
                                 false -> {
