@@ -353,3 +353,154 @@ public machine test_wired_all_isa_conformance_entrypoints()
     require_true(|entry|::isa_conformance_narrow_load_family_for_width(1u16) == |harness|::ALTERNATIVE_FAMILY_LOAD8);
     require_true(|entry|::isa_conformance_representative_syscall_number(1u64) == 211i64);
 }
+
+public machine test_narrow_load_unbounded_slices()
+    satisfies IsaConformanceTests::run
+    crashes? Trap
+{
+    // 12 AArch64 base registers (> MAX_NARROW_BASES = 8), 10 width-1 offsets,
+    // 10 width-2 offsets, 10 invalid views, and 10 invalid offsets (> 8 each).
+    mutable bases: [u16; 12] = [
+        0u16,
+        1u16,
+        10u16,
+        3u16,
+        4u16,
+        5u16,
+        6u16,
+        7u16,
+        8u16,
+        9u16,
+        15u16,
+        28u16
+    ];
+    let offsets_w1: [u32; 10] = [
+        0u32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        7u32,
+        16u32,
+        64u32,
+        1024u32,
+        4095u32
+    ];
+    let offsets_w2: [u32; 10] = [
+        0u32,
+        2u32,
+        4u32,
+        6u32,
+        8u32,
+        16u32,
+        32u32,
+        128u32,
+        2048u32,
+        8190u32
+    ];
+    let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8];
+    let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8];
+    let exact_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+        base_operand: 1u16,
+        destination_operand: 2u16,
+        expected_width1: |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
+        expected_width2: |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
+        signed_opcode_index: 2u64,
+        signed_opcode_width1: 128u8,
+        signed_opcode_width2: 128u8
+    };
+    mutable invalid_views: [u16; 10] = [
+        31u16,
+        100u16,
+        101u16,
+        102u16,
+        103u16,
+        104u16,
+        200u16,
+        201u16,
+        202u16,
+        203u16
+    ];
+    mutable invalid_offsets: [|narrow|::InvalidOffsetSpec; 10] = [
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 1u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 3u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 5u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 7u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 8192u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 8194u32 },
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 4096u32 },
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 4097u32 },
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 8192u32 },
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 65536u32 }
+    ];
+
+    let ok: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_AARCH64,
+        @bases[..],
+        2u16,
+        @offsets_w1[..],
+        @offsets_w2[..],
+        exact_hdr,
+        @invalid_views[..],
+        @invalid_offsets[..]
+    );
+    // 12 bases * (10 + 10 offsets) + 2 exact width cases = 242 cases.
+    require_true(ok.passed && ok.checked_cases == 242u64 && ok.checked_mutations > 10000u64);
+
+    // Fail-closed negative twin 1: valid view placed at index 9 (> legacy cap 8) caught.
+    invalid_views[9u64] = 0u16;
+    let bad_view: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_AARCH64,
+        @bases[0u64..1u64],
+        2u16,
+        @offsets_w1[0u64..1u64],
+        @offsets_w2[0u64..1u64],
+        exact_hdr,
+        @invalid_views[..],
+        @invalid_offsets[..]
+    );
+    require_true(!bad_view.passed && bad_view.failure_code == |narrow|::NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED && bad_view.failing_case_index == 9u64);
+    invalid_views[9u64] = 203u16;
+
+    // Fail-closed negative twin 2: valid offset placed at index 9 (> legacy cap 8) caught.
+    invalid_offsets[9u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 0u32 };
+    let bad_off: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_AARCH64,
+        @bases[0u64..1u64],
+        2u16,
+        @offsets_w1[0u64..1u64],
+        @offsets_w2[0u64..1u64],
+        exact_hdr,
+        @invalid_views[..],
+        @invalid_offsets[..]
+    );
+    require_true(!bad_off.passed && bad_off.failure_code == |narrow|::NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED && bad_off.failing_case_index == 9u64);
+    invalid_offsets[9u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 65536u32 };
+
+    // Fail-closed negative twin 3: invalid base (sp = 31) at index 11 (> legacy cap 8) caught.
+    bases[11u64] = 31u16;
+    let bad_base: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_AARCH64,
+        @bases[..],
+        2u16,
+        @offsets_w1[0u64..1u64],
+        @offsets_w2[0u64..1u64],
+        exact_hdr,
+        @invalid_views[..],
+        @invalid_offsets[..]
+    );
+    require_true(!bad_base.passed && bad_base.failure_code == |narrow|::NARROW_LOAD_ERR_ENCODE_FAILED && bad_base.failing_case_index == 11u64);
+
+    // Fail-closed negative twin 4: unknown architecture rejected.
+    let bad_arch: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        99u8,
+        @bases[0u64..1u64],
+        2u16,
+        @offsets_w1[0u64..1u64],
+        @offsets_w2[0u64..1u64],
+        exact_hdr,
+        @invalid_views[..],
+        @invalid_offsets[..]
+    );
+    require_true(!bad_arch.passed && bad_arch.failure_code == |narrow|::NARROW_LOAD_ERR_ENCODE_FAILED);
+}
