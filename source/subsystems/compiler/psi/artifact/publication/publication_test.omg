@@ -824,3 +824,242 @@ public machine test_wired_all_publication_entrypoints(
     let cust: |pe|::DeclarationCustody = |entry|::publication_custody_simple(0u8);
     require_true(cust.kind == 0u8);
 }
+
+public machine test_pub_canonicalize_large_reverse_heapsorts(
+    bufs: @mutable PublicationTestBufs
+)
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    |pe|::pub_init(@mutable bufs.pub_a, false);
+    let path_bytes: [u8; 9] = "pkg/a.omg";
+    let target_bytes: [u8; 11] = "macos_arm64";
+    let payload_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let path_span: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @path_bytes[..]);
+    let target_span: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @target_bytes[..]);
+    let payload_span: |mp|::TextSpan = |pe|::pub_push_bytes(@mutable bufs.pub_a, @payload_bytes[..]);
+
+    // 1. 96 reverse-ordered entry owners, calling owners, and calling locations.
+    require_true(push_reverse_owners_and_locations(@mutable bufs.pub_a, path_span, 0u64, 96u64));
+    // Duplicate declaration 42 pushed AFTER original (line 42) must lose to first-wins stability.
+    require_true(|pe|::pub_push_calling_location(
+        @mutable bufs.pub_a,
+        |pe|::CallingLocationRow {
+            declaration: 42u32,
+            location: |pe|::CallingRelationshipLocation { path: path_span, line: 9999u32, column: 9u32 }
+        }
+    ));
+
+    // 2. 64 reverse-ordered relocations attached to the first exported object, plus 32 reverse-ordered exports.
+    let reloc_base: u32 = 0u32;
+    require_true(bufs.pub_a.reloc_count == 0u64);
+    require_true(push_reverse_relocs(@mutable bufs.pub_a, 0u64, 64u64));
+    require_true(push_reverse_exports(@mutable bufs.pub_a, target_span, payload_span, reloc_base, 0u64, 32u64));
+
+    |pe|::pub_canonicalize(@mutable bufs.pub_a);
+
+    require_true(bufs.pub_a.entry_custody_count == 96u64);
+    require_true(bufs.pub_a.calling_custody_count == 96u64);
+    require_true(bufs.pub_a.calling_location_count == 96u64);
+    require_true(bufs.pub_a.exported_data_count == 32u64);
+
+    verify_sorted_owners_and_locations(@bufs.pub_a, 0u64, 96u64);
+    let loc_42: |pe|::LocationLookup = |pe|::pub_calling_relationship_location(@bufs.pub_a, 42u32);
+    require_true(loc_42.found && loc_42.location.line == 42u32 && loc_42.location.column == 1u32);
+
+    // Export 0 ("exp_00") is now sorted first; export 31 ("exp_31") held the 64 relocations.
+    verify_sorted_exports(@bufs.pub_a, 0u64, 32u64);
+    let r_start: u64 = bufs.pub_a.exported_data[31u64].reloc_start as u64;
+    let r_len: u64 = bufs.pub_a.exported_data[31u64].reloc_len as u64;
+    transition r_len == 64u64 && r_start <= |pe|::PUB_MAX_RELOCS && 64u64 <= |pe|::PUB_MAX_RELOCS - r_start {
+        true -> verify_sorted_relocs(@bufs.pub_a, r_start, 0u64, 64u64),
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine push_reverse_owners_and_locations(
+        metadata: @mutable |pe|::PublishedEntryMetadata,
+        path_sp: |mp|::TextSpan,
+        row_index: u64,
+        row_count: u64
+    ) -> bool
+        requires row_index <= row_count && row_count <= 96u64
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            false -> true,
+            true -> {
+                let decl: u32 = (row_count - row_index) as u32;
+                let entry_ok: bool = |pe|::pub_push_entry_custody(
+                    metadata,
+                    |pe|::DeclarationOwnerRow {
+                        declaration: decl,
+                        is_ok: true,
+                        custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+                        err_msg: |mp|::text_span_empty()
+                    }
+                );
+                let calling_ok: bool = |pe|::pub_push_calling_custody(
+                    metadata,
+                    |pe|::DeclarationOwnerRow {
+                        declaration: decl,
+                        is_ok: true,
+                        custody: |pe|::custody_simple(|pe|::CUSTODY_TOOLCHAIN),
+                        err_msg: |mp|::text_span_empty()
+                    }
+                );
+                let loc_ok: bool = |pe|::pub_push_calling_location(
+                    metadata,
+                    |pe|::CallingLocationRow {
+                        declaration: decl,
+                        location: |pe|::CallingRelationshipLocation { path: path_sp, line: decl, column: 1u32 }
+                    }
+                );
+                match entry_ok && calling_ok && loc_ok {
+                    true -> push_reverse_owners_and_locations(metadata, path_sp, row_index + 1u64, row_count),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine push_reverse_relocs(
+        metadata: @mutable |pe|::PublishedEntryMetadata,
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count && count <= 64u64
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true -> {
+                let rev: u64 = (count - 1u64) - index;
+                match metadata.reloc_count < |pe|::PUB_MAX_RELOCS {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = metadata.reloc_count;
+                        metadata.relocs[slot] = |pe|::ExportedDataRelocation { offset: rev * 8u64, target_machine: 1000u64 + rev };
+                        metadata.reloc_count = slot + 1u64;
+                        push_reverse_relocs(metadata, index + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_reverse_exports(
+        metadata: @mutable |pe|::PublishedEntryMetadata,
+        target_sp: |mp|::TextSpan,
+        payload_sp: |mp|::TextSpan,
+        reloc_base_u32: u32,
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count && count <= 32u64
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true -> {
+                let rev: u64 = (count - 1u64) - index;
+                let tens: u8 = (48u64 + (rev / 10u64)) as u8;
+                let ones: u8 = (48u64 + (rev % 10u64)) as u8;
+                let name_buf: [u8; 6] = [101u8, 120u8, 112u8, 95u8, tens, ones];
+                let name_sp: |mp|::TextSpan = |pe|::pub_push_bytes(metadata, @name_buf[..]);
+                let obj_reloc_len: u32 = match index == 0u64 {
+                    true -> 64u32,
+                    false -> 0u32
+                };
+                match metadata.exported_data_count < |pe|::PUB_MAX_EXPORTS {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = metadata.exported_data_count;
+                        metadata.exported_data[slot] = |pe|::ExportedDataObject {
+                            target: target_sp,
+                            declaration_path: name_sp,
+                            bytes: payload_sp,
+                            align: 8u64,
+                            reloc_start: reloc_base_u32,
+                            reloc_len: obj_reloc_len
+                        };
+                        metadata.exported_data_count = slot + 1u64;
+                        push_reverse_exports(metadata, target_sp, payload_sp, reloc_base_u32, index + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_sorted_owners_and_locations(
+        metadata: @|pe|::PublishedEntryMetadata,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= 96u64
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let expected: u32 = (index + 1u64) as u32;
+                require_true(metadata.entry_custody[index].declaration == expected);
+                require_true(metadata.calling_custody[index].declaration == expected);
+                require_true(metadata.calling_locations[index].declaration == expected);
+                require_true(metadata.calling_locations[index].location.line == expected);
+                verify_sorted_owners_and_locations(metadata, index + 1u64, count)
+            }
+        }
+    }
+
+    machine verify_sorted_exports(
+        metadata: @|pe|::PublishedEntryMetadata,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= 32u64
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let sp: |mp|::TextSpan = metadata.exported_data[index].declaration_path;
+                let off: u64 = sp.start as u64;
+                let expected_tens: u8 = (48u64 + (index / 10u64)) as u8;
+                let expected_ones: u8 = (48u64 + (index % 10u64)) as u8;
+                match sp.len == 6u32 && off + 6u64 <= |pe|::PUB_MAX_BYTES {
+                    true -> {
+                        require_true(metadata.pool[off + 4u64] == expected_tens && metadata.pool[off + 5u64] == expected_ones);
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                };
+                verify_sorted_exports(metadata, index + 1u64, count)
+            }
+        }
+    }
+
+    machine verify_sorted_relocs(
+        metadata: @|pe|::PublishedEntryMetadata,
+        base: u64,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= 64u64 && base <= |pe|::PUB_MAX_RELOCS && count <= |pe|::PUB_MAX_RELOCS - base
+        terminates by count - index
+        crashes? Trap
+    {
+        transition index < count {
+            false -> {},
+            true -> {
+                let reloc: |pe|::ExportedDataRelocation = metadata.relocs[base + index];
+                require_true(reloc.offset == index * 8u64 && reloc.target_machine == 1000u64 + index);
+                verify_sorted_relocs(metadata, base, index + 1u64, count)
+            }
+        }
+    }
+}
