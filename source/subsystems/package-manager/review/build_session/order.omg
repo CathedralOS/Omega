@@ -81,56 +81,112 @@ machine sort_edge_slice_if_needed(
     match edges.length <= 1u64 || is_edge_slice_sorted(nodes, node_count, @edges[..]) {
         true -> false,
         _ -> {
-            outer(nodes, node_count, edges, 1u64);
+            let edge_count: u64 = edges.length;
+            let last_parent: u64 = (edge_count - 2u64) / 2u64;
+            build_max_heap(nodes, node_count, edges, edge_count, last_parent);
+            drain_max_heap(nodes, node_count, edges, edge_count);
             true
         }
     }
 
-    machine outer(
+    machine edge_key_less(
         nodes: @[PackageGraphNode],
         node_count: u64,
-        edges: @mutable [u64],
-        i: u64
-    )
-        requires node_count <= nodes.length && i <= edges.length
-        terminates by edges.length - i
+        left_pos: u64,
+        right_pos: u64
+    ) -> bool
+        requires node_count <= nodes.length
     {
-        transition i < edges.length {
-            true -> {
-                let target_pos: u64 = edges[i];
-                shift(nodes, node_count, edges, target_pos, i);
-                outer(nodes, node_count, edges, i + 1u64)
-            },
-            _ -> {}
+        match left_pos < node_count {
+            false -> false,
+            true ->
+                match right_pos < node_count {
+                    false -> true,
+                    true -> nodes[left_pos].package_key < nodes[right_pos].package_key
+                }
         }
     }
 
-    machine shift(
+    machine sift_down(
         nodes: @[PackageGraphNode],
         node_count: u64,
-        edges: @mutable [u64],
-        target_pos: u64,
-        j: u64
+        heap: @mutable [u64],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
     )
-        requires node_count <= nodes.length && j < edges.length
-        terminates by j
+        requires node_count <= nodes.length && heap_size <= heap.length && root_index < heap_size
+        terminates by remaining_depth
     {
-        transition j > 0u64 {
+        transition remaining_depth > 0u64 {
+            false -> {},
             true -> {
-                let prev_pos: u64 = edges[j - 1u64];
-                let should_swap: bool = target_pos < node_count && prev_pos < node_count && nodes[target_pos].package_key < nodes[prev_pos].package_key;
-                match should_swap {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
                     true -> {
-                        edges[j] = prev_pos;
-                        shift(nodes, node_count, edges, target_pos, j - 1u64)
-                    },
-                    _ -> {
-                        edges[j] = target_pos;
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match edge_key_less(nodes, node_count, heap[left_child], heap[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match edge_key_less(nodes, node_count, heap[root_index], heap[largest_child]) {
+                            true -> {
+                                let saved: u64 = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(nodes, node_count, heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
                     }
                 }
-            },
-            _ -> {
-                edges[0u64] = target_pos;
+            }
+        }
+    }
+
+    machine build_max_heap(
+        nodes: @[PackageGraphNode],
+        node_count: u64,
+        heap: @mutable [u64],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires node_count <= nodes.length && heap_size <= heap.length && parent_index < heap_size
+        terminates by parent_index
+    {
+        sift_down(nodes, node_count, heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(nodes, node_count, heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        nodes: @[PackageGraphNode],
+        node_count: u64,
+        heap: @mutable [u64],
+        heap_size: u64
+    )
+        requires node_count <= nodes.length && heap_size <= heap.length && heap_size >= 1u64
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: u64 = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(nodes, node_count, heap, next_size, 0u64, 64u64);
+                drain_max_heap(nodes, node_count, heap, next_size)
             }
         }
     }

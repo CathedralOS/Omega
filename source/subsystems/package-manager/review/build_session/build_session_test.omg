@@ -308,3 +308,98 @@ public machine test_unbounded_build_session_order_and_bindings_slices(
     assert_true(!|ep|::build_session_source_bindings_slice_set(@mutable slots80[..], 72u64, 79u64, 1u64));
     assert_true(!|ep|::build_session_source_bindings_slice_size_for(@mutable slots80[..], 72u64, 81u64));
 }
+
+machine fill_star_children(
+    nodes: @mutable [|ord|::PackageGraphNode],
+    edges: @mutable [u64],
+    slot_index: u64,
+    reverse_edges: bool
+)
+    requires nodes.length == 81u64 && edges.length == 80u64 && slot_index <= 80u64
+    terminates by 80u64 - slot_index
+{
+    transition slot_index < 80u64 {
+        false -> {},
+        true -> {
+            let child_node: u64 = slot_index + 1u64;
+            // Child node i has key (81 - i) * 10 so node 1 has key 800, ..., node 80 has key 10.
+            nodes[child_node] = |ord|::PackageGraphNode {
+                package_key: (81u64 - child_node) * 10u64,
+                edge_start: 80u64,
+                edge_count: 0u64
+            };
+            edges[slot_index] = match reverse_edges {
+                true -> child_node,
+                false -> 80u64 - slot_index
+            };
+            fill_star_children(nodes, edges, slot_index + 1u64, reverse_edges)
+        }
+    }
+}
+
+machine check_ascending_tens(
+    keys: @[u64],
+    count: u64,
+    slot_index: u64
+) -> bool
+    requires count <= keys.length && count <= 1000u64 && slot_index <= count
+    terminates by count - slot_index
+{
+    transition slot_index < count {
+        false -> true,
+        true ->
+            match keys[slot_index] == (slot_index + 1u64) * 10u64 {
+                false -> false,
+                true -> check_ascending_tens(keys, count, slot_index + 1u64)
+            }
+    }
+}
+
+public machine test_order_heapsort_large_fanout_and_presorted_fast_path(
+    _bufs: @mutable ReviewBuildSessionBufs
+)
+    satisfies ReviewBuildSessionTests::run
+    crashes? Trap
+{
+    // 1. Root with 80 reverse-keyed children -> heapsorts all 80 edges in 1 sort pass.
+    mutable nodes: [|ord|::PackageGraphNode; 81];
+    mutable edges: [u64; 80];
+    nodes[0u64] = |ord|::PackageGraphNode { package_key: 99999u64, edge_start: 0u64, edge_count: 80u64 };
+    fill_star_children(@mutable nodes[..], @mutable edges[..], 0u64, true);
+
+    mutable sorted_edges: [u64; 80];
+    mutable visited: [bool; 81];
+    mutable stack_node: [u64; 81];
+    mutable stack_child: [u64; 81];
+    mutable out_keys: [u64; 81];
+
+    let unsorted_stats: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(unsorted_stats.status == |ord|::ORDER_OK && unsorted_stats.count == 81u64 && unsorted_stats.sorts_performed == 1u64);
+    assert_true(check_ascending_tens(@out_keys[..], 80u64, 0u64));
+    assert_true(out_keys[80u64] == 99999u64);
+
+    // 2. Same 80-child fanout already sorted by package_key -> 0 sorts performed.
+    fill_star_children(@mutable nodes[..], @mutable edges[..], 0u64, false);
+    let presorted_stats: |ord|::PackageOrderStats = |ep|::build_session_dependency_first_package_order_with_scratch(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        @mutable sorted_edges[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_child[..],
+        @mutable out_keys[..]
+    );
+    assert_true(presorted_stats.status == |ord|::ORDER_OK && presorted_stats.count == 81u64 && presorted_stats.sorts_performed == 0u64);
+    assert_true(check_ascending_tens(@out_keys[..], 80u64, 0u64));
+    assert_true(out_keys[80u64] == 99999u64);
+}
