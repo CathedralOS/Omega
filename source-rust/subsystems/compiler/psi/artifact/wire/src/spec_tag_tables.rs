@@ -684,22 +684,43 @@ fn observation_refusal<T>(result: Result<T, crate::ObservationProfileError>) -> 
 
 #[test]
 fn semantic_envelope_row_matches_the_codec() {
+    assert_vocabulary_envelope("semantic module", r"`PSITERM\0`", crate::FORMAT_MARKER);
+}
+
+#[test]
+fn operation_evidence_envelope_row_matches_the_codec() {
+    let vocabulary = terminal_psi::VocabularyMarker::CURRENT;
+    let evidence = crate::EvidenceSeals {
+        module: crate::TerminalPsiIdentity {
+            vocabulary_marker: vocabulary,
+            program_fingerprint: crate::SemanticFingerprint::from_bytes([1; 32]),
+        },
+        seals: crate::EvidenceSealList::default(),
+    };
+    let bytes = crate::encode_operation_evidence(&evidence).unwrap();
+    assert_eq!(&bytes[..8], b"PSIOEVD\0");
+    assert_eq!(&bytes[10..12], &vocabulary.get().to_le_bytes());
+    let marker = u16::from_le_bytes([bytes[8], bytes[9]]);
+    assert_vocabulary_envelope("operation evidence", r"`PSIOEVD\0`", marker);
+}
+
+fn assert_vocabulary_envelope(name: &str, magic: &str, marker: u16) {
     let (_, table) = ENCODING_PAGE
         .split_once("<!-- envelope-markers -->")
         .expect("the wire guide lists its envelope markers");
-    let marker = crate::FORMAT_MARKER.to_string();
+    let marker = marker.to_string();
     let mut rows = table
         .trim_start()
         .lines()
         .take_while(|row| row.starts_with('|'));
     assert!(
         rows.any(|row| row.trim_matches('|').split('|').map(str::trim).eq([
-            "semantic module",
-            r"`PSITERM\0`",
+            name,
+            magic,
             marker.as_str(),
             "yes",
         ])),
-        "the semantic module envelope uses marker {marker} and carries a vocabulary field"
+        "the {name} envelope uses marker {marker} and carries a vocabulary field"
     );
 }
 
