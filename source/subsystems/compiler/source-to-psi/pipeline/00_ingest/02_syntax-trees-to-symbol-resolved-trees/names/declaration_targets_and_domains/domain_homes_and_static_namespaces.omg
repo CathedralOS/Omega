@@ -261,147 +261,309 @@ machine generic_substitution_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine generic_substitution_clear_slots_step(
-    table: @mutable GenericSubstitutionTable,
+public data GenericSubstitutionSliceState [copy] {
+    row_count: u64;
+    using_open_slots: bool;
+}
+
+public data GenericSubstitutionSliceInsertResult [copy] {
+    ok: bool;
+    state: GenericSubstitutionSliceState;
+}
+
+machine generic_substitution_next_slot(
+    slot_index: u64,
+    cap: u64
+) -> u64
+    requires cap > 0u64 && slot_index < cap
+    ensures result < cap
+{
+    match slot_index + 1u64 < cap {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine generic_substitution_clear_slots_slice(
+    slots: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= GENERIC_SUB_SLOT_COUNT
-    terminates by GENERIC_SUB_SLOT_COUNT - slot_index
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
 {
-    transition slot_index == GENERIC_SUB_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
-            table.slots[slot_index] = GENERIC_SUB_EMPTY_SLOT;
-            generic_substitution_clear_slots_step(table, slot_index + 1u64)
+            slots[slot_index] = GENERIC_SUB_EMPTY_SLOT;
+            generic_substitution_clear_slots_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine generic_substitution_place_slot_step(
-    table: @mutable GenericSubstitutionTable,
+machine generic_substitution_place_slot_slice(
+    slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
-)
-    requires slot_index < GENERIC_SUB_SLOT_COUNT
-    requires probe_step <= GENERIC_SUB_SLOT_COUNT
-    terminates by GENERIC_SUB_SLOT_COUNT - probe_step
+) -> bool
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    terminates by slots.length - probe_step
 {
-    transition probe_step == GENERIC_SUB_SLOT_COUNT {
-        true -> {},
+    transition probe_step == slots.length {
+        true -> false,
         false ->
-            match table.slots[slot_index] == GENERIC_SUB_EMPTY_SLOT {
+            match slots[slot_index] == GENERIC_SUB_EMPTY_SLOT {
                 true -> {
-                    table.slots[slot_index] = row_position;
+                    slots[slot_index] = row_position;
+                    true
                 },
-                false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                    generic_substitution_place_slot_step(table, probe_step + 1u64, next_slot, row_position)
-                }
+                false -> generic_substitution_place_slot_slice(slots, probe_step + 1u64, generic_substitution_next_slot(slot_index, slots.length), row_position)
             }
     }
 }
 
-machine generic_substitution_rebuild_slots_step(
-    table: @mutable GenericSubstitutionTable,
+machine generic_substitution_rebuild_slots_slice_step(
+    rows: @[GenericSubstitutionRow],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
-)
-    requires row_count <= GENERIC_SUB_MAX_ROWS
-    requires row_position <= row_count
+) -> bool
+    requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> {},
+        true -> true,
         false -> {
-            let start_slot: u64 = table.rows[row_position].key_hash & 127u64;
-            generic_substitution_place_slot_step(table, 0u64, start_slot, row_position);
-            generic_substitution_rebuild_slots_step(table, row_position + 1u64, row_count)
+            let start_slot: u64 = rows[row_position].key_hash % slots.length;
+            match generic_substitution_place_slot_slice(slots, 0u64, start_slot, row_position) {
+                true -> generic_substitution_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count),
+                false -> false
+            }
         }
     }
 }
 
-machine generic_substitution_rebuild_slots(
-    table: @mutable GenericSubstitutionTable,
+machine generic_substitution_rebuild_slots_slice(
+    rows: @[GenericSubstitutionRow],
+    slots: @mutable [u64],
     row_count: u64
-)
-    requires row_count <= GENERIC_SUB_MAX_ROWS
+) -> bool
+    requires row_count <= rows.length
 {
-    generic_substitution_clear_slots_step(table, 0u64);
-    generic_substitution_rebuild_slots_step(table, 0u64, row_count);
-    table.using_open_slots = true;
+    match slots.length == 0u64 || slots.length < row_count {
+        true -> false,
+        false -> {
+            generic_substitution_clear_slots_slice(slots, 0u64);
+            generic_substitution_rebuild_slots_slice_step(rows, slots, 0u64, row_count)
+        }
+    }
 }
 
-machine generic_substitution_find_linear_step(
-    table: @GenericSubstitutionTable,
+machine generic_substitution_find_linear_slice(
+    rows: @[GenericSubstitutionRow],
     row_position: u64,
     row_count: u64,
     key_hash: u64,
     parameter_id: u64
 ) -> u64
-    requires row_count <= GENERIC_SUB_MAX_ROWS
+    requires row_count <= rows.length
     requires row_position <= row_count
-    ensures result <= GENERIC_SUB_MAX_ROWS
+    ensures result < row_count || result == GENERIC_SUB_EMPTY_SLOT
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> GENERIC_SUB_MAX_ROWS,
+        true -> GENERIC_SUB_EMPTY_SLOT,
         false ->
-            match table.rows[row_position].key_hash == key_hash && table.rows[row_position].parameter_id == parameter_id {
+            match rows[row_position].key_hash == key_hash && rows[row_position].parameter_id == parameter_id {
                 true -> row_position,
-                false -> generic_substitution_find_linear_step(table, row_position + 1u64, row_count, key_hash, parameter_id)
+                false -> generic_substitution_find_linear_slice(rows, row_position + 1u64, row_count, key_hash, parameter_id)
             }
     }
 }
 
-machine generic_substitution_find_open_step(
-    table: @GenericSubstitutionTable,
+machine generic_substitution_find_open_slice(
+    rows: @[GenericSubstitutionRow],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     key_hash: u64,
     parameter_id: u64
 ) -> u64
-    requires row_count <= GENERIC_SUB_MAX_ROWS
-    requires slot_index < GENERIC_SUB_SLOT_COUNT
-    requires probe_step <= GENERIC_SUB_SLOT_COUNT
-    ensures result <= GENERIC_SUB_MAX_ROWS
-    terminates by GENERIC_SUB_SLOT_COUNT - probe_step
+    requires row_count <= rows.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result < row_count || result == GENERIC_SUB_EMPTY_SLOT
+    terminates by slots.length - probe_step
 {
-    transition probe_step == GENERIC_SUB_SLOT_COUNT {
-        true -> GENERIC_SUB_MAX_ROWS,
+    transition probe_step == slots.length {
+        true -> GENERIC_SUB_EMPTY_SLOT,
         false -> {
-            let candidate_row: u64 = table.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == GENERIC_SUB_EMPTY_SLOT {
-                true -> GENERIC_SUB_MAX_ROWS,
+                true -> GENERIC_SUB_EMPTY_SLOT,
                 false ->
-                    match candidate_row < row_count && table.rows[candidate_row].key_hash == key_hash && table.rows[candidate_row].parameter_id == parameter_id {
+                    match candidate_row < row_count && rows[candidate_row].key_hash == key_hash && rows[candidate_row].parameter_id == parameter_id {
                         true -> candidate_row,
-                        false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 127u64;
-                            generic_substitution_find_open_step(table, probe_step + 1u64, next_slot, row_count, key_hash, parameter_id)
-                        }
+                        false ->
+                            generic_substitution_find_open_slice(
+                                rows,
+                                slots,
+                                probe_step + 1u64,
+                                generic_substitution_next_slot(slot_index, slots.length),
+                                row_count,
+                                key_hash,
+                                parameter_id
+                            )
                     }
             }
         }
     }
 }
 
-machine generic_substitution_find_row(
-    table: @GenericSubstitutionTable,
-    row_count: u64,
+machine generic_substitution_find_row_slices(
+    rows: @[GenericSubstitutionRow],
+    state: GenericSubstitutionSliceState,
+    slots: @[u64],
     key_hash: u64,
     parameter_id: u64
 ) -> u64
-    requires row_count <= GENERIC_SUB_MAX_ROWS
-    ensures result <= GENERIC_SUB_MAX_ROWS
+    requires state.row_count <= rows.length
+    ensures result < state.row_count || result == GENERIC_SUB_EMPTY_SLOT
 {
-    match table.using_open_slots {
+    match state.using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                true -> {
+                    let start_slot: u64 = key_hash % slots.length;
+                    generic_substitution_find_open_slice(rows, slots, 0u64, start_slot, state.row_count, key_hash, parameter_id)
+                },
+                false -> GENERIC_SUB_EMPTY_SLOT
+            },
+        false -> generic_substitution_find_linear_slice(rows, 0u64, state.row_count, key_hash, parameter_id)
+    }
+}
+
+// Unbounded caller-owned generic parameter substitution lookup supporting
+// arbitrary/prime and 100%-load open-addressed slot tables.
+public machine generic_substitution_get_slices(
+    rows: @[GenericSubstitutionRow],
+    state: GenericSubstitutionSliceState,
+    slots: @[u64],
+    parameter_id: u64
+) -> u32 {
+    match state.row_count <= rows.length {
+        false -> TARGET_ABSENT,
         true -> {
-            let start_slot: u64 = key_hash & 127u64;
-            generic_substitution_find_open_step(table, 0u64, start_slot, row_count, key_hash, parameter_id)
-        },
-        false -> generic_substitution_find_linear_step(table, 0u64, row_count, key_hash, parameter_id)
+            let row_position: u64 = generic_substitution_find_row_slices(rows, state, slots, generic_substitution_hash(parameter_id), parameter_id);
+            match row_position < state.row_count {
+                true -> rows[row_position].type_reference_id,
+                false -> TARGET_ABSENT
+            }
+        }
+    }
+}
+
+public machine generic_substitution_contains_slices(
+    rows: @[GenericSubstitutionRow],
+    state: GenericSubstitutionSliceState,
+    slots: @[u64],
+    parameter_id: u64
+) -> bool {
+    generic_substitution_get_slices(rows, state, slots, parameter_id) != TARGET_ABSENT
+}
+
+// Unbounded caller-owned generic parameter substitution insert/update with
+// automatic inline-16-to-open-addressed promotion, dirty-slot clearing, and
+// fail-closed capacity checks.
+public machine generic_substitution_insert_slices(
+    rows: @mutable [GenericSubstitutionRow],
+    state: GenericSubstitutionSliceState,
+    slots: @mutable [u64],
+    parameter_id: u64,
+    type_reference_id: u32
+) -> GenericSubstitutionSliceInsertResult
+    ensures result.state.row_count <= rows.length || !result.ok
+{
+    match state.row_count <= rows.length {
+        false -> GenericSubstitutionSliceInsertResult { ok: false, state: state },
+        true ->
+            match state.using_open_slots && slots.length == 0u64 {
+                true -> GenericSubstitutionSliceInsertResult { ok: false, state: state },
+                false -> {
+                    let row_count: u64 = state.row_count;
+                    let key_hash: u64 = generic_substitution_hash(parameter_id);
+                    let existing_position: u64 = generic_substitution_find_row_slices(@rows[..], state, @slots[..], key_hash, parameter_id);
+                    match existing_position < row_count {
+                        true -> {
+                            rows[existing_position].type_reference_id = type_reference_id;
+                            GenericSubstitutionSliceInsertResult { ok: true, state: state }
+                        },
+                        false ->
+                            match row_count < rows.length {
+                                false -> GenericSubstitutionSliceInsertResult { ok: false, state: state },
+                                true -> {
+                                    let next_count: u64 = row_count + 1u64;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = key_hash % slots.length;
+                                            match generic_substitution_place_slot_slice(slots, 0u64, start_slot, row_count) {
+                                                true -> {
+                                                    rows[row_count] = GenericSubstitutionRow {
+                                                        key_hash: key_hash,
+                                                        parameter_id: parameter_id,
+                                                        type_reference_id: type_reference_id
+                                                    };
+                                                    GenericSubstitutionSliceInsertResult {
+                                                        ok: true,
+                                                        state: GenericSubstitutionSliceState { row_count: next_count, using_open_slots: true }
+                                                    }
+                                                },
+                                                false -> GenericSubstitutionSliceInsertResult { ok: false, state: state }
+                                            }
+                                        },
+                                        false ->
+                                            match next_count > GENERIC_SUB_INLINE_LIMIT {
+                                                true ->
+                                                    match slots.length < next_count {
+                                                        true -> GenericSubstitutionSliceInsertResult { ok: false, state: state },
+                                                        false -> {
+                                                            rows[row_count] = GenericSubstitutionRow {
+                                                                key_hash: key_hash,
+                                                                parameter_id: parameter_id,
+                                                                type_reference_id: type_reference_id
+                                                            };
+                                                            match generic_substitution_rebuild_slots_slice(@rows[..], slots, next_count) {
+                                                                true ->
+                                                                    GenericSubstitutionSliceInsertResult {
+                                                                        ok: true,
+                                                                        state: GenericSubstitutionSliceState { row_count: next_count, using_open_slots: true }
+                                                                    },
+                                                                false -> GenericSubstitutionSliceInsertResult { ok: false, state: state }
+                                                            }
+                                                        }
+                                                    },
+                                                false -> {
+                                                    rows[row_count] = GenericSubstitutionRow {
+                                                        key_hash: key_hash,
+                                                        parameter_id: parameter_id,
+                                                        type_reference_id: type_reference_id
+                                                    };
+                                                    GenericSubstitutionSliceInsertResult {
+                                                        ok: true,
+                                                        state: GenericSubstitutionSliceState { row_count: next_count, using_open_slots: false }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
     }
 }
 
@@ -413,11 +575,11 @@ public machine generic_substitution_get(
         true -> table.row_count,
         false -> GENERIC_SUB_MAX_ROWS
     };
-    let row_position: u64 = generic_substitution_find_row(table, row_count, generic_substitution_hash(parameter_id), parameter_id);
-    match row_position < row_count {
-        true -> table.rows[row_position].type_reference_id,
-        false -> TARGET_ABSENT
-    }
+    let state: GenericSubstitutionSliceState = GenericSubstitutionSliceState {
+        row_count: row_count,
+        using_open_slots: table.using_open_slots
+    };
+    generic_substitution_get_slices(@table.rows[..], state, @table.slots[..], parameter_id)
 }
 
 public machine generic_substitution_contains(
@@ -432,43 +594,23 @@ public machine generic_substitution_insert(
     parameter_id: u64,
     type_reference_id: u32
 ) -> bool {
-    let row_count: u64 = table.row_count;
-    match row_count <= GENERIC_SUB_MAX_ROWS {
-        false -> false,
+    let state: GenericSubstitutionSliceState = GenericSubstitutionSliceState {
+        row_count: table.row_count,
+        using_open_slots: table.using_open_slots
+    };
+    let res: GenericSubstitutionSliceInsertResult = generic_substitution_insert_slices(
+        @mutable table.rows[..],
+        state,
+        @mutable table.slots[..],
+        parameter_id,
+        type_reference_id
+    );
+    match res.ok {
         true -> {
-            let key_hash: u64 = generic_substitution_hash(parameter_id);
-            let existing_position: u64 = generic_substitution_find_row(table, row_count, key_hash, parameter_id);
-            match existing_position < row_count {
-                true -> {
-                    table.rows[existing_position].type_reference_id = type_reference_id;
-                    true
-                },
-                false ->
-                    match row_count < GENERIC_SUB_MAX_ROWS {
-                        false -> false,
-                        true -> {
-                            table.rows[row_count] = GenericSubstitutionRow {
-                                key_hash: key_hash,
-                                parameter_id: parameter_id,
-                                type_reference_id: type_reference_id
-                            };
-                            let next_count: u64 = row_count + 1u64;
-                            table.row_count = next_count;
-                            match table.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = key_hash & 127u64;
-                                    generic_substitution_place_slot_step(table, 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > GENERIC_SUB_INLINE_LIMIT {
-                                        true -> generic_substitution_rebuild_slots(table, next_count),
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-        }
-    }
+            table.row_count = res.state.row_count;
+            table.using_open_slots = res.state.using_open_slots;
+        },
+        false -> {}
+    };
+    res.ok
 }
