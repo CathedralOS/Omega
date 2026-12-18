@@ -5,7 +5,7 @@ use port_write.omg as pw;
 use packed_types.omg as pt;
 use crypto.omg as cr;
 use packed_integer.omg as pi;
-use x86_64_encoding_entrypoints.omg as xee;
+use x86_64_encoding.omg as xee;
 
 public trait X86EncodingTests {
     machine run()
