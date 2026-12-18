@@ -286,28 +286,29 @@ public machine fragments_overlap(
     a.start_point < a.end_point && b.start_point < b.end_point && a.block_id == b.block_id && a.start_point < b.end_point && b.start_point < a.end_point
 }
 
-public machine live_ranges_overlap(
-    a: @VirtualLiveRangeSummary,
-    b: @VirtualLiveRangeSummary
-) -> bool {
-    match a.fragment_len <= PLAN_MAX_FRAGMENTS && b.fragment_len <= PLAN_MAX_FRAGMENTS {
-        true -> outer(a, b, 0u64, a.fragment_len, b.fragment_len),
-        _ -> true
-    }
+public machine live_ranges_overlap_from(
+    a_frags: @[LiveRangeFragment],
+    a_len: u64,
+    b_frags: @[LiveRangeFragment],
+    b_len: u64
+) -> bool
+    requires a_len <= a_frags.length && b_len <= b_frags.length
+{
+    outer(a_frags, b_frags, 0u64, a_len, b_len)
 
     machine outer(
-        a: @VirtualLiveRangeSummary,
-        b: @VirtualLiveRangeSummary,
+        a: @[LiveRangeFragment],
+        b: @[LiveRangeFragment],
         i: u64,
         alen: u64,
         blen: u64
     ) -> bool
-        requires i <= alen && alen <= PLAN_MAX_FRAGMENTS && blen <= PLAN_MAX_FRAGMENTS
+        requires i <= alen && alen <= a.length && blen <= b.length
         terminates by alen - i
     {
         transition i < alen {
             true -> {
-                transition inner(a.fragments[i], b, 0u64, blen) {
+                transition inner(a[i], b, 0u64, blen) {
                     true -> true,
                     _ -> outer(a, b, i + 1u64, alen, blen)
                 }
@@ -318,21 +319,279 @@ public machine live_ranges_overlap(
 
     machine inner(
         af: LiveRangeFragment,
-        b: @VirtualLiveRangeSummary,
+        b: @[LiveRangeFragment],
         j: u64,
         blen: u64
     ) -> bool
-        requires j <= blen && blen <= PLAN_MAX_FRAGMENTS
+        requires j <= blen && blen <= b.length
         terminates by blen - j
     {
         transition j < blen {
             true -> {
-                transition fragments_overlap(af, b.fragments[j]) {
+                transition fragments_overlap(af, b[j]) {
                     true -> true,
                     _ -> inner(af, b, j + 1u64, blen)
                 }
             },
             _ -> false
         }
+    }
+}
+
+public machine live_ranges_overlap(
+    a: @VirtualLiveRangeSummary,
+    b: @VirtualLiveRangeSummary
+) -> bool {
+    match a.fragment_len <= PLAN_MAX_FRAGMENTS && b.fragment_len <= PLAN_MAX_FRAGMENTS {
+        true -> live_ranges_overlap_from(@a.fragments[..], a.fragment_len, @b.fragments[..], b.fragment_len),
+        _ -> true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unbounded caller-slice analysis plans (lifts PLAN_MAX_FIXED_INPUTS=16,
+// PLAN_MAX_FUNCS=16, PLAN_MAX_BLOCKS=16, and PLAN_MAX_FRAGMENTS=16).
+// ---------------------------------------------------------------------------
+
+public data FixedInputCursor [copy] {
+    invoke_no_normal_count: u64;
+    fixed_input_len: u64;
+}
+
+public machine fixed_input_cursor_init(
+) -> FixedInputCursor
+    ensures result.invoke_no_normal_count == 0u64 && result.fixed_input_len == 0u64
+{
+    FixedInputCursor { invoke_no_normal_count: 0u64, fixed_input_len: 0u64 }
+}
+
+public machine constraints_push_fixed_input_into(
+    fixed_inputs: @mutable [SelectedFixedInputConstraint],
+    cursor: @mutable FixedInputCursor,
+    row: SelectedFixedInputConstraint
+) -> bool
+    requires cursor.fixed_input_len <= fixed_inputs.length
+    ensures cursor.fixed_input_len <= fixed_inputs.length
+{
+    let n: u64 = cursor.fixed_input_len;
+    match n < fixed_inputs.length {
+        true -> {
+            fixed_inputs[n] = row;
+            cursor.fixed_input_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public data FlatFunctionLiveness [copy] {
+    storage_id: u64;
+    machine_id: u64;
+    entry_def_count: u64;
+    block_start: u64;
+    block_len: u64;
+}
+
+public data FlatLivenessPlanHeader [copy] {
+    selected_storage_id: u64;
+    optimization_unit: u64;
+    work_schedule: u64;
+    func_len: u64;
+    target_id: u8;
+}
+
+public machine flat_liveness_plan_header_init(
+    selected_storage_id: u64,
+    optimization_unit: u64,
+    work_schedule: u64,
+    target_id: u8
+) -> FlatLivenessPlanHeader
+    ensures result.func_len == 0u64
+{
+    FlatLivenessPlanHeader {
+        selected_storage_id: selected_storage_id,
+        optimization_unit: optimization_unit,
+        work_schedule: work_schedule,
+        func_len: 0u64,
+        target_id: target_id
+    }
+}
+
+public machine liveness_plan_push_function_into(
+    functions: @mutable [FlatFunctionLiveness],
+    header: @mutable FlatLivenessPlanHeader,
+    f: FlatFunctionLiveness
+) -> bool
+    requires header.func_len <= functions.length
+    ensures header.func_len <= functions.length
+{
+    let n: u64 = header.func_len;
+    match n < functions.length {
+        true -> {
+            functions[n] = f;
+            header.func_len = n + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine liveness_plan_total_blocks_from(
+    functions: @[FlatFunctionLiveness],
+    func_len: u64
+) -> u64
+    requires func_len <= functions.length
+{
+    sum_blocks(functions, 0u64, func_len, 0u64)
+
+    machine sum_blocks(
+        functions: @[FlatFunctionLiveness],
+        i: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires i <= limit && limit <= functions.length
+        terminates by limit - i
+    {
+        transition i < limit {
+            true -> {
+                let blen: u64 = functions[i].block_len;
+                let next_acc: u64 = match blen <= 18446744073709551615u64 - acc {
+                    true -> acc + blen,
+                    _ -> 18446744073709551615u64
+                };
+                sum_blocks(functions, i + 1u64, limit, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+machine flat_function_liveness_eq(
+    a: FlatFunctionLiveness,
+    a_blocks: @[BlockLivenessSummary],
+    b: FlatFunctionLiveness,
+    b_blocks: @[BlockLivenessSummary]
+) -> bool {
+    let a_valid: bool = a.block_start <= a_blocks.length && a.block_len <= a_blocks.length - a.block_start;
+    let b_valid: bool = b.block_start <= b_blocks.length && b.block_len <= b_blocks.length - b.block_start;
+    transition !a_valid || !b_valid {
+        true -> false,
+        _ -> {
+            transition a.storage_id == b.storage_id && a.storage_id != 0u64 {
+                true -> true,
+                _ -> {
+                    let ok_head: bool = a.machine_id == b.machine_id && a.entry_def_count == b.entry_def_count && a.block_len == b.block_len;
+                    transition ok_head {
+                        false -> false,
+                        _ -> cmp_blocks(a_blocks, a.block_start, b_blocks, b.block_start, 0u64, a.block_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine cmp_blocks(
+        a_blocks: @[BlockLivenessSummary],
+        a_start: u64,
+        b_blocks: @[BlockLivenessSummary],
+        b_start: u64,
+        off: u64,
+        limit: u64
+    ) -> bool
+        requires a_start <= a_blocks.length
+            && limit <= a_blocks.length - a_start
+            && b_start <= b_blocks.length
+            && limit <= b_blocks.length - b_start
+            && off <= limit
+        terminates by limit - off
+    {
+        transition off < limit {
+            true -> {
+                transition block_liveness_eq(a_blocks[a_start + off], b_blocks[b_start + off]) {
+                    true -> cmp_blocks(a_blocks, a_start, b_blocks, b_start, off + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public machine liveness_plan_eq_from(
+    a_header: FlatLivenessPlanHeader,
+    a_funcs: @[FlatFunctionLiveness],
+    a_blocks: @[BlockLivenessSummary],
+    b_header: FlatLivenessPlanHeader,
+    b_funcs: @[FlatFunctionLiveness],
+    b_blocks: @[BlockLivenessSummary]
+) -> bool
+    requires a_header.func_len <= a_funcs.length && b_header.func_len <= b_funcs.length
+{
+    let meta_ok: bool = a_header.target_id == b_header.target_id && a_header.optimization_unit == b_header.optimization_unit && a_header.work_schedule == b_header.work_schedule
+        && a_header.selected_storage_id == b_header.selected_storage_id && a_header.func_len == b_header.func_len;
+    transition meta_ok {
+        false -> false,
+        _ -> cmp_funcs(a_funcs, a_blocks, b_funcs, b_blocks, 0u64, a_header.func_len)
+    }
+
+    machine cmp_funcs(
+        a_funcs: @[FlatFunctionLiveness],
+        a_blocks: @[BlockLivenessSummary],
+        b_funcs: @[FlatFunctionLiveness],
+        b_blocks: @[BlockLivenessSummary],
+        i: u64,
+        limit: u64
+    ) -> bool
+        requires i <= limit && limit <= a_funcs.length && limit <= b_funcs.length
+        terminates by limit - i
+    {
+        transition i < limit {
+            true -> {
+                transition flat_function_liveness_eq(a_funcs[i], a_blocks, b_funcs[i], b_blocks) {
+                    true -> cmp_funcs(a_funcs, a_blocks, b_funcs, b_blocks, i + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+public data LiveRangeCursor [copy] {
+    fragment_len: u64;
+    virtual_register: u32;
+    class_id: u32;
+}
+
+public machine live_range_cursor_init(
+    vreg: u32,
+    class_id: u32
+) -> LiveRangeCursor
+    ensures result.fragment_len == 0u64
+{
+    LiveRangeCursor {
+        fragment_len: 0u64,
+        virtual_register: vreg,
+        class_id: class_id
+    }
+}
+
+public machine live_range_push_fragment_into(
+    fragments: @mutable [LiveRangeFragment],
+    cursor: @mutable LiveRangeCursor,
+    frag: LiveRangeFragment
+) -> bool
+    requires cursor.fragment_len <= fragments.length
+    ensures cursor.fragment_len <= fragments.length
+{
+    let n: u64 = cursor.fragment_len;
+    match n < fragments.length && frag.start_point <= frag.end_point {
+        true -> {
+            fragments[n] = frag;
+            cursor.fragment_len = n + 1u64;
+            true
+        },
+        _ -> false
     }
 }

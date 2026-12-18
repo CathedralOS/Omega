@@ -274,6 +274,72 @@ public machine sic_constraints_init(
     |pl|::constraints_init(c);
 }
 
+public machine sic_constraints_push_fixed_input_into(
+    fixed_inputs: @mutable [|pl|::SelectedFixedInputConstraint],
+    cursor: @mutable |pl|::FixedInputCursor,
+    row: |pl|::SelectedFixedInputConstraint
+) -> bool
+    requires cursor.fixed_input_len <= fixed_inputs.length
+    ensures cursor.fixed_input_len <= fixed_inputs.length
+{
+    |pl|::constraints_push_fixed_input_into(fixed_inputs, cursor, row)
+}
+
+public machine sic_liveness_plan_push_function_into(
+    functions: @mutable [|pl|::FlatFunctionLiveness],
+    header: @mutable |pl|::FlatLivenessPlanHeader,
+    f: |pl|::FlatFunctionLiveness
+) -> bool
+    requires header.func_len <= functions.length
+    ensures header.func_len <= functions.length
+{
+    |pl|::liveness_plan_push_function_into(functions, header, f)
+}
+
+public machine sic_liveness_plan_total_blocks_from(
+    functions: @[|pl|::FlatFunctionLiveness],
+    func_len: u64
+) -> u64
+    requires func_len <= functions.length
+{
+    |pl|::liveness_plan_total_blocks_from(functions, func_len)
+}
+
+public machine sic_liveness_plan_eq_from(
+    a_header: |pl|::FlatLivenessPlanHeader,
+    a_funcs: @[|pl|::FlatFunctionLiveness],
+    a_blocks: @[|pl|::BlockLivenessSummary],
+    b_header: |pl|::FlatLivenessPlanHeader,
+    b_funcs: @[|pl|::FlatFunctionLiveness],
+    b_blocks: @[|pl|::BlockLivenessSummary]
+) -> bool
+    requires a_header.func_len <= a_funcs.length && b_header.func_len <= b_funcs.length
+{
+    |pl|::liveness_plan_eq_from(a_header, a_funcs, a_blocks, b_header, b_funcs, b_blocks)
+}
+
+public machine sic_live_range_push_fragment_into(
+    fragments: @mutable [|pl|::LiveRangeFragment],
+    cursor: @mutable |pl|::LiveRangeCursor,
+    frag: |pl|::LiveRangeFragment
+) -> bool
+    requires cursor.fragment_len <= fragments.length
+    ensures cursor.fragment_len <= fragments.length
+{
+    |pl|::live_range_push_fragment_into(fragments, cursor, frag)
+}
+
+public machine sic_live_ranges_overlap_from(
+    a_frags: @[|pl|::LiveRangeFragment],
+    a_len: u64,
+    b_frags: @[|pl|::LiveRangeFragment],
+    b_len: u64
+) -> bool
+    requires a_len <= a_frags.length && b_len <= b_frags.length
+{
+    |pl|::live_ranges_overlap_from(a_frags, a_len, b_frags, b_len)
+}
+
 // 5. scratch.omg
 public machine sic_stamp_set_init(
     s: @mutable |scr|::StampSet
