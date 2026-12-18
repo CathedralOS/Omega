@@ -7,7 +7,7 @@ use {stage02_call_selection_and_inference}/callable_inference_fast_paths.omg as 
 use {stage02_clause_resolution}/contract_and_case_guards.omg as s2_06;
 use {stage02_conformance_blocks}/flat_symbol_map.omg as s2_07;
 use {stage02_constants_classification}/scalar_and_literal_classification.omg as s2_08;
-use {stage02_constants_normalization}/closed_application_arguments.omg as s2_09;
+use {stage02_constants_normalization}/initializers/closed_application_arguments.omg as s2_09;
 use {stage02_constants_uses_and_selections}/constant_carriers_and_selections.omg as s2_10;
 use {stage02_declaration_lowering}/auxiliary_declarations.omg as s2_11;
 use {stage02_declaration_targets_and_domains}/call_and_transition_targets.omg as s2_12;

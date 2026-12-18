@@ -1,10 +1,10 @@
-use custody_reconciliation_and_payload.omg;
-use dependency_traversal_and_classification.omg;
-use initializer_destination_and_literals.omg;
-use initializer_leaves_and_normalized_arguments.omg;
-use scalar_fold_shared_custody.omg;
-use closed_application_arguments.omg;
-use constants_normalization_entrypoints.omg as cne;
+use custody/custody_reconciliation_and_payload.omg;
+use custody/dependency_traversal_and_classification.omg;
+use initializers/initializer_destination_and_literals.omg;
+use initializers/initializer_leaves_and_normalized_arguments.omg;
+use custody/scalar_fold_shared_custody.omg;
+use initializers/closed_application_arguments.omg;
+use constants_normalization.omg as cne;
 
 public trait Stage02ConstantsNormalizationTests {
     machine run()
