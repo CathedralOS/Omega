@@ -215,31 +215,32 @@ machine find_pair_pos_loop(
 machine sift_down_pairs(
     out: @mutable [IdPair],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < out.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < out.length && out[right_child].source > out[left_child].source {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match out[right_child].source > out[left_child].source {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < out.length && out[largest_child].source > out[root_index].source {
-                        true -> {
-                            let tmp: IdPair = out[root_index];
-                            out[root_index] = out[largest_child];
-                            out[largest_child] = tmp;
-                            sift_down_pairs(out, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && out[largest_child].source > out[root_index].source {
+                true -> {
+                    let tmp: IdPair = out[root_index];
+                    out[root_index] = out[largest_child];
+                    out[largest_child] = tmp;
+                    sift_down_pairs(out, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -259,7 +260,7 @@ machine build_pairs_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_pairs(out, count, node_index, count);
+            sift_down_pairs(out, count, node_index);
             build_pairs_heap(out, count, node_index)
         },
         false -> {}
@@ -279,7 +280,7 @@ machine extract_pairs_heap(
             let top_item: IdPair = out[0u64];
             out[0u64] = out[last_index];
             out[last_index] = top_item;
-            sift_down_pairs(out, last_index, 0u64, last_index);
+            sift_down_pairs(out, last_index, 0u64);
             extract_pairs_heap(out, last_index)
         },
         false -> {}
@@ -351,31 +352,32 @@ machine lookup_mapped_id_loop(
 machine sift_down_u64(
     out: @mutable [u64],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < out.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < out.length && out[right_child] > out[left_child] {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match out[right_child] > out[left_child] {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < out.length && out[largest_child] > out[root_index] {
-                        true -> {
-                            let tmp: u64 = out[root_index];
-                            out[root_index] = out[largest_child];
-                            out[largest_child] = tmp;
-                            sift_down_u64(out, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && out[largest_child] > out[root_index] {
+                true -> {
+                    let tmp: u64 = out[root_index];
+                    out[root_index] = out[largest_child];
+                    out[largest_child] = tmp;
+                    sift_down_u64(out, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -395,7 +397,7 @@ machine build_u64_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_u64(out, count, node_index, count);
+            sift_down_u64(out, count, node_index);
             build_u64_heap(out, count, node_index)
         },
         false -> {}
@@ -415,7 +417,7 @@ machine extract_u64_heap(
             let top_item: u64 = out[0u64];
             out[0u64] = out[last_index];
             out[last_index] = top_item;
-            sift_down_u64(out, last_index, 0u64, last_index);
+            sift_down_u64(out, last_index, 0u64);
             extract_u64_heap(out, last_index)
         },
         false -> {}
@@ -1324,31 +1326,32 @@ machine goal_key_eq(
 machine sift_down_goals(
     out: @mutable [GoalKey],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < out.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < out.length && goal_key_lt(out[left_child], out[right_child]) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match goal_key_lt(out[left_child], out[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < out.length && goal_key_lt(out[root_index], out[largest_child]) {
-                        true -> {
-                            let tmp: GoalKey = out[root_index];
-                            out[root_index] = out[largest_child];
-                            out[largest_child] = tmp;
-                            sift_down_goals(out, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && goal_key_lt(out[root_index], out[largest_child]) {
+                true -> {
+                    let tmp: GoalKey = out[root_index];
+                    out[root_index] = out[largest_child];
+                    out[largest_child] = tmp;
+                    sift_down_goals(out, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1368,7 +1371,7 @@ machine build_goals_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_goals(out, count, node_index, count);
+            sift_down_goals(out, count, node_index);
             build_goals_heap(out, count, node_index)
         },
         false -> {}
@@ -1388,7 +1391,7 @@ machine extract_goals_heap(
             let top_item: GoalKey = out[0u64];
             out[0u64] = out[last_index];
             out[last_index] = top_item;
-            sift_down_goals(out, last_index, 0u64, last_index);
+            sift_down_goals(out, last_index, 0u64);
             extract_goals_heap(out, last_index)
         },
         false -> {}
@@ -1561,31 +1564,32 @@ machine lane_key_lt(
 machine sift_down_lanes(
     out: @mutable [EvidenceLane],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < out.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < out.length && lane_key_lt(out[left_child], out[right_child]) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match lane_key_lt(out[left_child], out[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < out.length && lane_key_lt(out[root_index], out[largest_child]) {
-                        true -> {
-                            let tmp: EvidenceLane = out[root_index];
-                            out[root_index] = out[largest_child];
-                            out[largest_child] = tmp;
-                            sift_down_lanes(out, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && lane_key_lt(out[root_index], out[largest_child]) {
+                true -> {
+                    let tmp: EvidenceLane = out[root_index];
+                    out[root_index] = out[largest_child];
+                    out[largest_child] = tmp;
+                    sift_down_lanes(out, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1605,7 +1609,7 @@ machine build_lanes_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_lanes(out, count, node_index, count);
+            sift_down_lanes(out, count, node_index);
             build_lanes_heap(out, count, node_index)
         },
         false -> {}
@@ -1625,7 +1629,7 @@ machine extract_lanes_heap(
             let top_item: EvidenceLane = out[0u64];
             out[0u64] = out[last_index];
             out[last_index] = top_item;
-            sift_down_lanes(out, last_index, 0u64, last_index);
+            sift_down_lanes(out, last_index, 0u64);
             extract_lanes_heap(out, last_index)
         },
         false -> {}
