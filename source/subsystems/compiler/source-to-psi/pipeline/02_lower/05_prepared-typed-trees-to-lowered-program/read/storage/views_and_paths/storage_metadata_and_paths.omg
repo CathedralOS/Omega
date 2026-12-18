@@ -1137,3 +1137,327 @@ public machine primitive_carrier_get(
             }
     }
 }
+
+// Unbounded caller-owned slice variant of `PrimitiveCarrierTable`.
+// Lifts the legacy 64-entry / 128-u16-slot ceiling to arbitrary caller slices
+// with inline-16 linear scan, dynamic power-of-two `u32` open-addressed slots
+// (<= 50% load factor), and fail-closed `bool` overflow reporting.
+public data PrimitiveCarrierSliceState [copy] {
+    entry_count: u64;
+    use_slots: bool;
+    active_slots: u64;
+}
+
+public machine primitive_carrier_slice_empty(
+) -> PrimitiveCarrierSliceState {
+    PrimitiveCarrierSliceState { entry_count: 0u64, use_slots: false, active_slots: 0u64 }
+}
+
+machine carrier_slice_is_pow2_ge_32(
+    n: u64
+) -> bool {
+    n >= 32u64 && (n & (n - 1u64)) == 0u64
+}
+
+machine carrier_slice_target_slots(
+    needed_entries: u64,
+    max_slots: u64
+) -> u64
+    ensures result <= max_slots
+{
+    match max_slots < 32u64 || needed_entries > 4611686018427387903u64 {
+        true -> 0u64,
+        false -> grow(32u64, needed_entries * 2u64, max_slots, 64u64)
+    }
+
+    machine grow(
+        cap: u64,
+        min_slots: u64,
+        limit: u64,
+        steps: u64
+    ) -> u64
+        requires cap <= limit
+        ensures result <= limit
+        terminates by steps
+    {
+        transition cap >= min_slots {
+            true -> cap,
+            false ->
+                match steps == 0u64 || cap > limit - cap {
+                    true -> 0u64,
+                    false -> grow(cap + cap, min_slots, limit, steps - 1u64)
+                }
+        }
+    }
+}
+
+machine primitive_scalar_hash_slot_mask(
+    scalar_key: u64,
+    active_slots: u64
+) -> u64
+    requires active_slots > 0u64
+    ensures result < active_slots
+{
+    let low_half: u64 = scalar_key & 4294967295u64;
+    let high_half: u64 = (scalar_key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    let folded: u64 = mixed ^ (mixed >> 16u64);
+    let slot: u64 = folded & (active_slots - 1u64);
+    match slot < active_slots {
+        true -> slot,
+        false -> 0u64
+    }
+}
+
+machine carrier_zero_u32_slots(
+    slots: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= slots.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            slots[idx] = 0u32;
+            carrier_zero_u32_slots(slots, count, idx + 1u64)
+        }
+    }
+}
+
+machine carrier_slice_linear_find(
+    entries: @[PrimitiveCarrierEntry],
+    entry_count: u64,
+    scalar_key: u64,
+    idx: u64
+) -> u64
+    requires entry_count <= entries.length && idx <= entry_count
+    ensures result <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> entry_count,
+        true ->
+            match entries[idx].scalar_key == scalar_key {
+                true -> idx,
+                false -> carrier_slice_linear_find(entries, entry_count, scalar_key, idx + 1u64)
+            }
+    }
+}
+
+machine carrier_slice_probe_find(
+    entries: @[PrimitiveCarrierEntry],
+    entry_count: u64,
+    slots: @[u32],
+    active_slots: u64,
+    scalar_key: u64,
+    slot_pos: u64,
+    step: u64
+) -> u64
+    requires entry_count <= entries.length && active_slots > 0u64 && active_slots <= slots.length
+    requires slot_pos < active_slots && step <= active_slots
+    ensures result <= entry_count
+    terminates by active_slots - step
+{
+    transition step < active_slots {
+        false -> entry_count,
+        true -> {
+            let encoded: u64 = slots[slot_pos] as u64;
+            match encoded > 0u64 {
+                false -> entry_count,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && entries[entry_index].scalar_key == scalar_key {
+                        true -> entry_index,
+                        false -> {
+                            let next_pos: u64 = match slot_pos < active_slots - 1u64 {
+                                true -> slot_pos + 1u64,
+                                false -> 0u64
+                            };
+                            carrier_slice_probe_find(entries, entry_count, slots, active_slots, scalar_key, next_pos, step + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine carrier_slice_find_entry(
+    state: @PrimitiveCarrierSliceState,
+    entries: @[PrimitiveCarrierEntry],
+    slots: @[u32],
+    scalar_key: u64
+) -> u64
+    requires state.entry_count <= entries.length
+    ensures result <= state.entry_count
+{
+    match state.use_slots && state.active_slots > 0u64 && state.active_slots <= slots.length && carrier_slice_is_pow2_ge_32(state.active_slots) {
+        false -> carrier_slice_linear_find(entries, state.entry_count, scalar_key, 0u64),
+        true ->
+            carrier_slice_probe_find(
+                entries,
+                state.entry_count,
+                slots,
+                state.active_slots,
+                scalar_key,
+                primitive_scalar_hash_slot_mask(scalar_key, state.active_slots),
+                0u64
+            )
+    }
+}
+
+machine carrier_slice_place_slot(
+    slots: @mutable [u32],
+    active_slots: u64,
+    entry_index: u64,
+    slot_pos: u64,
+    step: u64
+) -> bool
+    requires entry_index < 4294967295u64 && active_slots > 0u64 && active_slots <= slots.length
+    requires slot_pos < active_slots && step <= active_slots
+    terminates by active_slots - step
+{
+    transition step < active_slots {
+        false -> false,
+        true ->
+            match slots[slot_pos] == 0u32 {
+                true -> {
+                    slots[slot_pos] = (entry_index + 1u64) as u32;
+                    true
+                },
+                false -> {
+                    let next_pos: u64 = match slot_pos < active_slots - 1u64 {
+                        true -> slot_pos + 1u64,
+                        false -> 0u64
+                    };
+                    carrier_slice_place_slot(slots, active_slots, entry_index, next_pos, step + 1u64)
+                }
+            }
+    }
+}
+
+machine carrier_slice_rebuild_slots(
+    entries: @[PrimitiveCarrierEntry],
+    entry_count: u64,
+    slots: @mutable [u32],
+    active_slots: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && entry_count < 4294967295u64
+    requires active_slots > 0u64 && active_slots <= slots.length
+    requires idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> true,
+        true -> {
+            let start_pos: u64 = primitive_scalar_hash_slot_mask(entries[idx].scalar_key, active_slots);
+            match carrier_slice_place_slot(slots, active_slots, idx, start_pos, 0u64) {
+                false -> false,
+                true -> carrier_slice_rebuild_slots(entries, entry_count, slots, active_slots, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine primitive_carrier_record_min_slices(
+    state: @mutable PrimitiveCarrierSliceState,
+    entries: @mutable [PrimitiveCarrierEntry],
+    slots: @mutable [u32],
+    scalar_key: u64,
+    carrier_type_id: u64
+) -> bool {
+    match state.entry_count > entries.length {
+        true -> false,
+        false -> {
+            let existing: u64 = carrier_slice_find_entry(state, @entries[..], @slots[..], scalar_key);
+            match existing < state.entry_count {
+                true -> {
+                    match carrier_type_id < entries[existing].carrier_type_id {
+                        true -> {
+                            entries[existing].carrier_type_id = carrier_type_id;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    let entry_index: u64 = state.entry_count;
+                    match entry_index >= entries.length || entry_index >= 4294967294u64 {
+                        true -> false,
+                        false -> {
+                            let next_count: u64 = entry_index + 1u64;
+                            match !state.use_slots && next_count <= PRIMITIVE_CARRIER_INLINE_LIMIT {
+                                true -> {
+                                    entries[entry_index] = PrimitiveCarrierEntry { scalar_key: scalar_key, carrier_type_id: carrier_type_id };
+                                    state.entry_count = next_count;
+                                    true
+                                },
+                                false -> {
+                                    let need_rehash: bool = !state.use_slots || state.active_slots == 0u64 || state.active_slots > slots.length
+                                        || !carrier_slice_is_pow2_ge_32(state.active_slots) || next_count > state.active_slots / 2u64;
+                                    match need_rehash {
+                                        false -> {
+                                            let active: u64 = state.active_slots;
+                                            let slot_pos: u64 = primitive_scalar_hash_slot_mask(scalar_key, active);
+                                            match carrier_slice_place_slot(slots, active, entry_index, slot_pos, 0u64) {
+                                                false -> false,
+                                                true -> {
+                                                    entries[entry_index] = PrimitiveCarrierEntry { scalar_key: scalar_key, carrier_type_id: carrier_type_id };
+                                                    state.entry_count = next_count;
+                                                    true
+                                                }
+                                            }
+                                        },
+                                        true -> {
+                                            let target: u64 = carrier_slice_target_slots(next_count, slots.length);
+                                            match target > 0u64 && target <= slots.length {
+                                                false -> false,
+                                                true -> {
+                                                    entries[entry_index] = PrimitiveCarrierEntry { scalar_key: scalar_key, carrier_type_id: carrier_type_id };
+                                                    carrier_zero_u32_slots(slots, target, 0u64);
+                                                    match carrier_slice_rebuild_slots(@entries[..], next_count, slots, target, 0u64) {
+                                                        false -> false,
+                                                        true -> {
+                                                            state.entry_count = next_count;
+                                                            state.use_slots = true;
+                                                            state.active_slots = target;
+                                                            true
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine primitive_carrier_get_slices(
+    state: @PrimitiveCarrierSliceState,
+    entries: @[PrimitiveCarrierEntry],
+    slots: @[u32],
+    scalar_key: u64
+) -> PrimitiveCarrierLookup {
+    match state.entry_count > entries.length {
+        true -> PrimitiveCarrierLookup { found: false, carrier_type_id: 0u64 },
+        false -> {
+            let entry_index: u64 = carrier_slice_find_entry(state, entries, slots, scalar_key);
+            match entry_index < state.entry_count {
+                false -> PrimitiveCarrierLookup { found: false, carrier_type_id: 0u64 },
+                true -> PrimitiveCarrierLookup {
+                        found: true,
+                        carrier_type_id: entries[entry_index].carrier_type_id
+                    }
+            }
+        }
+    }
+}
