@@ -43,6 +43,12 @@ public machine tgt_aarch64_digest32_eq(
     |af|::digest32_eq(a, b)
 }
 
+public machine tgt_aarch64_set_from_slice(
+    features: @[u8]
+) -> |af|::Aarch64FeatureSet {
+    |af|::aarch64_set_from_slice(features)
+}
+
 public machine tgt_cpu_feature_none(
 ) -> |cfp|::CpuFeature {
     |cfp|::cpu_feature_none()
@@ -64,6 +70,12 @@ public machine tgt_x86_feature_name(
     tag: u8
 ) -> @[u8] {
     |xf|::x86_feature_name(tag)
+}
+
+public machine tgt_x86_set_from_slice(
+    features: @[u8]
+) -> |xf|::X86FeatureSet {
+    |xf|::x86_set_from_slice(features)
 }
 
 public machine tgt_component_locator_new(
