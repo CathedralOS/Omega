@@ -237,3 +237,87 @@ public machine test_wired_all_expression_binary_and_erased_entrypoints()
     assert_true(|ep|::classify_erased_binary_landing(true, true) == |expr|::LANDING_FLOAT);
     assert_true(|ep|::classify_erased_binary_landing(false, true) == |expr|::LANDING_NONE);
 }
+
+machine init_wide_100_arg_terms(
+    terms: @mutable [|expr|::ScalarTermNode],
+    arg_idx: @mutable [u64],
+    idx: u64
+)
+    requires terms.length == 101u64 && arg_idx.length == 100u64 && idx <= 100u64
+    terminates by 100u64 - idx
+{
+    transition idx < 100u64 {
+        false -> {},
+        true -> {
+            terms[idx + 1u64] = |expr|::ScalarTermNode { kind: |expr|::TERM_INT_LIT, args_start: 0u64, args_len: 0u64 };
+            arg_idx[idx] = idx + 1u64;
+            init_wide_100_arg_terms(terms, arg_idx, idx + 1u64)
+        }
+    }
+}
+
+machine init_deep_80_binary_terms(
+    terms: @mutable [|expr|::ScalarTermNode],
+    arg_idx: @mutable [u64],
+    idx: u64
+)
+    requires terms.length == 161u64 && arg_idx.length == 160u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            terms[idx] = |expr|::ScalarTermNode {
+                kind: |expr|::TERM_DECL_APP,
+                args_start: idx * 2u64,
+                args_len: 2u64
+            };
+            arg_idx[idx * 2u64] = idx + 1u64;
+            arg_idx[idx * 2u64 + 1u64] = 81u64 + idx;
+            terms[81u64 + idx] = |expr|::ScalarTermNode { kind: |expr|::TERM_VALUE, args_start: 0u64, args_len: 0u64 };
+            init_deep_80_binary_terms(terms, arg_idx, idx + 1u64)
+        }
+    }
+}
+
+public machine test_erased_term_operands_unbounded_stack_and_fail_closed()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+{
+    // 1. 100-argument DeclApp (> old 64-element stack cap).
+    mutable wide_terms: [|expr|::ScalarTermNode; 101];
+    mutable wide_args: [u64; 100];
+    wide_terms[0u64] = |expr|::ScalarTermNode {
+        kind: |expr|::TERM_DECL_APP,
+        args_start: 0u64,
+        args_len: 100u64
+    };
+    init_wide_100_arg_terms(@mutable wide_terms[..], @mutable wide_args[..], 0u64);
+
+    mutable stack_128: [u64; 128];
+    mutable stack_64: [u64; 64];
+    let wide_ok: |expr|::FormationCheckResult = |ep|::erased_term_operands_formed(@wide_terms[..], @wide_args[..], 0u64, @mutable stack_128[..]);
+    assert_true(wide_ok.formed && wide_ok.used_stack);
+
+    // Negative twin 1: undersized 64-slot stack fails closed at root instead of silently truncating.
+    let wide_overflow: |expr|::FormationCheckResult = |ep|::erased_term_operands_formed(@wide_terms[..], @wide_args[..], 0u64, @mutable stack_64[..]);
+    assert_true(!wide_overflow.formed);
+
+    // Negative twin 2: unformed argument at slot 0 is rejected even with 64-slot stack (fail-closed) and 128-slot stack.
+    wide_terms[1u64].kind = |expr|::TERM_PARTIAL_OP;
+    assert_true(!|ep|::erased_term_operands_formed(@wide_terms[..], @wide_args[..], 0u64, @mutable stack_64[..]).formed);
+    assert_true(!|ep|::erased_term_operands_formed(@wide_terms[..], @wide_args[..], 0u64, @mutable stack_128[..]).formed);
+
+    // 2. 80-deep left-skewed binary DeclApp tree (stack depth 81 > 64).
+    mutable deep_terms: [|expr|::ScalarTermNode; 161];
+    mutable deep_args: [u64; 160];
+    deep_terms[80u64] = |expr|::ScalarTermNode { kind: |expr|::TERM_VALUE, args_start: 0u64, args_len: 0u64 };
+    init_deep_80_binary_terms(@mutable deep_terms[..], @mutable deep_args[..], 0u64);
+
+    let deep_ok: |expr|::FormationCheckResult = |ep|::erased_term_operands_formed(@deep_terms[..], @deep_args[..], 0u64, @mutable stack_128[..]);
+    assert_true(deep_ok.formed && deep_ok.used_stack);
+
+    // Negative twin 3: mid-traversal stack overflow on 64-slot stack fails closed.
+    let deep_overflow: |expr|::FormationCheckResult = |ep|::erased_term_operands_formed(@deep_terms[..], @deep_args[..], 0u64, @mutable stack_64[..]);
+    assert_true(!deep_overflow.formed && deep_overflow.used_stack);
+}
