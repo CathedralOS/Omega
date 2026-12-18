@@ -99,13 +99,33 @@ public data SelectedFunction {
 }
 
 public data CompactionScratch {
-    live_insts: DenseIdSet;
+    live_blocks: DenseIdSet;
     live_vregs: DenseIdSet;
     live_slots: DenseIdSet;
     extra_vreg_count: u64;
     extra_vregs: [u32; 128];
     renumber_a: DenseRenumbering;
     renumber_b: DenseRenumbering;
+}
+
+public data OriginInstructionPair [copy] {
+    instruction: u32;
+    register: u32;
+}
+
+public data OriginIndexResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
+public data InstructionRemap [copy] {
+    removed: u32;
+    kept: u32;
+}
+
+public data PruneFlagsResult [copy] {
+    ok: bool;
+    new_flags_len: u64;
 }
 
 data VregPlanResult [copy] {
@@ -241,14 +261,14 @@ public machine renumber_get(
 machine vreg_is_kept(
     r: VirtualRegister,
     live_vregs: @DenseIdSet,
-    live_insts: @DenseIdSet
+    live_blocks: @DenseIdSet
 ) -> bool {
     match r.origin_kind {
         0u8 -> idset_contains(live_vregs, r.id),
         1u8 -> true,
-        4u8 -> true,
-        2u8 -> idset_contains(live_vregs, r.id) && idset_contains(live_insts, r.origin_inst_or_block),
-        3u8 -> idset_contains(live_vregs, r.id) && idset_contains(live_insts, r.origin_inst_or_block),
+        2u8 -> idset_contains(live_vregs, r.id),
+        3u8 -> idset_contains(live_vregs, r.id),
+        4u8 -> idset_contains(live_blocks, r.origin_inst_or_block) || idset_contains(live_vregs, r.id),
         _ -> false
     }
 }
@@ -257,7 +277,7 @@ public machine prune_dead_metadata(
     f: @mutable SelectedFunction,
     sc: @mutable CompactionScratch
 ) -> bool {
-    idset_clear(@mutable sc.live_insts);
+    idset_clear(@mutable sc.live_blocks);
     idset_clear(@mutable sc.live_vregs);
     idset_clear(@mutable sc.live_slots);
     sc.extra_vreg_count = 0u64;
@@ -285,8 +305,8 @@ public machine prune_dead_metadata(
                     match extra_ok {
                         true -> {
                             renumber_clear(@mutable sc.renumber_a, COMP_MAX_IDS);
-                            let plan: VregPlanResult = plan_vreg_renumbering(f, @sc.live_vregs, @sc.live_insts, @mutable sc.renumber_a, vc0, 0u64, 0u64, true);
-                            let refs_ok: bool = plan.ok && check_spill_targets_mapped(f, @sc.live_vregs, @sc.live_insts, @sc.renumber_a, vc0, 0u64)
+                            let plan: VregPlanResult = plan_vreg_renumbering(f, @sc.live_vregs, @sc.live_blocks, @mutable sc.renumber_a, vc0, 0u64, 0u64, true);
+                            let refs_ok: bool = plan.ok && check_spill_targets_mapped(f, @sc.live_vregs, @sc.live_blocks, @sc.renumber_a, vc0, 0u64)
                                 && check_operands_mapped(f, @sc.renumber_a, oc, 0u64) && check_succs_mapped(f, @sc.renumber_a, su_c, 0u64);
                             match refs_ok {
                                 true -> {
@@ -294,7 +314,7 @@ public machine prune_dead_metadata(
                                     f.vreg_count = retain_and_renumber_vregs(
                                         f,
                                         @sc.live_vregs,
-                                        @sc.live_insts,
+                                        @sc.live_blocks,
                                         @sc.renumber_a,
                                         !plan.all_dense,
                                         vc0,
@@ -331,14 +351,13 @@ public machine prune_dead_metadata(
         requires inst_idx < COMP_MAX_INSTS && oc <= COMP_MAX_OPERANDS
     {
         let inst: SelectedInst = f.insts[inst_idx];
-        let inst_ok: bool = idset_insert(@mutable sc.live_insts, inst.id);
         let slot_ok: bool = match inst.has_local_slot {
             true -> idset_insert(@mutable sc.live_slots, inst.local_slot),
             _ -> true
         };
         let os: u64 = inst.op_start as u64;
         let ol: u64 = inst.op_len as u64;
-        match inst_ok && slot_ok && os <= oc && ol <= oc - os && os <= COMP_MAX_OPERANDS && ol <= COMP_MAX_OPERANDS - os {
+        match slot_ok && os <= oc && ol <= oc - os && os <= COMP_MAX_OPERANDS && ol <= COMP_MAX_OPERANDS - os {
             true -> mark_ops(f, sc, os, ol, 0u64),
             _ -> false
         }
@@ -442,12 +461,13 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let blk: SelectedBlock = f.blocks[i];
+                let blk_ok: bool = idset_insert(@mutable sc.live_blocks, blk.id);
                 let is: u64 = blk.inst_start as u64;
                 let il: u64 = blk.inst_len as u64;
                 let ti: u64 = blk.term_inst_idx as u64;
                 let ss: u64 = blk.succ_start as u64;
                 let sl: u64 = blk.succ_len as u64;
-                let body_ok: bool = match is <= ic && il <= ic - is && is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
+                let body_ok: bool = match blk_ok && is <= ic && il <= ic - is && is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
                     true -> mark_block_insts(f, sc, oc, is, il, 0u64),
                     _ -> false
                 };
@@ -523,7 +543,7 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                let inst_origin_ok: bool = match r.origin_kind == ORIGIN_INST_SCOPED || r.origin_kind == ORIGIN_SPILL_ADDRESS {
+                let block_origin_ok: bool = match r.origin_kind == ORIGIN_BLOCK_PARAMETER {
                     true -> (r.origin_inst_or_block as u64) < COMP_MAX_IDSET_BITS,
                     _ -> true
                 };
@@ -531,7 +551,7 @@ public machine prune_dead_metadata(
                     true -> (r.spill_target_vreg as u64) < COMP_MAX_IDS,
                     _ -> true
                 };
-                match valid_origin_kind(r.origin_kind) && (r.id as u64) < COMP_MAX_IDS && inst_origin_ok && spill_ok {
+                match valid_origin_kind(r.origin_kind) && (r.id as u64) < COMP_MAX_IDS && block_origin_ok && spill_ok {
                     true -> validate_vregs(f, n, i + 1u64),
                     _ -> false
                 }
@@ -552,7 +572,7 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                match r.origin_kind == ORIGIN_SPILL_ADDRESS && idset_contains(@sc.live_vregs, r.id) && idset_contains(@sc.live_insts, r.origin_inst_or_block) {
+                match r.origin_kind == ORIGIN_SPILL_ADDRESS && idset_contains(@sc.live_vregs, r.id) {
                     true -> {
                         let ec: u64 = sc.extra_vreg_count;
                         match ec < COMP_MAX_VREGS {
@@ -592,7 +612,7 @@ public machine prune_dead_metadata(
     machine plan_vreg_renumbering(
         f: @SelectedFunction,
         live_vregs: @DenseIdSet,
-        live_insts: @DenseIdSet,
+        live_blocks: @DenseIdSet,
         renum: @mutable DenseRenumbering,
         n: u64,
         i: u64,
@@ -605,15 +625,15 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                match vreg_is_kept(r, live_vregs, live_insts) {
+                match vreg_is_kept(r, live_vregs, live_blocks) {
                     true -> {
                         let new_id: u32 = kept as u32;
                         match renumber_assign(renum, r.id, new_id) {
-                            true -> plan_vreg_renumbering(f, live_vregs, live_insts, renum, n, i + 1u64, kept + 1u64, all_dense && (r.id == new_id)),
+                            true -> plan_vreg_renumbering(f, live_vregs, live_blocks, renum, n, i + 1u64, kept + 1u64, all_dense && (r.id == new_id)),
                             _ -> VregPlanResult { ok: false, all_dense: false }
                         }
                     },
-                    _ -> plan_vreg_renumbering(f, live_vregs, live_insts, renum, n, i + 1u64, kept, all_dense)
+                    _ -> plan_vreg_renumbering(f, live_vregs, live_blocks, renum, n, i + 1u64, kept, all_dense)
                 }
             },
             _ -> VregPlanResult { ok: true, all_dense: all_dense }
@@ -623,7 +643,7 @@ public machine prune_dead_metadata(
     machine check_spill_targets_mapped(
         f: @SelectedFunction,
         live_vregs: @DenseIdSet,
-        live_insts: @DenseIdSet,
+        live_blocks: @DenseIdSet,
         renum: @DenseRenumbering,
         n: u64,
         i: u64
@@ -634,12 +654,12 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                let ok: bool = match vreg_is_kept(r, live_vregs, live_insts) && r.origin_kind == ORIGIN_SPILL_ADDRESS {
+                let ok: bool = match vreg_is_kept(r, live_vregs, live_blocks) && r.origin_kind == ORIGIN_SPILL_ADDRESS {
                     true -> renumber_get(renum, r.spill_target_vreg) != RENUMBER_ABSENT,
                     _ -> true
                 };
                 match ok {
-                    true -> check_spill_targets_mapped(f, live_vregs, live_insts, renum, n, i + 1u64),
+                    true -> check_spill_targets_mapped(f, live_vregs, live_blocks, renum, n, i + 1u64),
                     _ -> false
                 }
             },
@@ -723,7 +743,7 @@ public machine prune_dead_metadata(
     machine retain_and_renumber_vregs(
         f: @mutable SelectedFunction,
         live_vregs: @DenseIdSet,
-        live_insts: @DenseIdSet,
+        live_blocks: @DenseIdSet,
         renum: @DenseRenumbering,
         rewrite_spills: bool,
         n: u64,
@@ -736,7 +756,7 @@ public machine prune_dead_metadata(
         transition i < n {
             true -> {
                 let r: VirtualRegister = f.vregs[i];
-                match vreg_is_kept(r, live_vregs, live_insts) {
+                match vreg_is_kept(r, live_vregs, live_blocks) {
                     true -> {
                         let mapped_spill: u32 = match rewrite_spills && r.origin_kind == ORIGIN_SPILL_ADDRESS {
                             true -> renumber_get(renum, r.spill_target_vreg),
@@ -748,9 +768,9 @@ public machine prune_dead_metadata(
                             origin_inst_or_block: r.origin_inst_or_block,
                             spill_target_vreg: mapped_spill
                         };
-                        retain_and_renumber_vregs(f, live_vregs, live_insts, renum, rewrite_spills, n, i + 1u64, w + 1u64)
+                        retain_and_renumber_vregs(f, live_vregs, live_blocks, renum, rewrite_spills, n, i + 1u64, w + 1u64)
                     },
-                    _ -> retain_and_renumber_vregs(f, live_vregs, live_insts, renum, rewrite_spills, n, i + 1u64, w)
+                    _ -> retain_and_renumber_vregs(f, live_vregs, live_blocks, renum, rewrite_spills, n, i + 1u64, w)
                 }
             },
             _ -> w
@@ -834,8 +854,12 @@ public machine renumber_function(
                 @sc.renumber_b,
                 vc,
                 0u64
-            ) && check_u32_table_mapped(@f.call_insts[..], @sc.renumber_b, cc, 0u64) && check_u32_table_mapped(@f.mem_access_insts[..], @sc.renumber_b, mc, 0u64)
-                && check_u32_table_mapped(@f.settlement_blocks[..], @sc.renumber_a, set_c, 0u64);
+            ) && check_u32_table_mapped(@f.call_insts[..], @sc.renumber_b, cc, 0u64) && check_u32_table_mapped(
+                @f.mem_access_insts[..],
+                @sc.renumber_b,
+                mc,
+                0u64
+            ) && check_u32_table_mapped(@f.settlement_blocks[..], @sc.renumber_a, set_c, 0u64);
             match refs_ok {
                 true ->
                     match blocks_and_insts_are_dense(f, bc, ic, 0u64, 0u64) {
@@ -1196,6 +1220,919 @@ public machine renumber_function(
             true -> {
                 tbl[i] = renumber_get(renum, tbl[i]);
                 rewrite_u32_table(tbl, renum, n, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// =========================================================================
+// OriginInstructionIndex + rebind_origin_instructions + register-flag prune
+// (1:1 port of `compaction.rs`)
+// =========================================================================
+
+machine origin_pair_lt(
+    a: OriginInstructionPair,
+    b: OriginInstructionPair
+) -> bool {
+    a.instruction < b.instruction || (a.instruction == b.instruction && a.register < b.register)
+}
+
+machine origin_pairs_is_sorted(
+    pairs: @[OriginInstructionPair],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= pairs.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let next: u64 = idx + 1u64;
+            transition next < len {
+                true ->
+                    match origin_pair_lt(pairs[next], pairs[idx]) {
+                        true -> false,
+                        _ -> origin_pairs_is_sorted(pairs, len, next)
+                    },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+machine sift_down_origin_pairs(
+    pairs: @mutable [OriginInstructionPair],
+    start: u64,
+    end: u64,
+    remaining: u64
+)
+    requires end <= pairs.length && end <= 1000000u64 && start < end
+    terminates by remaining
+{
+    let left: u64 = start * 2u64 + 1u64;
+    transition left < end && remaining > 0u64 {
+        true -> {
+            let right: u64 = left + 1u64;
+            let best_child: u64 = match right < end {
+                true ->
+                    match origin_pair_lt(pairs[left], pairs[right]) {
+                        true -> right,
+                        _ -> left
+                    },
+                _ -> left
+            };
+            transition origin_pair_lt(pairs[start], pairs[best_child]) {
+                true -> {
+                    let tmp: OriginInstructionPair = pairs[start];
+                    pairs[start] = pairs[best_child];
+                    pairs[best_child] = tmp;
+                    sift_down_origin_pairs(pairs, best_child, end, remaining - 1u64)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_origin_heap(
+    pairs: @mutable [OriginInstructionPair],
+    len: u64,
+    cur: u64
+)
+    requires len <= pairs.length && len <= 1000000u64 && cur <= len
+    terminates by cur
+{
+    transition cur > 0u64 {
+        true -> {
+            sift_down_origin_pairs(pairs, cur - 1u64, len, 24u64);
+            build_origin_heap(pairs, len, cur - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_origin_heap(
+    pairs: @mutable [OriginInstructionPair],
+    end: u64
+)
+    requires end <= pairs.length && end <= 1000000u64
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: OriginInstructionPair = pairs[0u64];
+            pairs[0u64] = pairs[last];
+            pairs[last] = tmp;
+            sift_down_origin_pairs(pairs, 0u64, last, 24u64);
+            drain_origin_heap(pairs, last)
+        },
+        _ -> {}
+    }
+}
+
+machine sort_origin_pairs(
+    pairs: @mutable [OriginInstructionPair],
+    len: u64
+)
+    requires len <= pairs.length && len <= 1000000u64
+{
+    match len > 1u64 && !origin_pairs_is_sorted(@pairs[..], len, 0u64) {
+        true -> {
+            build_origin_heap(pairs, len, len / 2u64);
+            drain_origin_heap(pairs, len);
+        },
+        _ -> {}
+    }
+}
+
+// Mirrors `OriginInstructionIndex::from_function`: collects sorted
+// `(origin_instruction, virtual_register)` pairs for every referenced vreg
+// (plus 1-hop `SpillAddress` targets).
+public machine build_origin_instruction_index(
+    f: @SelectedFunction,
+    sc: @mutable CompactionScratch,
+    out_pairs: @mutable [OriginInstructionPair]
+) -> OriginIndexResult
+    ensures result.len <= out_pairs.length
+{
+    idset_clear(@mutable sc.live_vregs);
+    sc.extra_vreg_count = 0u64;
+    let bc: u64 = f.block_count;
+    let ic: u64 = f.inst_count;
+    let oc: u64 = f.operand_count;
+    let su_c: u64 = f.succ_count;
+    let vc: u64 = f.vreg_count;
+
+    match bc <= COMP_MAX_BLOCKS && ic <= COMP_MAX_INSTS && oc <= COMP_MAX_OPERANDS && su_c <= COMP_MAX_SUCCS && vc <= COMP_MAX_VREGS {
+        true -> {
+            let marked_ok: bool = mark_ref_blocks(f, sc, bc, ic, oc, su_c, 0u64) && collect_ref_spills(f, sc, vc, 0u64);
+            match marked_ok {
+                true -> {
+                    let ec: u64 = sc.extra_vreg_count;
+                    let extra_ok: bool = match ec <= COMP_MAX_VREGS {
+                        true -> apply_ref_extra(sc, ec, 0u64),
+                        _ -> false
+                    };
+                    match extra_ok {
+                        true -> {
+                            let res: OriginIndexResult = emit_pairs(f, @sc.live_vregs, vc, 0u64, out_pairs, 0u64);
+                            match res.ok && res.len <= 1000000u64 {
+                                true -> {
+                                    sort_origin_pairs(out_pairs, res.len);
+                                    res
+                                },
+                                _ -> OriginIndexResult { ok: false, len: 0u64 }
+                            }
+                        },
+                        _ -> OriginIndexResult { ok: false, len: 0u64 }
+                    }
+                },
+                _ -> OriginIndexResult { ok: false, len: 0u64 }
+            }
+        },
+        _ -> OriginIndexResult { ok: false, len: 0u64 }
+    }
+
+    machine mark_ref_ops(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        base: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && base <= COMP_MAX_OPERANDS && len <= COMP_MAX_OPERANDS - base
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match idset_insert(@mutable sc.live_vregs, f.operand_vregs[base + i]) {
+                    true -> mark_ref_ops(f, sc, base, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine mark_ref_inst(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        oc: u64,
+        inst_idx: u64
+    ) -> bool
+        requires inst_idx < COMP_MAX_INSTS && oc <= COMP_MAX_OPERANDS
+    {
+        let inst: SelectedInst = f.insts[inst_idx];
+        let os: u64 = inst.op_start as u64;
+        let ol: u64 = inst.op_len as u64;
+        match os <= oc && ol <= oc - os && os <= COMP_MAX_OPERANDS && ol <= COMP_MAX_OPERANDS - os {
+            true -> mark_ref_ops(f, sc, os, ol, 0u64),
+            _ -> false
+        }
+    }
+
+    machine mark_ref_insts(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        oc: u64,
+        base: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base && oc <= COMP_MAX_OPERANDS
+        terminates by len - i
+    {
+        transition i < len {
+            true ->
+                match mark_ref_inst(f, sc, oc, base + i) {
+                    true -> mark_ref_insts(f, sc, oc, base, len, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine mark_ref_succs(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        base: u64,
+        len: u64,
+        i: u64
+    ) -> bool
+        requires i <= len && base <= COMP_MAX_SUCCS && len <= COMP_MAX_SUCCS - base
+        terminates by len - i
+    {
+        transition i < len {
+            true -> {
+                let s: SuccBinding = f.succs[base + i];
+                let arg_ok: bool = match s.has_arg_param {
+                    true -> idset_insert(@mutable sc.live_vregs, s.arg_vreg) && idset_insert(@mutable sc.live_vregs, s.param_vreg),
+                    _ -> true
+                };
+                let sv_ok: bool = match s.has_struct_vreg {
+                    true -> idset_insert(@mutable sc.live_vregs, s.struct_vreg),
+                    _ -> true
+                };
+                match arg_ok && sv_ok {
+                    true -> mark_ref_succs(f, sc, base, len, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine mark_ref_blocks(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        n: u64,
+        ic: u64,
+        oc: u64,
+        su_c: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= COMP_MAX_BLOCKS && ic <= COMP_MAX_INSTS && oc <= COMP_MAX_OPERANDS && su_c <= COMP_MAX_SUCCS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let blk: SelectedBlock = f.blocks[i];
+                let is: u64 = blk.inst_start as u64;
+                let il: u64 = blk.inst_len as u64;
+                let ti: u64 = blk.term_inst_idx as u64;
+                let ss: u64 = blk.succ_start as u64;
+                let sl: u64 = blk.succ_len as u64;
+                let body_ok: bool = match is <= ic && il <= ic - is && is <= COMP_MAX_INSTS && il <= COMP_MAX_INSTS - is {
+                    true -> mark_ref_insts(f, sc, oc, is, il, 0u64),
+                    _ -> false
+                };
+                let term_ok: bool = match body_ok && ti < ic && ti < COMP_MAX_INSTS {
+                    true -> mark_ref_inst(f, sc, oc, ti),
+                    _ -> false
+                };
+                let succ_ok: bool = match term_ok && ss <= su_c && sl <= su_c - ss && ss <= COMP_MAX_SUCCS && sl <= COMP_MAX_SUCCS - ss {
+                    true -> mark_ref_succs(f, sc, ss, sl, 0u64),
+                    _ -> false
+                };
+                match succ_ok {
+                    true -> mark_ref_blocks(f, sc, n, ic, oc, su_c, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine collect_ref_spills(
+        f: @SelectedFunction,
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let r: VirtualRegister = f.vregs[i];
+                match r.origin_kind == ORIGIN_SPILL_ADDRESS && idset_contains(@sc.live_vregs, r.id) {
+                    true -> {
+                        let ec: u64 = sc.extra_vreg_count;
+                        match ec < COMP_MAX_VREGS {
+                            true -> {
+                                sc.extra_vregs[ec] = r.spill_target_vreg;
+                                sc.extra_vreg_count = ec + 1u64;
+                                collect_ref_spills(f, sc, n, i + 1u64)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> collect_ref_spills(f, sc, n, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine apply_ref_extra(
+        sc: @mutable CompactionScratch,
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= COMP_MAX_VREGS
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match idset_insert(@mutable sc.live_vregs, sc.extra_vregs[i]) {
+                    true -> apply_ref_extra(sc, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine emit_pairs(
+        f: @SelectedFunction,
+        live_vregs: @DenseIdSet,
+        n: u64,
+        i: u64,
+        out_pairs: @mutable [OriginInstructionPair],
+        written: u64
+    ) -> OriginIndexResult
+        requires i <= n && n <= COMP_MAX_VREGS && written <= out_pairs.length
+        ensures result.len <= out_pairs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let r: VirtualRegister = f.vregs[i];
+                let anchored: bool = r.origin_kind == ORIGIN_INST_SCOPED || r.origin_kind == ORIGIN_SPILL_ADDRESS;
+                match anchored && idset_contains(live_vregs, r.id) {
+                    true ->
+                        match written < out_pairs.length {
+                            true -> {
+                                out_pairs[written] = OriginInstructionPair { instruction: r.origin_inst_or_block, register: r.id };
+                                emit_pairs(f, live_vregs, n, i + 1u64, out_pairs, written + 1u64)
+                            },
+                            _ -> OriginIndexResult { ok: false, len: 0u64 }
+                        },
+                    _ -> emit_pairs(f, live_vregs, n, i + 1u64, out_pairs, written)
+                }
+            },
+            _ -> OriginIndexResult { ok: true, len: written }
+        }
+    }
+}
+
+machine origin_partition_point(
+    pairs: @[OriginInstructionPair],
+    lo: u64,
+    hi: u64,
+    instruction: u32,
+    remaining: u64
+) -> u64
+    requires lo <= hi && hi <= pairs.length
+    ensures result >= lo && result <= hi
+    terminates by remaining
+{
+    transition lo < hi && remaining > 0u64 {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            match pairs[mid].instruction < instruction {
+                true -> origin_partition_point(pairs, mid + 1u64, hi, instruction, remaining - 1u64),
+                _ -> origin_partition_point(pairs, lo, mid, instruction, remaining - 1u64)
+            }
+        },
+        _ -> lo
+    }
+}
+
+public machine origin_index_has_any(
+    pairs: @[OriginInstructionPair],
+    len: u64,
+    instruction: u32
+) -> bool
+    requires len <= pairs.length
+{
+    let start: u64 = origin_partition_point(pairs, 0u64, len, instruction, 64u64);
+    match start < len {
+        true -> pairs[start].instruction == instruction,
+        _ -> false
+    }
+}
+
+public machine origin_index_has_other(
+    pairs: @[OriginInstructionPair],
+    len: u64,
+    instruction: u32,
+    excluded: u32
+) -> bool
+    requires len <= pairs.length
+{
+    let start: u64 = origin_partition_point(pairs, 0u64, len, instruction, 64u64);
+    scan_other(pairs, len, start, instruction, excluded)
+
+    machine scan_other(
+        pairs: @[OriginInstructionPair],
+        len: u64,
+        idx: u64,
+        instruction: u32,
+        excluded: u32
+    ) -> bool
+        requires idx <= len && len <= pairs.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                let p: OriginInstructionPair = pairs[idx];
+                match p.instruction != instruction {
+                    true -> false,
+                    _ ->
+                        match p.register != excluded {
+                            true -> true,
+                            _ -> scan_other(pairs, len, idx + 1u64, instruction, excluded)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine remaps_is_sorted(
+    remaps: @[InstructionRemap],
+    idx: u64
+) -> bool
+    requires idx <= remaps.length
+    terminates by remaps.length - idx
+{
+    transition idx < remaps.length {
+        true -> {
+            let next: u64 = idx + 1u64;
+            transition next < remaps.length {
+                true ->
+                    match remaps[next].removed < remaps[idx].removed {
+                        true -> false,
+                        _ -> remaps_is_sorted(remaps, next)
+                    },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+machine copy_remaps(
+    src: @[InstructionRemap],
+    dst: @mutable [InstructionRemap],
+    idx: u64
+)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_remaps(src, dst, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine sift_down_remaps(
+    arr: @mutable [InstructionRemap],
+    start: u64,
+    end: u64,
+    remaining: u64
+)
+    requires end <= arr.length && end <= 1000000u64 && start < end
+    terminates by remaining
+{
+    let left: u64 = start * 2u64 + 1u64;
+    transition left < end && remaining > 0u64 {
+        true -> {
+            let right: u64 = left + 1u64;
+            let best_child: u64 = match right < end {
+                true ->
+                    match arr[left].removed < arr[right].removed {
+                        true -> right,
+                        _ -> left
+                    },
+                _ -> left
+            };
+            transition arr[start].removed < arr[best_child].removed {
+                true -> {
+                    let tmp: InstructionRemap = arr[start];
+                    arr[start] = arr[best_child];
+                    arr[best_child] = tmp;
+                    sift_down_remaps(arr, best_child, end, remaining - 1u64)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine build_remap_heap(
+    arr: @mutable [InstructionRemap],
+    len: u64,
+    cur: u64
+)
+    requires len <= arr.length && len <= 1000000u64 && cur <= len
+    terminates by cur
+{
+    transition cur > 0u64 {
+        true -> {
+            sift_down_remaps(arr, cur - 1u64, len, 24u64);
+            build_remap_heap(arr, len, cur - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine drain_remap_heap(
+    arr: @mutable [InstructionRemap],
+    end: u64
+)
+    requires end <= arr.length && end <= 1000000u64
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: InstructionRemap = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            sift_down_remaps(arr, 0u64, last, 24u64);
+            drain_remap_heap(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine find_remap_linear(
+    remaps: @[InstructionRemap],
+    target: u32,
+    idx: u64
+) -> u64
+    requires idx <= remaps.length
+    ensures result <= remaps.length
+    terminates by remaps.length - idx
+{
+    transition idx < remaps.length {
+        true ->
+            match remaps[idx].removed == target {
+                true -> idx,
+                _ -> find_remap_linear(remaps, target, idx + 1u64)
+            },
+        _ -> remaps.length
+    }
+}
+
+machine find_remap_binary(
+    remaps: @[InstructionRemap],
+    lo: u64,
+    hi: u64,
+    len: u64,
+    target: u32,
+    remaining: u64
+) -> u64
+    requires lo <= hi && hi <= len && len <= remaps.length
+    ensures result <= len
+    terminates by remaining
+{
+    transition lo < hi && remaining > 0u64 {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let cur: u32 = remaps[mid].removed;
+            match cur == target {
+                true -> mid,
+                _ ->
+                    match cur < target {
+                        true -> find_remap_binary(remaps, mid + 1u64, hi, len, target, remaining - 1u64),
+                        _ -> find_remap_binary(remaps, lo, mid, len, target, remaining - 1u64)
+                    }
+            }
+        },
+        _ -> len
+    }
+}
+
+// Mirrors `rebind_origin_instructions`: uses linear scan for `<= 8` remaps,
+// zero-copy binary search directly on `remaps` when pre-sorted, and O(N log N)
+// heapsort into `sorted_scratch` + binary search when unsorted.
+public machine rebind_origin_instructions(
+    vregs: @mutable [VirtualRegister],
+    vreg_len: u64,
+    remaps: @[InstructionRemap],
+    sorted_scratch: @mutable [InstructionRemap]
+) -> bool
+    requires vreg_len <= vregs.length
+{
+    match remaps.length == 0u64 {
+        true -> true,
+        _ ->
+            match remaps.length <= 8u64 {
+                true -> {
+                    rebind_linear_loop(vregs, vreg_len, remaps, 0u64);
+                    true
+                },
+                _ ->
+                    match remaps_is_sorted(remaps, 0u64) {
+                        true -> {
+                            rebind_binary_loop(vregs, vreg_len, remaps, remaps.length, 0u64);
+                            true
+                        },
+                        _ ->
+                            match remaps.length <= sorted_scratch.length && remaps.length <= 1000000u64 {
+                                true -> {
+                                    let n: u64 = remaps.length;
+                                    copy_remaps(remaps, sorted_scratch, 0u64);
+                                    build_remap_heap(sorted_scratch, n, n / 2u64);
+                                    drain_remap_heap(sorted_scratch, n);
+                                    rebind_binary_loop(vregs, vreg_len, @sorted_scratch[..], n, 0u64);
+                                    true
+                                },
+                                _ -> false
+                            }
+                    }
+            }
+    }
+
+    machine rebind_linear_loop(
+        vregs: @mutable [VirtualRegister],
+        len: u64,
+        remaps: @[InstructionRemap],
+        idx: u64
+    )
+        requires idx <= len && len <= vregs.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                let kind: u8 = vregs[idx].origin_kind;
+                match kind == ORIGIN_INST_SCOPED || kind == ORIGIN_SPILL_ADDRESS {
+                    true -> {
+                        let found: u64 = find_remap_linear(remaps, vregs[idx].origin_inst_or_block, 0u64);
+                        match found < remaps.length {
+                            true -> {
+                                vregs[idx].origin_inst_or_block = remaps[found].kept;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                rebind_linear_loop(vregs, len, remaps, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine rebind_binary_loop(
+        vregs: @mutable [VirtualRegister],
+        len: u64,
+        remaps: @[InstructionRemap],
+        remap_len: u64,
+        idx: u64
+    )
+        requires idx <= len && len <= vregs.length && remap_len <= remaps.length
+        terminates by len - idx
+    {
+        transition idx < len {
+            true -> {
+                let kind: u8 = vregs[idx].origin_kind;
+                match kind == ORIGIN_INST_SCOPED || kind == ORIGIN_SPILL_ADDRESS {
+                    true -> {
+                        let found: u64 = find_remap_binary(remaps, 0u64, remap_len, remap_len, vregs[idx].origin_inst_or_block, 64u64);
+                        match found < remap_len {
+                            true -> {
+                                vregs[idx].origin_inst_or_block = remaps[found].kept;
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                rebind_binary_loop(vregs, len, remaps, remap_len, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Mirrors `prune_dead_metadata_with_register_flags`: prunes and renumbers `f`,
+// then compacts `register_flags` in lockstep (in-place when surviving old ids
+// are monotone `old_id >= new_idx`, else via `flags_scratch`).
+public machine prune_dead_metadata_with_register_flags(
+    f: @mutable SelectedFunction,
+    sc: @mutable CompactionScratch,
+    register_flags: @mutable [bool],
+    flags_len: u64,
+    flags_scratch: @mutable [bool]
+) -> PruneFlagsResult
+    requires flags_len <= register_flags.length
+    ensures result.new_flags_len <= register_flags.length
+{
+    let orig_vc: u64 = f.vreg_count;
+    match orig_vc <= COMP_MAX_VREGS && orig_vc <= COMP_MAX_IDS {
+        true -> {
+            // Snapshot old vreg ids into `sc.renumber_b` before `prune_dead_metadata` renumbers them.
+            renumber_clear(@mutable sc.renumber_b, orig_vc);
+            snapshot_ids(f, @mutable sc.renumber_b, orig_vc, 0u64);
+            match prune_dead_metadata(f, sc) {
+                true -> {
+                    let kept_vc: u64 = f.vreg_count;
+                    match kept_vc <= register_flags.length && kept_vc <= COMP_MAX_VREGS {
+                        true -> {
+                            // `sc.renumber_a` now maps `old_id -> new_id` for every surviving vreg;
+                            // rebuild `old_id` order for surviving vregs into `sc.extra_vregs[0..kept_vc]`.
+                            let collected: u64 = collect_kept_old_ids(@sc.renumber_b, @sc.renumber_a, orig_vc, 0u64, @mutable sc.extra_vregs[..], 0u64);
+                            match collected == kept_vc {
+                                true -> {
+                                    let in_place: bool = check_monotone(@sc.extra_vregs[..], kept_vc, 0u64);
+                                    match in_place {
+                                        true -> {
+                                            compact_flags_in_place(@sc.extra_vregs[..], register_flags, flags_len, kept_vc, 0u64);
+                                            PruneFlagsResult { ok: true, new_flags_len: kept_vc }
+                                        },
+                                        _ ->
+                                            match kept_vc <= flags_scratch.length {
+                                                true -> {
+                                                    compact_flags_to_scratch(@sc.extra_vregs[..], @register_flags[..], flags_len, flags_scratch, kept_vc, 0u64);
+                                                    copy_bools(@flags_scratch[..], register_flags, kept_vc, 0u64);
+                                                    PruneFlagsResult { ok: true, new_flags_len: kept_vc }
+                                                },
+                                                _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
+                                            }
+                                    }
+                                },
+                                _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
+                            }
+                        },
+                        _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
+                    }
+                },
+                _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
+            }
+        },
+        _ -> PruneFlagsResult { ok: false, new_flags_len: 0u64 }
+    }
+
+    machine snapshot_ids(
+        f: @SelectedFunction,
+        snap: @mutable DenseRenumbering,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= COMP_MAX_VREGS && n <= COMP_MAX_IDS
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                snap.table[i] = f.vregs[i].id;
+                snapshot_ids(f, snap, n, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine collect_kept_old_ids(
+        snap: @DenseRenumbering,
+        renum: @DenseRenumbering,
+        n: u64,
+        i: u64,
+        out_old: @mutable [u32],
+        w: u64
+    ) -> u64
+        requires i <= n && n <= COMP_MAX_VREGS && n <= COMP_MAX_IDS && w <= out_old.length
+        ensures result <= out_old.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let old_id: u32 = snap.table[i];
+                match renumber_get(renum, old_id) != RENUMBER_ABSENT {
+                    true ->
+                        match w < out_old.length {
+                            true -> {
+                                out_old[w] = old_id;
+                                collect_kept_old_ids(snap, renum, n, i + 1u64, out_old, w + 1u64)
+                            },
+                            _ -> w
+                        },
+                    _ -> collect_kept_old_ids(snap, renum, n, i + 1u64, out_old, w)
+                }
+            },
+            _ -> w
+        }
+    }
+
+    machine check_monotone(
+        old_ids: @[u32],
+        n: u64,
+        i: u64
+    ) -> bool
+        requires i <= n && n <= old_ids.length
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match (old_ids[i] as u64) >= i {
+                    true -> check_monotone(old_ids, n, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine compact_flags_in_place(
+        old_ids: @[u32],
+        flags: @mutable [bool],
+        orig_len: u64,
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= old_ids.length && n <= flags.length && orig_len <= flags.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let oid: u64 = old_ids[i] as u64;
+                let v: bool = match oid < orig_len {
+                    true -> flags[oid],
+                    _ -> false
+                };
+                flags[i] = v;
+                compact_flags_in_place(old_ids, flags, orig_len, n, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine compact_flags_to_scratch(
+        old_ids: @[u32],
+        flags: @[bool],
+        orig_len: u64,
+        scratch: @mutable [bool],
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= old_ids.length && n <= scratch.length && orig_len <= flags.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                let oid: u64 = old_ids[i] as u64;
+                let v: bool = match oid < orig_len {
+                    true -> flags[oid],
+                    _ -> false
+                };
+                scratch[i] = v;
+                compact_flags_to_scratch(old_ids, flags, orig_len, scratch, n, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_bools(
+        src: @[bool],
+        dst: @mutable [bool],
+        n: u64,
+        i: u64
+    )
+        requires i <= n && n <= src.length && n <= dst.length
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                copy_bools(src, dst, n, i + 1u64)
             },
             _ -> {}
         }

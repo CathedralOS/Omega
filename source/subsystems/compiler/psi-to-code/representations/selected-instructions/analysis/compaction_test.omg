@@ -247,3 +247,182 @@ public machine test_prune_dead_metadata_and_renumber_function(
     require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
     require_true(bufs.func.vreg_count == 4u64);
 }
+
+public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
+    bufs: @mutable CompactionTestBufs
+)
+    satisfies CompactionTests::run
+    crashes? Trap
+{
+    // Build a 1-block function (block 0, inst 10 + term 20) where:
+    // - vreg 0: live INST_SCOPED anchored to deleted inst 99 (MUST survive prune!)
+    // - vreg 1: unreferenced BLOCK_PARAMETER on removed block 7 (MUST be dropped!)
+    // - vreg 2: unreferenced BLOCK_PARAMETER on live block 0 (MUST survive -> new id 1)
+    // - vreg 3: live SPILL_ADDRESS anchored to inst 10 pointing at vreg 4 (survives -> new id 2)
+    // - vreg 4: INST_SCOPED anchored to inst 10 pulled in by vreg 3 (survives -> new id 3)
+    bufs.func.entry_block = 0u32;
+    bufs.func.block_count = 1u64;
+    bufs.func.blocks[0u64] = |comp|::SelectedBlock {
+        id: 0u32,
+        inst_start: 0u32,
+        inst_len: 1u32,
+        term_inst_idx: 1u32,
+        succ_start: 0u32,
+        succ_len: 0u32
+    };
+    bufs.func.inst_count = 2u64;
+    bufs.func.insts[0u64] = |comp|::SelectedInst {
+        id: 10u32,
+        op_start: 0u32,
+        op_len: 2u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    bufs.func.insts[1u64] = |comp|::SelectedInst {
+        id: 20u32,
+        op_start: 2u32,
+        op_len: 0u32,
+        has_local_slot: false,
+        local_slot: 0u32
+    };
+    bufs.func.operand_count = 2u64;
+    bufs.func.operand_vregs[0u64] = 0u32;
+    bufs.func.operand_vregs[1u64] = 3u32;
+    bufs.func.succ_count = 0u64;
+    bufs.func.slot_count = 0u64;
+    bufs.func.call_inst_count = 0u64;
+    bufs.func.mem_access_count = 0u64;
+    bufs.func.settlement_count = 0u64;
+
+    bufs.func.vreg_count = 5u64;
+    bufs.func.vregs[0u64] = |comp|::VirtualRegister {
+        id: 0u32,
+        origin_kind: |comp|::ORIGIN_INST_SCOPED,
+        origin_inst_or_block: 99u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.func.vregs[1u64] = |comp|::VirtualRegister {
+        id: 1u32,
+        origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
+        origin_inst_or_block: 7u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.func.vregs[2u64] = |comp|::VirtualRegister {
+        id: 2u32,
+        origin_kind: |comp|::ORIGIN_BLOCK_PARAMETER,
+        origin_inst_or_block: 0u32,
+        spill_target_vreg: 0u32
+    };
+    bufs.func.vregs[3u64] = |comp|::VirtualRegister {
+        id: 3u32,
+        origin_kind: |comp|::ORIGIN_SPILL_ADDRESS,
+        origin_inst_or_block: 10u32,
+        spill_target_vreg: 4u32
+    };
+    bufs.func.vregs[4u64] = |comp|::VirtualRegister {
+        id: 4u32,
+        origin_kind: |comp|::ORIGIN_INST_SCOPED,
+        origin_inst_or_block: 10u32,
+        spill_target_vreg: 0u32
+    };
+
+    // 1. OriginInstructionIndex before pruning: vreg 0 -> inst 99, vreg 3 & pulled-in vreg 4 -> inst 10.
+    mutable pairs: [|comp|::OriginInstructionPair; 8];
+    let idx_res: |comp|::OriginIndexResult = |comp|::build_origin_instruction_index(@bufs.func, @mutable bufs.scratch, @mutable pairs[..]);
+    require_true(idx_res.ok && idx_res.len == 3u64);
+    // Pairs sorted ascending by (instruction, register): (10, 3), (10, 4), (99, 0).
+    require_true(pairs[0u64].instruction == 10u32 && pairs[0u64].register == 3u32);
+    require_true(pairs[1u64].instruction == 10u32 && pairs[1u64].register == 4u32);
+    require_true(pairs[2u64].instruction == 99u32 && pairs[2u64].register == 0u32);
+    require_true(|comp|::origin_index_has_any(@pairs[..], idx_res.len, 10u32));
+    require_true(|comp|::origin_index_has_any(@pairs[..], idx_res.len, 99u32));
+    require_true(!|comp|::origin_index_has_any(@pairs[..], idx_res.len, 20u32));
+    require_true(|comp|::origin_index_has_other(@pairs[..], idx_res.len, 10u32, 3u32));
+    require_true(!|comp|::origin_index_has_other(@pairs[..], idx_res.len, 99u32, 0u32));
+
+    // 2. prune_dead_metadata_with_register_flags (monotone in-place compaction):
+    // Drops vreg 1 (dead block 7 param), keeps live dangling vreg 0 and live vregs 2, 3, 4.
+    mutable flags: [bool; 8] = [true, false, true, false, true, false, false, false];
+    mutable flags_scratch: [bool; 8];
+    let pf: |comp|::PruneFlagsResult = |comp|::prune_dead_metadata_with_register_flags(
+        @mutable bufs.func,
+        @mutable bufs.scratch,
+        @mutable flags[..],
+        5u64,
+        @mutable flags_scratch[..]
+    );
+    require_true(pf.ok && pf.new_flags_len == 4u64 && bufs.func.vreg_count == 4u64);
+    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 99u32);
+    require_true(bufs.func.vregs[1u64].origin_kind == |comp|::ORIGIN_BLOCK_PARAMETER && bufs.func.vregs[1u64].origin_inst_or_block == 0u32);
+    require_true(bufs.func.vregs[2u64].spill_target_vreg == 3u32);
+    require_true(flags[0u64] && flags[1u64] && !flags[2u64] && flags[3u64]);
+
+    // 3. Rebind dangling origin 99 -> 10 via <=8 linear path, then renumber_function succeeds!
+    let small_remaps: [|comp|::InstructionRemap; 1] = [|comp|::InstructionRemap { removed: 99u32, kept: 10u32 }];
+    mutable remap_scratch: [|comp|::InstructionRemap; 12];
+    require_true(|comp|::rebind_origin_instructions(@mutable bufs.func.vregs[..], 4u64, @small_remaps[..], @mutable remap_scratch[..]));
+    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 10u32);
+    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(bufs.func.vregs[0u64].origin_inst_or_block == 0u32);
+
+    // 4. Test >8 pre-sorted (zero-scratch binary search) and >8 unsorted (heapsort + binary search) rebinds!
+    mutable big_vregs: [|comp|::VirtualRegister; 12];
+    mutable sorted_remaps: [|comp|::InstructionRemap; 12];
+    mutable unsorted_remaps: [|comp|::InstructionRemap; 12];
+    init_big_rebind(@mutable big_vregs[..], @mutable sorted_remaps[..], @mutable unsorted_remaps[..], 0u64);
+    // Pre-sorted >8 remaps should NOT need scratch (pass empty slice of length 0!).
+    mutable empty_scratch: [|comp|::InstructionRemap; 0];
+    require_true(|comp|::rebind_origin_instructions(@mutable big_vregs[..], 12u64, @sorted_remaps[..], @mutable empty_scratch[..]));
+    require_true(big_vregs[0u64].origin_inst_or_block == 500u32 && big_vregs[11u64].origin_inst_or_block == 511u32);
+    // Unsorted >8 remaps fail closed when scratch is too small, succeed when scratch fits.
+    require_true(!|comp|::rebind_origin_instructions(@mutable big_vregs[..], 12u64, @unsorted_remaps[..], @mutable empty_scratch[..]));
+    require_true(|comp|::rebind_origin_instructions(@mutable big_vregs[..], 12u64, @unsorted_remaps[..], @mutable remap_scratch[..]));
+    require_true(big_vregs[0u64].origin_inst_or_block == 900u32 && big_vregs[11u64].origin_inst_or_block == 911u32);
+
+    // 5. Test out-of-order register ids exercising the scratch fallback in prune_dead_metadata_with_register_flags.
+    bufs.func.vregs[0u64].id = 3u32;
+    bufs.func.vregs[3u64].id = 0u32;
+    bufs.func.operand_vregs[0u64] = 3u32;
+    bufs.func.operand_vregs[1u64] = 2u32;
+    bufs.func.vregs[2u64].spill_target_vreg = 0u32;
+    flags[0u64] = false;
+    flags[1u64] = false;
+    flags[2u64] = true;
+    flags[3u64] = true;
+    let pf2: |comp|::PruneFlagsResult = |comp|::prune_dead_metadata_with_register_flags(
+        @mutable bufs.func,
+        @mutable bufs.scratch,
+        @mutable flags[..],
+        4u64,
+        @mutable flags_scratch[..]
+    );
+    require_true(pf2.ok && pf2.new_flags_len == 4u64);
+    require_true(flags[0u64] && !flags[1u64] && flags[2u64] && !flags[3u64]);
+
+    machine init_big_rebind(
+        vregs: @mutable [|comp|::VirtualRegister],
+        s_remaps: @mutable [|comp|::InstructionRemap],
+        u_remaps: @mutable [|comp|::InstructionRemap],
+        idx: u64
+    )
+        requires vregs.length == 12u64 && s_remaps.length == 12u64 && u_remaps.length == 12u64 && idx <= 12u64
+        terminates by 12u64 - idx
+    {
+        transition idx < 12u64 {
+            true -> {
+                let i32: u32 = idx as u32;
+                let rev: u64 = 11u64 - idx;
+                vregs[idx] = |comp|::VirtualRegister {
+                    id: i32,
+                    origin_kind: |comp|::ORIGIN_INST_SCOPED,
+                    origin_inst_or_block: 100u32 + i32 * 2u32,
+                    spill_target_vreg: 0u32
+                };
+                s_remaps[idx] = |comp|::InstructionRemap { removed: 100u32 + i32 * 2u32, kept: 500u32 + i32 };
+                u_remaps[rev] = |comp|::InstructionRemap { removed: 500u32 + i32, kept: 900u32 + i32 };
+                init_big_rebind(vregs, s_remaps, u_remaps, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

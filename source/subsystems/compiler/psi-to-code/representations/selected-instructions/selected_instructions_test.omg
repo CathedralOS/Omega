@@ -345,3 +345,143 @@ public machine test_wired_selected_instructions_subpackages(
     require_ok(|se|::si_arithmetic_shr_u64(16u64, 2u64) == 4u64);
     require_ok(|se|::si_arithmetic_shr_u64(18446744073709551615u64, 4u64) == 18446744073709551615u64);
 }
+
+public machine test_unbounded_vreg_compaction_over_64_and_sorted_slot_prune(
+    bufs: @mutable SiTestBufs
+)
+    satisfies SelectedInstructionsTests::run
+    crashes? Trap
+{
+    require_ok(bufs.ws.remap[0u64] <= 4294967295u32);
+    // 80 virtual registers (>64 single-word cap) across 2 u64 bitset words:
+    // - id 0..75: ORIGIN_INST_OWNED (odd ids referenced -> 38 kept)
+    // - id 76: ORIGIN_BLOCK_PARAM on dead block 99 (dropped!)
+    // - id 77: ORIGIN_BLOCK_PARAM on live block 70 (>64 block id! kept!)
+    // - id 78: ORIGIN_ACTIVATION_OWNER (unreferenced directly, pulled in via SpillAddress id 79 -> kept!)
+    // - id 79: ORIGIN_SPILL_ADDRESS pointing to vreg 78 (referenced -> kept, target remapped!)
+    // Total kept: 38 + 1 + 1 + 1 = 41.
+    mutable vregs: [|cc|::VregMeta; 80];
+    mutable used_ids: [u32; 39];
+    init_80_vregs(@mutable vregs[..], @mutable used_ids[..], 0u64, 0u64);
+    let live_blocks: [u32; 1] = [70u32];
+    mutable live_vreg_words: [u64; 2];
+    mutable live_block_words: [u64; 2];
+    mutable extra_vregs: [u32; 8];
+    mutable remap: [u32; 80];
+
+    let kept: u64 = |se|::si_prune_and_renumber_vregs_u32(
+        @used_ids[..],
+        @live_blocks[..],
+        @mutable vregs[..],
+        80u64,
+        @mutable live_vreg_words[..],
+        @mutable live_block_words[..],
+        @mutable extra_vregs[..],
+        @mutable remap[..]
+    );
+    require_ok(kept == 41u64);
+    require_ok(vregs[0u64].id == 0u32);
+    require_ok(vregs[38u64].id == 38u32 && vregs[38u64].origin_kind == |cc|::ORIGIN_BLOCK_PARAM && vregs[38u64].owner_inst == 70u32);
+    require_ok(vregs[39u64].id == 39u32 && vregs[39u64].origin_kind == |cc|::ORIGIN_ACTIVATION_OWNER);
+    require_ok(vregs[40u64].id == 40u32 && vregs[40u64].origin_kind == |cc|::ORIGIN_SPILL_ADDRESS && vregs[40u64].spill_target_vreg == 39u32);
+    require_ok(remap[76u64] == |cc|::REMAP_ABSENT && remap[77u64] == 38u32 && remap[78u64] == 39u32 && remap[79u64] == 40u32);
+
+    // Binary-search sorted local slot pruning over 8 sorted live slots.
+    mutable slots: [|cc|::LocalSlotRow; 6] = [
+        |cc|::LocalSlotRow { slot_id: 5u64, is_prunable: false },
+        |cc|::LocalSlotRow { slot_id: 10u64, is_prunable: true },
+        |cc|::LocalSlotRow { slot_id: 25u64, is_prunable: true },
+        |cc|::LocalSlotRow { slot_id: 40u64, is_prunable: true },
+        |cc|::LocalSlotRow { slot_id: 75u64, is_prunable: true },
+        |cc|::LocalSlotRow { slot_id: 99u64, is_prunable: true }
+    ];
+    let sorted_live: [u64; 8] = [2u64, 10u64, 15u64, 30u64, 40u64, 60u64, 75u64, 100u64];
+    let kept_slots: u64 = |se|::si_prune_dead_local_slots_sorted(@mutable slots[..], 6u64, @sorted_live[..]);
+    require_ok(kept_slots == 4u64);
+    require_ok(slots[0u64].slot_id == 5u64 && slots[1u64].slot_id == 10u64 && slots[2u64].slot_id == 40u64 && slots[3u64].slot_id == 75u64);
+
+    machine init_80_vregs(
+        vregs: @mutable [|cc|::VregMeta],
+        used_ids: @mutable [u32],
+        idx: u64,
+        used_w: u64
+    )
+        requires vregs.length == 80u64 && used_ids.length == 39u64 && idx <= 80u64 && used_w <= 39u64
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 {
+            true -> {
+                let id32: u32 = idx as u32;
+                match idx < 76u64 {
+                    true -> {
+                        vregs[idx] = |cc|::VregMeta {
+                            id: id32,
+                            origin_kind: |cc|::ORIGIN_INST_OWNED,
+                            owner_inst: 999u32,
+                            spill_target_vreg: 0u32
+                        };
+                        match (idx % 2u64) == 1u64 && used_w < 38u64 {
+                            true -> {
+                                used_ids[used_w] = id32;
+                                init_80_vregs(vregs, used_ids, idx + 1u64, used_w + 1u64)
+                            },
+                            _ -> init_80_vregs(vregs, used_ids, idx + 1u64, used_w)
+                        }
+                    },
+                    _ ->
+                        match idx == 76u64 {
+                            true -> {
+                                vregs[idx] = |cc|::VregMeta {
+                                    id: 76u32,
+                                    origin_kind: |cc|::ORIGIN_BLOCK_PARAM,
+                                    owner_inst: 99u32,
+                                    spill_target_vreg: 0u32
+                                };
+                                init_80_vregs(vregs, used_ids, idx + 1u64, used_w)
+                            },
+                            _ ->
+                                match idx == 77u64 {
+                                    true -> {
+                                        vregs[idx] = |cc|::VregMeta {
+                                            id: 77u32,
+                                            origin_kind: |cc|::ORIGIN_BLOCK_PARAM,
+                                            owner_inst: 70u32,
+                                            spill_target_vreg: 0u32
+                                        };
+                                        init_80_vregs(vregs, used_ids, idx + 1u64, used_w)
+                                    },
+                                    _ ->
+                                        match idx == 78u64 {
+                                            true -> {
+                                                vregs[idx] = |cc|::VregMeta {
+                                                    id: 78u32,
+                                                    origin_kind: |cc|::ORIGIN_ACTIVATION_OWNER,
+                                                    owner_inst: 0u32,
+                                                    spill_target_vreg: 0u32
+                                                };
+                                                init_80_vregs(vregs, used_ids, idx + 1u64, used_w)
+                                            },
+                                            _ -> {
+                                                vregs[idx] = |cc|::VregMeta {
+                                                    id: 79u32,
+                                                    origin_kind: |cc|::ORIGIN_SPILL_ADDRESS,
+                                                    owner_inst: 12u32,
+                                                    spill_target_vreg: 78u32
+                                                };
+                                                match used_w < 39u64 {
+                                                    true -> {
+                                                        used_ids[used_w] = 79u32;
+                                                        init_80_vregs(vregs, used_ids, idx + 1u64, used_w + 1u64)
+                                                    },
+                                                    _ -> init_80_vregs(vregs, used_ids, idx + 1u64, used_w)
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> {}
+        }
+    }
+}

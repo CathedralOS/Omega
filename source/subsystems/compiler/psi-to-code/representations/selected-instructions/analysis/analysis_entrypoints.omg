@@ -14,6 +14,61 @@ public machine sic_idset_clear(
     |cmp|::idset_clear(s);
 }
 
+public machine sic_build_origin_instruction_index(
+    f: @|cmp|::SelectedFunction,
+    sc: @mutable |cmp|::CompactionScratch,
+    out_pairs: @mutable [|cmp|::OriginInstructionPair]
+) -> |cmp|::OriginIndexResult
+    ensures result.len <= out_pairs.length
+{
+    |cmp|::build_origin_instruction_index(f, sc, out_pairs)
+}
+
+public machine sic_origin_index_has_any(
+    pairs: @[|cmp|::OriginInstructionPair],
+    len: u64,
+    instruction: u32
+) -> bool
+    requires len <= pairs.length
+{
+    |cmp|::origin_index_has_any(pairs, len, instruction)
+}
+
+public machine sic_origin_index_has_other(
+    pairs: @[|cmp|::OriginInstructionPair],
+    len: u64,
+    instruction: u32,
+    excluded: u32
+) -> bool
+    requires len <= pairs.length
+{
+    |cmp|::origin_index_has_other(pairs, len, instruction, excluded)
+}
+
+public machine sic_rebind_origin_instructions(
+    vregs: @mutable [|cmp|::VirtualRegister],
+    vreg_len: u64,
+    remaps: @[|cmp|::InstructionRemap],
+    sorted_scratch: @mutable [|cmp|::InstructionRemap]
+) -> bool
+    requires vreg_len <= vregs.length
+{
+    |cmp|::rebind_origin_instructions(vregs, vreg_len, remaps, sorted_scratch)
+}
+
+public machine sic_prune_dead_metadata_with_register_flags(
+    f: @mutable |cmp|::SelectedFunction,
+    sc: @mutable |cmp|::CompactionScratch,
+    register_flags: @mutable [bool],
+    flags_len: u64,
+    flags_scratch: @mutable [bool]
+) -> |cmp|::PruneFlagsResult
+    requires flags_len <= register_flags.length
+    ensures result.new_flags_len <= register_flags.length
+{
+    |cmp|::prune_dead_metadata_with_register_flags(f, sc, register_flags, flags_len, flags_scratch)
+}
+
 // 2. interference.omg
 public machine sic_intf_pair_cmp(
     a: |intf|::VirtualInterference,

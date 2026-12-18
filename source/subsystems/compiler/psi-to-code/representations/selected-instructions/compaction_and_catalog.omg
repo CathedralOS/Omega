@@ -7,6 +7,7 @@ public const ORIGIN_ACTIVATION_OWNER: u8 = 0u8;
 public const ORIGIN_ALWAYS_LIVE_PARAM: u8 = 1u8;
 public const ORIGIN_INST_OWNED: u8 = 2u8;
 public const ORIGIN_SPILL_ADDRESS: u8 = 3u8;
+public const ORIGIN_BLOCK_PARAM: u8 = 4u8;
 
 public const MAX_VREGS: u64 = 64u64;
 public const MAX_INSTS: u64 = 64u64;
@@ -308,6 +309,276 @@ public machine prune_dead_local_slots(
     ensures result <= len
 {
     prune_slots_loop(slots, len, live_slots, 0u64, 0u64)
+}
+
+// =========================================================================
+// Unbounded multi-word vreg compaction & O(N log M) sorted local-slot prune
+// (removes 64-vreg/64-block cap and mirrors current `compaction.rs` 1:1)
+// =========================================================================
+
+machine clear_u64_words(
+    words: @mutable [u64],
+    idx: u64
+)
+    requires idx <= words.length
+    terminates by words.length - idx
+{
+    transition idx < words.length {
+        true -> {
+            words[idx] = 0u64;
+            clear_u64_words(words, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine bitset_set_u32(
+    words: @mutable [u64],
+    raw_id: u32
+) -> bool {
+    let idx: u64 = raw_id as u64;
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        true -> {
+            words[w] = words[w] | (1u64 <<% b);
+            true
+        },
+        _ -> false
+    }
+}
+
+machine bitset_get_u32(
+    words: @[u64],
+    raw_id: u32
+) -> bool {
+    let idx: u64 = raw_id as u64;
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        true -> (words[w] & (1u64 <<% b)) != 0u64,
+        _ -> false
+    }
+}
+
+machine mark_ids_bitset(
+    ids: @[u32],
+    words: @mutable [u64],
+    idx: u64
+)
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    transition idx < ids.length {
+        true -> {
+            _ = bitset_set_u32(words, ids[idx]);
+            mark_ids_bitset(ids, words, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine collect_spill_targets_u32(
+    vregs: @[VregMeta],
+    len: u64,
+    live_vreg_words: @[u64],
+    extra_vregs: @mutable [u32],
+    idx: u64,
+    written: u64
+) -> u64
+    requires len <= vregs.length && idx <= len && written <= extra_vregs.length
+    ensures result <= extra_vregs.length
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: VregMeta = vregs[idx];
+            match r.origin_kind == ORIGIN_SPILL_ADDRESS && bitset_get_u32(live_vreg_words, r.id) {
+                true ->
+                    match written < extra_vregs.length {
+                        true -> {
+                            extra_vregs[written] = r.spill_target_vreg;
+                            collect_spill_targets_u32(vregs, len, live_vreg_words, extra_vregs, idx + 1u64, written + 1u64)
+                        },
+                        _ -> collect_spill_targets_u32(vregs, len, live_vreg_words, extra_vregs, idx + 1u64, written)
+                    },
+                _ -> collect_spill_targets_u32(vregs, len, live_vreg_words, extra_vregs, idx + 1u64, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+machine apply_extra_vregs_bitset(
+    extra_vregs: @[u32],
+    len: u64,
+    live_vreg_words: @mutable [u64],
+    idx: u64
+)
+    requires len <= extra_vregs.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            _ = bitset_set_u32(live_vreg_words, extra_vregs[idx]);
+            apply_extra_vregs_bitset(extra_vregs, len, live_vreg_words, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine vreg_survives_u32(
+    r: VregMeta,
+    live_vreg_words: @[u64],
+    live_block_words: @[u64]
+) -> bool {
+    match r.origin_kind {
+        0u8 -> bitset_get_u32(live_vreg_words, r.id),
+        1u8 -> true,
+        2u8 -> bitset_get_u32(live_vreg_words, r.id),
+        3u8 -> bitset_get_u32(live_vreg_words, r.id),
+        4u8 -> bitset_get_u32(live_block_words, r.owner_inst) || bitset_get_u32(live_vreg_words, r.id),
+        _ -> false
+    }
+}
+
+machine retain_and_renumber_vregs_u32_loop(
+    vregs: @mutable [VregMeta],
+    len: u64,
+    live_vreg_words: @[u64],
+    live_block_words: @[u64],
+    remap: @mutable [u32],
+    idx: u64,
+    written: u64
+) -> u64
+    requires len <= vregs.length && idx <= len && written <= idx
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let r: VregMeta = vregs[idx];
+            match vreg_survives_u32(r, live_vreg_words, live_block_words) {
+                true -> {
+                    let old_id: u64 = r.id as u64;
+                    let new_id_u32: u32 = match written <= 4294967295u64 {
+                        true -> written as u32,
+                        _ -> 4294967295u32
+                    };
+                    match old_id < remap.length {
+                        true -> {
+                            remap[old_id] = new_id_u32;
+                        },
+                        _ -> {}
+                    };
+                    vregs[written] = VregMeta {
+                        id: new_id_u32,
+                        origin_kind: r.origin_kind,
+                        owner_inst: r.owner_inst,
+                        spill_target_vreg: r.spill_target_vreg
+                    };
+                    retain_and_renumber_vregs_u32_loop(vregs, len, live_vreg_words, live_block_words, remap, idx + 1u64, written + 1u64)
+                },
+                _ -> retain_and_renumber_vregs_u32_loop(vregs, len, live_vreg_words, live_block_words, remap, idx + 1u64, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+// Unbounded caller-slice vreg compaction mirroring `compaction.rs::prune_dead_metadata`:
+// supports arbitrarily many virtual registers and blocks via multi-word `u64` bitsets,
+// preserves live registers even with dangling origins, drops unreferenced `ORIGIN_BLOCK_PARAM`
+// entries on removed blocks, and performs 1-hop `SpillAddress` target retention + remap.
+public machine prune_and_renumber_vregs_u32(
+    used_vreg_ids: @[u32],
+    live_block_ids: @[u32],
+    vregs: @mutable [VregMeta],
+    vreg_len: u64,
+    live_vreg_words: @mutable [u64],
+    live_block_words: @mutable [u64],
+    extra_vregs: @mutable [u32],
+    remap: @mutable [u32]
+) -> u64
+    requires vreg_len <= vregs.length
+    ensures result <= vreg_len
+{
+    clear_u64_words(live_vreg_words, 0u64);
+    clear_u64_words(live_block_words, 0u64);
+    _ = fill_remap_absent(remap, 0u64);
+    mark_ids_bitset(used_vreg_ids, live_vreg_words, 0u64);
+    mark_ids_bitset(live_block_ids, live_block_words, 0u64);
+    let extra_len: u64 = collect_spill_targets_u32(@vregs[..], vreg_len, @live_vreg_words[..], extra_vregs, 0u64, 0u64);
+    apply_extra_vregs_bitset(@extra_vregs[..], extra_len, live_vreg_words, 0u64);
+    let new_len: u64 = retain_and_renumber_vregs_u32_loop(vregs, vreg_len, @live_vreg_words[..], @live_block_words[..], remap, 0u64, 0u64);
+    _ = remap_spill_targets_loop(vregs, new_len, @remap[..], 0u64);
+    new_len
+}
+
+machine slot_binary_search(
+    sorted_live_slots: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> bool
+    requires lo <= hi && hi <= sorted_live_slots.length
+    terminates by remaining
+{
+    transition lo < hi && remaining > 0u64 {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let val: u64 = sorted_live_slots[mid];
+            match val == target {
+                true -> true,
+                _ ->
+                    match val < target {
+                        true -> slot_binary_search(sorted_live_slots, target, mid + 1u64, hi, remaining - 1u64),
+                        _ -> slot_binary_search(sorted_live_slots, target, lo, mid, remaining - 1u64)
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine prune_slots_sorted_loop(
+    slots: @mutable [LocalSlotRow],
+    len: u64,
+    sorted_live_slots: @[u64],
+    idx: u64,
+    written: u64
+) -> u64
+    requires len <= slots.length && idx <= len && written <= idx
+    ensures result <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let s: LocalSlotRow = slots[idx];
+            match !s.is_prunable || slot_binary_search(sorted_live_slots, s.slot_id, 0u64, sorted_live_slots.length, 64u64) {
+                true -> {
+                    slots[written] = s;
+                    prune_slots_sorted_loop(slots, len, sorted_live_slots, idx + 1u64, written + 1u64)
+                },
+                _ -> prune_slots_sorted_loop(slots, len, sorted_live_slots, idx + 1u64, written)
+            }
+        },
+        _ -> written
+    }
+}
+
+// O(N log M) local-slot retention over sorted `sorted_live_slots`
+// (mirrors `compaction.rs` `live_slots.binary_search(&slot.id)`).
+public machine prune_dead_local_slots_sorted(
+    slots: @mutable [LocalSlotRow],
+    len: u64,
+    sorted_live_slots: @[u64]
+) -> u64
+    requires len <= slots.length
+    ensures result <= len
+{
+    prune_slots_sorted_loop(slots, len, sorted_live_slots, 0u64, 0u64)
 }
 
 // =========================================================================

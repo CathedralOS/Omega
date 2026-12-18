@@ -132,10 +132,14 @@ pub fn rebind_origin_instructions(
         }
         return;
     }
-    let mut sorted = remaps.to_vec();
-    if !sorted.is_sorted_by_key(|&(removed, _)| removed) {
-        sorted.sort_unstable_by_key(|&(removed, _)| removed);
-    }
+    let mut owned_sorted;
+    let sorted = if remaps.is_sorted_by_key(|&(removed, _)| removed) {
+        remaps
+    } else {
+        owned_sorted = remaps.to_vec();
+        owned_sorted.sort_unstable_by_key(|&(removed, _)| removed);
+        &owned_sorted
+    };
     for register in virtual_registers {
         if let Some(instruction) = register.origin.origin_instruction_mut()
             && let Ok(index) = sorted.binary_search_by_key(instruction, |&(removed, _)| removed)
@@ -292,12 +296,36 @@ fn prune_dead_metadata_inner(
     });
 
     if let Some(flags) = register_flags {
-        let remapped: Vec<bool> = function
+        let kept_len = function.virtual_registers.len();
+        let can_compact_in_place = function
             .virtual_registers
             .iter()
-            .map(|register| flags.get(register.id.0 as usize).copied().unwrap_or(false))
-            .collect();
-        *flags = remapped;
+            .enumerate()
+            .all(|(idx, register)| register.id.0 as usize >= idx);
+        if can_compact_in_place {
+            let already_identity = flags.len() == kept_len
+                && function
+                    .virtual_registers
+                    .iter()
+                    .enumerate()
+                    .all(|(idx, register)| register.id.0 as usize == idx);
+            if !already_identity {
+                if flags.len() < kept_len {
+                    flags.resize(kept_len, false);
+                }
+                for (idx, register) in function.virtual_registers.iter().enumerate() {
+                    flags[idx] = flags.get(register.id.0 as usize).copied().unwrap_or(false);
+                }
+                flags.truncate(kept_len);
+            }
+        } else {
+            let remapped: Vec<bool> = function
+                .virtual_registers
+                .iter()
+                .map(|register| flags.get(register.id.0 as usize).copied().unwrap_or(false))
+                .collect();
+            *flags = remapped;
+        }
     }
 
     // Renumber virtual registers densely to 0..len so `ids_are_positions()` holds.
@@ -974,5 +1002,130 @@ mod tests {
                 Some(SelectedInstructionId(20))
             );
         }
+    }
+
+    #[test]
+    fn rebind_origin_instructions_large_sorted_and_unsorted_remaps() {
+        let mut function = sample_function(0, 0, 1);
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let class = function.virtual_registers[0].class;
+        let value = semantic_vocabulary::ValueId::new(1).unwrap();
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers = (0u32..16)
+            .map(|i| VirtualRegister {
+                id: VirtualRegisterId(i),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(100 + i * 2),
+                    source_value: value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+
+        // Pre-sorted >8 remaps (zero-copy binary-search path).
+        let sorted_remaps: Vec<(SelectedInstructionId, SelectedInstructionId)> = (0u32..12)
+            .map(|i| {
+                (
+                    SelectedInstructionId(100 + i * 2),
+                    SelectedInstructionId(500 + i),
+                )
+            })
+            .collect();
+        rebind_origin_instructions(&mut contracts.virtual_registers, &sorted_remaps);
+        for i in 0u32..12 {
+            assert_eq!(
+                contracts.virtual_registers[i as usize]
+                    .origin
+                    .origin_instruction(),
+                Some(SelectedInstructionId(500 + i))
+            );
+        }
+        for i in 12u32..16 {
+            assert_eq!(
+                contracts.virtual_registers[i as usize]
+                    .origin
+                    .origin_instruction(),
+                Some(SelectedInstructionId(100 + i * 2))
+            );
+        }
+
+        // Unsorted >8 remaps (sort-then-binary-search path).
+        let mut unsorted_remaps: Vec<(SelectedInstructionId, SelectedInstructionId)> = (0u32..12)
+            .map(|i| {
+                (
+                    SelectedInstructionId(500 + i),
+                    SelectedInstructionId(900 + i),
+                )
+            })
+            .collect();
+        unsorted_remaps.reverse();
+        rebind_origin_instructions(&mut contracts.virtual_registers, &unsorted_remaps);
+        for i in 0u32..12 {
+            assert_eq!(
+                contracts.virtual_registers[i as usize]
+                    .origin
+                    .origin_instruction(),
+                Some(SelectedInstructionId(900 + i))
+            );
+        }
+    }
+
+    #[test]
+    fn prune_dead_metadata_with_register_flags_exceeds_64_and_handles_out_of_order_ids() {
+        let mut function = sample_function(0, 0, 1);
+        let scalar_type = function.virtual_registers[0].scalar_type;
+        let class = function.virtual_registers[0].class;
+        let value = semantic_vocabulary::ValueId::new(1).unwrap();
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        // 80 virtual registers (>64 single-word bitset); keep odd ids (40 survivors).
+        contracts.virtual_registers = (0u32..80)
+            .map(|id| VirtualRegister {
+                id: VirtualRegisterId(id),
+                scalar_type,
+                class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(0),
+                    source_value: value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+        function.blocks[0].instructions[0].operands = (0u32..80)
+            .filter(|id| id % 2 == 1)
+            .enumerate()
+            .map(|(operand, id)| SelectedOperand {
+                operand: operand as u16,
+                virtual_register: VirtualRegisterId(id),
+                access: RegisterOperandAccess::Use,
+                class,
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            })
+            .collect();
+        let mut flags: Vec<bool> = (0u32..80).map(|id| (id % 6) == 1).collect();
+        prune_dead_metadata_with_register_flags(&mut function, &mut flags);
+        assert_eq!(function.virtual_registers.len(), 40);
+        let expected: Vec<bool> = (0u32..80)
+            .filter(|id| id % 2 == 1)
+            .map(|id| (id % 6) == 1)
+            .collect();
+        assert_eq!(flags, expected);
+
+        // Out-of-order register ids exercise the fallback remap path when id < idx.
+        let contracts = std::sync::Arc::make_mut(&mut function.contracts);
+        contracts.virtual_registers[0].id = VirtualRegisterId(10);
+        contracts.virtual_registers[10].id = VirtualRegisterId(0);
+        let mut ooo_flags = vec![false; 40];
+        ooo_flags[10] = true;
+        ooo_flags[0] = false;
+        prune_dead_metadata_with_register_flags(&mut function, &mut ooo_flags);
+        assert_eq!(ooo_flags.len(), 40);
+        assert!(ooo_flags[0]);
+        assert!(!ooo_flags[10]);
     }
 }
