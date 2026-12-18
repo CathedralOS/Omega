@@ -39,6 +39,13 @@ public data TupleScore [copy] {
     feasible: u64;
 }
 
+public data ConsecutiveTuplesSummary [copy] {
+    tuple_count: u64;
+    domain_count: u64;
+    entry_count: u64;
+    ok: bool;
+}
+
 machine bit_for_view(
     view_index: u64
 ) -> u64
@@ -49,15 +56,16 @@ machine bit_for_view(
 
 machine zero_offsets_loop(
     offsets: @mutable [u32],
+    count: u64,
     idx: u64
 )
-    requires offsets.length == 65u64 && idx <= 65u64
-    terminates by 65u64 - idx
+    requires count <= offsets.length && idx <= count
+    terminates by count - idx
 {
-    transition idx < 65u64 {
+    transition idx < count {
         true -> {
             offsets[idx] = 0u32;
-            zero_offsets_loop(offsets, idx + 1u64)
+            zero_offsets_loop(offsets, count, idx + 1u64)
         },
         _ -> {}
     }
@@ -86,48 +94,68 @@ machine count_tuple_slots_loop(
     domains: @[u32],
     slot_count: u64,
     offsets: @mutable [u32],
+    max_entries: u64,
     slot: u64
 ) -> bool
-    requires domain_count <= 64u64 && domains.length == 4u64 && slot_count <= 4u64 && offsets.length == 65u64 && slot <= slot_count
+    requires domain_count < 4294967295u64
+        && domain_count + 1u64 <= offsets.length
+        && domains.length == 4u64
+        && slot_count <= 4u64
+        && max_entries <= 4294967295u64
+        && slot <= slot_count
     terminates by slot_count - slot
 {
     transition slot < slot_count {
         true -> {
             let d: u32 = domains[slot];
             let d64: u64 = d as u64;
-            match d != TUPLE_DOMAIN_NONE && d64 < domain_count && d64 < 64u64 {
+            match d != TUPLE_DOMAIN_NONE && d64 < domain_count {
                 true -> {
                     let off_idx: u64 = d64 + 1u64;
-                    match off_idx < offsets.length && offsets[off_idx] < 256u32 {
+                    let max_u32: u32 = max_entries as u32;
+                    match off_idx < offsets.length && offsets[off_idx] < max_u32 {
                         true -> {
                             offsets[off_idx] = offsets[off_idx] + 1u32;
-                            count_tuple_slots_loop(domain_count, domains, slot_count, offsets, slot + 1u64)
+                            count_tuple_slots_loop(domain_count, domains, slot_count, offsets, max_entries, slot + 1u64)
                         },
                         false -> false
                     }
                 },
-                false -> count_tuple_slots_loop(domain_count, domains, slot_count, offsets, slot + 1u64)
+                false -> count_tuple_slots_loop(domain_count, domains, slot_count, offsets, max_entries, slot + 1u64)
             }
         },
         _ -> true
     }
 }
 
+data CollectTuplesResult [copy] {
+    count: u64;
+    ok: bool;
+}
+
 machine collect_tuples_loop(
     domain_count: u64,
     domain_of: @[u32],
     raw_tuples: @[RawConsecutiveTuple],
-    ws: @mutable ConsecutiveTuplesWorkspace,
+    tuples_out: @mutable [ConsecutiveTupleDomains],
+    offsets: @mutable [u32],
+    max_entries: u64,
+    tuple_count: u64,
     raw_index: u64
-) -> bool
-    requires domain_count <= 64u64 && raw_index <= raw_tuples.length
+) -> CollectTuplesResult
+    requires domain_count < 4294967295u64
+        && domain_count + 1u64 <= offsets.length
+        && max_entries <= 4294967295u64
+        && tuple_count <= tuples_out.length
+        && raw_index <= raw_tuples.length
+    ensures result.count <= tuples_out.length
     terminates by raw_tuples.length - raw_index
 {
     transition raw_index < raw_tuples.length {
         true -> {
             let raw: RawConsecutiveTuple = raw_tuples[raw_index];
             match (raw.count as u64) > 4u64 {
-                true -> false,
+                true -> CollectTuplesResult { count: 0u64, ok: false },
                 false -> {
                     let count: u64 = raw.count as u64;
                     let d0: u32 = match count >= 1u64 {
@@ -148,18 +176,26 @@ machine collect_tuples_loop(
                     };
                     let any_valid: bool = d0 != TUPLE_DOMAIN_NONE || d1 != TUPLE_DOMAIN_NONE || d2 != TUPLE_DOMAIN_NONE || d3 != TUPLE_DOMAIN_NONE;
                     match any_valid {
-                        false -> collect_tuples_loop(domain_count, domain_of, raw_tuples, ws, raw_index + 1u64),
+                        false -> collect_tuples_loop(domain_count, domain_of, raw_tuples, tuples_out, offsets, max_entries, tuple_count, raw_index + 1u64),
                         true ->
-                            match ws.tuple_count < TUPLE_MAX_TUPLES {
-                                false -> false,
+                            match tuple_count < tuples_out.length {
+                                false -> CollectTuplesResult { count: 0u64, ok: false },
                                 true -> {
                                     let doms: [u32; 4] = [d0, d1, d2, d3];
-                                    match count_tuple_slots_loop(domain_count, @doms[..], count, @mutable ws.offsets[..], 0u64) {
-                                        false -> false,
+                                    match count_tuple_slots_loop(domain_count, @doms[..], count, offsets, max_entries, 0u64) {
+                                        false -> CollectTuplesResult { count: 0u64, ok: false },
                                         true -> {
-                                            ws.tuples[ws.tuple_count] = ConsecutiveTupleDomains { count: count as u8, domains: doms, regs: raw.regs };
-                                            ws.tuple_count = ws.tuple_count + 1u64;
-                                            collect_tuples_loop(domain_count, domain_of, raw_tuples, ws, raw_index + 1u64)
+                                            tuples_out[tuple_count] = ConsecutiveTupleDomains { count: count as u8, domains: doms, regs: raw.regs };
+                                            collect_tuples_loop(
+                                                domain_count,
+                                                domain_of,
+                                                raw_tuples,
+                                                tuples_out,
+                                                offsets,
+                                                max_entries,
+                                                tuple_count + 1u64,
+                                                raw_index + 1u64
+                                            )
                                         }
                                     }
                                 }
@@ -168,7 +204,7 @@ machine collect_tuples_loop(
                 }
             }
         },
-        _ -> true
+        _ -> CollectTuplesResult { count: tuple_count, ok: true }
     }
 }
 
@@ -176,9 +212,14 @@ machine prefix_sum_offsets_loop(
     domain_count: u64,
     offsets: @mutable [u32],
     cursors: @mutable [u32],
+    max_entries: u64,
     idx: u64
 ) -> bool
-    requires domain_count <= 64u64 && offsets.length == 65u64 && cursors.length == 64u64 && idx <= domain_count
+    requires domain_count < 4294967295u64
+        && domain_count + 1u64 <= offsets.length
+        && domain_count <= cursors.length
+        && max_entries <= 4294967295u64
+        && idx <= domain_count
     terminates by domain_count - idx
 {
     transition idx < domain_count {
@@ -186,10 +227,11 @@ machine prefix_sum_offsets_loop(
             let prev: u32 = offsets[idx];
             let cur: u32 = offsets[idx + 1u64];
             cursors[idx] = prev;
-            match prev <= 256u32 && cur <= 256u32 - prev {
+            let sum64: u64 = (prev as u64) + (cur as u64);
+            match sum64 <= max_entries {
                 true -> {
-                    offsets[idx + 1u64] = prev + cur;
-                    prefix_sum_offsets_loop(domain_count, offsets, cursors, idx + 1u64)
+                    offsets[idx + 1u64] = sum64 as u32;
+                    prefix_sum_offsets_loop(domain_count, offsets, cursors, max_entries, idx + 1u64)
                 },
                 false -> false
             }
@@ -207,7 +249,7 @@ machine scatter_tuple_slots_loop(
     entries: @mutable [DomainConsecutiveRef],
     slot: u64
 )
-    requires domain_count <= 64u64 && slot_count <= 4u64 && cursors.length == 64u64 && entries.length == 256u64 && slot <= slot_count
+    requires domain_count <= cursors.length && slot_count <= 4u64 && slot <= slot_count
     terminates by slot_count - slot
 {
     transition slot < slot_count {
@@ -217,7 +259,7 @@ machine scatter_tuple_slots_loop(
             match d != TUPLE_DOMAIN_NONE && d64 < domain_count {
                 true -> {
                     let c: u64 = cursors[d64] as u64;
-                    match c < TUPLE_MAX_ENTRIES {
+                    match c < entries.length && c < 4294967295u64 {
                         true -> {
                             entries[c] = DomainConsecutiveRef { tuple_index: tuple_index, slot: slot as u8 };
                             cursors[d64] = (c + 1u64) as u32;
@@ -241,8 +283,7 @@ machine scatter_all_tuples_loop(
     entries: @mutable [DomainConsecutiveRef],
     tuple_index: u64
 )
-    requires domain_count <= 64u64 && tuple_count <= 64u64 && tuples.length == 64u64 && cursors.length == 64u64
-    requires entries.length == 256u64 && tuple_index <= tuple_count
+    requires domain_count <= cursors.length && tuple_count <= tuples.length && tuple_count <= 4294967295u64 && tuple_index <= tuple_count
     terminates by tuple_count - tuple_index
 {
     transition tuple_index < tuple_count {
@@ -259,74 +300,72 @@ machine scatter_all_tuples_loop(
     }
 }
 
-machine clear_tuples_workspace(
-    ws: @mutable ConsecutiveTuplesWorkspace
-) {
-    ws.tuple_count = 0u64;
-    ws.domain_count = 0u64;
-    ws.entry_count = 0u64;
-    zero_offsets_loop(@mutable ws.offsets[..], 0u64);
-}
-
-// Mirrors `PreparedConsecutiveTuples::new` 1:1.
-// Fails closed (clears `ws` and returns false) on invalid arity (`count > 4`),
-// >64 active tuples, or >256 total CSR entries.
-public machine prepare_consecutive_tuples(
+// Mirrors `PreparedConsecutiveTuples::new` 1:1 over caller-owned CSR slices.
+// Fails closed (zeros `offsets_out[0..=domain_count]` and returns `ok: false`)
+// on invalid arity (`count > 4`) or insufficient slice capacity.
+public machine prepare_consecutive_tuples_into(
     domain_count: u64,
     domain_of: @[u32],
     raw_tuples: @[RawConsecutiveTuple],
-    ws: @mutable ConsecutiveTuplesWorkspace
-) -> bool {
-    match domain_count > TUPLE_MAX_DOMAINS {
-        true -> {
-            clear_tuples_workspace(ws);
-            false
-        },
+    tuples_out: @mutable [ConsecutiveTupleDomains],
+    offsets_out: @mutable [u32],
+    cursors_scratch: @mutable [u32],
+    entries_out: @mutable [DomainConsecutiveRef]
+) -> ConsecutiveTuplesSummary {
+    let fail: ConsecutiveTuplesSummary = ConsecutiveTuplesSummary {
+        tuple_count: 0u64,
+        domain_count: 0u64,
+        entry_count: 0u64,
+        ok: false
+    };
+    match domain_count >= 4294967295u64 || domain_count + 1u64 > offsets_out.length || domain_count > cursors_scratch.length || tuples_out.length > 4294967295u64
+            || entries_out.length > 4294967295u64 {
+        true -> fail,
         _ -> {
-            ws.tuple_count = 0u64;
-            ws.domain_count = domain_count;
-            ws.entry_count = 0u64;
-            zero_offsets_loop(@mutable ws.offsets[..], 0u64);
-            match collect_tuples_loop(domain_count, domain_of, raw_tuples, ws, 0u64) {
+            zero_offsets_loop(offsets_out, domain_count + 1u64, 0u64);
+            let collected: CollectTuplesResult = collect_tuples_loop(
+                domain_count,
+                domain_of,
+                raw_tuples,
+                tuples_out,
+                offsets_out,
+                entries_out.length,
+                0u64,
+                0u64
+            );
+            match collected.ok {
                 false -> {
-                    clear_tuples_workspace(ws);
-                    false
+                    zero_offsets_loop(offsets_out, domain_count + 1u64, 0u64);
+                    fail
                 },
                 true ->
-                    match ws.tuple_count == 0u64 {
-                        true -> true,
+                    match collected.count == 0u64 {
+                        true -> ConsecutiveTuplesSummary {
+                                tuple_count: 0u64,
+                                domain_count: domain_count,
+                                entry_count: 0u64,
+                                ok: true
+                            },
                         _ ->
-                            match prefix_sum_offsets_loop(domain_count, @mutable ws.offsets[..], @mutable ws.cursors[..], 0u64) {
+                            match prefix_sum_offsets_loop(domain_count, offsets_out, cursors_scratch, entries_out.length, 0u64) {
                                 false -> {
-                                    clear_tuples_workspace(ws);
-                                    false
+                                    zero_offsets_loop(offsets_out, domain_count + 1u64, 0u64);
+                                    fail
                                 },
                                 true -> {
-                                    let total: u64 = ws.offsets[domain_count] as u64;
-                                    match total > TUPLE_MAX_ENTRIES {
+                                    let total: u64 = offsets_out[domain_count] as u64;
+                                    match total > entries_out.length {
                                         true -> {
-                                            clear_tuples_workspace(ws);
-                                            false
+                                            zero_offsets_loop(offsets_out, domain_count + 1u64, 0u64);
+                                            fail
                                         },
                                         _ -> {
-                                            ws.entry_count = total;
-                                            let tcount: u64 = ws.tuple_count;
-                                            match tcount <= 64u64 {
-                                                false -> {
-                                                    clear_tuples_workspace(ws);
-                                                    false
-                                                },
-                                                true -> {
-                                                    scatter_all_tuples_loop(
-                                                        domain_count,
-                                                        tcount,
-                                                        @ws.tuples[..],
-                                                        @mutable ws.cursors[..],
-                                                        @mutable ws.entries[..],
-                                                        0u64
-                                                    );
-                                                    true
-                                                }
+                                            scatter_all_tuples_loop(domain_count, collected.count, @tuples_out[..], cursors_scratch, entries_out, 0u64);
+                                            ConsecutiveTuplesSummary {
+                                                tuple_count: collected.count,
+                                                domain_count: domain_count,
+                                                entry_count: total,
+                                                ok: true
                                             }
                                         }
                                     }
@@ -334,6 +373,45 @@ public machine prepare_consecutive_tuples(
                             }
                     }
             }
+        }
+    }
+}
+
+machine clear_tuples_workspace(
+    ws: @mutable ConsecutiveTuplesWorkspace
+) {
+    ws.tuple_count = 0u64;
+    ws.domain_count = 0u64;
+    ws.entry_count = 0u64;
+    zero_offsets_loop(@mutable ws.offsets[..], 65u64, 0u64);
+}
+
+// Legacy fixed-64/256 facade delegating to `prepare_consecutive_tuples_into`.
+public machine prepare_consecutive_tuples(
+    domain_count: u64,
+    domain_of: @[u32],
+    raw_tuples: @[RawConsecutiveTuple],
+    ws: @mutable ConsecutiveTuplesWorkspace
+) -> bool {
+    let sum: ConsecutiveTuplesSummary = prepare_consecutive_tuples_into(
+        domain_count,
+        domain_of,
+        raw_tuples,
+        @mutable ws.tuples[..],
+        @mutable ws.offsets[..],
+        @mutable ws.cursors[..],
+        @mutable ws.entries[..]
+    );
+    match sum.ok {
+        false -> {
+            clear_tuples_workspace(ws);
+            false
+        },
+        true -> {
+            ws.tuple_count = sum.tuple_count;
+            ws.domain_count = sum.domain_count;
+            ws.entry_count = sum.entry_count;
+            true
         }
     }
 }
@@ -417,7 +495,9 @@ machine eval_single_tuple_slots_loop(
 }
 
 machine score_refs_loop(
-    ws: @ConsecutiveTuplesWorkspace,
+    tuple_count: u64,
+    tuples: @[ConsecutiveTupleDomains],
+    entries: @[DomainConsecutiveRef],
     end_pos: u64,
     my_pos: u64,
     class_views: @[u16],
@@ -426,18 +506,18 @@ machine score_refs_loop(
     ref_pos: u64,
     acc: TupleScore
 ) -> TupleScore
-    requires end_pos <= TUPLE_MAX_ENTRIES && ref_pos <= end_pos
+    requires tuple_count <= tuples.length && end_pos <= entries.length && ref_pos <= end_pos
     terminates by end_pos - ref_pos
 {
     transition ref_pos < end_pos {
         true -> {
-            let entry: DomainConsecutiveRef = ws.entries[ref_pos];
+            let entry: DomainConsecutiveRef = entries[ref_pos];
             let ti: u64 = entry.tuple_index as u64;
             let my_slot: u64 = entry.slot as u64;
-            let next_acc: TupleScore = match ti < ws.tuple_count && ti < 64u64 && my_slot < 4u64 {
+            let next_acc: TupleScore = match ti < tuple_count && my_slot < 4u64 {
                 false -> acc,
                 true -> {
-                    let rec: ConsecutiveTupleDomains = ws.tuples[ti];
+                    let rec: ConsecutiveTupleDomains = tuples[ti];
                     let cnt: u64 = match (rec.count as u64) <= 4u64 {
                         true -> rec.count as u64,
                         _ -> 4u64
@@ -464,13 +544,54 @@ machine score_refs_loop(
                     TupleScore { matched: next_m, feasible: next_f }
                 }
             };
-            score_refs_loop(ws, end_pos, my_pos, class_views, viable_masks, homes, ref_pos + 1u64, next_acc)
+            score_refs_loop(tuple_count, tuples, entries, end_pos, my_pos, class_views, viable_masks, homes, ref_pos + 1u64, next_acc)
         },
         _ -> acc
     }
 }
 
-// Mirrors per-view scoring inside `PreparedConsecutiveTuples::pick_best_from_mask` & `score_view_slice` 1:1.
+// Mirrors per-view scoring inside `PreparedConsecutiveTuples::pick_best_from_mask`
+// & `score_view_slice` 1:1 over caller-owned CSR slices.
+public machine score_view_consecutive_mask_into(
+    tuple_count: u64,
+    domain_count: u64,
+    entry_count: u64,
+    tuples: @[ConsecutiveTupleDomains],
+    offsets: @[u32],
+    entries: @[DomainConsecutiveRef],
+    domain_index: u64,
+    class_pos: u64,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> TupleScore {
+    match domain_index < domain_count && domain_index < 4294967295u64 && domain_index + 1u64 < offsets.length && tuple_count <= tuples.length
+            && entry_count > 0u64 && entry_count <= entries.length {
+        false -> TupleScore { matched: 0u64, feasible: 0u64 },
+        true -> {
+            let start: u64 = offsets[domain_index] as u64;
+            let end: u64 = offsets[domain_index + 1u64] as u64;
+            match start <= end && end <= entry_count {
+                false -> TupleScore { matched: 0u64, feasible: 0u64 },
+                true ->
+                    score_refs_loop(
+                        tuple_count,
+                        tuples,
+                        entries,
+                        end,
+                        class_pos,
+                        class_views,
+                        viable_masks,
+                        homes,
+                        start,
+                        TupleScore { matched: 0u64, feasible: 0u64 }
+                    )
+            }
+        }
+    }
+}
+
+// Legacy fixed-64/256 facade delegating to `score_view_consecutive_mask_into`.
 public machine score_view_consecutive_mask(
     ws: @ConsecutiveTuplesWorkspace,
     domain_index: u64,
@@ -479,17 +600,19 @@ public machine score_view_consecutive_mask(
     viable_masks: @[u64],
     homes: @[u16]
 ) -> TupleScore {
-    match domain_index < ws.domain_count && domain_index < 64u64 && ws.entry_count > 0u64 {
-        false -> TupleScore { matched: 0u64, feasible: 0u64 },
-        true -> {
-            let start: u64 = ws.offsets[domain_index] as u64;
-            let end: u64 = ws.offsets[domain_index + 1u64] as u64;
-            match start <= end && end <= TUPLE_MAX_ENTRIES {
-                false -> TupleScore { matched: 0u64, feasible: 0u64 },
-                true -> score_refs_loop(ws, end, class_pos, class_views, viable_masks, homes, start, TupleScore { matched: 0u64, feasible: 0u64 })
-            }
-        }
-    }
+    score_view_consecutive_mask_into(
+        ws.tuple_count,
+        ws.domain_count,
+        ws.entry_count,
+        @ws.tuples[..],
+        @ws.offsets[..],
+        @ws.entries[..],
+        domain_index,
+        class_pos,
+        class_views,
+        viable_masks,
+        homes
+    )
 }
 
 machine score_gt(
@@ -507,7 +630,12 @@ machine score_eq(
 }
 
 machine pick_best_consecutive_loop(
-    ws: @ConsecutiveTuplesWorkspace,
+    tuple_count: u64,
+    domain_count: u64,
+    entry_count: u64,
+    tuples: @[ConsecutiveTupleDomains],
+    offsets: @[u32],
+    entries: @[DomainConsecutiveRef],
     domain_index: u64,
     candidate_mask: u64,
     class_views: @[u16],
@@ -526,14 +654,74 @@ machine pick_best_consecutive_loop(
             let v64: u64 = view as u64;
             let in_mask: bool = v64 < 64u64 && (candidate_mask & bit_for_view(v64)) != 0u64;
             match !in_mask {
-                true -> pick_best_consecutive_loop(ws, domain_index, candidate_mask, class_views, viable_masks, homes, pos + 1u64, best_view, best_score),
+                true ->
+                    pick_best_consecutive_loop(
+                        tuple_count,
+                        domain_count,
+                        entry_count,
+                        tuples,
+                        offsets,
+                        entries,
+                        domain_index,
+                        candidate_mask,
+                        class_views,
+                        viable_masks,
+                        homes,
+                        pos + 1u64,
+                        best_view,
+                        best_score
+                    ),
                 _ -> {
-                    let score: TupleScore = score_view_consecutive_mask(ws, domain_index, pos, class_views, viable_masks, homes);
+                    let score: TupleScore = score_view_consecutive_mask_into(
+                        tuple_count,
+                        domain_count,
+                        entry_count,
+                        tuples,
+                        offsets,
+                        entries,
+                        domain_index,
+                        pos,
+                        class_views,
+                        viable_masks,
+                        homes
+                    );
                     let nonzero: bool = score.matched > 0u64 || score.feasible > 0u64;
                     let better: bool = score_gt(score, best_score) || (nonzero && score_eq(score, best_score) && view < best_view);
                     match better {
-                        true -> pick_best_consecutive_loop(ws, domain_index, candidate_mask, class_views, viable_masks, homes, pos + 1u64, view, score),
-                        _ -> pick_best_consecutive_loop(ws, domain_index, candidate_mask, class_views, viable_masks, homes, pos + 1u64, best_view, best_score)
+                        true ->
+                            pick_best_consecutive_loop(
+                                tuple_count,
+                                domain_count,
+                                entry_count,
+                                tuples,
+                                offsets,
+                                entries,
+                                domain_index,
+                                candidate_mask,
+                                class_views,
+                                viable_masks,
+                                homes,
+                                pos + 1u64,
+                                view,
+                                score
+                            ),
+                        _ ->
+                            pick_best_consecutive_loop(
+                                tuple_count,
+                                domain_count,
+                                entry_count,
+                                tuples,
+                                offsets,
+                                entries,
+                                domain_index,
+                                candidate_mask,
+                                class_views,
+                                viable_masks,
+                                homes,
+                                pos + 1u64,
+                                best_view,
+                                best_score
+                            )
                     }
                 }
             }
@@ -542,9 +730,14 @@ machine pick_best_consecutive_loop(
     }
 }
 
-// Mirrors `PreparedConsecutiveTuples::pick_best_from_mask` 1:1.
-public machine pick_best_consecutive_view(
-    ws: @ConsecutiveTuplesWorkspace,
+// Mirrors `PreparedConsecutiveTuples::pick_best_from_mask` 1:1 over caller-owned CSR slices.
+public machine pick_best_consecutive_view_into(
+    tuple_count: u64,
+    domain_count: u64,
+    entry_count: u64,
+    tuples: @[ConsecutiveTupleDomains],
+    offsets: @[u32],
+    entries: @[DomainConsecutiveRef],
     domain_index: u64,
     candidate_mask: u64,
     default_view: u16,
@@ -553,16 +746,22 @@ public machine pick_best_consecutive_view(
     homes: @[u16]
 ) -> u16 {
     let singleton_mask: bool = candidate_mask == 0u64 || (candidate_mask & (candidate_mask - 1u64)) == 0u64;
-    match singleton_mask || domain_index >= ws.domain_count || domain_index >= 64u64 || ws.entry_count == 0u64 {
+    match singleton_mask || domain_index >= domain_count || domain_index >= 4294967295u64 || domain_index + 1u64 >= offsets.length || tuple_count > tuples.length
+            || entry_count == 0u64 || entry_count > entries.length {
         true -> default_view,
         _ -> {
-            let start: u64 = ws.offsets[domain_index] as u64;
-            let end: u64 = ws.offsets[domain_index + 1u64] as u64;
-            match start >= end {
+            let start: u64 = offsets[domain_index] as u64;
+            let end: u64 = offsets[domain_index + 1u64] as u64;
+            match start >= end || end > entry_count {
                 true -> default_view,
                 _ ->
                     pick_best_consecutive_loop(
-                        ws,
+                        tuple_count,
+                        domain_count,
+                        entry_count,
+                        tuples,
+                        offsets,
+                        entries,
                         domain_index,
                         candidate_mask,
                         class_views,
@@ -575,4 +774,30 @@ public machine pick_best_consecutive_view(
             }
         }
     }
+}
+
+// Legacy fixed-64/256 facade delegating to `pick_best_consecutive_view_into`.
+public machine pick_best_consecutive_view(
+    ws: @ConsecutiveTuplesWorkspace,
+    domain_index: u64,
+    candidate_mask: u64,
+    default_view: u16,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> u16 {
+    pick_best_consecutive_view_into(
+        ws.tuple_count,
+        ws.domain_count,
+        ws.entry_count,
+        @ws.tuples[..],
+        @ws.offsets[..],
+        @ws.entries[..],
+        domain_index,
+        candidate_mask,
+        default_view,
+        class_views,
+        viable_masks,
+        homes
+    )
 }

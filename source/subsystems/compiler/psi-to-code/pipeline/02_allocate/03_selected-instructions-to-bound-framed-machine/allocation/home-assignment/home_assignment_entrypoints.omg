@@ -24,6 +24,76 @@ public machine ha_build_chordal_graph(
     |cs|::build_chordal_graph(vertex_ids, edges)
 }
 
+public machine ha_prepare_consecutive_tuples_into(
+    domain_count: u64,
+    domain_of: @[u32],
+    raw_tuples: @[|ct|::RawConsecutiveTuple],
+    tuples_out: @mutable [|ct|::ConsecutiveTupleDomains],
+    offsets_out: @mutable [u32],
+    cursors_scratch: @mutable [u32],
+    entries_out: @mutable [|ct|::DomainConsecutiveRef]
+) -> |ct|::ConsecutiveTuplesSummary {
+    |ct|::prepare_consecutive_tuples_into(domain_count, domain_of, raw_tuples, tuples_out, offsets_out, cursors_scratch, entries_out)
+}
+
+public machine ha_score_view_consecutive_mask_into(
+    tuple_count: u64,
+    domain_count: u64,
+    entry_count: u64,
+    tuples: @[|ct|::ConsecutiveTupleDomains],
+    offsets: @[u32],
+    entries: @[|ct|::DomainConsecutiveRef],
+    domain_index: u64,
+    class_pos: u64,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> |ct|::TupleScore {
+    |ct|::score_view_consecutive_mask_into(
+        tuple_count,
+        domain_count,
+        entry_count,
+        tuples,
+        offsets,
+        entries,
+        domain_index,
+        class_pos,
+        class_views,
+        viable_masks,
+        homes
+    )
+}
+
+public machine ha_pick_best_consecutive_view_into(
+    tuple_count: u64,
+    domain_count: u64,
+    entry_count: u64,
+    tuples: @[|ct|::ConsecutiveTupleDomains],
+    offsets: @[u32],
+    entries: @[|ct|::DomainConsecutiveRef],
+    domain_index: u64,
+    candidate_mask: u64,
+    default_view: u16,
+    class_views: @[u16],
+    viable_masks: @[u64],
+    homes: @[u16]
+) -> u16 {
+    |ct|::pick_best_consecutive_view_into(
+        tuple_count,
+        domain_count,
+        entry_count,
+        tuples,
+        offsets,
+        entries,
+        domain_index,
+        candidate_mask,
+        default_view,
+        class_views,
+        viable_masks,
+        homes
+    )
+}
+
 public machine ha_score_view_consecutive_mask(
     ws: @|ct|::ConsecutiveTuplesWorkspace,
     domain_index: u64,
@@ -69,6 +139,20 @@ public machine ha_validate_physical_requirement(
     has_referenced_table: bool
 ) -> u8 {
     |pt|::validate_physical_requirement(facts, referenced_words, has_referenced_table)
+}
+
+public machine ha_narrow_two_address_mask_into(
+    offsets: @[u32],
+    entries: @[|pt|::TwoAddressHint],
+    domain: u64,
+    search_mask: u64,
+    viable_masks: @[u64],
+    active: @[bool],
+    homes: @[u16],
+    assigned_partner_mask: @[u64],
+    prepared_scratch: @mutable [|pt|::PreparedHint]
+) -> u64 {
+    |pt|::narrow_two_address_mask_into(offsets, entries, domain, search_mask, viable_masks, active, homes, assigned_partner_mask, prepared_scratch)
 }
 
 public machine ha_pack_selection_key(
