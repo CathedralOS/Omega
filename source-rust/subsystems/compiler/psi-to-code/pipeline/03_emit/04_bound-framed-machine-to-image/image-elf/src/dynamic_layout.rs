@@ -596,6 +596,7 @@ fn validate_entry_symbol(image: &FinalImage) -> Result<usize, Diagnostic> {
         entry.offset < image.memory.text.len() && entry_end <= image.memory.text.len(),
         "dynamic ELF entry function lies outside source text",
     )?;
+    crate::image_elf::entry_symbol::validate_entry_instruction(image, entry.offset)?;
     Ok(entry.offset)
 }
 

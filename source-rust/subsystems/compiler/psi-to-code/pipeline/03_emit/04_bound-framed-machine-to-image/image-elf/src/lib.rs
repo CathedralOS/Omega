@@ -103,7 +103,26 @@ mod entry_symbol {
         image: &FinalImage,
         text_address: u64,
     ) -> Result<u64, Diagnostic> {
-        Ok(text_address + image::final_image_entry_symbol(image, "ELF")?.offset as u64)
+        let offset = image::final_image_entry_symbol(image, "ELF")?.offset;
+        validate_entry_instruction(image, offset)?;
+        Ok(text_address + offset as u64)
+    }
+
+    pub(super) fn validate_entry_instruction(
+        image: &FinalImage,
+        offset: usize,
+    ) -> Result<(), Diagnostic> {
+        // Both ELF layouts place text on a page boundary. Only the first
+        // instruction needs to fit here, as inline data may follow code.
+        if image.target.architecture == target::Architecture::Aarch64
+            && (!offset.is_multiple_of(4) || image.memory.text.len().saturating_sub(offset) < 4)
+        {
+            return Err(Diagnostic::error(
+                "AArch64 entry requires a complete aligned instruction in ELF text",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
+        }
+        Ok(())
     }
 }
 

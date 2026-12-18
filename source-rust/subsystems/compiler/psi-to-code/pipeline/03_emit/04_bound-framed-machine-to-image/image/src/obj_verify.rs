@@ -162,7 +162,9 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
         _ => return Err(ImageVerificationError::UnsupportedMachine),
     };
     let e_entry = read_u64_le(bytes, 24)?;
-    if architecture == Architecture::Riscv64 && !e_entry.is_multiple_of(4) {
+    if matches!(architecture, Architecture::Aarch64 | Architecture::Riscv64)
+        && !e_entry.is_multiple_of(4)
+    {
         return Err(ImageVerificationError::InvalidEntryPoint);
     }
     let e_phoff = usize::try_from(read_u64_le(bytes, 32)?)
@@ -190,6 +192,11 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
     }
 
     let mut load_count = 0usize;
+    let entry_width = if architecture == Architecture::Aarch64 {
+        4
+    } else {
+        1
+    };
     let mut entry_covered = e_type == 3 && e_entry == 0;
     let file_len = bytes.len() as u64;
     for index in 0..e_phnum {
@@ -224,7 +231,10 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
         if p_align > 1 && (p_offset & (p_align - 1)) != (p_vaddr & (p_align - 1)) {
             return Err(ImageVerificationError::InvalidAlignment);
         }
-        if (p_flags & 1) != 0 && e_entry >= p_vaddr && e_entry - p_vaddr < p_filesz {
+        if (p_flags & 1) != 0
+            && e_entry >= p_vaddr
+            && p_filesz.saturating_sub(e_entry - p_vaddr) >= entry_width
+        {
             entry_covered = true;
         }
         // Pairwise non-overlap check against earlier PT_LOAD segments (zero allocation).

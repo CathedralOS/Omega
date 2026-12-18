@@ -333,3 +333,35 @@ fn static_elf_rejects_non_power_of_two_bss_alignment() {
         );
     }
 }
+
+#[test]
+fn aarch64_static_entry_requires_an_aligned_instruction_in_text() {
+    use crate::image_elf::test_support::{relocation_image, text_entry};
+
+    for offset in [2, 8, usize::MAX] {
+        let mut image = relocation_image(target::NativeTarget::linux_arm64(), 11);
+        text_entry(&mut image, offset);
+        let error = emit_elf_executable(image).unwrap_err();
+        assert!(error.message.contains("AArch64 entry"));
+    }
+}
+
+#[test]
+fn aarch64_verifier_requires_an_aligned_instruction_in_executable_bytes() {
+    use crate::image_elf::test_support::{relocation_image, text_entry};
+    use image::{ImageVerificationError, verify_elf64_image};
+
+    let mut image = relocation_image(target::NativeTarget::linux_arm64(), 11);
+    text_entry(&mut image, 4);
+    let output = emit_elf_executable(image).unwrap();
+    let mut bytes = output.bytes.to_vec();
+    let entry = verify_elf64_image(&bytes).unwrap().entry_point;
+    assert_eq!(entry, output.final_image_layout.text_address + 4);
+    for invalid in [entry + 2, entry + 4] {
+        bytes[24..32].copy_from_slice(&invalid.to_le_bytes());
+        assert_eq!(
+            verify_elf64_image(&bytes),
+            Err(ImageVerificationError::InvalidEntryPoint)
+        );
+    }
+}
