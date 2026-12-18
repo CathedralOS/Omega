@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_structural_validation" };
-    _ = builder.tests.group::<|svtest|::StructuralValidationTests::run>();
+    _ = builder.tests.group::<|svtest|::StructuralValidationTests::run, |svtest|::run_structural_validation_test>();
 }

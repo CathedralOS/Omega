@@ -419,3 +419,160 @@ public machine validate_function_stack_envelope(
         }
     }
 }
+
+public const SITE_LOOKUP_MISSING: u8 = 0u8;
+public const SITE_LOOKUP_UNIQUE: u8 = 1u8;
+public const SITE_LOOKUP_DUPLICATE: u8 = 2u8;
+
+public data SiteLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+machine site_key_lt(
+    left_kind: u8,
+    left_id: u64,
+    right_kind: u8,
+    right_id: u64
+) -> bool {
+    left_kind < right_kind || (left_kind == right_kind && left_id < right_id)
+}
+
+machine site_key_le(
+    left_kind: u8,
+    left_id: u64,
+    right_kind: u8,
+    right_id: u64
+) -> bool {
+    left_kind < right_kind || (left_kind == right_kind && left_id <= right_id)
+}
+
+// Returns true when `(site_kinds[i], site_ids[i])` is sorted in non-decreasing
+// lexicographic order so `find_unique_site_row_soa` can use O(log N) search.
+public machine site_keys_sorted(
+    site_kinds: @[u8],
+    site_ids: @[u64]
+) -> bool
+    requires site_kinds.length == site_ids.length
+{
+    match site_kinds.length <= 1u64 {
+        true -> true,
+        false -> scan_sorted(site_kinds, site_ids, 1u64)
+    }
+
+    machine scan_sorted(
+        site_kinds: @[u8],
+        site_ids: @[u64],
+        idx: u64
+    ) -> bool
+        requires site_kinds.length == site_ids.length && idx >= 1u64 && idx <= site_kinds.length
+        terminates by site_kinds.length - idx
+    {
+        transition idx < site_kinds.length {
+            false -> true,
+            true ->
+                match site_key_le(site_kinds[idx - 1u64], site_ids[idx - 1u64], site_kinds[idx], site_ids[idx]) {
+                    false -> false,
+                    true -> scan_sorted(site_kinds, site_ids, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Dense SoA unique semantic-site lookup mirroring `structural/validation.rs::SiteRowIndex::unique_row_index`:
+// resolves in O(log N) via lower-bound binary search when `is_sorted`, or linear scan otherwise,
+// rejecting duplicates with `SITE_LOOKUP_DUPLICATE`.
+public machine find_unique_site_row_soa(
+    site_kinds: @[u8],
+    site_ids: @[u64],
+    target_kind: u8,
+    target_id: u64,
+    is_sorted: bool
+) -> SiteLookupResult
+    requires site_kinds.length == site_ids.length
+    ensures result.index <= site_kinds.length
+{
+    match is_sorted {
+        true -> {
+            let idx: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
+            match idx < site_kinds.length {
+                false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
+                true ->
+                    match site_kinds[idx] == target_kind && site_ids[idx] == target_id {
+                        false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
+                        true ->
+                            match idx + 1u64 < site_kinds.length {
+                                true ->
+                                    match site_kinds[idx + 1u64] == target_kind && site_ids[idx + 1u64] == target_id {
+                                        true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
+                                        false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: idx }
+                                    },
+                                false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: idx }
+                            }
+                    }
+            }
+        },
+        false -> scan_linear(site_kinds, site_ids, target_kind, target_id, 0u64, false, site_kinds.length)
+    }
+
+    machine lower_bound(
+        site_kinds: @[u8],
+        site_ids: @[u64],
+        lo: u64,
+        len: u64,
+        target_kind: u8,
+        target_id: u64
+    ) -> u64
+        requires site_kinds.length == site_ids.length && lo <= site_kinds.length && len <= site_kinds.length - lo
+        ensures result <= site_kinds.length
+        terminates by len
+    {
+        transition len == 0u64 {
+            true -> lo,
+            false -> {
+                let half: u64 = len / 2u64;
+                match half < len && half < site_kinds.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match site_key_lt(site_kinds[mid], site_ids[mid], target_kind, target_id) {
+                            true -> lower_bound(site_kinds, site_ids, mid + 1u64, len - half - 1u64, target_kind, target_id),
+                            false -> lower_bound(site_kinds, site_ids, lo, half, target_kind, target_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        site_kinds: @[u8],
+        site_ids: @[u64],
+        target_kind: u8,
+        target_id: u64,
+        idx: u64,
+        found: bool,
+        found_idx: u64
+    ) -> SiteLookupResult
+        requires site_kinds.length == site_ids.length && idx <= site_kinds.length && found_idx <= site_kinds.length
+        ensures result.index <= site_kinds.length
+        terminates by site_kinds.length - idx
+    {
+        transition idx < site_kinds.length {
+            false ->
+                match found {
+                    true -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: found_idx },
+                    false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length }
+                },
+            true ->
+                match site_kinds[idx] == target_kind && site_ids[idx] == target_id {
+                    false -> scan_linear(site_kinds, site_ids, target_kind, target_id, idx + 1u64, found, found_idx),
+                    true ->
+                        match found {
+                            true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
+                            false -> scan_linear(site_kinds, site_ids, target_kind, target_id, idx + 1u64, true, idx)
+                        }
+                }
+        }
+    }
+}
