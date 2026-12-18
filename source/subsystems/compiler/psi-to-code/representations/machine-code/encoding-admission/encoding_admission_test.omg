@@ -803,3 +803,193 @@ public machine test_wired_encoding_admission_entrypoints(
     require_ok(res.status != |ve|::ENC_ADMIT_OK);
     let _bufs_used: u64 = bufs.tramps.count;
 }
+
+machine fill_trampoline_chain(
+    blocks: @mutable [|lg|::TrampolineBlock],
+    block_index: u64,
+    chain_end: u64
+)
+    requires chain_end <=
+    blocks.length && block_index <= chain_end && chain_end <= 65536u64
+    terminates by chain_end - block_index
+{
+    transition block_index < chain_end {
+        false -> {},
+        true -> {
+            blocks[block_index] = |lg|::TrampolineBlock {
+                block_id: (block_index as u32) *% 10u32,
+                offset: block_index *% 100u64,
+                zero_body: true,
+                has_deferred_jump: true,
+                jump_target_idx: block_index + 1u64
+            };
+            fill_trampoline_chain(blocks, block_index + 1u64, chain_end)
+        }
+    }
+}
+
+machine verify_trampoline_chain(
+    exits: @[|lg|::TrampolineExit],
+    block_index: u64,
+    chain_end: u64
+)
+    requires chain_end <= exits.length && block_index <= chain_end
+    terminates by chain_end - block_index
+    crashes? Trap
+{
+    transition block_index < chain_end {
+        false -> {},
+        true -> {
+            let exit_row: |lg|::TrampolineExit = exits[block_index];
+            require_ok(exit_row.state == |lg|::STATE_END && exit_row.target_block_id == 450u32 && exit_row.target_offset == 4500u64 && exit_row.elided_jump);
+            verify_trampoline_chain(exits, block_index + 1u64, chain_end)
+        }
+    }
+}
+
+machine insert_even_offsets(
+    entries: @mutable [|lg|::BlockOffsetEntry],
+    entry_count: u64,
+    step_index: u64,
+    total_steps: u64
+) -> u64
+    requires step_index <= total_steps && total_steps <= 65536u64
+    terminates by total_steps - step_index
+    crashes? Trap
+{
+    transition step_index < total_steps {
+        false -> entry_count,
+        true -> {
+            let block_id: u32 = (step_index as u32) *% 2u32;
+            let outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(entries, entry_count, block_id, (block_id as u64) *% 16u64);
+            require_ok(outcome.inserted);
+            insert_even_offsets(entries, outcome.count, step_index + 1u64, total_steps)
+        }
+    }
+}
+
+machine insert_odd_offsets_descending(
+    entries: @mutable [|lg|::BlockOffsetEntry],
+    entry_count: u64,
+    remaining_steps: u64
+) -> u64
+    requires remaining_steps <= 65536u64
+    terminates by remaining_steps
+    crashes? Trap
+{
+    transition remaining_steps > 0u64 {
+        false -> entry_count,
+        true -> {
+            let step_index: u64 = remaining_steps - 1u64;
+            let block_id: u32 = ((step_index as u32) *% 2u32) +% 1u32;
+            let outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(entries, entry_count, block_id, (block_id as u64) *% 16u64);
+            require_ok(outcome.inserted);
+            insert_odd_offsets_descending(entries, outcome.count, step_index)
+        }
+    }
+}
+
+machine verify_block_offsets(
+    entries: @[|lg|::BlockOffsetEntry],
+    entry_count: u64,
+    block_index: u64,
+    total_blocks: u64
+)
+    requires block_index <= total_blocks && total_blocks <= 65536u64
+    terminates by total_blocks - block_index
+    crashes? Trap
+{
+    transition block_index < total_blocks {
+        false -> {},
+        true -> {
+            let found: |cb|::OptU64 = |lg|::lookup_block_offset_slice(entries, entry_count, block_index as u32);
+            require_ok(found.some && found.value == block_index *% 16u64);
+            verify_block_offsets(entries, entry_count, block_index + 1u64, total_blocks)
+        }
+    }
+}
+
+public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
+    bufs: @mutable EaTestBufs
+)
+    satisfies EncodingAdmissionTests::run
+    crashes? Trap
+{
+    // 48 blocks (> 32 legacy cap): 0..44 trampoline chain -> 45 end, 46 <-> 47 cycle.
+    mutable blocks: [|lg|::TrampolineBlock; 48];
+    fill_trampoline_chain(@mutable blocks[..], 0u64, 45u64);
+    blocks[45u64] = |lg|::TrampolineBlock {
+        block_id: 450u32,
+        offset: 4500u64,
+        zero_body: false,
+        has_deferred_jump: false,
+        jump_target_idx: |lg|::TRAMP_NONE
+    };
+    blocks[46u64] = |lg|::TrampolineBlock {
+        block_id: 460u32,
+        offset: 4600u64,
+        zero_body: true,
+        has_deferred_jump: true,
+        jump_target_idx: 47u64
+    };
+    blocks[47u64] = |lg|::TrampolineBlock {
+        block_id: 470u32,
+        offset: 4700u64,
+        zero_body: true,
+        has_deferred_jump: true,
+        jump_target_idx: 46u64
+    };
+
+    // Negative twin: legacy fixed-32 wrapper refuses 48 blocks.
+    require_ok(!|lg|::resolve_trampolines_and_elide(@mutable bufs.tramps, @blocks[..]));
+
+    // Negative twin: undersized scratch slice fails closed.
+    mutable exits: [|lg|::TrampolineExit; 48];
+    mutable next_indices: [u64; 48];
+    mutable exit_block_indices: [u64; 48];
+    mutable path_scratch: [u64; 48];
+    require_ok(!|lg|::resolve_trampolines_and_elide_into(
+        @mutable exits[0u64..47u64],
+        @mutable next_indices[..],
+        @mutable exit_block_indices[..],
+        @mutable path_scratch[..],
+        @blocks[..]
+    ));
+    require_ok(!|lg|::resolve_trampolines_and_elide_into(
+        @mutable exits[..],
+        @mutable next_indices[..],
+        @mutable exit_block_indices[..],
+        @mutable path_scratch[0u64..32u64],
+        @blocks[..]
+    ));
+
+    // Positive run: all 48 blocks resolve beyond the legacy 32-block cap.
+    require_ok(|lg|::resolve_trampolines_and_elide_into(
+        @mutable exits[..],
+        @mutable next_indices[..],
+        @mutable exit_block_indices[..],
+        @mutable path_scratch[..],
+        @blocks[..]
+    ));
+    verify_trampoline_chain(@exits[..], 0u64, 45u64);
+    require_ok(exits[45u64].state == |lg|::STATE_END && !exits[45u64].elided_jump);
+    require_ok(exits[46u64].state == |lg|::STATE_CYCLE && exits[47u64].state == |lg|::STATE_CYCLE);
+
+    // 48 sorted block offsets inserted out of order (even ascending, odd descending).
+    mutable offset_entries: [|lg|::BlockOffsetEntry; 48];
+    let after_even: u64 = insert_even_offsets(@mutable offset_entries[..], 0u64, 0u64, 24u64);
+    let offset_count: u64 = insert_odd_offsets_descending(@mutable offset_entries[..], after_even, 24u64);
+    require_ok(offset_count == 48u64);
+
+    // Negative twins: duplicate rejection and full-slice refusal.
+    let duplicate_outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable offset_entries[..], offset_count, 17u32, 999u64);
+    let full_outcome: |lg|::BlockOffsetInsertOutcome = |lg|::insert_block_offset_into(@mutable offset_entries[..], offset_count, 99u32, 999u64);
+    require_ok(!duplicate_outcome.inserted && duplicate_outcome.count == 48u64);
+    require_ok(!full_outcome.inserted && full_outcome.count == 48u64);
+
+    // Positive lookups across all 48 entries + missing ID negative twin + out-of-bounds count refusal.
+    verify_block_offsets(@offset_entries[..], offset_count, 0u64, 48u64);
+    let missing_offset: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@offset_entries[..], offset_count, 48u32);
+    let invalid_count: |cb|::OptU64 = |lg|::lookup_block_offset_slice(@offset_entries[..], 49u64, 0u32);
+    require_ok(!missing_offset.some && !invalid_count.some);
+}
