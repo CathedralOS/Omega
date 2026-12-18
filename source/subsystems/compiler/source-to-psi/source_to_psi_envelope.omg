@@ -677,8 +677,17 @@ machine specialized_machine(
             _ -> {
                 let spec: u64 = workspace.lowered.machines[index].spec_id as u64;
                 let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
-                transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && specs.template_sym[spec - 1] == symbol && specs.arg_count[spec - 1] == arity
-                        && |stage05|::closed_instance(@workspace.resolved, @workspace.typed, @workspace.prepared, symbol as u64, spec - 1) {
+                // Runtime indices occupy trailing parameter slots. Only
+                // static arguments contribute to the specialization key.
+                let indices: u32 = |pside|::value_formals(@workspace.prepared, symbol);
+                transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && specs.template_sym[spec - 1] == symbol && (specs.arg_count[spec - 1] as u64) + (indices as u64) == (arity as u64)
+                        && workspace.lowered.machines[index].param_count >= indices && |stage05|::closed_instance(
+                        @workspace.resolved,
+                        @workspace.typed,
+                        @workspace.prepared,
+                        symbol as u64,
+                        spec - 1
+                    ) {
                     true -> instances(workspace, symbol, arity, index + 1, true),
                     false -> false
                 }

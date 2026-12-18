@@ -807,6 +807,45 @@ machine closed_ranking_header(
         && declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0
 }
 
+// side_table_preparation.rs registers one body when every index is
+// supplied at runtime. Mixed templates keep their specialization path.
+machine static_arity(
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: |rel|::PageHandleSpan,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u32 {
+    let base: u64 = (parameters.start.arena_index as u64) -| 1;
+    let n: u64 = parameters.count as u64;
+    transition {
+        symbol == 0 || (symbol as u64) > prepared.runtime_formals.length || n == 0 || parameters.start.arena_index == 0 -> parameters.count,
+        base > tables.generics.types.length || n > tables.generics.types.length - base || base + n >(tables.generics.type_count as u64) -> parameters.count,
+        !values(@tables.generics, base, n) -> parameters.count,
+        _ -> {
+            prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
+            0
+        }
+    }
+
+    machine values(
+        page: @|decl|::GenericParameterPage,
+        base: u64,
+        n: u64
+    ) -> bool
+        requires base <= page.types.length && n <= page.types.length - base
+        terminates by n
+    {
+        transition n == 0 {
+            true -> true,
+            false ->
+                match page.types[base + n - 1].kind in |decl|::TypeParameterKind::Value {
+                    true -> values(page, base, n - 1),
+                    false -> false
+                }
+        }
+    }
+}
+
 // Int and UInt have no runtime storage. Keep the declaration and its
 // arity available to proofs without requesting a body from Stage 05.
 machine register_closed_machine(
@@ -937,22 +976,15 @@ public machine prepare_machine_spec(
                             };
                         },
                         _ -> {
-                            let has_callable_params: bool = |spec_app|::machine_has_callable_parameters(declaration.generics.type_parameters.count as u64, 0u64);
+                            let arity: u32 = static_arity(tables, declaration.generics.type_parameters, machine_sym, prepared);
+                            let has_callable_params: bool = |spec_app|::machine_has_callable_parameters(arity as u64, 0u64);
                             match has_callable_params {
                                 false -> register_closed_machine(typed, machine_sym, decl_index, false, prepared),
                                 true -> validate_generic_machine_template(resolved, typed, declaration, machine_sym, prepared)
                             };
                             mutable stack: MachinePrepStack;
                             stack.length = 0u64;
-                            enqueue_nested_specs(
-                                tables,
-                                resolved,
-                                declaration.nested_machines,
-                                machine_sym,
-                                declaration.generics.type_parameters.count,
-                                @mutable stack,
-                                prepared
-                            );
+                            enqueue_nested_specs(tables, resolved, declaration.nested_machines, machine_sym, arity, @mutable stack, prepared);
                             drain_nested(tables, resolved, typed, @root_binders[..], root_binder_count, @mutable stack, prepared, 512u64);
                         }
                     };
@@ -1023,15 +1055,13 @@ public machine prepare_machine_spec(
                                 };
                                 match |pside|::is_ok(prepared) {
                                     true -> {
-                                        let nested_has_params: bool = |spec_app|::machine_has_callable_parameters(
-                                            nested_decl.generics.type_parameters.count as u64,
-                                            0u64
-                                        );
+                                        let arity: u32 = static_arity(tables, nested_decl.generics.type_parameters, item.machine_sym, prepared);
+                                        let nested_has_params: bool = |spec_app|::machine_has_callable_parameters(arity as u64, 0u64);
                                         match nested_has_params || item.parent_generic_count > 0u32 {
                                             false -> register_closed_machine(typed, item.machine_sym, item.machine_slot, true, prepared),
                                             true -> validate_generic_machine_template(resolved, typed, nested_decl, item.machine_sym, prepared)
                                         };
-                                        let child_enclosing_generics: u32 = item.parent_generic_count +| nested_decl.generics.type_parameters.count;
+                                        let child_enclosing_generics: u32 = item.parent_generic_count +| arity;
                                         enqueue_nested_specs(
                                             tables,
                                             resolved,
@@ -2150,6 +2180,108 @@ machine resolve_callable_machine_type(
                     }
                 },
                 _ -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine value_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: u32,
+    supplied: |rel|::PageHandleSpan,
+    site: u64,
+    start: u64,
+    end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires site < |pside|::MAX_PREPARED_EXPRS
+{
+    let count: u64 = supplied.count as u64;
+    let base: u64 = (supplied.start.arena_index as u64) -| 1;
+    let first: u64 = prepared.open_argument_count as u64;
+    let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target);
+    transition {
+        supplied.count != |pside|::value_formals(prepared, target) || count == 0 ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, target),
+        first > prepared.open_arguments.length || count > prepared.open_arguments.length - first ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, target),
+        spec == 0 || target == 0 || (target as u64) > resolved.type_parameters.length || supplied.start.arena_index == 0 || supplied.start.generation == 0 || supplied.start.generation != tables.text.sources[0].generation ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, target),
+        _ -> {
+            let formals: |rel|::PageHandleSpan = resolved.type_parameters[(target -1) as u64];
+            transition formals.count == supplied.count && formals.start.arena_index > 0 && bind(
+                    tables,
+                    resolved,
+                    typed,
+                    target,
+                    formals.start.arena_index - 1,
+                    base,
+                    @mutable prepared.open_arguments[first..first + count],
+                    0
+                ) {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, target),
+                true -> {
+                    prepared.calls[site].target = |pside|::CallTarget::Machine { spec: spec };
+                    prepared.calls[site].first_value = prepared.open_argument_count;
+                    prepared.calls[site].value_count = supplied.count;
+                    prepared.open_argument_count = (first + count) as u32;
+                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                }
+            }
+        }
+    }
+
+    machine bind(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: u32,
+        formal: u32,
+        base: u64,
+        out: @mutable [|pside|::OpenArgument],
+        index: u64
+    ) -> bool
+        requires index <= out.length
+        terminates by out.length - index
+    {
+        let slot: u64 = base +| index;
+        transition {
+            index == out.length -> true,
+            slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || index > MAX_U32_U64 ->
+                false,
+            _ -> {
+                let symbol: u32 = resolved.static_syms[slot];
+                let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, target, formal +| (index as u32), |rside|::KIND_GENERIC_PARAM);
+                let carrier: u32 = match binder > 0 && (binder as u64) <= typed.sym_types.length {
+                    true -> typed.sym_types[(binder - 1) as u64],
+                    false -> |tside|::TYPE_NONE
+                };
+                let ok: bool = match tables.expressions.static_arguments[slot] {
+                    |exprs|::StaticMachineArgument::Name { path, application } -> {
+                        let id: u64 = (symbol as u64) -| 1;
+                        match {
+                            symbol == 0 || id >= typed.sym_types.length || id >= resolved.symbol_kind.length -> false,
+                            _ -> {
+                                let kind: u8 = resolved.symbol_kind[id];
+                                out[index] = |pside|::OpenArgument::Symbol { symbol: symbol };
+                                path.count == 1 && !|exprs|::has_application(application) && typed.sym_types[id] == carrier && (kind == |rside|::KIND_LOCAL
+                                    || kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_PATTERN_BINDING || kind == |rside|::KIND_GENERIC_PARAM)
+                            }
+                        }
+                    },
+                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
+                        out[index] = |pside|::OpenArgument::Constant { value: value.magnitude };
+                        !value.negative && !value.is_large && |tside|::is_int_type(@typed.pool, carrier) && (!value.has_landing || fits_integer_suffix(value))
+                            && admits(integer_range(typed, carrier), value)
+                    },
+                    _ -> false
+                };
+                transition ok && carrier != |tside|::TYPE_NONE {
+                    true -> bind(tables, resolved, typed, target, formal, base, out, index + 1),
+                    false -> false
+                }
             }
         }
     }
@@ -3364,6 +3496,8 @@ machine prepare_call_expression(
                 runtime_arity_mismatch -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
                 !permits_call_wait(typed, caller, body_sym, call_value.operational_acknowledgement, false) && !permits_forwarded_wait(tables, resolved, typed, prepared, caller, body_sym, member_arguments, call_value.operational_acknowledgement) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, body_sym),
+                !requirement && |pside|::value_formals(prepared, body_sym) != 0 ->
+                    value_arguments(tables, resolved, typed, body_sym, member_arguments, expr_slot, span_start, span_end, prepared),
                 requirement || expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
                     match supplied_static_count != expected_generic_count || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
                             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {

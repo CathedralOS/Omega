@@ -13,6 +13,7 @@ use {stage05_typing_types}/literals.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -3271,6 +3272,54 @@ public machine test_const_generic_param_value_lowering_twins()
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
             set_sym_type(@mutable typed, cap_param_sym, |tside|::TYPE_U64);
+
+            // A runtime index has one body and occupies a parameter local.
+            |pside|::init_prepared_side_table(@mutable prepared);
+            require_ok(|pside|::register_monomorphic_spec(@mutable prepared, cap_fn_sym, 0, false) != 0);
+            prepared.runtime_formals[slot] = 1;
+            tables.generics.types[0] = |declarations|::TypeParameter {
+                kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0) },
+                ..
+            };
+            tables.generics.type_count = 1;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1 && program.machines[0].param_count == 1);
+            require_ok(program.local_count == 1 && program.locals[0].is_param && program.locals[0].sym_id == cap_param_sym);
+            require_ok(program.inst_count == 2 && program.insts[0].op == |lpir|::OP_PARAM && program.insts[1].op == |lpir|::OP_LOAD_LOCAL);
+            // Forward the parameter to the same specialization. Its local
+            // load must occupy the call's argument slice.
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: |ids|::ident_missing(), .. };
+            tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+                value: |exprs|::TableCallExpression {
+                    callee: make_handle(1),
+                    machine_arguments: make_span(0, 1),
+                    ..
+                }
+            };
+            tables.expressions.count = 3;
+            tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+            resolved.expr_syms[1] = cap_fn_sym;
+            typed.expr_types[1] = fn_ty;
+            typed.expr_types[2] = |tside|::TYPE_U64;
+            let mono: u32 = |pside|::find_monomorphic_spec(@prepared.specs, cap_fn_sym);
+            prepared.calls[2].target = |pside|::CallTarget::Machine { spec: mono };
+            prepared.calls[2].value_count = 1;
+            prepared.open_arguments[0] = |pside|::OpenArgument::Symbol { symbol: cap_param_sym };
+            prepared.open_argument_count = 1;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(|lowerer|::is_ok(@program) && program.inst_count == 3 && program.arg_count == 1);
+            require_ok(program.insts[1].op == |lpir|::OP_LOAD_LOCAL && program.args[0] == 2);
+            require_ok(program.insts[2].op == |lpir|::OP_CALL && program.insts[2].arg_a == mono && program.insts[2].imm_u64 == 1);
+
+            prepared.open_argument_count = 0;
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
+            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+            tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0) };
+            tables.expressions.count = 1;
+            tables.generics.type_count = 0;
 
             // Negative twin: non-const generic parameter (type param `UnitData`) used as a value refuses fail-closed.
             |pside|::init_prepared_side_table(@mutable prepared);
