@@ -212,6 +212,74 @@ public data InsertSortedResult [copy] {
     count: u64;
 }
 
+machine u64_slice_strictly_sorted(
+    arr: @[u64],
+    count: u64
+) -> bool
+    requires count <= arr.length
+{
+    match count <= 1u64 {
+        true -> true,
+        _ -> scan(arr, 1u64, count)
+    }
+
+    machine scan(
+        xs: @[u64],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires i >= 1u64 && i <= n && n <= xs.length
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match xs[i - 1u64] < xs[i] {
+                    true -> scan(xs, i + 1u64, n),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lower_bound_u64(
+    arr: @[u64],
+    count: u64,
+    value: u64
+) -> u64
+    requires count <= arr.length
+{
+    search(arr, value, 0u64, count)
+
+    machine search(
+        xs: @[u64],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= xs.length && span <= xs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match xs[mid] < target {
+                            true -> search(xs, target, mid + 1u64, span_m1 - half),
+                            _ -> search(xs, target, lo, half)
+                        }
+                    }
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
 public machine insert_sorted_unique_u64_into(
     arr: @mutable [u64],
     count: u64,
@@ -219,59 +287,65 @@ public machine insert_sorted_unique_u64_into(
 ) -> InsertSortedResult {
     match count <= arr.length {
         false -> InsertSortedResult { ok: false, count: count },
-        true -> {
-            let pos: u64 = find_pos(@arr[..], count, value, 0u64);
-            transition pos < count && arr[pos] == value {
-                true -> InsertSortedResult { ok: true, count: count },
+        true ->
+            match count == 0u64 {
+                true ->
+                    match count < arr.length {
+                        true -> {
+                            arr[0u64] = value;
+                            InsertSortedResult { ok: true, count: 1u64 }
+                        },
+                        _ -> InsertSortedResult { ok: false, count: 0u64 }
+                    },
                 _ -> {
-                    transition pos > count || count >= arr.length {
-                        true -> InsertSortedResult { ok: false, count: count },
-                        _ -> {
-                            shift_right(arr, pos, count);
-                            arr[pos] = value;
-                            InsertSortedResult { ok: true, count: count + 1u64 }
-                        }
+                    let last: u64 = arr[count - 1u64];
+                    match value > last {
+                        true ->
+                            match count < arr.length {
+                                true -> {
+                                    arr[count] = value;
+                                    InsertSortedResult { ok: true, count: count + 1u64 }
+                                },
+                                _ -> InsertSortedResult { ok: false, count: count }
+                            },
+                        _ ->
+                            match value == last {
+                                true -> InsertSortedResult { ok: true, count: count },
+                                _ -> {
+                                    let pos: u64 = lower_bound_u64(@arr[..], count, value);
+                                    match pos < count && arr[pos] == value {
+                                        true -> InsertSortedResult { ok: true, count: count },
+                                        _ ->
+                                            match pos > count || count >= arr.length {
+                                                true -> InsertSortedResult { ok: false, count: count },
+                                                _ -> {
+                                                    shift_right(arr, pos, count);
+                                                    arr[pos] = value;
+                                                    InsertSortedResult { ok: true, count: count + 1u64 }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
                     }
                 }
             }
-        }
-    }
-
-    machine find_pos(
-        arr: @[u64],
-        count: u64,
-        value: u64,
-        i: u64
-    ) -> u64
-        requires count <= arr.length
-        requires i <= count
-        terminates by count - i
-    {
-        transition i < count {
-            true -> {
-                transition arr[i] >= value {
-                    true -> i,
-                    _ -> find_pos(arr, count, value, i + 1u64)
-                }
-            },
-            _ -> count
-        }
     }
 
     machine shift_right(
-        arr: @mutable [u64],
+        xs: @mutable [u64],
         pos: u64,
         k: u64
     )
         requires pos <= k
-        requires k < arr.length
+        requires k < xs.length
         terminates by k - pos
     {
         transition k > pos {
             true -> {
                 let prev: u64 = k - 1u64;
-                arr[k] = arr[prev];
-                shift_right(arr, pos, prev)
+                xs[k] = xs[prev];
+                shift_right(xs, pos, prev)
             },
             _ -> {}
         }
@@ -308,6 +382,170 @@ public machine exclusions_with_absent_service_into(
     }
 }
 
+data UnionCountResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+// Counts exact deduplicated union size of two strictly-sorted `u64` slices in
+// O(dst_n + rhs_n) time without mutating either slice; fails closed if the
+// union exceeds `cap`.
+machine count_sorted_union_u64_bounded(
+    dst: @[u64],
+    dst_n: u64,
+    rhs: @[u64],
+    rhs_n: u64,
+    cap: u64
+) -> UnionCountResult
+    requires dst_n <= dst.length && rhs_n <= rhs.length && dst_n <= cap
+    ensures !result.ok || result.total <= cap
+{
+    walk(dst, dst_n, rhs, rhs_n, 0u64, 0u64, 0u64, cap)
+
+    machine walk(
+        a: @[u64],
+        a_n: u64,
+        b: @[u64],
+        b_n: u64,
+        i: u64,
+        j: u64,
+        acc: u64,
+        limit: u64
+    ) -> UnionCountResult
+        requires a_n <= a.length && b_n <= b.length && i <= a_n && j <= b_n && acc <= limit
+        ensures !result.ok || result.total <= limit
+        terminates by limit - acc
+    {
+        transition i < a_n && j < b_n {
+            true ->
+                match acc < limit {
+                    false -> UnionCountResult { ok: false, total: acc },
+                    true -> {
+                        let av: u64 = a[i];
+                        let bv: u64 = b[j];
+                        match av < bv {
+                            true -> walk(a, a_n, b, b_n, i + 1u64, j, acc + 1u64, limit),
+                            _ ->
+                                match av > bv {
+                                    true -> walk(a, a_n, b, b_n, i, j + 1u64, acc + 1u64, limit),
+                                    _ -> walk(a, a_n, b, b_n, i + 1u64, j + 1u64, acc + 1u64, limit)
+                                }
+                        }
+                    }
+                },
+            _ -> {
+                let rem: u64 = match i < a_n {
+                    true -> a_n - i,
+                    _ -> b_n - j
+                };
+                match rem <= limit - acc {
+                    true -> UnionCountResult { ok: true, total: acc + rem },
+                    _ -> UnionCountResult { ok: false, total: acc }
+                }
+            }
+        }
+    }
+}
+
+machine copy_u64_offset(
+    dst: @mutable [u64],
+    dst_start: u64,
+    src: @[u64],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && dst_start <= dst.length && n <= dst.length - dst_start
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[dst_start + i] = src[i];
+            copy_u64_offset(dst, dst_start, src, i + 1u64, n)
+        },
+        _ -> {}
+    }
+}
+
+// Merges strictly-sorted `rhs[0..rhs_n]` into strictly-sorted `dst[0..dst_n]` in
+// O(dst_n + rhs_n) time with zero scratch using a backward two-pointer pass.
+// Requires `total` to be the exact deduplicated union size (`total <= dst.length`, `total >= dst_n`).
+machine merge_sorted_union_backward_u64(
+    dst: @mutable [u64],
+    dst_n: u64,
+    rhs: @[u64],
+    rhs_n: u64,
+    total: u64
+)
+    requires dst_n <= dst.length && rhs_n <= rhs.length && total <= dst.length && total >= dst_n
+{
+    match rhs_n == 0u64 {
+        true -> {},
+        _ ->
+            match dst_n == 0u64 {
+                true ->
+                    match rhs_n <= dst.length {
+                        true -> copy_u64_offset(dst, 0u64, rhs, 0u64, rhs_n),
+                        _ -> {}
+                    },
+                _ ->
+                    match dst[dst_n - 1u64] < rhs[0u64] && rhs_n <= dst.length - dst_n {
+                        true -> copy_u64_offset(dst, dst_n, rhs, 0u64, rhs_n),
+                        _ -> merge_back(dst, dst_n, rhs, rhs_n, total)
+                    }
+            }
+    }
+
+    machine merge_back(
+        arr: @mutable [u64],
+        i: u64,
+        src: @[u64],
+        j: u64,
+        w: u64
+    )
+        requires i <= arr.length && j <= src.length && w <= arr.length && w >= i
+        terminates by w
+    {
+        transition w > 0u64 && j > 0u64 {
+            true ->
+                match i > 0u64 {
+                    true -> {
+                        let av: u64 = arr[i - 1u64];
+                        let bv: u64 = src[j - 1u64];
+                        match av > bv {
+                            true -> {
+                                arr[w - 1u64] = av;
+                                merge_back(arr, i - 1u64, src, j, w - 1u64)
+                            },
+                            _ ->
+                                match av == bv {
+                                    true -> {
+                                        arr[w - 1u64] = av;
+                                        merge_back(arr, i - 1u64, src, j - 1u64, w - 1u64)
+                                    },
+                                    _ ->
+                                        match w > i {
+                                            true -> {
+                                                arr[w - 1u64] = bv;
+                                                merge_back(arr, i, src, j - 1u64, w - 1u64)
+                                            },
+                                            _ -> {}
+                                        }
+                                }
+                        }
+                    },
+                    _ -> {
+                        arr[w - 1u64] = src[j - 1u64];
+                        merge_back(arr, 0u64, src, j - 1u64, w - 1u64)
+                    }
+                },
+            _ -> {}
+        }
+    }
+}
+
+// Atomically unions two strictly-sorted exclusion sets in O(N + M) time with zero
+// scratch. Fails closed without mutating `dst_services`, `dst_absent`, or `dst_counts`
+// if any input is unsorted or either destination buffer would overflow.
 public machine exclusions_union_into(
     dst_services: @mutable [u64],
     dst_absent: @mutable [u64],
@@ -316,57 +554,35 @@ public machine exclusions_union_into(
     rhs_absent: @[u64],
     rhs_counts: ExclusionCounts
 ) -> bool {
-    match dst_counts.service_count <= dst_services.length && dst_counts.absent_service_count <= dst_absent.length && rhs_counts.service_count <= rhs_services.length
-            && rhs_counts.absent_service_count <= rhs_absent.length {
+    let dst_s: u64 = dst_counts.service_count;
+    let dst_a: u64 = dst_counts.absent_service_count;
+    let rhs_s: u64 = rhs_counts.service_count;
+    let rhs_a: u64 = rhs_counts.absent_service_count;
+    match dst_s <= dst_services.length && dst_a <= dst_absent.length && rhs_s <= rhs_services.length && rhs_a <= rhs_absent.length {
         false -> false,
-        true -> {
-            let s_res: InsertSortedResult = merge_sorted_into(dst_services, dst_counts.service_count, rhs_services, rhs_counts.service_count, 0u64);
-            match s_res.ok {
+        true ->
+            match u64_slice_strictly_sorted(@dst_services[..], dst_s) && u64_slice_strictly_sorted(rhs_services, rhs_s) && u64_slice_strictly_sorted(
+                    @dst_absent[..],
+                    dst_a
+                ) && u64_slice_strictly_sorted(rhs_absent, rhs_a) {
                 false -> false,
                 true -> {
-                    let a_res: InsertSortedResult = merge_sorted_into(
-                        dst_absent,
-                        dst_counts.absent_service_count,
-                        rhs_absent,
-                        rhs_counts.absent_service_count,
-                        0u64
-                    );
-                    match a_res.ok {
+                    let s_cnt: UnionCountResult = count_sorted_union_u64_bounded(@dst_services[..], dst_s, rhs_services, rhs_s, dst_services.length);
+                    let a_cnt: UnionCountResult = count_sorted_union_u64_bounded(@dst_absent[..], dst_a, rhs_absent, rhs_a, dst_absent.length);
+                    match s_cnt.ok && a_cnt.ok && s_cnt.total >= dst_s && a_cnt.total >= dst_a {
                         false -> false,
                         true -> {
+                            merge_sorted_union_backward_u64(dst_services, dst_s, rhs_services, rhs_s, s_cnt.total);
+                            merge_sorted_union_backward_u64(dst_absent, dst_a, rhs_absent, rhs_a, a_cnt.total);
                             dst_counts.crash_mask = dst_counts.crash_mask | rhs_counts.crash_mask;
                             dst_counts.physical_mask = dst_counts.physical_mask | rhs_counts.physical_mask;
-                            dst_counts.service_count = s_res.count;
-                            dst_counts.absent_service_count = a_res.count;
+                            dst_counts.service_count = s_cnt.total;
+                            dst_counts.absent_service_count = a_cnt.total;
                             true
                         }
                     }
                 }
             }
-        }
-    }
-
-    machine merge_sorted_into(
-        dst: @mutable [u64],
-        dst_count: u64,
-        src: @[u64],
-        src_count: u64,
-        i: u64
-    ) -> InsertSortedResult
-        requires src_count <= src.length
-        requires i <= src_count
-        terminates by src_count - i
-    {
-        transition i < src_count {
-            true -> {
-                let next: InsertSortedResult = insert_sorted_unique_u64_into(dst, dst_count, src[i]);
-                match next.ok {
-                    true -> merge_sorted_into(dst, next.count, src, src_count, i + 1u64),
-                    false -> next
-                }
-            },
-            _ -> InsertSortedResult { ok: true, count: dst_count }
-        }
     }
 }
 
@@ -449,63 +665,43 @@ public machine exclusions_union_checked(
     transition left.service_count > 16u64 || right.service_count > 16u64 || left.absent_service_count > 16u64 || right.absent_service_count > 16u64 {
         true -> ExclusionUpdateResult { ok: false, exclusions: left },
         _ -> {
-            let base: BehaviorExclusions = BehaviorExclusions {
-                crash_mask: left.crash_mask | right.crash_mask,
-                physical_mask: left.physical_mask | right.physical_mask,
+            mutable svcs: [u64; 16] = left.services;
+            mutable abs: [u64; 16] = left.absent_services;
+            mutable dst_counts: ExclusionCounts = ExclusionCounts {
+                crash_mask: left.crash_mask,
+                physical_mask: left.physical_mask,
                 service_count: left.service_count,
-                services: left.services,
-                absent_service_count: left.absent_service_count,
-                absent_services: left.absent_services
+                absent_service_count: left.absent_service_count
             };
-            let with_svcs: ExclusionUpdateResult = merge_svcs(base, @right.services[..], right.service_count, 0u64);
-            transition with_svcs.ok {
-                true -> merge_abs(with_svcs.exclusions, @right.absent_services[..], right.absent_service_count, 0u64),
+            let rhs_counts: ExclusionCounts = ExclusionCounts {
+                crash_mask: right.crash_mask,
+                physical_mask: right.physical_mask,
+                service_count: right.service_count,
+                absent_service_count: right.absent_service_count
+            };
+            let ok: bool = exclusions_union_into(
+                @mutable svcs[..],
+                @mutable abs[..],
+                @mutable dst_counts,
+                @right.services[..],
+                @right.absent_services[..],
+                rhs_counts
+            );
+            transition ok {
+                true ->
+                    ExclusionUpdateResult {
+                        ok: true,
+                        exclusions: BehaviorExclusions {
+                            crash_mask: dst_counts.crash_mask,
+                            physical_mask: dst_counts.physical_mask,
+                            service_count: dst_counts.service_count,
+                            services: svcs,
+                            absent_service_count: dst_counts.absent_service_count,
+                            absent_services: abs
+                        }
+                    },
                 _ -> ExclusionUpdateResult { ok: false, exclusions: left }
             }
-        }
-    }
-
-    machine merge_svcs(
-        acc: BehaviorExclusions,
-        src: @[u64],
-        n: u64,
-        i: u64
-    ) -> ExclusionUpdateResult
-        requires n <= src.length
-        requires i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let next: ExclusionUpdateResult = exclusions_with_service_checked(acc, src[i]);
-                transition next.ok {
-                    true -> merge_svcs(next.exclusions, src, n, i + 1u64),
-                    _ -> next
-                }
-            },
-            _ -> ExclusionUpdateResult { ok: true, exclusions: acc }
-        }
-    }
-
-    machine merge_abs(
-        acc: BehaviorExclusions,
-        src: @[u64],
-        n: u64,
-        i: u64
-    ) -> ExclusionUpdateResult
-        requires n <= src.length
-        requires i <= n
-        terminates by n - i
-    {
-        transition i < n {
-            true -> {
-                let next: ExclusionUpdateResult = exclusions_with_absent_service_checked(acc, src[i]);
-                transition next.ok {
-                    true -> merge_abs(next.exclusions, src, n, i + 1u64),
-                    _ -> next
-                }
-            },
-            _ -> ExclusionUpdateResult { ok: true, exclusions: acc }
         }
     }
 }

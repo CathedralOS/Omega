@@ -1045,3 +1045,135 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         }
     }
 }
+
+public machine test_linear_backward_union_atomic_and_interleaved_48(
+    _bufs: @mutable BehaviorExclusionsTestBufs
+)
+    satisfies BehaviorExclusionsTests::run
+    crashes? Trap
+{
+    // Interleaved union with overlaps: evens {2,4..48} U odds+multiples-of-4 (36 elems) -> {1..48}.
+    mutable dst_svcs: [u64; 48] = zero_value::<[u64; 48]>();
+    mutable dst_abs: [u64; 4] = zero_value::<[u64; 4]>();
+    mutable dst_counts: |ex|::ExclusionCounts = |ex|::exclusion_counts_empty();
+    fill_evens_24(@mutable dst_svcs[..], 0u64);
+    dst_counts.service_count = 24u64;
+    dst_abs[0u64] = 10u64;
+    dst_abs[1u64] = 20u64;
+    dst_counts.absent_service_count = 2u64;
+
+    mutable rhs_svcs: [u64; 36] = zero_value::<[u64; 36]>();
+    mutable rhs_abs_fit: [u64; 2] = [15u64, 25u64];
+    mutable rhs_abs_overflow: [u64; 3] = [15u64, 25u64, 35u64];
+    fill_odds_and_overlap_36(@mutable rhs_svcs[..], 0u64);
+
+    let rhs_overflow_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: |ex|::CRASH_BIT_TRAP,
+        physical_mask: 0u16,
+        service_count: 36u64,
+        absent_service_count: 3u64
+    };
+    // Atomic overflow: rhs_svcs fits in 48, but rhs_abs overflows 4 -> MUST NOT mutate dst_svcs or dst_counts!
+    require_true(!|ex|::exclusions_union_into(
+        @mutable dst_svcs[..],
+        @mutable dst_abs[..],
+        @mutable dst_counts,
+        @rhs_svcs[..],
+        @rhs_abs_overflow[..],
+        rhs_overflow_counts
+    ));
+    require_true(dst_counts.service_count == 24u64 && dst_counts.absent_service_count == 2u64 && dst_counts.crash_mask == 0u8);
+    require_true(dst_svcs[0u64] == 2u64 && dst_svcs[23u64] == 48u64 && dst_svcs[24u64] == 0u64);
+
+    // Unsorted rhs fails closed without mutating dst.
+    mutable bad_rhs: [u64; 2] = [9u64, 5u64];
+    let bad_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: 0u8,
+        physical_mask: 0u16,
+        service_count: 2u64,
+        absent_service_count: 0u64
+    };
+    require_true(!|ex|::exclusions_union_into(
+        @mutable dst_svcs[..],
+        @mutable dst_abs[..],
+        @mutable dst_counts,
+        @bad_rhs[..],
+        @rhs_abs_fit[0u64..0u64],
+        bad_counts
+    ));
+    require_true(dst_counts.service_count == 24u64 && dst_svcs[0u64] == 2u64);
+
+    // Exact interleaved union succeeds in O(N + M) and produces strictly sorted 1..=48 and [10, 15, 20, 25].
+    let rhs_fit_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
+        crash_mask: |ex|::CRASH_BIT_ABORT,
+        physical_mask: 4u16,
+        service_count: 36u64,
+        absent_service_count: 2u64
+    };
+    require_true(|ex|::exclusions_union_into(@mutable dst_svcs[..], @mutable dst_abs[..], @mutable dst_counts, @rhs_svcs[..], @rhs_abs_fit[..], rhs_fit_counts));
+    require_true(dst_counts.service_count == 48u64 && dst_counts.absent_service_count == 4u64);
+    require_true(dst_counts.crash_mask == |ex|::CRASH_BIT_ABORT && dst_counts.physical_mask == 4u16);
+    require_true(check_iota_48(@dst_svcs[..], 0u64));
+    require_true(dst_abs[0u64] == 10u64 && dst_abs[1u64] == 15u64 && dst_abs[2u64] == 20u64 && dst_abs[3u64] == 25u64);
+
+    machine fill_evens_24(
+        out: @mutable [u64],
+        i: u64
+    )
+        requires out.length >= 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                out[i] = (i + 1u64) * 2u64;
+                fill_evens_24(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_odds_and_overlap_36(
+        out: @mutable [u64],
+        i: u64
+    )
+        requires out.length >= 36u64 && i <= 36u64
+        terminates by 36u64 - i
+    {
+        transition i < 36u64 {
+            true -> {
+                // Groups of 3 per 4 numbers: (4k+1, 4k+3, 4k+4) for k = 0..11 -> strictly ascending 36 elements.
+                let k: u64 = i / 3u64;
+                let r: u64 = i % 3u64;
+                let base: u64 = k * 4u64;
+                let v: u64 = match r == 0u64 {
+                    true -> base + 1u64,
+                    _ ->
+                        match r == 1u64 {
+                            true -> base + 3u64,
+                            _ -> base + 4u64
+                        }
+                };
+                out[i] = v;
+                fill_odds_and_overlap_36(out, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_iota_48(
+        arr: @[u64],
+        i: u64
+    ) -> bool
+        requires arr.length >= 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true ->
+                match arr[i] == i + 1u64 {
+                    true -> check_iota_48(arr, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

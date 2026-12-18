@@ -36,18 +36,9 @@ impl CanonicalBehaviorExclusionSet {
         mut service_identities: Vec<String>,
         mut physical_authority_classes: Vec<TerminalAuthorityClass>,
     ) -> Self {
-        if crash_causes.len() > 1 {
-            crash_causes.sort_unstable();
-            crash_causes.dedup();
-        }
-        if service_identities.len() > 1 {
-            service_identities.sort_unstable();
-            service_identities.dedup();
-        }
-        if physical_authority_classes.len() > 1 {
-            physical_authority_classes.sort_unstable();
-            physical_authority_classes.dedup();
-        }
+        crate::sort_and_dedup_strict(&mut crash_causes);
+        crate::sort_and_dedup_strict(&mut service_identities);
+        crate::sort_and_dedup_strict(&mut physical_authority_classes);
         Self {
             crash_causes,
             service_identities,
@@ -137,12 +128,19 @@ impl CanonicalBehaviorExclusionSet {
 
     pub fn union(&self, other: &Self) -> Self {
         let mut crash_causes = self.crash_causes.clone();
-        crash_causes.extend_from_slice(&other.crash_causes);
+        crate::union_sorted_dedup(&mut crash_causes, &other.crash_causes);
         let mut service_identities = self.service_identities.clone();
-        service_identities.extend(other.service_identities.iter().cloned());
+        crate::union_sorted_dedup(&mut service_identities, &other.service_identities);
         let mut physical_authority_classes = self.physical_authority_classes.clone();
-        physical_authority_classes.extend_from_slice(&other.physical_authority_classes);
-        Self::from_parts(crash_causes, service_identities, physical_authority_classes)
+        crate::union_sorted_dedup(
+            &mut physical_authority_classes,
+            &other.physical_authority_classes,
+        );
+        Self {
+            crash_causes,
+            service_identities,
+            physical_authority_classes,
+        }
     }
 
     /// Resolves this policy against `module`. When `allow_absent_services` is
@@ -161,56 +159,21 @@ impl CanonicalBehaviorExclusionSet {
         for &class in &self.physical_authority_classes {
             selections.push(BehaviorExclusion::PhysicalAuthorityClass(class));
         }
-        let services_by_identity =
-            if self.service_identities.len() > 1 && module.interfaces.services.len() > 8 {
-                let mut rows: Vec<(&str, _)> = module
-                    .interfaces
-                    .services
-                    .iter()
-                    .filter_map(|service| {
-                        module
-                            .identities
-                            .text(service.identity)
-                            .map(|text| (text, service.id))
-                    })
-                    .collect();
-                rows.sort_unstable_by_key(|&(text, _)| text);
-                Some(rows)
-            } else {
-                None
-            };
+        let service_index = crate::ModuleServiceIndex::new(module, self.service_identities.len());
         for identity in &self.service_identities {
-            let resolved = if let Some(rows) = &services_by_identity {
-                let start = rows.partition_point(|&(text, _)| text < identity.as_str());
-                let first = rows
-                    .get(start)
-                    .filter(|&&(text, _)| text == identity.as_str())
-                    .map(|&(_, id)| id);
-                let second = rows
-                    .get(start + 1)
-                    .filter(|&&(text, _)| text == identity.as_str())
-                    .map(|&(_, id)| id);
-                (first, second)
-            } else {
-                let mut matches = module
-                    .interfaces
-                    .services
-                    .iter()
-                    .filter(|service| module.identities.text(service.identity) == Some(identity))
-                    .map(|service| service.id);
-                (matches.next(), matches.next())
-            };
-            match resolved {
-                (Some(service_id), None) => selections.push(BehaviorExclusion::Service(service_id)),
-                (Some(_), Some(_)) => {
+            match service_index.lookup(identity) {
+                crate::ServiceMatch::Unique(service_id) => {
+                    selections.push(BehaviorExclusion::Service(service_id));
+                }
+                crate::ServiceMatch::Ambiguous => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has ambiguous declarations in the selected Psi artifact"
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
-                (None, _) if allow_absent_services => {
+                crate::ServiceMatch::Missing if allow_absent_services => {
                     absent.push(identity.clone());
                 }
-                (None, _) => {
+                crate::ServiceMatch::Missing => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has no declaration in the selected Psi artifact"
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
