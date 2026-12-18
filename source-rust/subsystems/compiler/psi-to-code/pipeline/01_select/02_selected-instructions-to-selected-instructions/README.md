@@ -12,6 +12,14 @@ Tests check rewrite repeatability and postconditions. Explicit validation
 with [FactTransportAccounting](../../../verification/stage_validators.rs)
 retains intermediate plans to check how proofs cross the stage.
 
+A signed conversion helper can become a sign extension after inlining
+and packed promotion. When selection allowed automatic vectorization,
+promotion checks those newly exposed maps with the same
+[counted-loop analysis](../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
+used in instruction selection. AArch64 can process four words at a time
+after proving the two indexed fields disjoint across the full loop.
+The scalar loop handles the tail and any case without that proof.
+
 A copied call keeps its enclosing operation as the caller's owner.
 Its `inline_path` records the ordered machine and operation pairs below
 that owner. When both calls already have paths, the splice preserves the

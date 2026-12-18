@@ -11,6 +11,7 @@ path = "src/select_instructions.rs"
 test-support = []
 
 [dependencies]
+selected-instruction-analyses = { path = "../../../../representations/selected-instructions/analyses" }
 worker-budget = { path = "../../../../../foundation/worker-budget" }
 operation-evidence = { path = "../../../../representations/operation-evidence" }
 operation-operands = { path = "../../../../representations/operation-operands" }

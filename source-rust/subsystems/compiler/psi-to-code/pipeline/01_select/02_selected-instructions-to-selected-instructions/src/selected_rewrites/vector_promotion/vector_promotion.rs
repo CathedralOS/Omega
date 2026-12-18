@@ -10,8 +10,9 @@
   encodes the memory-based `Packed*` forms selection emits, so a program lowers
   without it.
 
-  All transformations preserve `blocks_and_calls_unchanged` and strictly preserve
-  non-empty `provenance.work`, `provenance.obligations`, and `provenance.edges`.
+  With AutoVectorize, a simplified conversion can acquire a packed loop
+  and a scalar cleanup path. The entry and calls stay intact. Promotion
+  preserves non-empty work, obligation and edge provenance.
 */
 
 use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
@@ -174,6 +175,18 @@ pub(crate) fn promote_and_simplify_with_contracts(
         &keys,
         gpr64_class,
     );
+    let conversions = contracts
+        .filter(|contracts| contracts.allows_auto_vectorization())
+        .and_then(|contracts| contracts.profile())
+        .and_then(target::target_profile_baseline_features)
+        .filter(|features| {
+            matches!(features, target::TargetBaselineFeatures::Aarch64(neon)
+            if neon.contains(target::Aarch64TargetFeature::Neon))
+        })
+        .map(|_| selected_instructions::SelectedSelectionConstraints {
+            keys: keys.clone(),
+            fixed_inputs: Vec::new(),
+        });
     let run = |function: &mut SelectedFunction| {
         if is_checked_assembly_function(contracts, function.machine) {
             return Ok(());
@@ -189,7 +202,30 @@ pub(crate) fn promote_and_simplify_with_contracts(
             vec128_class,
             gpr64_class,
             PromotionMode::Explicit(ranges, contracts.map(|c| c.publication())),
-        )
+        )?;
+        // Inlining and packed promotion can expose a sign extension that
+        // selection saw as a conversion helper. The original scalar path
+        // remains responsible for the last partial vector.
+        if let Some(constraints) = &conversions {
+            use selected_instruction_analyses::auto_vectorize::{
+                LoopPass, VectorizationError, vectorize_scalar_loops,
+            };
+            let inputs = std::sync::Arc::clone(&function.contracts);
+            vectorize_scalar_loops(
+                function,
+                inputs.structural.as_ref(),
+                LoopPass::PromotedConversions,
+                constraints,
+                environment.constraints(),
+            )
+            .map_err(|error| match error {
+                VectorizationError::MissingConstraint(key) => {
+                    StructuralRewriteError::MissingConstraint(key)
+                }
+                VectorizationError::MalformedLoop => StructuralRewriteError::custody(),
+            })?;
+        }
+        Ok(())
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;

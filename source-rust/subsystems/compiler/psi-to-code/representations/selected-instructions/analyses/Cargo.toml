@@ -22,4 +22,5 @@ semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 terminal-psi = { path = "../../../../psi" }
 
 [dev-dependencies]
+operation-operands = { path = "../../operation-operands" }
 calling-conventions = { path = "../../../targets/calling-conventions" }

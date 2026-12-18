@@ -23,6 +23,7 @@
 mod macros;
 
 mod admission;
+pub mod auto_vectorize;
 mod dataflow;
 mod inputs;
 mod precolored;

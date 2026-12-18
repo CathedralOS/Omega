@@ -75,7 +75,7 @@ omega build --compare-tests --group driver::select_parity::SelectParityTests::ru
 | --- | --- |
 | `mbx test -p admitted-native-inputs-to-abstract-operations --lib loop_fusion` | `pipeline::00_admit::00_admitted-native-inputs-to-abstract-operations::tests::LoopFusionTests::run` |
 | `mbx test -p target-operations-to-selected-instructions --lib scoped_ranges` | `pipeline::01_select::01_abstract-operations-to-selected-instructions::tests::ScopedRangesTests::run` |
-| `mbx test -p target-operations-to-selected-instructions --lib auto_vectorize` | `pipeline::01_select::01_abstract-operations-to-selected-instructions::tests::AutoVecTests::run` |
+| `mbx test -p selected-instruction-analyses --lib auto_vectorize` | `pipeline::01_select::01_abstract-operations-to-selected-instructions::tests::AutoVecTests::run` |
 | `mbx test -p selected-instructions-to-selected-instructions --lib aegraph` | `pipeline::01_select::02_selected-instructions-to-selected-instructions::tests::AegraphV2aWave6Tests::run` |
 | `mbx test -p selected-form-encoding-to-resolved-layout --lib post_alloc_opt` | `pipeline::03_emit::04_bound-framed-machine-to-image::tests::PostAllocOptTests::run` |
 

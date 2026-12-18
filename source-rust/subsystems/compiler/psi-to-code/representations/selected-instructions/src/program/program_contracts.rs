@@ -28,6 +28,7 @@ pub struct SelectedProgramContracts {
     publication: target_vocabulary::NativePublicationFacts,
     execution: Option<target_vocabulary::NativeExecutionFacts>,
     allow_opportunistic_vector_registers: bool,
+    allow_auto_vectorization: bool,
     proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
     selected_value_ranges: Option<Arc<[(MachineId, Arc<crate::SelectedValueRanges>)]>>,
     inlined_callees: Option<Arc<[InlinedCalleeRecord]>>,
@@ -127,6 +128,7 @@ impl SelectedProgramContracts {
             publication,
             execution,
             allow_opportunistic_vector_registers: true,
+            allow_auto_vectorization: false,
             proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges::empty(),
             selected_value_ranges: None,
             inlined_callees: None,
@@ -275,6 +277,17 @@ impl SelectedProgramContracts {
         self.allow_opportunistic_vector_registers
     }
 
+    /// Selection owns the AutoVectorize decision. Packed promotion can expose
+    /// a new lane conversion without reopening the target phase's selections.
+    pub const fn with_auto_vectorization(mut self, allowed: bool) -> Self {
+        self.allow_auto_vectorization = allowed;
+        self
+    }
+
+    pub const fn allows_auto_vectorization(&self) -> bool {
+        self.allow_auto_vectorization && self.allow_opportunistic_vector_registers
+    }
+
     pub const fn profile(&self) -> Option<TargetProfile> {
         self.profile
     }
@@ -321,7 +334,10 @@ impl SelectedProgramContracts {
                 digest.raw(&facts.identity_bytes());
             }
         }
-        digest.byte(u8::from(self.allow_opportunistic_vector_registers));
+        digest.byte(
+            u8::from(self.allow_opportunistic_vector_registers)
+                | (u8::from(self.allow_auto_vectorization) << 1),
+        );
         digest.finish()
     }
 }
