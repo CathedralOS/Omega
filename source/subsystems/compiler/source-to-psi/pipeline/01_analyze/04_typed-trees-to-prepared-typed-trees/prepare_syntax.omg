@@ -5030,14 +5030,7 @@ public machine prepare_bound_arguments_check(
     out_positions: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |spec_app|::RemainingTrimResult
-    requires param_symbols.length <= 4096u64
-    requires source_param_symbols.length <= 4096u64
-    requires requested.length <= 4096u64
-    requires selected.length <= 4096u64
-    requires original_binders.length <= 4096u64
-    requires enclosing_binders.length <= 4096u64
-    requires copied_binders.length <= 4096u64
-    requires out_positions.length <= 1048576u64
+    requires original_binders.length <= 4294967295u64
     requires copied_binders.length <= out_positions.length
 {
     let bound_result: |spec_app|::BoundCheckResult = |spec_app|::match_bound_arguments(param_symbols, source_param_symbols, requested, selected);
@@ -5211,9 +5204,7 @@ public machine prepare_conformance_application(
     lexical_owner: u32,
     call_facts: |conf_pass|::NamedConformanceCallFacts,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> u32
-    requires capture_groups.length <= 4096u64
-{
+) -> u32 {
     transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
         true -> |pside|::SPEC_NONE,
         false -> {
