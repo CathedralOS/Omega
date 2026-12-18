@@ -13,6 +13,14 @@ public trait BoundFramedMachineTests {
         crashes? Trap;
 }
 
+public data BoundFramedMachineTestFn = machine() crashes? Trap;
+
+public machine run_bound_framed_machine_test<const Test: BoundFramedMachineTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

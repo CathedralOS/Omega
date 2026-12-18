@@ -6,6 +6,15 @@ public trait NativeExecutionScopeTests {
         reaches none;
 }
 
+public data NativeExecutionScopeTestFn = machine() crashes? Trap reaches none;
+
+public machine run_native_execution_scope_test<const Test: NativeExecutionScopeTestFn>()
+    crashes? Trap
+    reaches none
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

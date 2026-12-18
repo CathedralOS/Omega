@@ -89,11 +89,11 @@ public machine validate_storage_entry_binding(
                                                 ) {
                                                 true -> BIND_SCHEMA_MISMATCH,
                                                 _ ->
-                                                    match spec.requirement_identity.len == 0 || !(spec.requirement_identity.start <= text.length
+                                                    match spec.requirement_identity.len > 0 && spec.requirement_identity.start <= text.length
                                                             && spec.requirement_identity.len <= text.length - spec.requirement_identity.start
-                                                            && spec.requirement_identity.start <= U64_MAX - spec.requirement_identity.len) {
-                                                        true -> BIND_EMPTY_REQUIREMENT_ID,
-                                                        _ -> {
+                                                            && spec.requirement_identity.start <= U64_MAX - spec.requirement_identity.len {
+                                                        false -> BIND_EMPTY_REQUIREMENT_ID,
+                                                        true -> {
                                                             let owner_start: u64 = spec.semantic_arrival_requirement.start;
                                                             let owner_len: u64 = sep;
                                                             let name_len: u64 = sem.length - sep - 2;

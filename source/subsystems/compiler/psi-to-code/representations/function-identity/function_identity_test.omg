@@ -8,6 +8,14 @@ public trait FunctionIdentityTests {
         crashes? Trap;
 }
 
+public data FunctionIdentityTestFn = machine() crashes? Trap;
+
+public machine run_function_identity_test<const Test: FunctionIdentityTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

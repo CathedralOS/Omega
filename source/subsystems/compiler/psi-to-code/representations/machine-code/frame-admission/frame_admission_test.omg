@@ -13,6 +13,14 @@ public trait FrameAdmissionTests {
         crashes? Trap;
 }
 
+public data FrameAdmissionTestFn = machine() crashes? Trap;
+
+public machine run_frame_admission_test<const Test: FrameAdmissionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

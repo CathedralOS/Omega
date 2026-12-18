@@ -313,8 +313,13 @@ pub fn validate_entry_arguments(
         let recipe = private_entry_ram.get(index).ok_or_else(invalid)?;
         let actual = abi
             .structural_parameters
-            .iter()
-            .find(|native| native.place == parameter.place)
+            .get(ordinal)
+            .filter(|native| native.place == parameter.place)
+            .or_else(|| {
+                abi.structural_parameters
+                    .iter()
+                    .find(|native| native.place == parameter.place)
+            })
             .ok_or_else(invalid)?;
         if recipe.terminal() != identity
             || recipe.target() != source.target_slot().owner.target_name()

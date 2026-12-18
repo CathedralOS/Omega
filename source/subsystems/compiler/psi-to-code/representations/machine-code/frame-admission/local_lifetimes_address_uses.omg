@@ -1110,32 +1110,15 @@ machine csr_enqueue_successors(
                                     }
                                 },
                             false ->
-                                match visited[next_block] != 0u8 {
+                                match next_block < visited.length {
+                                    false -> CsrEnqueueOutcome {
+                                            status: CSR_ADDR_CAPACITY,
+                                            pending_count: pending_count,
+                                            inline_visited: inline_visited
+                                        },
                                     true ->
-                                        enqueue_loop(
-                                            edges,
-                                            edge_start,
-                                            edge_count,
-                                            idx + 1u64,
-                                            block_count,
-                                            pointer_vreg,
-                                            use_inline_visited,
-                                            inline_visited,
-                                            visited,
-                                            pending,
-                                            pending_count
-                                        ),
-                                    false ->
-                                        match pending_count < pending.length {
-                                            false ->
-                                                CsrEnqueueOutcome {
-                                                    status: CSR_ADDR_CAPACITY,
-                                                    pending_count: pending_count,
-                                                    inline_visited: inline_visited
-                                                },
-                                            true -> {
-                                                visited[next_block] = 1u8;
-                                                pending[pending_count] = next_block;
+                                        match visited[next_block] != 0u8 {
+                                            true ->
                                                 enqueue_loop(
                                                     edges,
                                                     edge_start,
@@ -1147,9 +1130,34 @@ machine csr_enqueue_successors(
                                                     inline_visited,
                                                     visited,
                                                     pending,
-                                                    pending_count + 1u64
-                                                )
-                                            }
+                                                    pending_count
+                                                ),
+                                            false ->
+                                                match pending_count < pending.length {
+                                                    false ->
+                                                        CsrEnqueueOutcome {
+                                                            status: CSR_ADDR_CAPACITY,
+                                                            pending_count: pending_count,
+                                                            inline_visited: inline_visited
+                                                        },
+                                                    true -> {
+                                                        visited[next_block] = 1u8;
+                                                        pending[pending_count] = next_block;
+                                                        enqueue_loop(
+                                                            edges,
+                                                            edge_start,
+                                                            edge_count,
+                                                            idx + 1u64,
+                                                            block_count,
+                                                            pointer_vreg,
+                                                            use_inline_visited,
+                                                            inline_visited,
+                                                            visited,
+                                                            pending,
+                                                            pending_count + 1u64
+                                                        )
+                                                    }
+                                                }
                                         }
                                 }
                         }
@@ -1287,9 +1295,9 @@ public machine analyze_confined_address_reads_csr(
                 true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
                 false -> {
                     let origin_inst: CsrAddressInstruction = insts[origin.inst_start + origin_point];
-                    match origin_inst.operand_count != 1u64 || origin_inst.operand_start >= operands.length {
-                        true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
-                        false -> {
+                    match origin_inst.operand_count == 1u64 && origin_inst.operand_start < operands.length {
+                        false -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
+                        true -> {
                             let pointer: CsrAddressOperand = operands[origin_inst.operand_start];
                             match pointer.storage_units_mask == 0u64 || pointer.write_units_mask != pointer.storage_units_mask {
                                 true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
