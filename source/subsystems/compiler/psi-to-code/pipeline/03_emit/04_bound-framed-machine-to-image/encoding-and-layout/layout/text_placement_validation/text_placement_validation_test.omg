@@ -148,3 +148,77 @@ public machine test_trampoline_soa_sorted_and_unsorted_resolution()
     require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 1u32, false) == 1u32);
     require_ok(|tpv|::resolve_internal_call_target_soa(@unsorted_from[..], @unsorted_to[..], 99u32, false) == 99u32);
 }
+
+public machine test_adjacent_aarch64_tail_fallthrough_elision_and_admission()
+    satisfies TextPlacementValidationTests::run
+    crashes? Trap
+{
+    // 1. Program-level gating (`allows_adjacent_tails`).
+    require_ok(|tpv|::allows_adjacent_tail_elision(true, true, false, false));
+    require_ok(!|tpv|::allows_adjacent_tail_elision(false, true, false, false));
+    require_ok(!|tpv|::allows_adjacent_tail_elision(true, false, false, false));
+    require_ok(!|tpv|::allows_adjacent_tail_elision(true, true, true, false));
+    require_ok(!|tpv|::allows_adjacent_tail_elision(true, true, false, true));
+
+    // 2. Happy path: 12-byte fragment (block offset 4, len 8, tail B #0 at offset 8 -> shrinks to 4/8).
+    let base_cand: |tpv|::AdjacentTailCandidate = |tpv|::AdjacentTailCandidate {
+        arch: |tpv|::ARCH_AARCH64,
+        caller_machine: 10u32,
+        callee_machine: 11u32,
+        has_next_machine: true,
+        next_machine: 11u32,
+        has_non_empty_prefix: true,
+        has_owner_operation: true,
+        has_branch: false,
+        has_foreign_fixup: false,
+        has_image_address_fixup: false,
+        tail_word_le: |tpv|::AARCH64_B_ZERO_WORD,
+        tail_offset: 8u64,
+        block_offset: 4u64,
+        block_byte_count: 8u64,
+        fragment_byte_count: 12u64,
+        fragment_bytes_len: 12u64,
+        ends_with_tail_bytes: true,
+        is_aarch64_b26_fixup: true,
+        fixup_callee: 11u32,
+        is_unresolved_zero_field: true,
+        fixup_patch_byte_width: 4u64,
+        fixup_opcode_offset: 8u64,
+        fixup_patch_offset: 8u64,
+        fixup_reference_offset: 8u64,
+        fixup_addend: 0i64
+    };
+    let ok_res: |tpv|::AdjacentTailElisionResult = |tpv|::evaluate_adjacent_tail_elision(base_cand);
+    require_ok(ok_res.elided && ok_res.new_patch_byte_width == 0u64 && ok_res.new_block_byte_count == 4u64 && ok_res.new_fragment_byte_count == 8u64);
+
+    // 3. Negative twins: wrong arch, self-recursion, non-adjacent next machine, empty prefix, nonzero addend, wrong word.
+    mutable bad_arch: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_arch.arch = |tpv|::ARCH_X86_64;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_arch).elided);
+
+    mutable bad_self: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_self.caller_machine = 11u32;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_self).elided);
+
+    mutable bad_next: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_next.next_machine = 12u32;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_next).elided);
+
+    mutable bad_prefix: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_prefix.has_non_empty_prefix = false;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_prefix).elided);
+
+    mutable bad_addend: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_addend.fixup_addend = 4i64;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_addend).elided);
+
+    mutable bad_word: |tpv|::AdjacentTailCandidate = base_cand;
+    bad_word.tail_word_le = 0x1400_0001u32;
+    require_ok(!|tpv|::evaluate_adjacent_tail_elision(bad_word).elided);
+
+    // 4. Placement & validation zero-width tail fixup admission.
+    require_ok(|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 11u32));
+    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(false, 11u32, true, 11u32));
+    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, true, 12u32));
+    require_ok(!|tpv|::admit_zero_width_internal_tail_fixup(true, 11u32, false, 11u32));
+}

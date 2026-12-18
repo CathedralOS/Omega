@@ -52,10 +52,9 @@ pub(crate) fn elide_adjacent_tail(
     // Require a real instruction before the transfer in this block. A
     // prologue or epilogue alone is absent from unframed validator input.
     // This also keeps trampoline symbols and branch targets nonempty.
+    // Check O(1) scalar/fixup/byte invariants before scanning `prefix` and `operations`.
     if next_machine != Some(callee)
         || callee == fragment.machine
-        || !prefix.iter().any(|row| !row.bytes.is_empty())
-        || !tail.provenance.operations.contains(&operation)
         || tail.branch.is_some()
         || tail.normalized_foreign_call_fixup.is_some()
         || tail.image_address_fixup.is_some()
@@ -64,7 +63,6 @@ pub(crate) fn elide_adjacent_tail(
         || block.offset.checked_add(block.byte_count) != Some(fragment.byte_count)
         || block.byte_count < 4
         || fragment.bytes.len() as u64 != fragment.byte_count
-        || !fragment.bytes.ends_with(&tail.bytes)
         || fixup.kind
             != FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1
         || fixup.callee != callee
@@ -74,6 +72,9 @@ pub(crate) fn elide_adjacent_tail(
         || fixup.patch_function_offset != tail.offset
         || fixup.reference_function_offset != tail.offset
         || fixup.addend != 0
+        || !fragment.bytes.ends_with(&tail.bytes)
+        || !prefix.iter().any(|row| !row.bytes.is_empty())
+        || !tail.provenance.operations.contains(&operation)
     {
         return;
     }
