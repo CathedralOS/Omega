@@ -136,6 +136,20 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
     let used: u64 = bufs.input.name_len;
     check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
+    // Construct the same schema from method spellings. The existing selection
+    // accepts the duplicate only if both paths produced identical bytes.
+    mutable declaration: |services|::Declaration;
+    mutable encoded: [u8; 2048];
+    |services|::reset(@mutable declaration);
+    check(!|services|::append_parameter(@mutable declaration, "bool"));
+    check(|services|::begin_method(@mutable declaration, "Entry", "zulu", "u8"));
+    check(|services|::begin_method(@mutable declaration, "Entry", "alpha", ""));
+    check(!|services|::append_parameter(@mutable declaration, ""));
+    check(|services|::append_parameter(@mutable declaration, "bool"));
+    check(!|services|::publish_fused(@mutable bufs.input, "linux_x86_64", "Entry", owner.package_digest, "Actual", @declaration, @mutable encoded[..size - 1]));
+    check(|services|::publish_fused(@mutable bufs.input, "linux_x86_64", "Entry", owner.package_digest, "Actual", @declaration, @mutable encoded[..]));
+    |services|::reset(@mutable declaration);
+    check(!|services|::publish_fused(@mutable bufs.input, "linux_x86_64", "Entry", owner.package_digest, "Actual", @declaration, @mutable encoded[..]));
     check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Other", owner));
     let other: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(42));
     check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", other));

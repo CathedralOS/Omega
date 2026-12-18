@@ -7,19 +7,9 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/provider_surface.omg as surface;
-use {psi_publication_records}/published_entry.omg as owners;
-use {psi_service_surface}/commitment.omg;
-use {psi_service_surface}/identities.omg as ids;
-use {wire}/codec_bytes.omg as bytes;
 
 public data Workspace {
-    text: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
-    used: u64;
-    methods: [|surface|::Method; |ids|::MAX_PROVIDER_IDENTITIES];
-    count: u64;
-    parameters: [|commitment|::TextSpan; |types|::MAX_TYPE_ARGS];
-    indices: [u32; |types|::MAX_TYPE_ARGS];
-    arity: u64;
+    declaration: |surface|::Declaration;
     encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
 }
 
@@ -51,11 +41,10 @@ machine name(
 
 // Only builtin type IDs with an exact declaration spelling are closed here.
 // A nominal or applied type needs its authored identity, not its storage type.
-machine operand(
-    id: u32,
-    work: @mutable Workspace
-) -> |commitment|::TextSpan {
-    let spelling: @[u8] = match id {
+machine spelling(
+    id: u32
+) -> @[u8] {
+    match id {
         |types|::TYPE_BOOL -> "bool",
         |types|::TYPE_U8 -> "u8",
         |types|::TYPE_U16 -> "u16",
@@ -68,39 +57,21 @@ machine operand(
         |types|::TYPE_F32 -> "f32",
         |types|::TYPE_F64 -> "f64",
         _ -> ""
-    };
-    let start: u64 = work.used;
-    let next: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, spelling);
-    transition next.ok {
-        false -> |commitment|::TextSpan { .. },
-        true -> {
-            work.used = next.next_pos;
-            |commitment|::TextSpan { start: start, len: spelling.length }
-        }
     }
 }
 
 machine arguments(
     args: @[u32],
-    work: @mutable Workspace,
+    work: @mutable |surface|::Declaration,
     index: u64
 ) -> bool
     requires index <= args.length
     terminates by args.length - index
 {
-    let slot: u64 = work.arity;
     transition {
         index == args.length -> true,
-        slot >= work.parameters.length -> false,
-        _ -> {
-            let text: |commitment|::TextSpan = operand(args[index], work);
-            work.parameters[slot] = text;
-            work.arity = slot + 1;
-            transition {
-                text.len == 0 -> false,
-                _ -> arguments(args, work, index + 1)
-            }
-        }
+        !|surface|::append_parameter(work, spelling(args[index])) -> false,
+        _ -> arguments(args, work, index + 1)
     }
 }
 
@@ -115,38 +86,12 @@ machine method(
     let offset: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
-    let index: u64 = work.count;
-    let start: u64 = work.used;
-    let first: u64 = work.arity;
-    let label: @[u8] = name(resolved, member);
+    let output: @[u8] = spelling(result);
     transition {
-        index >= work.methods.length || label.length == 0 || signature == |types|::TYPE_NONE -> false,
+        signature == |types|::TYPE_NONE || (result != |types|::TYPE_UNIT && output.length == 0) -> false,
         offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
-        _ -> {
-            let prefix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], start, name(resolved, owner));
-            let sep: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], prefix.next_pos, "::");
-            let end: |bytes|::WriteResult = |bytes|::write_bytes(@mutable work.text[..], sep.next_pos, label);
-            work.used = end.next_pos;
-            transition {
-                !prefix.ok || !sep.ok || !end.ok || end.next_pos <= start -> false,
-                !arguments(@typed.pool.args[offset..offset + count], work, 0) -> false,
-                _ -> {
-                    let output: |commitment|::TextSpan = match result == |types|::TYPE_UNIT {
-                        true -> |commitment|::TextSpan { .. },
-                        false -> operand(result, work)
-                    };
-                    work.methods[index] = |surface|::Method {
-                        requirement: |commitment|::TextSpan { start: start, len: end.next_pos - start },
-                        first: first,
-                        count: count,
-                        result: output,
-                        ..
-                    };
-                    work.count = index + 1;
-                    result == |types|::TYPE_UNIT || output.len != 0
-                }
-            }
-        }
+        !|surface|::begin_method(@mutable work.declaration, name(resolved, owner), name(resolved, member), output) -> false,
+        _ -> arguments(@typed.pool.args[offset..offset + count], @mutable work.declaration, 0)
     }
 }
 
@@ -190,7 +135,7 @@ machine members(
 {
     let slot: u64 = (member as u64) -| 1;
     transition {
-        member == 0 -> work.count != 0,
+        member == 0 -> true,
         remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= by_member.length -> false,
         resolved.symbol_kind[slot] == |symbols|::KIND_STATE && (slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != owner || provider_of(program, resolved, typed, member, by_member[slot]) != provider || !method(resolved, typed, member, owner, work)) ->
             false,
@@ -211,29 +156,11 @@ machine publish_one(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let slot: u64 = (provider as u64) -| 1;
-    work.count = 0;
-    work.arity = 0;
-    work.used = 0;
+    |surface|::reset(@mutable work.declaration);
     transition {
         provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
         !members(program, resolved, typed, by_member, owner, provider, work, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) -> false,
-        work.arity > work.parameters.length || work.used > work.text.length || work.count > work.methods.length -> false,
-        _ -> {
-            let trait_name: @[u8] = name(resolved, owner);
-            let used: u64 = |surface|::encode(
-                @mutable work.encoded[..],
-                trait_name,
-                key,
-                @work.text[..work.used],
-                @work.parameters[..work.arity],
-                @mutable work.indices[..],
-                @work.methods[..work.count]
-            );
-            transition {
-                used == 0 || used > work.encoded.length -> false,
-                _ -> |codec|::append_fused_provider(input, target, trait_name, @work.encoded[..used], name(resolved, provider), |owners|::custody_package(key))
-            }
-        }
+        _ -> |surface|::publish_fused(input, target, name(resolved, owner), key, name(resolved, provider), @work.declaration, @mutable work.encoded[..])
     }
 }
 
