@@ -1,0 +1,5 @@
+[
+  {"name": "app", "uses": ["system"], "files": ["main.omg"]},
+  {"name": "system", "role": 2, "files": ["console.omg"]},
+  {"name": "core", "role": 1, "files": ["authority/process_authority.omg"]}
+]
