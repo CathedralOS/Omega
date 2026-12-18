@@ -12,6 +12,95 @@ public machine reuse_hash_node_address(
     |tables|::hash_node_address(node_address)
 }
 
+public machine reuse_table_clear_buckets(
+    buckets: @mutable [u32]
+) -> u64
+    ensures result == 0u64
+    reaches none
+{
+    |tables|::table_clear_buckets(buckets)
+}
+
+public machine reuse_transported_proof_index_get(
+    entries: @[|tables|::TransportedProofEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    source_node_address: u64
+) -> |tables|::TransportedProofLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    |tables|::transported_proof_index_get(entries, entry_count, buckets, source_node_address)
+}
+
+public machine reuse_transported_proof_index_insert(
+    entries: @mutable [|tables|::TransportedProofEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    source_node_address: u64,
+    transported_node_id: u32
+) -> |tables|::TableInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    |tables|::transported_proof_index_insert(entries, entry_count, buckets, source_node_address, transported_node_id)
+}
+
+public machine reuse_oracle_relation_table_get(
+    entries: @[|tables|::RelationTableEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    target_key: |tables|::RelationTableKey
+) -> |tables|::RelationTableLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    |tables|::oracle_relation_table_get(entries, entry_count, buckets, target_key)
+}
+
+public machine reuse_oracle_relation_table_insert(
+    entries: @mutable [|tables|::RelationTableEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_key: |tables|::RelationTableKey,
+    proved: bool
+) -> |tables|::TableInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    |tables|::oracle_relation_table_insert(entries, entry_count, buckets, target_key, proved)
+}
+
+public machine reuse_oracle_fixed_index_table_get(
+    entries: @[|tables|::FixedIndexTableEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    target_key: |tables|::FixedIndexTableKey,
+    extent: u64
+) -> |tables|::FixedIndexTableLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    |tables|::oracle_fixed_index_table_get(entries, entry_count, buckets, target_key, extent)
+}
+
+public machine reuse_oracle_fixed_index_table_insert(
+    entries: @mutable [|tables|::FixedIndexTableEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_key: |tables|::FixedIndexTableKey,
+    has_constant_index: bool,
+    constant_index: u64
+) -> |tables|::TableInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    |tables|::oracle_fixed_index_table_insert(entries, entry_count, buckets, target_key, has_constant_index, constant_index)
+}
+
 public machine reuse_scalar_type_fixed_integer(
     integer_sign: u8,
     fixed_bits: u64
