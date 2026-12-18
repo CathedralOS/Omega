@@ -1,3 +1,6 @@
+use inspection/selected_providers.omg as install;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as selected;
 use codec_test.omg as fixture;
 use publication/provider_surface.omg as services;
@@ -220,6 +223,10 @@ machine verify(
     };
     check(first.provider_package_offset < bytes.length && first.custody_package_offset < bytes.length);
     check(bytes[first.provider_package_offset] == 17 && bytes[first.custody_package_offset] == 17);
+    match fused {
+        true -> checked_selection(bytes, @mutable tables),
+        false -> {}
+    };
 }
 
 machine target_matches(
@@ -232,4 +239,113 @@ machine target_matches(
         start > bytes.length || size > bytes.length - start -> false,
         _ -> |canon|::bytes_equal(@bytes[start..start + size], expected, 0)
     }
+}
+
+// Exercise the catalog join on the real two-method surface. The receiver
+// lists requirements in the reverse of their method order. Give the checked
+// candidates sparse boundary IDs and their own module identity numbering.
+machine checked_selection(
+    bytes: @[u8],
+    tables: @mutable |catalog|::ModuleCatalogTables
+)
+    crashes? Trap
+{
+    let choice: |selected|::ProviderSelectionRow = tables.provider_selections[0];
+    let surface: |selected|::ServiceSchemaRow = tables.service_schemas[0];
+    mutable ids: [|prefix|::IdentitySlot; 4];
+    ids[1] = identity(surface.root_application);
+    ids[2] = identity(surface.first_requirement);
+    ids[3] = identity(surface.second_requirement);
+    let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
+        service_count: 1,
+        service_schema_count: 1,
+        provider_selection_count: 2,
+        provider_candidate_count: 2,
+        machine_count: 2,
+        boundary_machine_count: 2,
+        ..
+    };
+    tables.services[0].service_id = 9;
+    tables.services[0].identity = 1;
+    tables.machines[0].body.machine_id = 1;
+    tables.machines[0].contract.has_declaration = true;
+    tables.machines[0].contract.declaration_callable = 7;
+    tables.machines[1].body.machine_id = 2;
+    // Both synthetic signatures use the published unit machine's
+    // empty interleave, including its offset in the semantic bytes.
+    tables.machines[1].contract = tables.machines[0].contract;
+    tables.machines[1].contract.has_declaration = true;
+    tables.machines[1].contract.declaration_callable = 8;
+    tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+        boundary_id: 17,
+        parameter_order_start: tables.machines[0].contract.parameter_order_start,
+        has_declaration: true,
+        identity: 2,
+        has_owning_service: true,
+        owning_service: 9,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        ..
+    };
+    tables.boundary_machines[1] = tables.boundary_machines[0];
+    tables.boundary_machines[1].boundary_id = 4294967301;
+    tables.boundary_machines[1].identity = 3;
+    tables.provider_candidates[0] = |selected|::ProviderCandidateRow {
+        provider_identity: choice.provider_identity,
+        provider_declaration: choice.provider_declaration,
+        declaration_application: choice.schema_application,
+        receiving_application: choice.schema_application,
+        boundary: 17,
+        requirement_identity: 2,
+        source_requirement_identity: 2,
+        candidate: 2,
+        candidate_identity: 8,
+        source_candidate_identity: 8,
+        has_source_candidate_package: true,
+        source_candidate_package_offset: choice.provider_package_offset,
+        ..
+    };
+    tables.provider_candidates[1] = tables.provider_candidates[0];
+    tables.provider_candidates[1].boundary = 4294967301;
+    tables.provider_candidates[1].requirement_identity = 3;
+    tables.provider_candidates[1].source_requirement_identity = 3;
+    tables.provider_candidates[1].candidate = 1;
+    tables.provider_candidates[1].candidate_identity = 7;
+    tables.provider_candidates[1].source_candidate_identity = 7;
+    tables.provider_candidates[1].source_candidate_package_offset = choice.custody_package_offset;
+    mutable bodies: [|scope|::ProviderBody; 2];
+    let linux: @[u8] = "linux_x86_64";
+    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(bodies[0].boundary == 17 && bodies[0].callee == 2 && bodies[1].boundary == 4294967301 && bodies[1].callee == 1);
+    check(!|install|::install(bytes, "other", @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].has_crash_routes = true;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].has_crash_routes = false;
+    tables.boundary_machines[0].has_contract_clauses = true;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.boundary_machines[0].has_contract_clauses = false;
+    tables.machines[0].contract.parameter_order_count = 1;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.machines[0].contract.parameter_order_count = 0;
+    tables.services[0].identity = 2;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.services[0].identity = 1;
+    tables.provider_candidates[1].source_candidate_package_offset = choice.target_start;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.provider_candidates[1].source_candidate_package_offset = choice.custody_package_offset;
+    tables.machines[0].contract.declaration_callable = 8;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.machines[0].contract.declaration_callable = 7;
+    tables.provider_candidates[1].provider_identity = choice.provider_declaration;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    tables.provider_candidates[1].provider_identity = choice.provider_identity;
+    tables.provider_selections[0].composition_mode = |wire|::TAG_COMPOSITION_INDEPENDENT;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+}
+
+machine identity(
+    span: |wire|::ByteSpan
+) -> |prefix|::IdentitySlot {
+    |prefix|::IdentitySlot { start: span.start, end: span.start +| span.len }
 }

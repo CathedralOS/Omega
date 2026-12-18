@@ -11,6 +11,7 @@ use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
+use inspection/selected_providers.omg;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use inspection/inspection_records.omg as records;
@@ -221,6 +222,11 @@ machine close_scalar(
         false -> |providers|::ProgramEntryContractRow { .. }
     };
     let root: u64 = contract.entry;
+    mutable bindings: [|scope|::ProviderBody; 512];
+    let installed: u64 = match native_admission && target.length != 0 && !selected && module.counts.provider_candidate_count != 0 {
+        true -> module.counts.boundary_machine_count,
+        false -> 0
+    };
     // Only lend the selected catalog to the native reader when its layout
     // inventory matches. A scalar-only closure never needs those places.
     let record_count: u64 = match native_admission && (!selected || |scope|::natural_layouts(bytes, @scratch.tables, @module.counts, true)) {
@@ -233,7 +239,10 @@ machine close_scalar(
         module.sections.pub_evidence_start > artifact.length || module.sections.pub_evidence_len > artifact.length - module.sections.pub_evidence_start ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, module.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, keys, @scratch.goals[..checked], @mutable scratch.graph, record_count != 0) ->
+        installed > bindings.length -> InspectionStatus::UnsupportedShape,
+        installed != 0 && !|selected_providers|::install(bytes, target, identities, @module.counts, @scratch.tables, @mutable bindings[..installed]) ->
+            InspectionStatus::UnsupportedShape,
+        !|scope|::bind_program_graph(bytes, module.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, keys, @scratch.goals[..checked], @mutable scratch.graph, record_count != 0, @bindings[..installed]) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > scratch.summary.machines.length -> InspectionStatus::UnsupportedShape,
         _ -> {
@@ -249,7 +258,8 @@ machine close_scalar(
                 // A missing root is itself a non-neutral row. Preserve the
                 // precise refusal without handing out a program to a driver.
                 module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
-                !|report|::synchronization_free(bytes, module, @scratch.tables) -> InspectionStatus::UnsupportedShape,
+                !|report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) ->
+                    InspectionStatus::UnsupportedShape,
                 !bodies(bytes, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->

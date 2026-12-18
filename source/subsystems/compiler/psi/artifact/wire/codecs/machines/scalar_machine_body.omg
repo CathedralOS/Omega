@@ -530,6 +530,7 @@ public data ScalarBodyResult [copy] {
     tail_count: u64;
     crash_exit_count: u64;
     call_obligation_count: u64;
+    has_installed_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
     has_runtime_arrival: bool;
@@ -1360,6 +1361,7 @@ machine read_operations(
                             };
                             rows[op_index] = op;
                             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
+                            body.has_installed_call = body.has_installed_call || boundary;
                             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
                             body.argument_end = op.argument_start +% op.argument_count;
                             match direct_call(op.kind) && next_site < sites.length {
@@ -4946,7 +4948,10 @@ public machine supports_native_output(
 ) -> bool {
     let frame: bool = match body.has_trapping_integer {
         true -> !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0,
-        false -> body.has_empty_write_frame || body.frame.writable
+        // The publisher cannot infer an empty frame through a boundary.
+        // Preserve the conservative frame. Every installed call still
+        // checks the callee's writes against the caller in covers_call.
+        false -> body.has_empty_write_frame || body.frame.writable || (body.has_installed_call && !body.frame.precise)
     };
     body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }
@@ -5097,6 +5102,7 @@ public machine read_with_records(
         ok: false,
         tail_count: 0,
         crash_exit_count: 0,
+        has_installed_call: false,
         has_trapping_integer: false,
         has_safety_obligations: false,
         has_empty_write_frame: false,
