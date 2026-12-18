@@ -505,16 +505,28 @@ machine allocate_and_compare_groups(
         |input|::Allocation::Failed -> CompareGroupResult::DiscoveryFailed,
         |input|::Allocation::Ready { buffer as psi_out_owned } -> {
             mutable psi_out_buf: |input|::Buffer = move psi_out_owned;
-            let result: CompareGroupResult = match |input|::allocate(STREAM_CAPTURE_BYTES) {
-                |input|::Allocation::Failed -> CompareGroupResult::DiscoveryFailed,
+            transition |input|::allocate(STREAM_CAPTURE_BYTES) {
+                |input|::Allocation::Failed -> {
+                    |input|::release(move psi_out_buf);
+                    CompareGroupResult::DiscoveryFailed
+                },
                 |input|::Allocation::Ready { buffer as psi_err_owned } -> {
                     mutable psi_err_buf: |input|::Buffer = move psi_err_owned;
-                    let inner: CompareGroupResult = match |input|::allocate(STREAM_CAPTURE_BYTES) {
-                        |input|::Allocation::Failed -> CompareGroupResult::DiscoveryFailed,
+                    transition |input|::allocate(STREAM_CAPTURE_BYTES) {
+                        |input|::Allocation::Failed -> {
+                            |input|::release(move psi_err_buf);
+                            |input|::release(move psi_out_buf);
+                            CompareGroupResult::DiscoveryFailed
+                        },
                         |input|::Allocation::Ready { buffer as native_out_owned } -> {
                             mutable native_out_buf: |input|::Buffer = move native_out_owned;
-                            let deepest: CompareGroupResult = match |input|::allocate(STREAM_CAPTURE_BYTES) {
-                                |input|::Allocation::Failed -> CompareGroupResult::DiscoveryFailed,
+                            transition |input|::allocate(STREAM_CAPTURE_BYTES) {
+                                |input|::Allocation::Failed -> {
+                                    |input|::release(move native_out_buf);
+                                    |input|::release(move psi_err_buf);
+                                    |input|::release(move psi_out_buf);
+                                    CompareGroupResult::DiscoveryFailed
+                                },
                                 |input|::Allocation::Ready { buffer as native_err_owned } -> {
                                     mutable native_err_buf: |input|::Buffer = move native_err_owned;
                                     let run_result: CompareGroupResult = blocks? compare_groups_loop(
@@ -544,19 +556,16 @@ machine allocate_and_compare_groups(
                                         ComparisonFailure::None
                                     );
                                     |input|::release(move native_err_buf);
+                                    |input|::release(move native_out_buf);
+                                    |input|::release(move psi_err_buf);
+                                    |input|::release(move psi_out_buf);
                                     run_result
                                 }
-                            };
-                            |input|::release(move native_out_buf);
-                            deepest
+                            }
                         }
-                    };
-                    |input|::release(move psi_err_buf);
-                    inner
+                    }
                 }
-            };
-            |input|::release(move psi_out_buf);
-            result
+            }
         }
     }
 }

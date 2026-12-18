@@ -856,11 +856,11 @@ machine scan_literals(
             let ok: bool = match literal {
                 |entry|::SuccessorLiteral::Absent -> true,
                 |entry|::SuccessorLiteral::Present { start, end } -> {
-                    transition end >= 4 && start < end - 4 && end <= decoded.length {
+                    match end >= 4 && start < end - 4 && end <= decoded.length {
                         false -> false,
                         true -> {
                             let slot: u64 = |authored|::enqueue_local(@decoded[start..end - 4], @mutable future.requests);
-                            transition slot < future.entries.length {
+                            match slot < future.entries.length {
                                 false -> false,
                                 true -> {
                                     future.entries[slot] = true;

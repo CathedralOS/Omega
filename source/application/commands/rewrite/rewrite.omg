@@ -281,7 +281,7 @@ machine scan_block_insts_for_edges(
                     let next_state: EdgeScanResult = match inst.op {
                         |lowered_ir|::OP_CALL -> {
                             let callee_slot: u64 = (inst.arg_a as u64) -| 1u64;
-                            transition state.edge_count < edges.length {
+                            match state.edge_count < edges.length {
                                 true -> {
                                     edges[state.edge_count] = |rw_analysis|::CallEdge {
                                         caller: caller_index,
@@ -533,16 +533,16 @@ machine collect_rewrite_candidates_loop(
                 false -> candidate_count,
                 true -> {
                     let is_public: bool = token_cursor > 0u64 && token_slice_eq(source, code_tokens[token_cursor - 1u64], "public");
-                    transition is_public {
+                    match is_public {
                         true -> candidate_count,
                         false -> {
                             let name_tok: |rw_tokens|::CodeToken = code_tokens[token_cursor +| 1u64];
-                            transition name_tok.kind == |rw_tokens|::TOK_IDENT && name_tok.start <= source.length && name_tok.len <= source.length - name_tok.start {
+                            match name_tok.kind == |rw_tokens|::TOK_IDENT && name_tok.start <= source.length && name_tok.len <= source.length - name_tok.start {
                                 false -> candidate_count,
                                 true -> {
                                     let name_slice: @[u8] = @source[name_tok.start..name_tok.start + name_tok.len];
                                     let slot: u64 = find_machine_by_short_name(resolved, program, name_slice, 0u64, machine_count, 0u64, 0u64);
-                                    transition slot < machine_count {
+                                    match slot < machine_count {
                                         false -> candidate_count,
                                         true -> {
                                             let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: tok.start, end: tok.start +| tok.len };

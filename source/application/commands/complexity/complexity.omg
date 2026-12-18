@@ -641,7 +641,7 @@ machine extract_machine_blocks_loop(
                     };
                     let next_edge_count: u64 = match block_row.terminator_kind {
                         |lowered_ir|::TERM_JUMP -> {
-                            transition edges_start < MAX_COMPLEXITY_EDGES {
+                            match edges_start < MAX_COMPLEXITY_EDGES {
                                 true -> {
                                     ws.edges[edges_start] = |complexity_paths|::PathEdge {
                                         edge_id: edges_start + 1u64,
@@ -660,7 +660,7 @@ machine extract_machine_blocks_loop(
                             }
                         },
                         |lowered_ir|::TERM_BRANCH -> {
-                            transition edges_start +| 2u64 <= MAX_COMPLEXITY_EDGES {
+                            match edges_start +| 2u64 <= MAX_COMPLEXITY_EDGES {
                                 true -> {
                                     ws.edges[edges_start] = |complexity_paths|::PathEdge {
                                         edge_id: edges_start + 1u64,
