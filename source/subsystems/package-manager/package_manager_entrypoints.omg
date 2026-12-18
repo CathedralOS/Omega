@@ -15,8 +15,7 @@ use driver/transactions/publication_recovery.omg as precov;
 use driver/transactions/transaction_driver.omg as txdrv;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
-use {package_manager_lockfile_primitives}/lockfile_entrypoints.omg as lock_ep;
-use {package_manager_lockfile_primitives}/lockfile_wire.omg as lock_wire;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lock_wire;
 use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/diff/limits.omg as compare_limits;
 use {package_manager_review_compare}/diff/merge.omg as compare_merge;
@@ -131,7 +130,7 @@ public machine pm_verify_lock_targets_same_source_graph(
     targets: @[|lock_wire|::LockTargetWireRecord],
     target_count: u64
 ) -> u64 {
-    |lock_ep|::lockfile_entrypoints_verify_targets_same_source_graph(lock_text, targets, target_count)
+    |lock_core|::lockfile_entrypoints_verify_targets_same_source_graph(lock_text, targets, target_count)
 }
 
 public machine pm_local_valid_source_relative_path(
