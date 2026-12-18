@@ -229,3 +229,216 @@ public machine test_wired_all_supply_packages_and_issuance_entrypoints()
     assert_true(|entrypoints|::supply_packages_fields_are_identical(@f1[..], 2u64, @f1[..], 2u64));
     assert_true(!|entrypoints|::supply_packages_fields_are_identical(@f1[..], 2u64, @f2[..], 2u64));
 }
+
+public machine test_unbounded_requirements_owned_and_lender_interner_past_16()
+    satisfies SupplyPackagesAndIssuanceTests::run
+    crashes? Trap
+{
+    // 1. requirements_same_with_scratch past 16 clauses (24 clauses in reversed order + remapped self fields).
+    mutable pub_f: [u64; 24];
+    mutable sup_f: [u64; 24];
+    mutable pub_c: [|pro|::FieldClause; 24];
+    mutable act_c: [|pro|::FieldClause; 24];
+    mutable used_scratch: [bool; 24];
+    mutable tiny_used: [bool; 10];
+    fill_clauses_24(@mutable pub_f[..], @mutable sup_f[..], @mutable pub_c[..], @mutable act_c[..], 0u64);
+
+    assert_true(|entrypoints|::supply_packages_requirements_same_with_scratch(
+        @pub_c[..],
+        24u64,
+        @act_c[..],
+        24u64,
+        @pub_f[..],
+        24u64,
+        @sup_f[..],
+        24u64,
+        @mutable used_scratch[..]
+    ));
+    // Negative twin: undersized scratch fails closed.
+    assert_true(!|entrypoints|::supply_packages_requirements_same_with_scratch(
+        @pub_c[..],
+        24u64,
+        @act_c[..],
+        24u64,
+        @pub_f[..],
+        24u64,
+        @sup_f[..],
+        24u64,
+        @mutable tiny_used[..]
+    ));
+    // Negative twin: single mismatched clause at index 0 (maps to end of pub_c) fails.
+    act_c[0u64].rhs_const = 99999u64;
+    assert_true(!|entrypoints|::supply_packages_requirements_same_with_scratch(
+        @pub_c[..],
+        24u64,
+        @act_c[..],
+        24u64,
+        @pub_f[..],
+        24u64,
+        @sup_f[..],
+        24u64,
+        @mutable used_scratch[..]
+    ));
+
+    // 2. follow_owned_origin_with_scratch past 16 places (40-node move chain + cycle + undersized scratch).
+    mutable nodes: [|pro|::OwnedOriginNode; 40];
+    mutable seen_scratch: [bool; 40];
+    mutable tiny_seen: [bool; 16];
+    nodes[0u64] = |pro|::OwnedOriginNode { kind: 1u64, opening_or_prev_place: 4242u64 };
+    fill_origin_chain(@mutable nodes[..], 1u64, 40u64);
+
+    let chain_ok: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+        @nodes[..],
+        40u64,
+        40u64,
+        @mutable seen_scratch[..]
+    );
+    assert_true(chain_ok.found && chain_ok.opening_id == 4242u64);
+    // Negative twin: undersized seen scratch fails closed.
+    let chain_short: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+        @nodes[..],
+        40u64,
+        40u64,
+        @mutable tiny_seen[..]
+    );
+    assert_true(!chain_short.found);
+    // Negative twin: cycle across 40 places (place 1 -> place 40) terminates and fails closed.
+    nodes[0u64] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: 40u64 };
+    let chain_cyc: |pro|::OwnedOriginResult = |entrypoints|::supply_packages_follow_owned_origin_with_scratch(
+        @nodes[..],
+        40u64,
+        40u64,
+        @mutable seen_scratch[..]
+    );
+    assert_true(!chain_cyc.found);
+
+    // 3. lender_interner_intern_slices past 16 entries (40 unique keys in 80-slot table).
+    mutable entries: [|pro|::LenderKey; 40];
+    mutable slots: [u64; 80];
+    let state: |pro|::LenderInternSliceOutcome = intern_slice_sequence(@mutable entries[..], @mutable slots[..], 0u64, false, 1u64, 40u64);
+    assert_true(state.ok && state.next_len == 40u64 && state.next_using_open_slots);
+
+    // Re-lookup first and 40th keys returns stable indices without growing len.
+    let rehit_1: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+        @mutable entries[..],
+        40u64,
+        true,
+        @mutable slots[..],
+        |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
+    );
+    let rehit_40: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+        @mutable entries[..],
+        40u64,
+        true,
+        @mutable slots[..],
+        |pro|::LenderKey { machine_id: 40u64, field_id: 400u64, input_id: 0u64 }
+    );
+    assert_true(rehit_1.ok && rehit_1.entry_index == 0u64 && rehit_1.next_len == 40u64);
+    assert_true(rehit_40.ok && rehit_40.entry_index == 39u64 && rehit_40.next_len == 40u64);
+
+    // Negative twin: full entries slice fails closed on new key without mutating len.
+    let overflow: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+        @mutable entries[..],
+        40u64,
+        true,
+        @mutable slots[..],
+        |pro|::LenderKey { machine_id: 41u64, field_id: 410u64, input_id: 1u64 }
+    );
+    assert_true(!overflow.ok && overflow.next_len == 40u64 && overflow.next_using_open_slots);
+
+    // Negative twin: promotion with undersized slots slice (< 9) fails closed before mutating entries/len.
+    mutable promo_entries: [|pro|::LenderKey; 12];
+    mutable tiny_slots: [u64; 4];
+    let pre_promo: |pro|::LenderInternSliceOutcome = intern_slice_sequence(@mutable promo_entries[..], @mutable tiny_slots[..], 0u64, false, 1u64, 8u64);
+    assert_true(pre_promo.ok && pre_promo.next_len == 8u64 && !pre_promo.next_using_open_slots);
+    let bad_promo: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+        @mutable promo_entries[..],
+        8u64,
+        false,
+        @mutable tiny_slots[..],
+        |pro|::LenderKey { machine_id: 9u64, field_id: 90u64, input_id: 1u64 }
+    );
+    assert_true(!bad_promo.ok && bad_promo.next_len == 8u64 && !bad_promo.next_using_open_slots);
+
+    machine fill_clauses_24(
+        pub_f: @mutable [u64],
+        sup_f: @mutable [u64],
+        pub_c: @mutable [|pro|::FieldClause],
+        act_c: @mutable [|pro|::FieldClause],
+        idx: u64
+    )
+        requires pub_f.length == 24u64 && sup_f.length == 24u64
+        requires pub_c.length == 24u64 && act_c.length == 24u64
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                pub_f[idx] = 100u64 + idx;
+                sup_f[idx] = 500u64 + idx;
+                pub_c[idx] = |pro|::FieldClause { root: 1u64, field_id: 100u64 + idx, rhs_const: 1000u64 + idx };
+                let rev: u64 = 23u64 - idx;
+                act_c[rev] = |pro|::FieldClause { root: 1u64, field_id: 500u64 + idx, rhs_const: 1000u64 + idx };
+                fill_clauses_24(pub_f, sup_f, pub_c, act_c, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_origin_chain(
+        nodes: @mutable [|pro|::OwnedOriginNode],
+        idx: u64,
+        total: u64
+    )
+        requires total <= nodes.length && idx >= 1u64 && idx <= total
+        terminates by total - idx
+    {
+        transition idx < total {
+            false -> {},
+            true -> {
+                nodes[idx] = |pro|::OwnedOriginNode { kind: 2u64, opening_or_prev_place: idx };
+                fill_origin_chain(nodes, idx + 1u64, total)
+            }
+        }
+    }
+
+    machine intern_slice_sequence(
+        entries: @mutable [|pro|::LenderKey],
+        slots: @mutable [u64],
+        len: u64,
+        using_open: bool,
+        step: u64,
+        limit: u64
+    ) -> |pro|::LenderInternSliceOutcome
+        requires step >= 1u64 && step <= limit + 1u64 && limit <= 40u64
+        terminates by limit + 1u64 - step
+        crashes? Trap
+    {
+        transition step <= limit {
+            false -> |pro|::LenderInternSliceOutcome {
+                    ok: true,
+                    entry_index: 0u64,
+                    next_len: len,
+                    next_using_open_slots: using_open
+                },
+            true -> {
+                let key: |pro|::LenderKey = |pro|::LenderKey {
+                    machine_id: step,
+                    field_id: step * 10u64,
+                    input_id: step & 3u64
+                };
+                let first: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(entries, len, using_open, slots, key);
+                assert_true(first.ok && first.entry_index == step - 1u64 && first.next_len == step);
+                let second: |pro|::LenderInternSliceOutcome = |entrypoints|::supply_packages_lender_interner_intern_slices(
+                    entries,
+                    first.next_len,
+                    first.next_using_open_slots,
+                    slots,
+                    key
+                );
+                assert_true(second.ok && second.entry_index == first.entry_index && second.next_len == first.next_len);
+                intern_slice_sequence(entries, slots, second.next_len, second.next_using_open_slots, step + 1u64, limit)
+            }
+        }
+    }
+}

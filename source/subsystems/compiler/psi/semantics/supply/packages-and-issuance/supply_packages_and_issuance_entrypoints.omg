@@ -51,3 +51,43 @@ public machine supply_packages_remap_self_field_id(
 {
     |requirements|::remap_self_field_id(root_place, field_id, public_fields, pub_len, supplied_fields, sup_len)
 }
+
+public machine supply_packages_requirements_same_with_scratch(
+    public_clauses: @[|requirements|::FieldClause],
+    pub_clen: u64,
+    actual_clauses: @[|requirements|::FieldClause],
+    act_clen: u64,
+    public_fields: @[u64],
+    pub_flen: u64,
+    supplied_fields: @[u64],
+    sup_flen: u64,
+    used: @mutable [bool]
+) -> bool
+    requires pub_clen <= public_clauses.length
+    requires act_clen <= actual_clauses.length
+    requires pub_flen <= public_fields.length
+    requires sup_flen <= supplied_fields.length
+{
+    |requirements|::requirements_same_with_scratch(public_clauses, pub_clen, actual_clauses, act_clen, public_fields, pub_flen, supplied_fields, sup_flen, used)
+}
+
+public machine supply_packages_follow_owned_origin_with_scratch(
+    nodes: @[|requirements|::OwnedOriginNode],
+    len: u64,
+    start_place: u64,
+    seen: @mutable [bool]
+) -> |requirements|::OwnedOriginResult
+    requires len <= nodes.length
+{
+    |requirements|::follow_owned_origin_with_scratch(nodes, len, start_place, seen)
+}
+
+public machine supply_packages_lender_interner_intern_slices(
+    entries: @mutable [|requirements|::LenderKey],
+    len: u64,
+    using_open_slots: bool,
+    slots: @mutable [u64],
+    key: |requirements|::LenderKey
+) -> |requirements|::LenderInternSliceOutcome {
+    |requirements|::lender_interner_intern_slices(entries, len, using_open_slots, slots, key)
+}
