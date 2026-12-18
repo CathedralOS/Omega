@@ -279,3 +279,161 @@ public machine test_machine_conformers_entrypoints_wiring()
     let binders: [|cs|::ConstBinderRow; 1] = [|cs|::ConstBinderRow { symbol_valid: true, symbol: 10u64, is_named_scalar: true, is_declared: true, scalar_tag: 64u64 }];
     assert_true(|entry|::validate_const_binders(@binders[..]) == |cs|::CS_OK);
 }
+
+machine fill_const_binders_rev(
+    binders: @mutable [|cs|::ConstBinderRow],
+    idx: u64,
+    count: u64
+)
+    requires count <= 1000u64 && count <= binders.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            binders[idx] = |cs|::ConstBinderRow {
+                symbol_valid: true,
+                symbol: (count - idx) * 10u64,
+                is_named_scalar: true,
+                is_declared: true,
+                scalar_tag: 64u64
+            };
+            fill_const_binders_rev(binders, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_eq_chain(
+    eqs: @mutable [|cs|::TypeEquationRow],
+    deps: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires count <= 1000u64 && count <= eqs.length && count <= deps.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let has_dep: bool = idx + 1u64 < count;
+            let dep_len: u64 =
+                match has_dep {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+            eqs[idx] = |cs|::TypeEquationRow {
+                param_valid: true,
+                param_symbol: 1000u64 + idx,
+                param_in_scope: true,
+                param_is_rigid: true,
+                def_valid: true,
+                dep_start: idx,
+                dep_len: dep_len
+            };
+            deps[idx] = 1000u64 + idx + 1u64;
+            fill_eq_chain(eqs, deps, idx + 1u64, count)
+        }
+    }
+}
+
+machine dirty_u64_slice(
+    buf: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = val;
+            dirty_u64_slice(buf, val, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_const_scope_and_type_equation_topo()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    // 24 unsorted const binders validated via O(N log N) heapsort scratch check.
+    mutable binders: [|cs|::ConstBinderRow; 24];
+    mutable scratch_syms: [u64; 24];
+    fill_const_binders_rev(@mutable binders[..], 0u64, 24u64);
+    assert_true(|entry|::validate_const_binders_with_scratch(@binders[..], @mutable scratch_syms[..]) == |cs|::CS_OK);
+
+    // Negative twin: undersized scratch fails closed (`CS_FOREIGN`).
+    assert_true(|entry|::validate_const_binders_with_scratch(@binders[..], @mutable scratch_syms[0u64..10u64]) == |cs|::CS_FOREIGN);
+
+    // Negative twin: duplicate binder in unsorted input rejected (`CS_FOREIGN`).
+    binders[23u64] = binders[5u64];
+    assert_true(|entry|::validate_const_binders_with_scratch(@binders[..], @mutable scratch_syms[..]) == |cs|::CS_FOREIGN);
+
+    // `prepare_const_scope` supports extra_scalar_binders beyond the legacy 100,000 cap.
+    let formals: [|cs|::FormalShapeRow; 1] = [|cs|::FormalShapeRow { declared: true, erased: false, borrowed: false }];
+    mutable out_binds: [|cs|::ConstBindingOut; 1];
+    let big_res: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[0u64..0u64], 0u64, 500000u64, true, @mutable out_binds[..]);
+    assert_true(big_res.status == |cs|::CS_OK && big_res.total_value_ids == 500002u64);
+
+    // 24-equation dependency chain 0 -> 1 -> ... -> 23 (> legacy 16-rigid cap).
+    mutable eqs: [|cs|::TypeEquationRow; 24];
+    mutable deps: [u64; 24];
+    fill_eq_chain(@mutable eqs[..], @mutable deps[..], 0u64, 24u64);
+
+    mutable rigid_indices: [u64; 24];
+    mutable states: [u64; 24];
+    mutable stack_node: [u64; 48];
+    mutable stack_fin: [bool; 48];
+    mutable order: [u64; 24];
+    // Pre-dirty `states` to verify scratch clearing.
+    dirty_u64_slice(@mutable states[..], 2u64, 0u64);
+
+    let dag_ok: |cs|::TopoResult = |entry|::assume_type_equations_with_scratch(
+        @eqs[..],
+        @deps[..],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_fin[..],
+        @mutable order[..]
+    );
+    assert_true(dag_ok.status == |cs|::CS_OK && dag_ok.order_count == 24u64);
+    assert_true(order[0u64] == 23u64 && order[1u64] == 22u64 && order[23u64] == 0u64);
+
+    // Close the cycle 23 -> 0: must reject (`CS_REJECTED`).
+    eqs[23u64] = |cs|::TypeEquationRow {
+        param_valid: true,
+        param_symbol: 1023u64,
+        param_in_scope: true,
+        param_is_rigid: true,
+        def_valid: true,
+        dep_start: 23u64,
+        dep_len: 1u64
+    };
+    deps[23u64] = 1000u64;
+    let cyc_res: |cs|::TopoResult = |entry|::assume_type_equations_with_scratch(
+        @eqs[..],
+        @deps[..],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[..],
+        @mutable stack_fin[..],
+        @mutable order[..]
+    );
+    assert_true(cyc_res.status == |cs|::CS_REJECTED);
+
+    // Negative twin: undersized DFS stack on a cyclic graph fails closed (`CS_FOREIGN`)
+    // instead of silently dropping the cycle edge and returning `CS_OK`.
+    let stack_ov: |cs|::TopoResult = |entry|::assume_type_equations_with_scratch(
+        @eqs[..],
+        @deps[..],
+        @mutable rigid_indices[..],
+        @mutable states[..],
+        @mutable stack_node[0u64..8u64],
+        @mutable stack_fin[0u64..8u64],
+        @mutable order[..]
+    );
+    assert_true(stack_ov.status == |cs|::CS_FOREIGN);
+}
+
