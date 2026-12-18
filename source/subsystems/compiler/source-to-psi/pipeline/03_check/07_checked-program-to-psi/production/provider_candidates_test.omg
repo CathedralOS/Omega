@@ -146,6 +146,8 @@ machine check_selection(
     // remains a distinct machine with its own proof declaration.
     |fixtures|::require_ok(bufs.workspace.scratch.checked_boundary_count == 1);
     |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_machines[0].has_declaration);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_machines[0].has_owning_service && bufs.workspace.reopen.tables.boundary_machines[0].owning_service == 1);
+    |fixtures|::require_ok(bufs.workspace.reopen.tables.services[0].identity == bufs.workspace.reopen.tables.provider_candidates[0].receiving_application);
     |fixtures|::require_ok(bufs.workspace.reopen.tables.boundary_envelopes[0].present && bufs.workspace.reopen.tables.boundary_envelopes[0].owner_id == 1);
     let written: u64 = published.result.written;
     |fixtures|::require_ok(written > 0 && written <= bufs.out_bytes.length);
