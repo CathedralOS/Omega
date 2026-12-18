@@ -101,6 +101,58 @@ public machine riscv64_bind_enter_leave_into(
     |bnd|::rv_bind_enter_leave_into(out, count, entering, frame_size, saved_int, saved_float)
 }
 
+public machine riscv64_emit_bound_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    inst: |bnd|::RvBoundInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bnd|::rv_emit_bound_into(out, count, inst)
+}
+
+public machine riscv64_bind_adjust_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    destination: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bnd|::rv_bind_adjust_into(out, count, destination, base, offset)
+}
+
+public machine riscv64_bind_stack_int_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    is_load: bool,
+    reg_num: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bnd|::rv_bind_stack_int_into(out, count, is_load, reg_num, base, offset)
+}
+
+public machine riscv64_bind_stack_float_into(
+    out: @mutable [|bnd|::RvBoundInst],
+    count: u64,
+    is_load: bool,
+    reg_num: u8,
+    base: u8,
+    offset: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |bnd|::rv_bind_stack_float_into(out, count, is_load, reg_num, base, offset)
+}
+
 public machine riscv64_optimize_fallthrough_jumps(
     machine_id: i64,
     prologue_len: u64,
@@ -147,4 +199,29 @@ public machine riscv64_select_float_compare_into(
     ensures result <= out.length
 {
     |prog|::rv_select_float_compare_into(out, count, dest, precision, cmp_op, left, right)
+}
+
+public machine riscv64_select_float_copy_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |prog|::rv_select_float_copy_into(out, count, dest, src)
+}
+
+public machine riscv64_select_float_constant_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    precision: u8,
+    bits: i64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    |prog|::rv_select_float_constant_into(out, count, dest, precision, bits)
 }
