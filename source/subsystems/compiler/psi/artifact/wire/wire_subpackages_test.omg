@@ -1,4 +1,10 @@
 use wire_subpackages.omg as sub;
+use wire_entrypoints.omg as entry;
+use interface_summary.omg as sec6;
+use loading_and_sections.omg as loading;
+use modular_interface.omg as modular;
+use observation_profile.omg as obs;
+use verification.omg as ver;
 use {psi_wire_assembly_exit}/assembly_exit.omg as w_aex;
 use {psi_wire_suspension_wire}/suspension_wire.omg as w_susp;
 use {psi_wire_proof_scope_wire}/proof_scope_wire.omg as w_psw;
@@ -170,4 +176,53 @@ public machine test_all_35_artifact_wire_nested_subpackages()
 
     // 35. identity_formations
     assert_true(|sub|::wire_validate_empty_identity_catalog() == 0u64);
+}
+
+public machine test_wire_root_entrypoints_wiring()
+    satisfies WireSubpackagesTests::run
+    crashes? Trap
+{
+    // 1. interface_summary: valid machine summary passes; zero machine_id fails closed.
+    mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
+    assert_true(!|entry|::machine_summary_valid(ms));
+    ms.machine_id = 1u64;
+    assert_true(|entry|::machine_summary_valid(ms));
+    assert_true(|entry|::encoded_interface_summary_len(0u64, 0u64, 0u64) > 0u64);
+
+    // 2. loading_and_sections: default limits admit input; exceeded cap fails closed.
+    mutable lim: |loading|::PsiLoadLimits = |entry|::psi_load_limits_default();
+    let ok_open: |loading|::LoadAccountOpenResult = |entry|::load_account_open(lim, 64u64);
+    assert_true(ok_open.status == |loading|::LOAD_OK);
+    let ok_charge: |loading|::LoadChargeResult = |entry|::load_account_charge(ok_open.account, 10u64);
+    assert_true(ok_charge.status == |loading|::LOAD_OK && ok_charge.account.used == 10u64);
+    lim.has_max_input_bytes = true;
+    lim.max_input_bytes = 32u64;
+    let bad_open: |loading|::LoadAccountOpenResult = |entry|::load_account_open(lim, 64u64);
+    assert_true(bad_open.status == |loading|::LOAD_ERR_INPUT_TOO_LARGE);
+
+    // 3. modular_interface: empty emission has zero lengths.
+    let em: |modular|::Emission = |entry|::modular_interface_empty();
+    assert_true(em.summary_bytes == 0u64 && em.container_bytes == 0u64);
+
+    // 4. observation_profile: bool schema passes; zero-bit unsigned fails closed.
+    assert_true(|entry|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 1u16) == |obs|::OBS_OK);
+    assert_true(|entry|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    let empty_args: [|obs|::ObservationInputArg; 0] = [];
+    assert_true(!|entry|::obs_is_port_write_arguments(@empty_args[..]));
+
+    // 5. verification: strictly increasing citation keys pass; unsorted fails closed.
+    let ok_keys: [|ver|::TheoremCitationKey; 2] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 1u32 }
+    ];
+    let bad_keys: [|ver|::TheoremCitationKey; 2] = [
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 2u64, proof_position: 0u32 },
+        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 1u64, proof_position: 0u32 }
+    ];
+    assert_true(|entry|::validate_citation_order(@ok_keys[..]) == |ver|::VERIFY_OK);
+    assert_true(|entry|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
+
+    // 6. wire_subpackages: matching seal passes; mismatched seal fails closed.
+    assert_true(|entry|::wire_obligation_seal_intact(42u64, 42u64));
+    assert_true(!|entry|::wire_obligation_seal_intact(42u64, 43u64));
 }
