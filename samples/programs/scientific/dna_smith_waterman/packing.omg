@@ -1,0 +1,117 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// The first base occupies the highest used pair. Keep length separately so
+// leading adenines (00) survive the round trip.
+public data Packed {
+    bits: u64 in |numeric_policy|::Wrapping;
+    length: u64;
+}
+
+machine code(
+    base: u8
+) -> u64 {
+    transition base {
+        65 -> 0,
+        67 -> 1,
+        71 -> 2,
+        84 -> 3,
+        _ -> 4
+    }
+}
+
+machine letter(
+    pair: u64
+) -> u8 {
+    transition pair {
+        0 -> 65,
+        1 -> 67,
+        2 -> 71,
+        _ -> 84
+    }
+}
+
+public machine encode(
+    sequence: @[u8],
+    packed: @mutable Packed
+) -> bool
+    terminates?
+{
+    packed.bits = 0u64 as + |numeric_policy|::Wrapping;
+    packed.length = 0;
+    transition sequence.length <= 32 {
+        true -> scan(sequence, packed, 0),
+        _ -> false
+    }
+
+    machine scan(
+        sequence: @[u8],
+        packed: @mutable Packed,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < sequence.length {
+            true -> append(sequence, packed, index, code(sequence[index])),
+            _ -> finish(sequence, packed)
+        }
+    }
+    machine append(
+        sequence: @[u8],
+        packed: @mutable Packed,
+        index: u64,
+        pair: u64
+    ) -> bool
+        terminates?
+        requires index < sequence.length
+    {
+        packed.bits = (packed.bits << 2) | (pair as + |numeric_policy|::Wrapping);
+        transition pair < 4 {
+            true -> scan(sequence, packed, index + 1),
+            _ -> false
+        }
+    }
+    machine finish(
+        sequence: @[u8],
+        packed: @mutable Packed
+    ) -> bool {
+        packed.length = sequence.length;
+        true
+    }
+}
+
+public machine decode(
+    packed: @Packed,
+    bases: @mutable [u8; 32]
+) -> bool
+    terminates?
+{
+    transition packed.length <= 32 {
+        true -> extract(packed.bits, packed.length, bases),
+        _ -> false
+    }
+    machine extract(
+        bits: u64 in |numeric_policy|::Wrapping,
+        count: u64,
+        bases: @mutable [u8; 32]
+    ) -> bool
+        terminates?
+    {
+        transition count > 0 && count <= 32 {
+            true -> store(bits, count - 1, bases),
+            _ -> true
+        }
+    }
+    machine store(
+        bits: u64 in |numeric_policy|::Wrapping,
+        index: u64,
+        bases: @mutable [u8; 32]
+    ) -> bool
+        terminates?
+        requires index < 32
+    {
+        bases[index] = letter((bits & 3) as - |numeric_policy|::Wrapping);
+        transition {
+            _ -> extract(bits >> 2, index, bases)
+        }
+    }
+}

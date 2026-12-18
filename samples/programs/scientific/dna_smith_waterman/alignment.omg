@@ -1,0 +1,330 @@
+// A fresh, zero-initialized grid supplies the local restart boundary.
+// State 0 follows the best score, 1 consumes a query base, 2 a reference base.
+data Cell [copy] {
+    best: u64;
+    vertical: u64;
+    horizontal: u64;
+    direction: u8;
+    above_state: u8;
+    left_state: u8;
+}
+
+data Grid {
+    cells: [[Cell; 33]; 33];
+}
+
+public data Alignment {
+    score: u64;
+    query_start: u64;
+    reference_start: u64;
+    query_end: u64;
+    reference_end: u64;
+    query_row: [u8; 64];
+    reference_row: [u8; 64];
+    offset: u64;
+}
+
+// Nonpositive gap states cannot beat a restart. Opening costs four,
+// including the first column. Each subsequent column costs one.
+machine penalize(
+    score: u64,
+    cost: u64
+) -> u64 {
+    transition score > cost {
+        true -> (score - cost),
+        _ -> 0
+    }
+}
+
+machine maximum(
+    first: u64,
+    second: u64
+) -> u64 {
+    transition first > second {
+        true -> (first),
+        _ -> (second)
+    }
+}
+
+machine substitute(
+    previous: u64,
+    equal: bool
+) -> u64 {
+    transition equal {
+        true -> (previous +% 3u64),
+        _ -> penalize(previous, 2)
+    }
+}
+
+machine predecessor(
+    opened: u64,
+    extended: u64,
+    state: u8
+) -> u8 {
+    transition extended > opened {
+        true -> (state),
+        _ -> 0
+    }
+}
+
+machine direction(
+    diagonal: u64,
+    vertical: u64,
+    horizontal: u64
+) -> u8 {
+    transition diagonal >= vertical && diagonal >= horizontal {
+        true -> 0,
+        _ -> gap(vertical, horizontal)
+    }
+    machine gap(
+        vertical: u64,
+        horizontal: u64
+    ) -> u8 {
+        transition vertical >= horizontal {
+            true -> 1,
+            _ -> 2
+        }
+    }
+}
+
+machine evaluate(
+    diagonal: u64,
+    above: Cell,
+    left: Cell
+) -> Cell {
+    let open_above: u64 = penalize(above.best, 4);
+    let extend_above: u64 = penalize(above.vertical, 1);
+    let open_left: u64 = penalize(left.best, 4);
+    let extend_left: u64 = penalize(left.horizontal, 1);
+    let vertical: u64 = maximum(open_above, extend_above);
+    let horizontal: u64 = maximum(open_left, extend_left);
+    Cell {
+        best: maximum(diagonal, maximum(vertical, horizontal)),
+        vertical: vertical,
+        horizontal: horizontal,
+        direction: direction(diagonal, vertical, horizontal),
+        above_state: predecessor(open_above, extend_above, 1),
+        left_state: predecessor(open_left, extend_left, 2)
+    }
+}
+
+public machine align(
+    query: @[u8],
+    reference: @[u8],
+    path: @mutable Alignment
+) -> bool
+    terminates?
+{
+    mutable grid: Grid;
+    path.score = 0;
+    path.query_end = 0;
+    path.reference_end = 0;
+    transition query.length <= 32 && reference.length <= 32 {
+        true -> visit(query, reference, @mutable grid, path, 1, 1),
+        _ -> false
+    }
+    machine visit(
+        query: @[u8],
+        reference: @[u8],
+        grid: @mutable Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64
+    ) -> bool
+        terminates?
+    {
+        transition row <= query.length && row > 0 && row <= 32 {
+            true -> across(query, reference, grid, path, row, column),
+            _ -> traceback(query, reference, grid, path, path.query_end, path.reference_end, 64, 0)
+        }
+    }
+    machine across(
+        query: @[u8],
+        reference: @[u8],
+        grid: @mutable Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64
+    ) -> bool
+        terminates?
+        requires row > 0 && row <= 32 && row <= query.length
+    {
+        transition column <= reference.length && column > 0 && column <= 32 {
+            true -> fill(query, reference, grid, path, row, column),
+            _ -> visit(query, reference, grid, path, row + 1, 1)
+        }
+    }
+    machine fill(
+        query: @[u8],
+        reference: @[u8],
+        grid: @mutable Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64
+    ) -> bool
+        terminates?
+        requires row > 0 && row <= 32 && row <= query.length, column > 0 && column <= 32 && column <= reference.length
+    {
+        let equal: bool = query[row - 1] == reference[column - 1];
+        let diagonal: u64 = substitute(grid.cells[row - 1][column - 1].best, equal);
+        let cell: Cell = evaluate(diagonal, grid.cells[row - 1][column], grid.cells[row][column - 1]);
+        grid.cells[row][column] = cell;
+        transition cell.best > path.score {
+            true -> remember(query, reference, grid, path, row, column, cell.best),
+            _ -> visit(query, reference, grid, path, row, column + 1)
+        }
+    }
+    machine remember(
+        query: @[u8],
+        reference: @[u8],
+        grid: @mutable Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        score: u64
+    ) -> bool
+        terminates?
+        requires column <= 32
+    {
+        path.score = score;
+        path.query_end = row;
+        path.reference_end = column;
+        transition {
+            _ -> visit(query, reference, grid, path, row, column + 1)
+        }
+    }
+}
+
+// Write backwards from the end of both buffers to leave the aligned
+// suffixes in reading order. An extension overrides the local winner.
+machine traceback(
+    query: @[u8],
+    reference: @[u8],
+    grid: @Grid,
+    path: @mutable Alignment,
+    row: u64,
+    column: u64,
+    offset: u64,
+    state: u8
+) -> bool
+    terminates?
+{
+    transition row <= 32 && column <= 32 {
+        true -> inspect(query, reference, grid, path, row, column, offset, state, grid.cells[row][column]),
+        _ -> false
+    }
+    machine inspect(
+        query: @[u8],
+        reference: @[u8],
+        grid: @Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        offset: u64,
+        state: u8,
+        cell: Cell
+    ) -> bool
+        terminates?
+    {
+        transition cell.best == 0 {
+            true -> finish(path, row, column, offset),
+            _ -> advance(query, reference, grid, path, row, column, offset, state, cell)
+        }
+    }
+    machine finish(
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        offset: u64
+    ) -> bool {
+        path.query_start = row;
+        path.reference_start = column;
+        path.offset = offset;
+        true
+    }
+    machine advance(
+        query: @[u8],
+        reference: @[u8],
+        grid: @Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        offset: u64,
+        state: u8,
+        cell: Cell
+    ) -> bool
+        terminates?
+    {
+        transition row > 0 && row <= query.length && column > 0 && column <= reference.length && offset > 0 && offset <= 64 {
+            true -> emit(query, reference, grid, path, row, column, offset - 1, choose(state, cell.direction), cell),
+            _ -> false
+        }
+    }
+    machine choose(
+        state: u8,
+        winner: u8
+    ) -> u8 {
+        transition state == 0 {
+            true -> (winner),
+            _ -> (state)
+        }
+    }
+    machine emit(
+        query: @[u8],
+        reference: @[u8],
+        grid: @Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        index: u64,
+        move: u8,
+        cell: Cell
+    ) -> bool
+        terminates?
+        requires row > 0 && row <= query.length, column > 0 && column <= reference.length, index < 64
+    {
+        path.query_row[index] = query[row - 1];
+        path.reference_row[index] = reference[column - 1];
+        transition move {
+            1 -> vertical(query, reference, grid, path, row - 1, column, index, cell.above_state),
+            2 -> horizontal(query, reference, grid, path, row, column - 1, index, cell.left_state),
+            _ -> traceback(query, reference, grid, path, row - 1, column - 1, index, 0)
+        }
+    }
+    machine vertical(
+        query: @[u8],
+        reference: @[u8],
+        grid: @Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        index: u64,
+        state: u8
+    ) -> bool
+        terminates?
+        requires index < 64
+    {
+        path.reference_row[index] = 45;
+        transition {
+            _ -> traceback(query, reference, grid, path, row, column, index, state)
+        }
+    }
+    machine horizontal(
+        query: @[u8],
+        reference: @[u8],
+        grid: @Grid,
+        path: @mutable Alignment,
+        row: u64,
+        column: u64,
+        index: u64,
+        state: u8
+    ) -> bool
+        terminates?
+        requires index < 64
+    {
+        path.query_row[index] = 45;
+        transition {
+            _ -> traceback(query, reference, grid, path, row, column, index, state)
+        }
+    }
+}
