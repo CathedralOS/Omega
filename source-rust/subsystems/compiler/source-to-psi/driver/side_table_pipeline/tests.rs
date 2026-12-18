@@ -4900,8 +4900,7 @@ fn stage05_publication_and_refusal_twins() {
     let call = "forward::<8u64>(value)";
     let invalid = source.replace("forward::<N>(value)", call);
     let errors = publish_additive_portable_for_entry(&invalid, "main", true)
-        .err()
-        .expect("different generic implementations must not publish");
+        .expect_err("different generic implementations must not publish");
     for (expression, expected) in [
         (
             "value",
