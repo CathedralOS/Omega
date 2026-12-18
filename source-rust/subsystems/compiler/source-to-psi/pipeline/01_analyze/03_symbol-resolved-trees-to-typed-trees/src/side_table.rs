@@ -5997,7 +5997,6 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn check_conformance_member_callback_binders(
         &mut self,
         trait_sig_handle: syntax_trees::item::StateSignatureHandle,
@@ -6243,7 +6242,6 @@ impl<'input> SideTableTyper<'input> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn canonicalize_binder_type(
         &mut self,
         type_ref: TypeReferenceHandle,

@@ -1,41 +1,97 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct DeclaredCallSite<'a, 'i> {
+    pub(super) machine: &'a TerminalMachine,
+    pub(super) operation: &'a Operation,
+    pub(super) allocation_id: usize,
+    pub(super) call: &'a terminal_psi::ModuleInvocationInputs<'i, TargetMachineCallable>,
+    pub(super) may_have_crashed: bool,
+    pub(super) preceded_by_crash_or_wait: bool,
+}
+
+pub(super) struct CallLockFlowState<'a> {
+    pub(super) places: &'a mut Facts<PlaceId, LockBinding>,
+    pub(super) held: &'a mut Vec<(LockResource, SpinCondition)>,
+    pub(super) def_stores: &'a mut Vec<(LockResource, Scalar)>,
+    pub(super) mask: &'a mut MaskState,
+    pub(super) enables_interrupts: &'a mut bool,
+    pub(super) call_definitely_enables: &'a mut bool,
+    pub(super) all_acquires: &'a mut Vec<LockResource>,
+    pub(super) all_constraints: &'a mut Vec<LockOrderEdge<LockResource>>,
+    pub(super) all_unmasked: &'a mut Vec<(LockResource, MachineId, OperationId)>,
+    pub(super) events: &'a mut Vec<ProtocolEvent<LockResource>>,
+}
+
+pub(super) struct CallDiagnosticsAndSpinState<'a> {
+    pub(super) unknown_while_holding: &'a mut Option<(MachineId, OperationId)>,
+    pub(super) unknown_call: &'a mut Option<(MachineId, OperationId)>,
+    pub(super) opaque_boundary_call: &'a mut Option<(MachineId, OperationId)>,
+    pub(super) unresolved_binding: &'a mut Option<PrivateWaitFailure>,
+    pub(super) spin_state: &'a mut ObservedSpinState,
+}
+
+pub(super) struct CallAsyncAndWriteState<'a> {
+    pub(super) prepared_workers: &'a mut Vec<PreparedWorker>,
+    pub(super) callee_prepares_workers: &'a mut bool,
+    pub(super) cycle_wait_formals: &'a mut Vec<usize>,
+    pub(super) async_backed: &'a mut Vec<AsyncBackedField<LockResource>>,
+    pub(super) guaranteed_writes: &'a mut Vec<LockResource>,
+    pub(super) path_writes: &'a mut Vec<LockResource>,
+    pub(super) guaranteed_write_effects: &'a mut Vec<(LockResource, WriteEffect)>,
+    pub(super) place_case: &'a mut Facts<PlaceId, semantic_vocabulary::StructuralCaseId>,
+    pub(super) place_returned_case_preds:
+        &'a mut Facts<PlaceId, Vec<ReturnedCasePredicate<LockResource>>>,
+    pub(super) spawns_async_callbacks: &'a mut bool,
+}
+
 impl<'m, 'b> Analyzer<'m, 'b> {
-    #[allow(clippy::too_many_arguments)]
-    pub(in super::super) fn step_declared_call(
+    pub(super) fn step_declared_call(
         &mut self,
-        machine: &TerminalMachine,
-        op: &Operation,
-        alloc_id: usize,
-        call: &terminal_psi::ModuleInvocationInputs<'_, TargetMachineCallable>,
-        places: &mut Facts<PlaceId, LockBinding>,
-        held: &mut Vec<(LockResource, SpinCondition)>,
-        def_stores: &mut Vec<(LockResource, Scalar)>,
-        mask: &mut MaskState,
-        enables_interrupts: &mut bool,
-        all_acquires: &mut Vec<LockResource>,
-        all_constraints: &mut Vec<LockOrderEdge<LockResource>>,
-        all_unmasked: &mut Vec<(LockResource, MachineId, OperationId)>,
-        events: &mut Vec<ProtocolEvent<LockResource>>,
-        unknown_while_holding: &mut Option<(MachineId, OperationId)>,
-        unknown_call: &mut Option<(MachineId, OperationId)>,
-        opaque_boundary_call: &mut Option<(MachineId, OperationId)>,
-        unresolved_binding: &mut Option<PrivateWaitFailure>,
-        spin_state: &mut ObservedSpinState,
-        prepared_workers: &mut Vec<PreparedWorker>,
-        callee_prepares_workers: &mut bool,
-        cycle_wait_formals: &mut Vec<usize>,
-        async_backed: &mut Vec<AsyncBackedField<LockResource>>,
-        guaranteed_writes: &mut Vec<LockResource>,
-        path_writes: &mut Vec<LockResource>,
-        guaranteed_write_effects: &mut Vec<(LockResource, WriteEffect)>,
-        place_case: &mut Facts<PlaceId, semantic_vocabulary::StructuralCaseId>,
-        place_returned_case_preds: &mut Facts<PlaceId, Vec<ReturnedCasePredicate<LockResource>>>,
-        call_definitely_enables: &mut bool,
-        spawns_async_callbacks: &mut bool,
-        may_have_crashed: bool,
-        preceded_by_crash_or_wait: bool,
+        site: DeclaredCallSite<'_, '_>,
+        flow: CallLockFlowState<'_>,
+        diagnostics: CallDiagnosticsAndSpinState<'_>,
+        effects: CallAsyncAndWriteState<'_>,
     ) -> (bool, bool) {
+        let DeclaredCallSite {
+            machine,
+            operation: op,
+            allocation_id: alloc_id,
+            call,
+            may_have_crashed,
+            preceded_by_crash_or_wait,
+        } = site;
+        let CallLockFlowState {
+            places,
+            held,
+            def_stores,
+            mask,
+            enables_interrupts,
+            call_definitely_enables,
+            all_acquires,
+            all_constraints,
+            all_unmasked,
+            events,
+        } = flow;
+        let CallDiagnosticsAndSpinState {
+            unknown_while_holding,
+            unknown_call,
+            opaque_boundary_call,
+            unresolved_binding,
+            spin_state,
+        } = diagnostics;
+        let CallAsyncAndWriteState {
+            prepared_workers,
+            callee_prepares_workers,
+            cycle_wait_formals,
+            async_backed,
+            guaranteed_writes,
+            path_writes,
+            guaranteed_write_effects,
+            place_case,
+            place_returned_case_preds,
+            spawns_async_callbacks,
+        } = effects;
         if let TargetMachineCallable::Boundary(slot) = call.callee {
             for (cb_id, mut mutations) in
                 crate::synchronization::async_workers::async_mutating_callback_fields(

@@ -8531,7 +8531,6 @@ fn resolve_structural_place_with_version(
     Some((scope.place_version, root, path, record_id))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_record_identity_propositions(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
