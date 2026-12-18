@@ -77,6 +77,91 @@ public machine sic_intf_pair_cmp(
     |intf|::intf_pair_cmp(a, b)
 }
 
+public machine sic_intf_cursors_init(
+) -> |intf|::InterferenceCursors
+    ensures result.run_count == 0u64 && result.edge_count == 0u64
+{
+    |intf|::intf_cursors_init()
+}
+
+public machine sic_intf_push_into(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable |intf|::InterferenceCursors,
+    pair: |intf|::VirtualInterference
+) -> bool
+    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+{
+    |intf|::intf_push_into(lower_ids, run_ends, higher_ids, cursors, pair)
+}
+
+public machine sic_intf_extend_lower_run_into(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable |intf|::InterferenceCursors,
+    lower: u32,
+    highers: @[u32]
+) -> bool
+    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+{
+    |intf|::intf_extend_lower_run_into(lower_ids, run_ends, higher_ids, cursors, lower, highers)
+}
+
+public machine sic_intf_get_from(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    run_count: u64,
+    edge_count: u64,
+    index: u64
+) -> |intf|::OptionalInterference
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
+{
+    |intf|::intf_get_from(lower_ids, run_ends, higher_ids, run_count, edge_count, index)
+}
+
+public machine sic_intf_binary_search_sorted_from(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    run_count: u64,
+    edge_count: u64,
+    target: |intf|::VirtualInterference
+) -> |intf|::BinarySearchResult
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
+{
+    |intf|::intf_binary_search_sorted_from(lower_ids, run_ends, higher_ids, run_count, edge_count, target)
+}
+
+public machine sic_intf_is_strictly_sorted_from(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    run_count: u64,
+    edge_count: u64
+) -> bool
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
+{
+    |intf|::intf_is_strictly_sorted_from(lower_ids, run_ends, higher_ids, run_count, edge_count)
+}
+
+public machine sic_intf_sort_and_dedup_into(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable |intf|::InterferenceCursors,
+    scratch: @mutable [|intf|::VirtualInterference]
+)
+    requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+{
+    |intf|::intf_sort_and_dedup_into(lower_ids, run_ends, higher_ids, cursors, scratch);
+}
+
 // 3. invariants.omg
 public machine sic_invariant_scratch_init(
     s: @mutable |inv|::SelectedInvariantScratch
