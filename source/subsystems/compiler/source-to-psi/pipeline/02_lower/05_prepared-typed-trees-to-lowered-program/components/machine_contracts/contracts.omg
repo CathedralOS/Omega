@@ -466,3 +466,72 @@ public machine result_value_id(
 {
     count_scalar_formals_loop(slots, 0u64, 0u64) + 1u64
 }
+
+// =========================================================================
+// Reference-projected sum-case `in` membership lowering (PR #21434 `81f133398b0`)
+// Mirrors `side_table_lowering/contracts.rs::lower_membership` peeling a single
+// `StorageShape::Reference` via `project_record` for sum-case `in` predicates.
+// =========================================================================
+
+public const SUBJECT_SHAPE_DIRECT_SUM: u64 = 0u64;
+public const SUBJECT_SHAPE_REF_TO_SUM: u64 = 1u64;
+public const SUBJECT_SHAPE_OTHER: u64 = 2u64;
+
+public data SumCaseMembershipInput [copy] {
+    subject_shape: u64;
+    subject_record_id: u64;
+    referent_record_id: u64;
+    variant_belongs_to_sum: bool;
+}
+
+public data SumCaseMembershipResult [copy] {
+    status: u64;
+    needs_project_record: bool;
+    resolved_sum_record_id: u64;
+}
+
+public machine peel_reference_sum_case_membership(
+    input: SumCaseMembershipInput
+) -> SumCaseMembershipResult {
+    match !input.variant_belongs_to_sum {
+        true -> SumCaseMembershipResult {
+                status: MC_REJECT,
+                needs_project_record: false,
+                resolved_sum_record_id: 0u64
+            },
+        false ->
+            match input.subject_shape {
+                0u64 ->
+                    match input.subject_record_id != 0u64 {
+                        true -> SumCaseMembershipResult {
+                                status: MC_OK,
+                                needs_project_record: false,
+                                resolved_sum_record_id: input.subject_record_id
+                            },
+                        false -> SumCaseMembershipResult {
+                                status: MC_REJECT,
+                                needs_project_record: false,
+                                resolved_sum_record_id: 0u64
+                            }
+                    },
+                1u64 ->
+                    match input.referent_record_id != 0u64 {
+                        true -> SumCaseMembershipResult {
+                                status: MC_OK,
+                                needs_project_record: true,
+                                resolved_sum_record_id: input.referent_record_id
+                            },
+                        false -> SumCaseMembershipResult {
+                                status: MC_REJECT,
+                                needs_project_record: false,
+                                resolved_sum_record_id: 0u64
+                            }
+                    },
+                _ -> SumCaseMembershipResult {
+                        status: MC_REJECT,
+                        needs_project_record: false,
+                        resolved_sum_record_id: 0u64
+                    }
+            }
+    }
+}

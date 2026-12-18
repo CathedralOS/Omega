@@ -4715,7 +4715,46 @@ machine builtin_function_call_return_type(
         true -> |tside|::TYPE_U64,
         false -> {
             let name_id: u32 = resolved.symbol_name[sym_slot];
+            let parent_sym: u32 = resolved.symbol_parent[sym_slot];
+            let parent_slot: u64 = (parent_sym -| 1u32) as u64;
+            let parent_is_quotient: bool = match parent_sym != |rside|::SYMBOL_NONE && parent_slot < limit && parent_slot < |rside|::MAX_SYMBOLS {
+                true ->
+                    resolved.symbol_kind[parent_slot] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(
+                        @resolved.names,
+                        resolved.symbol_name[parent_slot],
+                        "Quotient"
+                    ),
+                false -> false
+            };
+            let is_quotient_intrinsic: bool = parent_is_quotient && (|rside|::name_equals(@resolved.names, name_id, "lift") || |rside|::name_equals(
+                @resolved.names,
+                name_id,
+                "define"
+            ));
             match {
+                is_quotient_intrinsic -> {
+                    let first_static_slot: u64 = (value.machine_arguments.start.arena_index -| 1u32) as u64;
+                    match value.machine_arguments.count > 0u32 && value.machine_arguments.start.arena_index > 0u32 && first_static_slot < resolved.static_syms.length {
+                        true -> {
+                            let op_sym: u32 = resolved.static_syms[first_static_slot];
+                            let op_sig_ty: u32 = match op_sym != |rside|::SYMBOL_NONE {
+                                true -> |type_declarations|::get_sym_type(typed, op_sym),
+                                false -> |tside|::TYPE_NONE
+                            };
+                            match op_sig_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, op_sig_ty) == |tside|::TY_KIND_MACHINE {
+                                true -> {
+                                    let op_ret_ty: u32 = |tside|::type_data_c(@typed.pool, op_sig_ty);
+                                    match op_ret_ty != |tside|::TYPE_NONE {
+                                        true -> op_ret_ty,
+                                        false -> |tside|::TYPE_UNIT
+                                    }
+                                },
+                                false -> |tside|::TYPE_UNIT
+                            }
+                        },
+                        false -> |tside|::TYPE_UNIT
+                    }
+                },
                 |rside|::name_equals(@resolved.names, name_id, "code_layout") -> {
                     let layout_sym: u32 = lookup_data_symbol_by_name(resolved, "CodeLayout");
                     match layout_sym != |rside|::SYMBOL_NONE {

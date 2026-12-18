@@ -621,3 +621,82 @@ public machine test_wired_all_rankings_and_theorems_entrypoints()
     assert_true(|ep|::validate_theorem_contract_header(ok_hdr) == |thm|::THM_OK);
     assert_true(|ep|::validate_theorem_contract_header(bad_hdr) == |thm|::THM_REJECT);
 }
+
+public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    // Positive twin: theorem-typed Value parameter (`Lemma: DoubleNonnegative`) preserves requires order and assigns erased formal index.
+    let thm_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+        is_value_type_param: true,
+        annotation_resolves_to_theorem: true,
+        authored_requires_count: 2u64,
+        authored_ensures_count: 1u64,
+        existing_erased_proof_formals: 1u64,
+        mathematical_carrier_count: 1u64
+    });
+    assert_true(thm_param.status == |thm|::THM_OK && thm_param.param_kind == |thm|::PARAM_KIND_THEOREM_VALUE && thm_param.erased_proof_formal_index == 1u64
+        && thm_param.preserved_requires_count == 2u64);
+
+    // Ordinary runtime value generic parameter stays PARAM_KIND_RUNTIME_VALUE.
+    let runtime_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+        is_value_type_param: true,
+        annotation_resolves_to_theorem: false,
+        authored_requires_count: 0u64,
+        authored_ensures_count: 0u64,
+        existing_erased_proof_formals: 0u64,
+        mathematical_carrier_count: 0u64
+    });
+    assert_true(runtime_param.status == |thm|::THM_OK && runtime_param.param_kind == |thm|::PARAM_KIND_RUNTIME_VALUE);
+
+    // Negative twin: theorem parameter with zero ensures clauses fails closed.
+    let bad_thm_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
+        is_value_type_param: true,
+        annotation_resolves_to_theorem: true,
+        authored_requires_count: 1u64,
+        authored_ensures_count: 0u64,
+        existing_erased_proof_formals: 0u64,
+        mathematical_carrier_count: 1u64
+    });
+    assert_true(bad_thm_param.status == |thm|::THM_REJECT);
+
+    // ProofSupply binding positive/negative twins.
+    let supply_ok: |thm|::TheoremProofSupplyResult = |thm|::bind_theorem_proof_supply_argument(|thm|::TheoremProofSupplyInput {
+        expected_theorem_param_count: 1u64,
+        supplied_proof_arg_count: 1u64,
+        supply_source_kind: |thm|::SRC_NAMED,
+        supply_contract_matches: true,
+        formal_index: 0u64,
+        caller_erased_formal_count: 0u64
+    });
+    assert_true(supply_ok.status == |thm|::THM_OK && supply_ok.bound_source_kind == |thm|::SRC_NAMED);
+
+    let supply_bad: |thm|::TheoremProofSupplyResult = |thm|::bind_theorem_proof_supply_argument(|thm|::TheoremProofSupplyInput {
+        expected_theorem_param_count: 1u64,
+        supplied_proof_arg_count: 1u64,
+        supply_source_kind: |thm|::SRC_FORMAL,
+        supply_contract_matches: true,
+        formal_index: 2u64,
+        caller_erased_formal_count: 1u64
+    });
+    assert_true(supply_bad.status == |thm|::THM_REJECT);
+
+    // TheoremApplication lowering positive/negative twins.
+    let call_ok: |thm|::TheoremFormalCallResult = |thm|::lower_theorem_formal_application(|thm|::TheoremFormalCallInput {
+        formal_index: 0u64,
+        erased_proof_formal_count: 1u64,
+        expected_arg_count: 1u64,
+        actual_arg_count: 1u64,
+        is_proof_only_math_lemma: true
+    });
+    assert_true(call_ok.status == |thm|::THM_OK && call_ok.emits_theorem_application && call_ok.skips_scalar_contract_lowering);
+
+    let call_bad: |thm|::TheoremFormalCallResult = |thm|::lower_theorem_formal_application(|thm|::TheoremFormalCallInput {
+        formal_index: 1u64,
+        erased_proof_formal_count: 1u64,
+        expected_arg_count: 1u64,
+        actual_arg_count: 1u64,
+        is_proof_only_math_lemma: false
+    });
+    assert_true(call_bad.status == |thm|::THM_REJECT && !call_bad.emits_theorem_application);
+}

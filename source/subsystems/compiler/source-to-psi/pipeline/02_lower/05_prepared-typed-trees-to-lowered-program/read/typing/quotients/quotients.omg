@@ -297,3 +297,118 @@ public machine plan_executable_quotient_call(
         }
     }
 }
+
+// =========================================================================
+// Side-table Quotient::{lift, define}, IsMere Hedberg lowering, and
+// representation-preserving quotient casts (PR #21434 `81f133398b0`).
+// =========================================================================
+
+public data QuotientLiftCallInput [copy] {
+    op_kind: u64;
+    rep_symbol_valid: bool;
+    rep_purity: MachinePurityMeta;
+    rep_param_count: u64;
+    call_arg_count: u64;
+    rep_return_type_id: u64;
+    expected_return_type_id: u64;
+    has_expected_return_type: bool;
+    carrier_structural_id: u64;
+    quotient_structural_id: u64;
+}
+
+public data QuotientLiftCallResult [copy] {
+    status: u64;
+    result_type_id: u64;
+    aliased_carrier_id: u64;
+}
+
+public data IsMereLoweringInput [copy] {
+    target_valid: bool;
+    target_is_type: bool;
+    carrier_level: u64;
+    has_equality_identity_type: bool;
+}
+
+public data IsMereLoweringResult [copy] {
+    status: u64;
+    pi_binder_count: u64;
+    result_level: u64;
+}
+
+public data QuotientCastIdentityInput [copy] {
+    source_is_quotient: bool;
+    target_is_quotient: bool;
+    source_carrier_id: u64;
+    target_carrier_id: u64;
+    quotient_declared_in_signature: bool;
+}
+
+public data QuotientCastIdentityResult [copy] {
+    status: u64;
+    preserved_carrier_id: u64;
+    emits_identity_law: bool;
+}
+
+// Validates `Quotient::lift` / `Quotient::define` lowering to a checked call
+// to its representative machine with carrier aliasing.
+public machine validate_quotient_lift_call(
+    input: QuotientLiftCallInput
+) -> QuotientLiftCallResult {
+    let op_valid: bool = input.op_kind == OP_DEFINE || input.op_kind == OP_LIFT;
+    let rep_ok: bool = input.rep_symbol_valid && is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
+    let arity_ok: bool = input.call_arg_count == input.rep_param_count;
+    let carrier_ok: bool = input.carrier_structural_id != 0u64 && input.quotient_structural_id != 0u64;
+    let return_ok: bool = !input.has_expected_return_type || input.rep_return_type_id == input.expected_return_type_id;
+    match op_valid && rep_ok && arity_ok && carrier_ok && return_ok {
+        true -> QuotientLiftCallResult {
+                status: STATUS_OK,
+                result_type_id: input.rep_return_type_id,
+                aliased_carrier_id: input.carrier_structural_id
+            },
+        false -> QuotientLiftCallResult {
+                status: STATUS_VIOLATION,
+                result_type_id: 0u64,
+                aliased_carrier_id: 0u64
+            }
+    }
+}
+
+// Lowers `IsMere(T)` into a Hedberg-checkable `Pi(lhs: T, rhs: T) -> Id(T, lhs, rhs)`
+// term shape; fails closed when target is invalid or lacks `Id`.
+public machine lower_is_mere_proposition(
+    input: IsMereLoweringInput
+) -> IsMereLoweringResult {
+    match input.target_valid && input.target_is_type && input.has_equality_identity_type {
+        true -> IsMereLoweringResult {
+                status: STATUS_OK,
+                pi_binder_count: 2u64,
+                result_level: input.carrier_level
+            },
+        false -> IsMereLoweringResult {
+                status: STATUS_VIOLATION,
+                pi_binder_count: 0u64,
+                result_level: 0u64
+            }
+    }
+}
+
+// Validates representation-preserving quotient casts between a quotient type and
+// its underlying carrier `StructuralTypeId`.
+public machine validate_quotient_cast_identity(
+    input: QuotientCastIdentityInput
+) -> QuotientCastIdentityResult {
+    let involves_quotient: bool = input.source_is_quotient || input.target_is_quotient;
+    let carriers_match: bool = input.source_carrier_id != 0u64 && input.source_carrier_id == input.target_carrier_id;
+    match involves_quotient && carriers_match && input.quotient_declared_in_signature {
+        true -> QuotientCastIdentityResult {
+                status: STATUS_OK,
+                preserved_carrier_id: input.source_carrier_id,
+                emits_identity_law: true
+            },
+        false -> QuotientCastIdentityResult {
+                status: STATUS_VIOLATION,
+                preserved_carrier_id: 0u64,
+                emits_identity_law: false
+            }
+    }
+}

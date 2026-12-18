@@ -427,3 +427,43 @@ public machine test_machine_contracts_entrypoints_wiring()
     assert_true(|entry|::prepared_formal_values_match(@row[..], true, @row[..], true));
     assert_true(!|entry|::prepared_formal_values_match(@row[..], true, @row[..], false));
 }
+
+public machine test_reference_projected_sum_case_membership_twins()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+{
+    // Direct sum subject does not need project_record.
+    let direct_ok: |ct|::SumCaseMembershipResult = |ct|::peel_reference_sum_case_membership(|ct|::SumCaseMembershipInput {
+        subject_shape: |ct|::SUBJECT_SHAPE_DIRECT_SUM,
+        subject_record_id: 14u64,
+        referent_record_id: 0u64,
+        variant_belongs_to_sum: true
+    });
+    assert_true(direct_ok.status == |ct|::MC_OK && !direct_ok.needs_project_record && direct_ok.resolved_sum_record_id == 14u64);
+
+    // Reference-to-sum subject (`@mutable Choice`) peels StorageShape::Reference via project_record.
+    let ref_ok: |ct|::SumCaseMembershipResult = |ct|::peel_reference_sum_case_membership(|ct|::SumCaseMembershipInput {
+        subject_shape: |ct|::SUBJECT_SHAPE_REF_TO_SUM,
+        subject_record_id: 99u64,
+        referent_record_id: 14u64,
+        variant_belongs_to_sum: true
+    });
+    assert_true(ref_ok.status == |ct|::MC_OK && ref_ok.needs_project_record && ref_ok.resolved_sum_record_id == 14u64);
+
+    // Negative twins: non-sum referent and mismatched variant fail closed.
+    let bad_shape: |ct|::SumCaseMembershipResult = |ct|::peel_reference_sum_case_membership(|ct|::SumCaseMembershipInput {
+        subject_shape: |ct|::SUBJECT_SHAPE_OTHER,
+        subject_record_id: 14u64,
+        referent_record_id: 14u64,
+        variant_belongs_to_sum: true
+    });
+    assert_true(bad_shape.status == |ct|::MC_REJECT);
+
+    let bad_variant: |ct|::SumCaseMembershipResult = |ct|::peel_reference_sum_case_membership(|ct|::SumCaseMembershipInput {
+        subject_shape: |ct|::SUBJECT_SHAPE_REF_TO_SUM,
+        subject_record_id: 99u64,
+        referent_record_id: 14u64,
+        variant_belongs_to_sum: false
+    });
+    assert_true(bad_variant.status == |ct|::MC_REJECT);
+}

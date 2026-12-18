@@ -698,7 +698,27 @@ public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
     clauses.fact_count = 0;
     |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, sym, @mutable resolved);
     require_ok(resolved.type_syms[0] != |resolver|::SYMBOL_NONE);
-    require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+    // Positive twin: when mathematical relation `R` is declared, both carrier and relation resolve cleanly.
+    |resolver|::init_side_table(@mutable resolved);
+    let rel_name: u32 = |rside|::intern_name(@mutable resolved.names, "R");
+    let rel_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MATHEMATICAL_DEFINITION,
+        |rside|::ROOT_SYMBOL,
+        rel_name,
+        true,
+        0u32,
+        14u64,
+        15u64
+    );
+    require_ok(rel_sym != |resolver|::SYMBOL_NONE);
+    let ok_sym: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, definition, ok_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+    require_ok(resolved.type_syms[0] != |resolver|::SYMBOL_NONE);
+    require_ok(resolved.type_syms[1] == rel_sym);
 
     tables.type_references.names[0] = make_ident(6, 13);
     |resolver|::init_side_table(@mutable resolved);
@@ -2067,4 +2087,55 @@ public machine test_invokes_binds_parameter_and_boundary_trait_and_refuses_non_b
     let invalid_machine: |machines|::Machine = |machines|::Machine { invokes: make_span(2, 1), .. };
     |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @clauses, @members[0..1], invalid_machine, probe_sym, @mutable resolved);
     require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNDECLARED_TYPE);
+}
+
+public machine test_quotient_builtins_lift_and_define_twins()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // 0..8: "Quotient"  9..13: "lift"  14..20: "define"  21..26: "bogus"
+    let source: @[u8] = "Quotient lift define bogus";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    tables.expressions.path_members[0] = make_ident(0, 8);
+    tables.expressions.path_members[1] = make_ident(9, 13);
+    tables.expressions.path_members[2] = make_ident(0, 8);
+    tables.expressions.path_members[3] = make_ident(14, 20);
+    tables.expressions.path_members[4] = make_ident(0, 8);
+    tables.expressions.path_members[5] = make_ident(21, 26);
+    tables.expressions.path_count = 6u32;
+
+    // Expression 0: Quotient::lift
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(0, 2), .. };
+    // Expression 1: Quotient::define
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(2, 2), .. };
+    // Expression 2: Quotient::bogus (negative twin)
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(0, 8), members: make_span(4, 2), .. };
+    tables.expressions.count = 3u64;
+
+    let lift_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(0), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && lift_sym > 0u32 && (lift_sym as u64) <= |resolver|::MAX_SYMBOLS);
+    match lift_sym > 0u32 && (lift_sym as u64) <= |resolver|::MAX_SYMBOLS {
+        true -> require_ok(resolved.symbol_kind[(lift_sym - 1u32) as u64] == |rside|::KIND_BUILTIN_FUNCTION),
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let define_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && define_sym > 0u32 && (define_sym as u64) <= |resolver|::MAX_SYMBOLS && define_sym != lift_sym);
+    match define_sym > 0u32 && (define_sym as u64) <= |resolver|::MAX_SYMBOLS {
+        true -> require_ok(resolved.symbol_kind[(define_sym - 1u32) as u64] == |rside|::KIND_BUILTIN_FUNCTION),
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let bogus_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(bogus_sym == |resolver|::SYMBOL_NONE && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
