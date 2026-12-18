@@ -4,6 +4,7 @@
 use codecs/layout/target_layouts.omg as tlay;
 use codecs/machines/task_activation.omg as tact;
 use codecs/proofs/math_proof_slots.omg as mproof;
+use codecs/proofs/proof_scope.omg as pscope;
 use codecs/providers/installed_interrupts.omg as iint;
 use codecs/scalars/scalar_module_declarations.omg as smd;
 use codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
@@ -142,6 +143,48 @@ public machine tl_validate_module(
     |tlay|::tl_validate_module(m, scratch)
 }
 
+public machine tl_validate_module_slice(
+    identities_valid: @[bool],
+    types: @[|tlay|::TlTypeDecl],
+    fields: @[|tlay|::TlFieldDecl],
+    cases: @[|tlay|::TlCaseDecl],
+    apps: @[|tlay|::TlApplicationSpec],
+    target_inputs: @[|tlay|::TlTargetInput],
+    realizations: @[|tlay|::TlRealizationSpec],
+    schema_fields: @[|tlay|::TlSchemaFieldInput],
+    retired: @[u64],
+    stored_fields: @[u32],
+    tagged_cases: @[|tlay|::TlTaggedCaseInput],
+    overlay_fields: @[u32],
+    records: @mutable [u32],
+    keys: @mutable [u64],
+    live_rep: @mutable [u64],
+    live_sem: @mutable [u64],
+    captured: @mutable [bool]
+) -> u8
+    reaches none
+{
+    |tlay|::tl_validate_module_slice(
+        identities_valid,
+        types,
+        fields,
+        cases,
+        apps,
+        target_inputs,
+        realizations,
+        schema_fields,
+        retired,
+        stored_fields,
+        tagged_cases,
+        overlay_fields,
+        records,
+        keys,
+        live_rep,
+        live_sem,
+        captured
+    )
+}
+
 // 8. codecs/machines/task_activation.omg
 public machine ta_validate_module(
     m: @|tact|::TaskActivationModule,
@@ -152,6 +195,25 @@ public machine ta_validate_module(
     |tact|::ta_validate_module(m, scratch)
 }
 
+public machine ta_validate_module_slice(
+    demands: @[|tact|::ActivationDemandSpec],
+    frames: @[|tact|::ActivationFrameSpec],
+    states: @[u32],
+    calls: @[u64],
+    unresolved: @[|tact|::ActivationUnresolvedCall],
+    crossings: @[|tact|::ActivationCrossingSpec],
+    live_carry: @[|tact|::ActivationLiveCarry],
+    owned_preps: @mutable [u32],
+    frame_keys: @mutable [|tact|::FrameKeyEntry],
+    frame_states: @mutable [u32],
+    coords: @mutable [|tact|::ActivationUnresolvedCall],
+    places: @mutable [u32]
+) -> u8
+    reaches none
+{
+    |tact|::ta_validate_module_slice(demands, frames, states, calls, unresolved, crossings, live_carry, owned_preps, frame_keys, frame_states, coords, places)
+}
+
 // 9. codecs/proofs/math_proof_slots.omg
 public machine mp_validate_identity_table(
     entries: @[u64],
@@ -160,6 +222,128 @@ public machine mp_validate_identity_table(
     reaches none
 {
     |mproof|::mp_validate_identity_table(entries, scratch)
+}
+
+public machine mp_interner_reset_slice(
+    state: @mutable |mproof|::MpTermRowInternerSliceState,
+    row_offsets: @mutable [u64],
+    buckets: @mutable [u64]
+)
+    reaches none
+{
+    |mproof|::mp_interner_reset_slice(state, row_offsets, buckets);
+}
+
+public machine mp_intern_term_row_slice(
+    state: @mutable |mproof|::MpTermRowInternerSliceState,
+    row_bytes: @mutable [u8],
+    row_offsets: @mutable [u64],
+    row_hashes: @mutable [u64],
+    previous: @mutable [u64],
+    buckets: @mutable [u64],
+    row: @[u8]
+) -> u32
+    reaches none
+{
+    |mproof|::mp_intern_term_row_slice(state, row_bytes, row_offsets, row_hashes, previous, buckets, row)
+}
+
+public machine mp_validate_identity_table_slice(
+    entries: @[u64],
+    scratch_sorted: @mutable [u64]
+) -> u8
+    reaches none
+{
+    |mproof|::mp_validate_identity_table_slice(entries, scratch_sorted)
+}
+
+public machine mp_collect_and_bind_modules_slice(
+    actual_identities: @[u64],
+    actual_carriers: @[|mproof|::MpCarrierRow],
+    actual_machines: @[|mproof|::MpMachineInput],
+    actual_blocks: @[|mproof|::MpBlockInput],
+    actual_ops: @[|mproof|::MpOpSlotInput],
+    expected_identities: @[u64],
+    expected_carriers: @[|mproof|::MpCarrierRow],
+    expected_machines: @[|mproof|::MpMachineInput],
+    expected_blocks: @[|mproof|::MpBlockInput],
+    expected_ops: @[|mproof|::MpOpSlotInput],
+    u32_buf: @mutable [u32],
+    u64_buf: @mutable [u64],
+    u64_buf2: @mutable [u64],
+    actual_slots: @mutable [|mproof|::MpSlotRecord],
+    expected_slots: @mutable [|mproof|::MpSlotRecord],
+    matched: @mutable [bool]
+) -> |mproof|::MpBindModulesResult
+    reaches none
+{
+    |mproof|::mp_collect_and_bind_modules_slice(
+        actual_identities,
+        actual_carriers,
+        actual_machines,
+        actual_blocks,
+        actual_ops,
+        expected_identities,
+        expected_carriers,
+        expected_machines,
+        expected_blocks,
+        expected_ops,
+        u32_buf,
+        u64_buf,
+        u64_buf2,
+        actual_slots,
+        expected_slots,
+        matched
+    )
+}
+
+// 9b. codecs/proofs/proof_scope.omg
+public machine ps_validate_scope_slice(
+    identity_nonempty: @[bool],
+    decls: @[|pscope|::ProofScopeDeclSpec],
+    headers: @[|pscope|::ProofCallableHeaderSpec],
+    sync_targets: @[|pscope|::ProofSyncTargetSpec],
+    pending_eval_owners: @[u32],
+    rec_components: @[|pscope|::ProofRecursiveComponentSpec],
+    rec_members: @[u32],
+    rec_calls: @[|pscope|::ProofRecursiveCallSpec],
+    callables: @[|pscope|::ProofCallableAssocSpec],
+    plan_symbols: @[u32],
+    plan_machines: @[|pscope|::ProofPlanMachineSpec],
+    plan_deps: @[u32],
+    plan_providers: @[|pscope|::ProofProviderCandidateSpec],
+    graph_machines: @[|pscope|::ProofCallSummarySpec],
+    graph_calls: @[|pscope|::ProofCallEdgeSpec],
+    graph_bindings: @[|pscope|::ProofStaticBindingSpec],
+    graph_cleanup: @[u32],
+    decl_flags: @mutable [u8],
+    state_owners: @mutable [u32],
+    emitted_callables: @mutable [u64]
+) -> u8
+    reaches none
+{
+    |pscope|::ps_validate_scope_slice(
+        identity_nonempty,
+        decls,
+        headers,
+        sync_targets,
+        pending_eval_owners,
+        rec_components,
+        rec_members,
+        rec_calls,
+        callables,
+        plan_symbols,
+        plan_machines,
+        plan_deps,
+        plan_providers,
+        graph_machines,
+        graph_calls,
+        graph_bindings,
+        graph_cleanup,
+        decl_flags,
+        state_owners,
+        emitted_callables
+    )
 }
 
 // 10. codecs/providers/installed_interrupts.omg
@@ -173,6 +357,20 @@ public machine ii_validate_installed_interrupts(
     reaches none
 {
     |iint|::ii_validate_installed_interrupts(install_calls, existing_cb_ids, regs, callbacks, scratch)
+}
+
+public machine ii_validate_installed_interrupts_slice(
+    install_calls: @[|iint|::InterruptInstallCall],
+    existing_cb_ids: @[u32],
+    regs: @[|iint|::InterruptRegistrationSpec],
+    callbacks: @[|iint|::InterruptCallbackSpec],
+    calls_buf: @mutable [|iint|::InterruptInstallCall],
+    calls_matched: @mutable [bool],
+    callback_ids_buf: @mutable [u32]
+) -> u8
+    reaches none
+{
+    |iint|::ii_validate_installed_interrupts_slice(install_calls, existing_cb_ids, regs, callbacks, calls_buf, calls_matched, callback_ids_buf)
 }
 
 // 11. codecs/scalars/scalar_module_declarations.omg
