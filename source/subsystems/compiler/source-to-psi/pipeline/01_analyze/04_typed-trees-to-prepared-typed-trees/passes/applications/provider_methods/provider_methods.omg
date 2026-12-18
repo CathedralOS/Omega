@@ -434,9 +434,7 @@ public machine prepared_pair_set_contains(
     set: @PreparedPairSet,
     overflow_slots: @[PreparedPairSlot],
     pair: PreparedPair
-) -> bool
-    requires overflow_slots.length > 0u64
-{
+) -> bool {
     match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
@@ -447,8 +445,13 @@ public machine prepared_pair_set_contains(
         },
         true -> {
             let slot_count: u64 = overflow_slots.length;
-            let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
-            lookup_open_prepared_pair_loop(overflow_slots, pair, start_slot, slot_count)
+            match slot_count == 0u64 {
+                true -> false,
+                false -> {
+                    let start_slot: u64 = prepared_pair_hash(pair) % slot_count;
+                    lookup_open_prepared_pair_loop(overflow_slots, pair, start_slot, slot_count)
+                }
+            }
         }
     }
 }
@@ -456,6 +459,22 @@ public machine prepared_pair_set_contains(
 public const PREPARED_PAIR_INSERT_DUPLICATE: u8 = 0u8;
 public const PREPARED_PAIR_INSERT_ADDED: u8 = 1u8;
 public const PREPARED_PAIR_INSERT_FULL: u8 = 2u8;
+
+machine clear_prepared_pair_slots_loop(
+    slots: @mutable [PreparedPairSlot],
+    slot_index: u64
+)
+    requires slot_index <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> {},
+        true -> {
+            slots[slot_index].occupied = false;
+            clear_prepared_pair_slots_loop(slots, slot_index + 1u64)
+        }
+    }
+}
 
 machine insert_open_prepared_pair_loop(
     slots: @mutable [PreparedPairSlot],
@@ -523,13 +542,89 @@ machine spill_inline_prepared_pairs_loop(
     }
 }
 
+machine count_occupied_prepared_pair_slots_loop(
+    slots: @[PreparedPairSlot],
+    slot_index: u64,
+    occupied_count: u64
+) -> u64
+    requires slot_index <= slots.length && occupied_count <= slot_index
+    ensures result <= slots.length
+    terminates by slots.length - slot_index
+{
+    transition slot_index < slots.length {
+        false -> occupied_count,
+        true -> {
+            let next_count: u64 = match slots[slot_index].occupied {
+                true -> occupied_count + 1u64,
+                false -> occupied_count
+            };
+            count_occupied_prepared_pair_slots_loop(slots, slot_index + 1u64, next_count)
+        }
+    }
+}
+
+machine copy_occupied_prepared_pair_slots_loop(
+    old_slots: @[PreparedPairSlot],
+    new_slots: @mutable [PreparedPairSlot],
+    slot_index: u64
+) -> bool
+    requires new_slots.length > 0u64 && slot_index <= old_slots.length
+    terminates by old_slots.length - slot_index
+{
+    transition slot_index < old_slots.length {
+        false -> true,
+        true -> {
+            let entry: PreparedPairSlot = old_slots[slot_index];
+            match entry.occupied {
+                false -> copy_occupied_prepared_pair_slots_loop(old_slots, new_slots, slot_index + 1u64),
+                true -> {
+                    let status: u8 = insert_open_prepared_pair(new_slots, entry.pair);
+                    match status == PREPARED_PAIR_INSERT_FULL {
+                        true -> false,
+                        false -> copy_occupied_prepared_pair_slots_loop(old_slots, new_slots, slot_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rehashes a spilled `PreparedPairSet` into a caller-owned `new_slots` slice of any
+// non-zero capacity >= occupied count. Fails closed without mutating `new_slots` when
+// `new_slots` cannot hold every occupied entry in `old_slots`, and clears `new_slots`
+// before copying so dirty caller scratch is safe.
+public machine prepared_pair_set_rehash_into(
+    set: @PreparedPairSet,
+    old_slots: @[PreparedPairSlot],
+    new_slots: @mutable [PreparedPairSlot]
+) -> bool {
+    match set.spilled {
+        false -> true,
+        true -> {
+            let needed: u64 = count_occupied_prepared_pair_slots_loop(old_slots, 0u64, 0u64);
+            match needed == 0u64 {
+                true -> {
+                    clear_prepared_pair_slots_loop(new_slots, 0u64);
+                    true
+                },
+                false ->
+                    match new_slots.length < needed {
+                        true -> false,
+                        false -> {
+                            clear_prepared_pair_slots_loop(new_slots, 0u64);
+                            copy_occupied_prepared_pair_slots_loop(old_slots, new_slots, 0u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine prepared_pair_set_insert(
     set: @mutable PreparedPairSet,
     overflow_slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
-) -> u8
-    requires overflow_slots.length > 0u64
-{
+) -> u8 {
     match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_PREPARED_PAIR_LIMIT {
@@ -546,46 +641,55 @@ public machine prepared_pair_set_insert(
                             set.occupied_count = set.inline_count;
                             PREPARED_PAIR_INSERT_ADDED
                         },
-                        false -> {
-                            let spilled_ok: bool = spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
-                            match spilled_ok {
-                                false -> PREPARED_PAIR_INSERT_FULL,
-                                true -> {
-                                    set.spilled = true;
-                                    let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
-                                    match status == PREPARED_PAIR_INSERT_ADDED {
+                        false ->
+                            match overflow_slots.length <= current_inline {
+                                true -> PREPARED_PAIR_INSERT_FULL,
+                                false -> {
+                                    clear_prepared_pair_slots_loop(overflow_slots, 0u64);
+                                    let spilled_ok: bool = spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                                    match spilled_ok {
+                                        false -> PREPARED_PAIR_INSERT_FULL,
                                         true -> {
-                                            match set.occupied_count < 18446744073709551615u64 {
-                                                true -> {
-                                                    set.occupied_count = set.occupied_count + 1u64;
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                    status
+                                            let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
+                                            match status == PREPARED_PAIR_INSERT_FULL {
+                                                true -> PREPARED_PAIR_INSERT_FULL,
+                                                false -> {
+                                                    set.spilled = true;
+                                                    match status == PREPARED_PAIR_INSERT_ADDED {
+                                                        true -> {
+                                                            set.occupied_count = current_inline + 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    status
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
             }
         },
-        true -> {
-            let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
-            match status == PREPARED_PAIR_INSERT_ADDED {
-                true -> {
-                    match set.occupied_count < 18446744073709551615u64 {
+        true ->
+            match overflow_slots.length == 0u64 {
+                true -> PREPARED_PAIR_INSERT_FULL,
+                false -> {
+                    let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
+                    match status == PREPARED_PAIR_INSERT_ADDED {
                         true -> {
-                            set.occupied_count = set.occupied_count + 1u64;
+                            match set.occupied_count < 18446744073709551615u64 {
+                                true -> {
+                                    set.occupied_count = set.occupied_count + 1u64;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
-                },
-                false -> {}
-            };
-            status
-        }
+                    status
+                }
+            }
     }
 }
 
