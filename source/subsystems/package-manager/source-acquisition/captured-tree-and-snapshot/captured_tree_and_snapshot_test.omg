@@ -708,3 +708,127 @@ public machine test_unbounded_slice_captured_tree_48_and_snapshot_metadata()
     let trailing: |sm|::DecodedMeta = |ep|::captured_tree_parse_local_snapshot_metadata_slice(@wire128[..]);
     assert_true(trailing.err == |sm|::ERR_TRAILING_BYTES && trailing.identity_allocs == 0u64);
 }
+
+public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+{
+    // Build 32 reverse-ordered paths ("f31" .. "f00") into a 128-byte pool (4 bytes/slot).
+    mutable pool: [u8; 128] = zero_value::<[u8; 128]>();
+    mutable entries: [|ct|::TreeSpanEntry; 32] = zero_value::<[|ct|::TreeSpanEntry; 32]>();
+    seed_rev_32_paths(@mutable pool[..], @mutable entries[..], 0u64, 32u64);
+
+    // 1. O(N log N) heapsort builder sorts reverse-ordered entries into ascending order.
+    mutable hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    |ep|::captured_tree_build_sorted_slice(@mutable hdr, @pool[..], @mutable entries[..], 32u64);
+    assert_true(hdr.err == |ct|::TREE_OK && hdr.len == 32u64 && hdr.sorted_fast_pushes == 0u64);
+    verify_asc_32_paths(@pool[..], @entries[..], 0u64, 32u64);
+
+    // Re-running on already-sorted slice takes O(N) fast path.
+    mutable fast_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    |ep|::captured_tree_build_sorted_slice(@mutable fast_hdr, @pool[..], @mutable entries[..], 32u64);
+    assert_true(fast_hdr.err == |ct|::TREE_OK && fast_hdr.len == 32u64 && fast_hdr.sorted_fast_pushes == 32u64);
+
+    // 2. Trusted O(log N) direct lookup and cached UTF-8 read (miss -> hit with 1 validation total).
+    let target_path: [u8; 3] = [102u8, 49u8, 53u8]; // "f15" -> index 15
+    assert_true(|ep|::captured_tree_resolve_direct_index_slice_trusted(@pool[..], @entries[..], 32u64, @target_path[..]) == 15u64);
+    mutable spans: [|ct|::FilePayloadSpan; 32] = zero_value::<[|ct|::FilePayloadSpan; 32]>();
+    spans[15u64] = |ct|::FilePayloadSpan { start: 0u64, len: 5u64 };
+    let payload: [u8; 5] = [111u8, 109u8, 101u8, 103u8, 97u8]; // "omega"
+    mutable cache_hdr: |ct|::Utf8ViewCacheHeader = |ct|::utf8_view_cache_header_new();
+    mutable cache_states: [u8; 32] = zero_value::<[u8; 32]>();
+    let rd1: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice_trusted(
+        @pool[..],
+        @entries[..],
+        32u64,
+        @spans[..],
+        @payload[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @target_path[..]
+    );
+    assert_true(rd1.err == |ct|::TREE_OK && rd1.entry_index == 15u64 && !rd1.reused_cached_view && cache_hdr.validations_performed == 1u64);
+    let rd2: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice_trusted(
+        @pool[..],
+        @entries[..],
+        32u64,
+        @spans[..],
+        @payload[..],
+        @mutable cache_hdr,
+        @mutable cache_states[..],
+        @target_path[..]
+    );
+    assert_true(rd2.err == |ct|::TREE_OK && rd2.entry_index == 15u64 && rd2.reused_cached_view && cache_hdr.validations_performed == 1u64);
+
+    // 3. Negative twins: duplicate path -> ERR_ALREADY_EXISTS; invalid node kind -> ERR_INVALID_INPUT.
+    entries[31u64] = entries[10u64];
+    mutable dup_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    |ep|::captured_tree_build_sorted_slice(@mutable dup_hdr, @pool[..], @mutable entries[..], 32u64);
+    assert_true(dup_hdr.err == |ct|::ERR_ALREADY_EXISTS && dup_hdr.len == 0u64);
+
+    entries[4u64].kind = 99u64;
+    mutable bad_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    |ep|::captured_tree_build_sorted_slice(@mutable bad_hdr, @pool[..], @mutable entries[..], 32u64);
+    assert_true(bad_hdr.err == |ct|::ERR_INVALID_INPUT && bad_hdr.len == 0u64);
+
+    machine seed_rev_32_paths(
+        p: @mutable [u8],
+        e: @mutable [|ct|::TreeSpanEntry],
+        i: u64,
+        n: u64
+    )
+        requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
+        terminates by n - i
+    {
+        transition (i < n) {
+            false -> {},
+            true -> {
+                let rev: u64 = 31u64 - i;
+                let off: u64 = i * 4u64;
+                let tens: u8 = (48u64 + rev / 10u64) as u8;
+                let ones: u8 = (48u64 + rev % 10u64) as u8;
+                p[off] = 102u8; // 'f'
+                p[off + 1u64] = tens;
+                p[off + 2u64] = ones;
+                e[i] = |ct|::TreeSpanEntry {
+                    path_offset: off,
+                    path_len: 3u64,
+                    kind: |ct|::NODE_FILE,
+                    symlink_offset: 0u64,
+                    symlink_len: 0u64
+                };
+                seed_rev_32_paths(p, e, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_asc_32_paths(
+        p: @[u8],
+        e: @[|ct|::TreeSpanEntry],
+        i: u64,
+        n: u64
+    )
+        requires n <= 32u64 && i <= n && p.length >= 128u64 && e.length >= 32u64
+        crashes? Trap
+        terminates by n - i
+    {
+        transition (i < n) {
+            false -> {},
+            true -> {
+                let off: u64 = e[i].path_offset;
+                assert_true(e[i].path_len == 3u64);
+                let tens: u8 = (48u64 + i / 10u64) as u8;
+                let ones: u8 = (48u64 + i % 10u64) as u8;
+                match off <= 124u64 {
+                    false -> {
+                        assert_true(false);
+                    },
+                    true -> {
+                        assert_true(p[off] == 102u8 && p[off + 1u64] == tens && p[off + 2u64] == ones);
+                        verify_asc_32_paths(p, e, i + 1u64, n)
+                    }
+                }
+            }
+        }
+    }
+}
