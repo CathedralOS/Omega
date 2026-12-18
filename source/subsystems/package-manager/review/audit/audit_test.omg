@@ -714,3 +714,255 @@ public machine test_unbounded_myers_diff_and_streaming_hunks(
     );
     assert_true(st_short_e == |au|::AUDIT_ERR_DIFF_TRACE_EXCEEDED);
 }
+
+public machine test_snapshot_merge_and_render_entry_unbounded_slices(
+    bufs: @mutable ReviewAuditTestBufs
+)
+    satisfies ReviewAuditTests::run
+    crashes? Trap
+{
+    // 1. Merge 80 baseline entries and 80 candidate entries (> legacy 64 cap):
+    //    - 40 even entries ("p00".."p78") unchanged -> omitted
+    //    - 20 odd entries (idx % 4 == 1: "p01","p05",...) modified payload -> 20 modified
+    //    - 20 odd entries (idx % 4 == 3: "p03","p07",...) removed in cand, replaced by "q03".."q79" -> 20 removed + 20 added
+    //    Total changed entries = 60.
+    mutable base_pool: [u8; 320];
+    mutable cand_pool: [u8; 320];
+    mutable base_entries: [|sn|::SnapshotEntry; 80];
+    mutable cand_entries: [|sn|::SnapshotEntry; 80];
+    fill_80_snapshots(@mutable base_pool[..], @mutable base_entries[..], @mutable cand_pool[..], @mutable cand_entries[..], 0u64);
+
+    mutable changed_60: [|sn|::ChangedEntry; 60];
+    mutable changed_cnt: |au|::CountOut = |au|::CountOut { value: 0u64 };
+    let merge_st: u8 = |ep|::review_audit_merge_changed_entries(
+        @base_pool[..],
+        @base_entries[..],
+        80u64,
+        @cand_pool[..],
+        @cand_entries[..],
+        80u64,
+        @mutable changed_60[..],
+        @mutable changed_cnt
+    );
+    assert_true(merge_st == |au|::AUDIT_OK && changed_cnt.value == 60u64);
+    // First changed entry is "p01" (modified: has_base && has_cand), last is "q79" (added: !has_base && has_cand).
+    assert_true(changed_60[0u64].has_base && changed_60[0u64].has_cand && changed_60[0u64].base_idx == 1u64 && changed_60[0u64].cand_idx == 1u64);
+    assert_true(!changed_60[59u64].has_base && changed_60[59u64].has_cand && changed_60[59u64].cand_idx == 79u64);
+
+    // Undersized output slice (59 < 60) fails closed with AUDIT_ERR_CAPACITY.
+    let merge_short: u8 = |ep|::review_audit_merge_changed_entries(
+        @base_pool[..],
+        @base_entries[..],
+        80u64,
+        @cand_pool[..],
+        @cand_entries[..],
+        80u64,
+        @mutable changed_60[0u64..59u64],
+        @mutable changed_cnt
+    );
+    assert_true(merge_short == |au|::AUDIT_ERR_CAPACITY);
+
+    // 2. Render a 48-line-per-side changed file (> MAX_SIDE_LINES = 32) via `render_entry_into`.
+    mutable base_bytes: [u8; 192];
+    mutable cand_bytes: [u8; 192];
+    fill_48_lines(@mutable base_bytes[..], 0u64, false);
+    fill_48_lines(@mutable cand_bytes[..], 0u64, true);
+
+    let path_bytes: [u8; 11] = "src/big.omg";
+    let base_e: |sn|::SnapshotEntry = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 0u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 0u64,
+        payload_len: 192u64
+    };
+    let cand_e: |sn|::SnapshotEntry = |sn|::SnapshotEntry {
+        path_start: 0u64,
+        path_len: 0u64,
+        kind: |sn|::ENTRY_FILE,
+        executable: false,
+        payload_start: 0u64,
+        payload_len: 192u64
+    };
+
+    mutable base_lines: [|au|::SourceLine; 48];
+    mutable cand_lines: [|au|::SourceLine; 48];
+    mutable frontier: [u64; 193];
+    mutable trace: [u64; 32];
+    mutable edits: [|au|::Edit; 64];
+    mutable out_st: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    mutable budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let render_ok: u8 = |ep|::review_audit_render_entry_into(
+        @mutable out_st,
+        @mutable bufs.out_buf[..],
+        @mutable budget,
+        @path_bytes[..],
+        @base_bytes[..],
+        true,
+        base_e,
+        @cand_bytes[..],
+        true,
+        cand_e,
+        @mutable base_lines[..],
+        @mutable cand_lines[..],
+        @mutable frontier[..],
+        @mutable trace[..],
+        @mutable edits[..]
+    );
+    assert_true(render_ok == |au|::AUDIT_OK && out_st.len > 100u64);
+
+    // Legacy 32-line `render_entry` fails closed with AUDIT_ERR_TOO_MANY_LINES on the 48-line file.
+    mutable legacy_out: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    mutable legacy_budget: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    let render_legacy: u8 = |sn|::render_entry(
+        @mutable legacy_out,
+        @mutable bufs.out_buf[..],
+        @mutable legacy_budget,
+        @path_bytes[..],
+        @base_bytes[..],
+        true,
+        base_e,
+        @cand_bytes[..],
+        true,
+        cand_e,
+        @mutable bufs.render_scratch
+    );
+    assert_true(render_legacy == |au|::AUDIT_ERR_TOO_MANY_LINES);
+
+    // Undersized caller slices (`base_lines` 32 < 48, `frontier` 129 < 193, `edits` 20 < 50) fail closed.
+    mutable out_b1: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    mutable bud_b1: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    assert_true(|ep|::review_audit_render_entry_into(
+        @mutable out_b1,
+        @mutable bufs.out_buf[..],
+        @mutable bud_b1,
+        @path_bytes[..],
+        @base_bytes[..],
+        true,
+        base_e,
+        @cand_bytes[..],
+        true,
+        cand_e,
+        @mutable base_lines[0u64..32u64],
+        @mutable cand_lines[..],
+        @mutable frontier[..],
+        @mutable trace[..],
+        @mutable edits[..]
+    ) == |au|::AUDIT_ERR_TOO_MANY_LINES);
+    mutable out_b2: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    mutable bud_b2: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    assert_true(|ep|::review_audit_render_entry_into(
+        @mutable out_b2,
+        @mutable bufs.out_buf[..],
+        @mutable bud_b2,
+        @path_bytes[..],
+        @base_bytes[..],
+        true,
+        base_e,
+        @cand_bytes[..],
+        true,
+        cand_e,
+        @mutable base_lines[..],
+        @mutable cand_lines[..],
+        @mutable frontier[0u64..129u64],
+        @mutable trace[..],
+        @mutable edits[..]
+    ) == |au|::AUDIT_ERR_CAPACITY);
+    mutable out_b3: |au|::BoundedOutputState = |au|::bounded_output_new(bufs.out_buf.length);
+    mutable bud_b3: |au|::DiffBudget = |au|::diff_budget_new(1000u64, 10000u64, 10000u64);
+    assert_true(|ep|::review_audit_render_entry_into(
+        @mutable out_b3,
+        @mutable bufs.out_buf[..],
+        @mutable bud_b3,
+        @path_bytes[..],
+        @base_bytes[..],
+        true,
+        base_e,
+        @cand_bytes[..],
+        true,
+        cand_e,
+        @mutable base_lines[..],
+        @mutable cand_lines[..],
+        @mutable frontier[..],
+        @mutable trace[..],
+        @mutable edits[0u64..20u64]
+    ) == |au|::AUDIT_ERR_DIFF_TRACE_EXCEEDED);
+
+    machine fill_80_snapshots(
+        bpool: @mutable [u8],
+        bents: @mutable [|sn|::SnapshotEntry],
+        cpool: @mutable [u8],
+        cents: @mutable [|sn|::SnapshotEntry],
+        i: u64
+    )
+        requires bpool.length == 320u64 && cpool.length == 320u64 && bents.length == 80u64 && cents.length == 80u64 && i <= 80u64
+        terminates by 80u64 - i
+    {
+        transition i < 80u64 {
+            true -> {
+                let off: u64 = i * 4u64;
+                let tens: u8 = (48u64 + (i / 10u64)) as u8;
+                let ones: u8 = (48u64 + (i % 10u64)) as u8;
+                // Base entry i: path "pDD" (3 bytes), 1-byte payload 'a'.
+                bpool[off] = 112u8;
+                bpool[off + 1u64] = tens;
+                bpool[off + 2u64] = ones;
+                bpool[off + 3u64] = 97u8;
+                bents[i] = |sn|::SnapshotEntry {
+                    path_start: off,
+                    path_len: 3u64,
+                    kind: |sn|::ENTRY_FILE,
+                    executable: false,
+                    payload_start: off + 3u64,
+                    payload_len: 1u64
+                };
+                // Candidate entries stay strictly sorted:
+                // indices 0..59 are the 60 kept/modified "p.." entries (skipping i % 4 == 3),
+                // indices 60..79 are the 20 newly added "q.." entries ("q03","q07",...,"q79").
+                transition i < 60u64 {
+                    true -> {
+                        let orig: u64 = (i / 3u64) * 4u64 + (i % 3u64);
+                        let otens: u8 = (48u64 + (orig / 10u64)) as u8;
+                        let oones: u8 = (48u64 + (orig % 10u64)) as u8;
+                        cpool[off] = 112u8;
+                        cpool[off + 1u64] = otens;
+                        cpool[off + 2u64] = oones;
+                        cpool[off + 3u64] = match (orig % 4u64) == 1u64 {
+                            true -> 98u8,
+                            _ -> 97u8
+                        };
+                        cents[i] = |sn|::SnapshotEntry {
+                            path_start: off,
+                            path_len: 3u64,
+                            kind: |sn|::ENTRY_FILE,
+                            executable: false,
+                            payload_start: off + 3u64,
+                            payload_len: 1u64
+                        };
+                        fill_80_snapshots(bpool, bents, cpool, cents, i + 1u64)
+                    },
+                    _ -> {
+                        let qorig: u64 = (i - 60u64) * 4u64 + 3u64;
+                        let qtens: u8 = (48u64 + (qorig / 10u64)) as u8;
+                        let qones: u8 = (48u64 + (qorig % 10u64)) as u8;
+                        cpool[off] = 113u8;
+                        cpool[off + 1u64] = qtens;
+                        cpool[off + 2u64] = qones;
+                        cpool[off + 3u64] = 99u8;
+                        cents[i] = |sn|::SnapshotEntry {
+                            path_start: off,
+                            path_len: 3u64,
+                            kind: |sn|::ENTRY_FILE,
+                            executable: false,
+                            payload_start: off + 3u64,
+                            payload_len: 1u64
+                        };
+                        fill_80_snapshots(bpool, bents, cpool, cents, i + 1u64)
+                    }
+                }
+            },
+            _ -> {}
+        }
+    }
+}

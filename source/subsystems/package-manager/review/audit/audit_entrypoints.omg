@@ -60,3 +60,54 @@ public machine review_audit_render_hunks_streaming(
 {
     |au|::render_hunks_streaming(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
 }
+
+public machine review_audit_merge_changed_entries(
+    base_pool: @[u8],
+    base_entries: @[|sn|::SnapshotEntry],
+    base_n: u64,
+    cand_pool: @[u8],
+    cand_entries: @[|sn|::SnapshotEntry],
+    cand_n: u64,
+    out_changed: @mutable [|sn|::ChangedEntry],
+    out_count: @mutable |au|::CountOut
+) -> u8
+    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64
+{
+    |sn|::merge_changed_entries(base_pool, base_entries, base_n, cand_pool, cand_entries, cand_n, out_changed, out_count)
+}
+
+public machine review_audit_render_entry_into(
+    out_state: @mutable |au|::BoundedOutputState,
+    out_buf: @mutable [u8],
+    budget: @mutable |au|::DiffBudget,
+    path: @[u8],
+    base_pool: @[u8],
+    has_base: bool,
+    base_e: |sn|::SnapshotEntry,
+    cand_pool: @[u8],
+    has_cand: bool,
+    cand_e: |sn|::SnapshotEntry,
+    base_lines: @mutable [|au|::SourceLine],
+    cand_lines: @mutable [|au|::SourceLine],
+    frontier: @mutable [u64],
+    trace: @mutable [u64],
+    edits: @mutable [|au|::Edit]
+) -> u8 {
+    |sn|::render_entry_into(
+        out_state,
+        out_buf,
+        budget,
+        path,
+        base_pool,
+        has_base,
+        base_e,
+        cand_pool,
+        has_cand,
+        cand_e,
+        base_lines,
+        cand_lines,
+        frontier,
+        trace,
+        edits
+    )
+}
