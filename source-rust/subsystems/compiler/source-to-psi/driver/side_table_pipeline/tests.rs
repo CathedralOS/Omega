@@ -6007,3 +6007,107 @@ requires value >= -1
         "expected domain requires predicate in cast diagnostic, got: {err:?}"
     );
 }
+
+#[test]
+fn carrier_qualified_domains_sharing_leaf_name_resolve_to_matching_carrier_twins() {
+    let positive = r#"
+public data Capacity { token: u64; }
+public domain Capacity::Available;
+
+public data SharedCapacity { token: u64; }
+public domain SharedCapacity::Available;
+
+public machine main() -> u64 {
+    let shared_raw: SharedCapacity = SharedCapacity { token: 1 };
+    let shared: SharedCapacity in SharedCapacity::Available = shared_raw as +SharedCapacity::Available;
+    let mutable_raw: Capacity = Capacity { token: 2 };
+    let mutable_cap: Capacity in Capacity::Available = mutable_raw as +Capacity::Available;
+    shared.token + mutable_cap.token
+}
+"#;
+    check_additive_pipeline(positive).expect(
+        "carrier-qualified domains sharing leaf name `Available` must resolve to each carrier",
+    );
+
+    let negative = r#"
+public data Capacity { token: u64; }
+public domain Capacity::Available;
+
+public data SharedCapacity { token: u64; }
+public domain SharedCapacity::Available;
+
+public machine main() -> u64 {
+    let mutable_raw: Capacity = Capacity { token: 2 };
+    let mutable_cap: Capacity in Capacity::Available = mutable_raw as +SharedCapacity::Available;
+    mutable_cap.token
+}
+"#;
+    let errors = check_additive_pipeline(negative)
+        .err()
+        .expect("casting `Capacity` with `SharedCapacity::Available` must be rejected");
+    let combined = errors
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !combined.contains("internal compiler error"),
+        "wrong-carrier domain cast must not ICE, got: {combined}"
+    );
+}
+
+#[test]
+fn structural_call_argument_domain_mismatch_rejected_before_stage06_twins() {
+    let positive = r#"
+public data Buffer { value: u64; }
+public domain Buffer::Owned;
+public domain Buffer::Extra;
+
+machine touch(buffer: @mutable Buffer in Buffer::Owned) {
+    buffer.value = 1;
+}
+
+public machine main() -> u64 {
+    mutable buffer: Buffer in Buffer::Owned = Buffer { value: 0 } as +Buffer::Owned;
+    touch(@mutable buffer);
+    buffer.value
+}
+"#;
+    check_additive_pipeline(positive)
+        .expect("matching structural domains on mutable borrow argument must check cleanly");
+
+    let negative = r#"
+public data Buffer { value: u64; }
+public domain Buffer::Owned;
+public domain Buffer::Extra;
+
+machine touch(buffer: @mutable Buffer in Buffer::Owned) {
+    buffer.value = 1;
+}
+
+public machine main() -> u64 {
+    mutable buffer: Buffer in Buffer::Owned & Buffer::Extra = Buffer { value: 0 } as +Buffer::Owned +Buffer::Extra;
+    touch(@mutable buffer);
+    buffer.value
+}
+"#;
+    let errors = check_additive_pipeline(negative).err().expect(
+        "passing extra structural domain to narrower mutable borrow formal must be rejected",
+    );
+    let combined = errors
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        combined.contains(
+            "this value's type carries `Buffer::Owned` and `Buffer::Extra` and the parameter it is passed for declares `Buffer::Owned`"
+        ),
+        "expected Stage 05 parameter domain mismatch diagnostic, got: {combined}"
+    );
+    assert!(
+        !combined.contains("internal compiler error")
+            && !combined.contains("invalid declared structural qualifications"),
+        "must reject cleanly in Stage 05 without Stage 06 ICE, got: {combined}"
+    );
+}

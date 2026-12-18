@@ -297,6 +297,9 @@ pub(crate) struct SymbolRecord {
     pub(crate) item_handle: Option<ItemHandle>,
     /// Two-bit-per-name 64-bit Bloom filter over direct named children of this scope.
     pub(crate) child_name_bloom: u64,
+    /// For carrier-qualified domains (e.g. `Capacity::Available`), the interned
+    /// carrier prefix name (`Capacity`); `0` for unqualified domains.
+    pub(crate) domain_carrier_name_id: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -654,6 +657,7 @@ impl SideTableSymbolIndex {
             alias_target_symbol: None,
             item_handle,
             child_name_bloom: 0,
+            domain_carrier_name_id: 0,
         });
         self.parent_name_prev.push(0);
         if let Some(parent_id) = parent
@@ -1140,6 +1144,98 @@ impl SideTableSymbolIndex {
             cursor = self.parent_name_prev[slot];
         }
         found
+    }
+
+    pub(crate) fn set_domain_carrier_name(&mut self, symbol: SymbolId, carrier_name_id: u32) {
+        if let Some(record) = self.records.get_mut(symbol.zero_based_index()) {
+            record.domain_carrier_name_id = carrier_name_id;
+        }
+    }
+
+    pub(crate) fn find_direct_domain_for_carrier(
+        &self,
+        parent: SymbolId,
+        leaf_name_id: u32,
+        carrier_name_id: u32,
+        alias_carrier_name_id: Option<u32>,
+    ) -> Option<SymbolId> {
+        let mut cursor = self.lookup_parent_name_last(parent, leaf_name_id);
+        let mut matched = None;
+        let mut matched_count = 0usize;
+        let mut unqualified = None;
+        let mut total_domains = 0usize;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let record = &self.records[slot];
+            if record.kind == SideTableSymbolKind::Domain {
+                let symbol = SymbolId::from_zero_based(slot);
+                total_domains += 1;
+                if record.domain_carrier_name_id == carrier_name_id
+                    || alias_carrier_name_id.is_some_and(|id| record.domain_carrier_name_id == id)
+                {
+                    matched = Some(symbol);
+                    matched_count += 1;
+                } else if record.domain_carrier_name_id == 0 {
+                    unqualified = Some(symbol);
+                }
+            }
+            cursor = self.parent_name_prev[slot];
+        }
+        if matched_count == 1 {
+            return matched;
+        }
+        if matched_count == 0 && total_domains == 1 {
+            return unqualified;
+        }
+        None
+    }
+
+    pub(crate) fn lexical_domain_for_carrier(
+        &self,
+        scope: SymbolId,
+        leaf_name: &str,
+        carrier_name_id: u32,
+        raw_carrier_name: &str,
+    ) -> Option<SymbolId> {
+        let leaf_name_id = self.names.lookup(leaf_name)?;
+        let raw_carrier_name_id = self.names.lookup(raw_carrier_name);
+        let mut current_scope = Some(scope);
+        let mut depth = 0usize;
+        while let Some(scope_symbol) = current_scope {
+            if depth >= MAX_SCOPE_WALK_DEPTH {
+                break;
+            }
+            depth += 1;
+            if let Some(found) = self.find_direct_domain_for_carrier(
+                scope_symbol,
+                leaf_name_id,
+                carrier_name_id,
+                raw_carrier_name_id,
+            ) {
+                return Some(found);
+            }
+            let Some(record) = self.record(scope_symbol) else {
+                break;
+            };
+            if record.kind == SideTableSymbolKind::Module {
+                if self.is_build_scope_source(record.source_id)
+                    && let Some(prelude_module) = self.build_prelude_module
+                    && prelude_module != scope_symbol
+                    && let Some(found) = self.find_direct_domain_for_carrier(
+                        prelude_module,
+                        leaf_name_id,
+                        carrier_name_id,
+                        raw_carrier_name_id,
+                    )
+                    && self.record(found).is_some_and(|row| row.is_public)
+                {
+                    return Some(found);
+                }
+                break;
+            }
+            current_scope = record.parent;
+        }
+        None
     }
 
     /// Carrier-qualified domains may share a leaf in one file. Namespace lookup
@@ -1636,7 +1732,13 @@ impl SideTableSymbolIndex {
                 if is_last
                     && segments.len() == 2
                     && (final_namespace_mask & NS_DOMAIN) != 0
-                    && let Some(domain_sym) = self.lexical_candidate(scope, segment, NS_DOMAIN)
+                    && let Some(carrier_name_id) = self.record(lookup_parent).map(|row| row.name_id)
+                    && let Some(domain_sym) = self.lexical_domain_for_carrier(
+                        scope,
+                        segment,
+                        carrier_name_id,
+                        segments[0],
+                    )
                 {
                     return QualifiedNameLookup::Resolved {
                         symbol: domain_sym,
@@ -1746,10 +1848,13 @@ impl SideTableSymbolIndex {
                     // (e.g. `|extent|::Extent::Granted`, `|numeric_policy|::i32::Wrapping`)
                     // are indexed directly in the module's `NS_DOMAIN` namespace.
                     if is_last && segments.len() >= 3 && (final_namespace_mask & NS_DOMAIN) != 0 {
-                        let domain_sym = self.find_direct_child_in_namespace(
+                        let carrier_name_id = self.record(lookup_parent)?.name_id;
+                        let raw_carrier_name_id = self.names.lookup(segments[segments.len() - 2]);
+                        let domain_sym = self.find_direct_domain_for_carrier(
                             alias_entry.target_scope,
                             segment_name_id,
-                            NS_DOMAIN,
+                            carrier_name_id,
+                            raw_carrier_name_id,
                         )?;
                         if require_public
                             && !self

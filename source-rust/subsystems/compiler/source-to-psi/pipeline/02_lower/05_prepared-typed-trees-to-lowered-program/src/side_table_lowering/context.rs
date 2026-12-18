@@ -2990,7 +2990,7 @@ impl<'a> SideTableContext<'a> {
                 }
             })
             .collect::<Vec<_>>()
-            .join(" & ")
+            .join(" and ")
     }
 
     pub(super) fn is_boundary_conformer_machine(&self, machine_id: MachineId) -> bool {

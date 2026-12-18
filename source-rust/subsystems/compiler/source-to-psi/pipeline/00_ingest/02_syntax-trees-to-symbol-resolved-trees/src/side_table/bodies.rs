@@ -2820,6 +2820,7 @@ fn resolve_expression(
                             segments,
                             NS_DOMAIN,
                         )
+                        && (segments.len() > 1 || symbols.unique_domain_declaration(symbol))
                     {
                         sink.bind_expression_symbol(handle, symbol);
                     }
