@@ -5,8 +5,8 @@
 // incoming operand overlap checking, and claim retirement / reissue / move /
 // store custody planning.
 
-use origin_backings.omg;
-use placed.omg;
+use views/origin_backings.omg;
+use placed/placed.omg;
 
 public const TRANSFER_MAX_PATH: u64 = 4u64;
 public const TRANSFER_MAX_COMPLETIONS: u64 = 4u64;

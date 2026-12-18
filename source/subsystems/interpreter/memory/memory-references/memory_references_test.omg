@@ -2,15 +2,15 @@
 // fragment bit-coverage, captured byte origin indexing, region return windows,
 // and identity-prefix referent counting / return validation.
 
-use aggregate_views.omg as av;
-use capture.omg as cap;
-use memory_references_entrypoints.omg as mrefe;
-use origin_backings.omg as ob;
-use placed.omg as pl;
-use placed_scalar.omg as psc;
-use placed_transfer.omg as pt;
-use projection.omg as proj;
-use reference_returns.omg as rr;
+use views/aggregate_views.omg as av;
+use views/capture.omg as cap;
+use memory_references.omg as mrefe;
+use views/origin_backings.omg as ob;
+use placed/placed.omg as pl;
+use placed/placed_scalar.omg as psc;
+use placed/placed_transfer.omg as pt;
+use views/projection.omg as proj;
+use views/reference_returns.omg as rr;
 
 public trait InterpreterMemoryReferencesTests {
     machine run()

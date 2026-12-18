@@ -5,9 +5,9 @@
 // reference/element-view/aggregate-view projection resolution, and observation
 // view root routing.
 
-use aggregate_views.omg;
-use capture.omg;
-use origin_backings.omg;
+use views/aggregate_views.omg;
+use views/capture.omg;
+use views/origin_backings.omg;
 
 public const PROJECTION_MAX_REFERENTS: u64 = 8u64;
 public const PROJECTION_MAX_PATH_SEGMENTS: u64 = 4u64;

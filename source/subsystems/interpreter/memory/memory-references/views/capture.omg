@@ -5,7 +5,7 @@
 // reference capture contract & storage-view validation, mutability upgrade,
 // formed reference installation, and reference release authorization.
 
-use origin_backings.omg;
+use views/origin_backings.omg;
 
 public const CAPTURE_MAX_QUALIFICATIONS: u64 = 8u64;
 public const CAPTURE_MAX_DOMAINS: u64 = 8u64;

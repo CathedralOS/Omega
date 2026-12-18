@@ -1,21 +1,20 @@
-// Package facade wiring all 8 canonical `interpreter_memory_references` modules:
-// - `aggregate_views`
-// - `capture`
-// - `origin_backings`
-// - `placed`
-// - `placed_scalar`
-// - `placed_transfer`
-// - `projection`
-// - `reference_returns`
+// Package entry point for `interpreter_memory_references`.
+//
+// Directory map:
+// - `placed/`: placed access references, scalar placed operations, and placed
+//   value transfers (`placed`, `placed_scalar`, `placed_transfer`).
+// - `views/`: aggregate view geometry, reference capture, origin backings,
+//   view projection, and reference returns (`aggregate_views`, `capture`,
+//   `origin_backings`, `projection`, `reference_returns`).
 
-use aggregate_views.omg as av;
-use capture.omg as cap;
-use origin_backings.omg as ob;
-use placed.omg as pl;
-use placed_scalar.omg as psc;
-use placed_transfer.omg as pt;
-use projection.omg as proj;
-use reference_returns.omg as rr;
+use placed/placed.omg as pl;
+use placed/placed_scalar.omg as psc;
+use placed/placed_transfer.omg as pt;
+use views/aggregate_views.omg as av;
+use views/capture.omg as cap;
+use views/origin_backings.omg as ob;
+use views/projection.omg as proj;
+use views/reference_returns.omg as rr;
 
 public machine mref_region_fits(
     view: |av|::AggregateViewRegion,

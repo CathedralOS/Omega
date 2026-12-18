@@ -5,8 +5,8 @@
 // private entry RAM establishment/observation, resident & RAM reference capture,
 // presentation projection, and access boundary dispatch.
 
-use capture.omg;
-use origin_backings.omg;
+use views/capture.omg;
+use views/origin_backings.omg;
 
 public const PLACED_MAX_SLOTS: u64 = 8u64;
 public const PLACED_MAX_RAM_FIELDS: u64 = 8u64;

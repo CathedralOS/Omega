@@ -1,13 +1,13 @@
 // Unit tests for newly ported interpreter/memory-references modules:
 // capture, projection, placed, placed_scalar, and placed_transfer.
 
-use aggregate_views.omg;
-use capture.omg;
-use origin_backings.omg;
-use placed.omg;
-use placed_scalar.omg;
-use placed_transfer.omg;
-use projection.omg;
+use views/aggregate_views.omg;
+use views/capture.omg;
+use views/origin_backings.omg;
+use placed/placed.omg;
+use placed/placed_scalar.omg;
+use placed/placed_transfer.omg;
+use views/projection.omg;
 
 public trait InterpreterMemoryReferencesExtraTests {
     machine run()
