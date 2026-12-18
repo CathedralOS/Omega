@@ -8,5 +8,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
-    _ = builder.tests.group::<|test|::ImagePeTests::run>();
+    _ = builder.tests.group::<|test|::ImagePeTests::run, |test|::run_image_pe_test>();
 }

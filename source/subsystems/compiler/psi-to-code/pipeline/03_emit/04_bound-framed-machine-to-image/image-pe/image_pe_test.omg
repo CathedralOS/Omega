@@ -15,6 +15,14 @@ public trait ImagePeTests {
         crashes? Trap;
 }
 
+public data ImagePeTestFn = machine() crashes? Trap;
+
+public machine run_image_pe_test<const Test: ImagePeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -41,6 +41,14 @@ public trait Stage04EmitWiringTests {
         crashes? Trap;
 }
 
+public data Stage04EmitWiringTestFn = machine() crashes? Trap;
+
+public machine run_stage04_emit_wiring_test<const Test: Stage04EmitWiringTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     condition: bool
 )
