@@ -1900,7 +1900,8 @@ fn verify_one(
                     &project.source_inputs,
                     &project.cli_args,
                 )?;
-                if review_error.contains("exit status: 1")
+                if (review_error.contains("exit status: 1")
+                    || review_error.contains("exit code: 1"))
                     && !review_error.contains("internal compiler error")
                     && fragments
                         .iter()
