@@ -227,11 +227,13 @@ pub fn prepare_syntax_side_table_with_adapters(
                 .handle_at(entry.expression_slot as usize)
         {
             let _ = evaluate_const_expression(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                &index,
+                IndexedPreparationInputs {
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index: &index,
+                },
                 &mut prepared,
                 expression,
                 false,
@@ -514,18 +516,24 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
         let mut const_call_type_args = Vec::with_capacity(explicit_static_args.len());
         collect_static_call_args(
-            explicit_static_args,
-            Some(slot),
-            syntax,
-            dense_index,
-            resolved,
-            typed,
-            &index,
+            IndexedPreparationInputs {
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                index: &index,
+            },
             &mut prepared,
-            &[],
-            &[],
-            &[],
-            constant_symbol,
+            StaticCallArguments {
+                arguments: explicit_static_args,
+                call_slot: Some(slot),
+            },
+            ActiveSpecializationScope {
+                caller_type_params: &[],
+                active_spec_args: &[],
+                spec_const_env: &[],
+                owner_symbol_id: constant_symbol,
+            },
             &mut const_call_type_args,
         );
         if const_call_type_args.len() == callee_template.generic_param_count {
@@ -641,10 +649,12 @@ pub fn prepare_syntax_side_table_with_adapters(
         }
     }
     close_specializations(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
+        PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        },
         &mut index,
         &mut prepared,
         &mut worklist,
@@ -652,6 +662,77 @@ pub fn prepare_syntax_side_table_with_adapters(
     );
 
     prepared
+}
+
+// =============================================================================
+// Shared borrowed context structs for Stage 04 preparation helpers
+// =============================================================================
+
+#[derive(Clone, Copy)]
+struct PreparationInputs<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+    typed: &'a TypedSideTable,
+}
+
+#[derive(Clone, Copy)]
+struct IndexedPreparationInputs<'a> {
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+    typed: &'a TypedSideTable,
+    index: &'a DeclarationIndex,
+}
+
+impl<'a> PreparationInputs<'a> {
+    fn with_index(self, index: &'a DeclarationIndex) -> IndexedPreparationInputs<'a> {
+        IndexedPreparationInputs {
+            syntax: self.syntax,
+            dense_index: self.dense_index,
+            resolved: self.resolved,
+            typed: self.typed,
+            index,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ConstEvalContext<'a> {
+    require_const: bool,
+    owner_symbol_id: u32,
+    spec_const_env: &'a [(&'a str, ConstValueId)],
+}
+
+#[derive(Clone, Copy)]
+struct ConstDiagnosticSite {
+    span_start: u64,
+    span_end: u64,
+    owner_symbol_id: u32,
+    require_const: bool,
+}
+
+#[derive(Clone, Copy)]
+struct BinaryConstOperation {
+    operator: BinaryOperator,
+    policy: ArithmeticDomain,
+    negation: bool,
+    bit_width: Option<u32>,
+    untyped_division: bool,
+}
+
+#[derive(Clone, Copy)]
+struct StaticCallArguments<'a> {
+    arguments: &'a [StaticMachineArgument],
+    call_slot: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveSpecializationScope<'a> {
+    caller_type_params: &'a [TypeParameter],
+    active_spec_args: &'a [u32],
+    spec_const_env: &'a [(&'a str, ConstValueId)],
+    owner_symbol_id: u32,
 }
 
 // =============================================================================
@@ -750,18 +831,15 @@ impl DeclarationIndex {
         resolved: &ResolvedSideTable,
         typed: &TypedSideTable,
     ) -> Self {
+        let inputs = PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        };
         let mut index = Self::default();
         for &item_handle in &syntax.roots.items {
-            index.index_item(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                item_handle,
-                false,
-                0,
-                &[],
-            );
+            index.index_item(inputs, item_handle, false, 0, &[]);
         }
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
             match node {
@@ -866,16 +944,7 @@ impl DeclarationIndex {
                 enclosing.extend_from_slice(trait_params);
                 enclosing.extend_from_slice(method_params);
                 for nested in body.nested_machines.handles() {
-                    index.index_item(
-                        syntax,
-                        dense_index,
-                        resolved,
-                        typed,
-                        nested,
-                        true,
-                        enclosing.len(),
-                        &enclosing,
-                    );
+                    index.index_item(inputs, nested, true, enclosing.len(), &enclosing);
                 }
             }
         }
@@ -898,18 +967,20 @@ impl DeclarationIndex {
         index
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn index_item(
         &mut self,
-        syntax: &SyntaxTrees,
-        dense_index: &DenseSyntaxIndex,
-        resolved: &ResolvedSideTable,
-        typed: &TypedSideTable,
+        inputs: PreparationInputs<'_>,
         item_handle: ItemHandle,
         is_nested: bool,
         enclosing_generic_param_count: usize,
         enclosing_params: &[TypeParameter],
     ) {
+        let PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        } = inputs;
         let Some(item_slot) = dense_index.item_slot(item_handle) else {
             return;
         };
@@ -966,10 +1037,7 @@ impl DeclarationIndex {
                     child_params.extend_from_slice(own_params);
                     for nested_handle in machine.nested_machines.handles() {
                         self.index_item(
-                            syntax,
-                            dense_index,
-                            resolved,
-                            typed,
+                            inputs,
                             nested_handle,
                             true,
                             child_enclosing,
@@ -1034,10 +1102,7 @@ impl DeclarationIndex {
                         child_params.extend_from_slice(method_params);
                         for nested_handle in machine.nested_machines.handles() {
                             self.index_item(
-                                syntax,
-                                dense_index,
-                                resolved,
-                                typed,
+                                inputs,
                                 nested_handle,
                                 true,
                                 child_enclosing,
@@ -1717,13 +1782,8 @@ fn validate_call_static_binder_contracts(
 /// Registers `Visitor::<FieldType>` specializations for reflection field-visitation
 /// primitives, including each applied sum payload type,
 /// so Stage 05 can expand each call directly into typed visitor calls in declaration order.
-#[allow(clippy::too_many_arguments)]
 fn seed_reflection_visitor_specializations(
-    syntax: &SyntaxTrees,
-    resolved: &ResolvedSideTable,
-    dense_index: &DenseSyntaxIndex,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     callee_symbol: u32,
     expression_slot: u32,
     subject_type: Option<u32>,
@@ -1731,6 +1791,13 @@ fn seed_reflection_visitor_specializations(
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
 ) {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+    } = inputs;
     use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
     let (include_erased, active_case) = match resolved.intrinsic(callee_symbol) {
         Some(Intrinsic::InspectRecordFields) => (true, false),
@@ -2114,11 +2181,13 @@ fn evaluate_const_symbol(
     let record = index.const_by_symbol(symbol_id)?;
     prepared.set_const_eval_state(symbol_id, ConstEvalState::InProgress);
     let value_id = evaluate_const_expression(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        index,
+        IndexedPreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            index,
+        },
         prepared,
         record.initializer,
         true,
@@ -2281,7 +2350,17 @@ fn prepare_called_extents(
             && let Some(result) =
                 extent_result(syntax, dense, resolved, index, providers, expression)
             && let Some(value) = evaluate_const_expression(
-                syntax, dense, resolved, typed, index, prepared, result, false, 0,
+                IndexedPreparationInputs {
+                    syntax,
+                    dense_index: dense,
+                    resolved,
+                    typed,
+                    index,
+                },
+                prepared,
+                result,
+                false,
+                0,
             )
             && matches!(
                 prepared.const_value(value),
@@ -2324,104 +2403,65 @@ fn resolved_expression_symbol_by_slot(resolved: &ResolvedSideTable, slot: u32) -
         .filter(|&raw| raw != NONE_SENTINEL)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_const_expression(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
     require_const: bool,
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
     evaluate_const_expression_in_env_tracked(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        index,
+        inputs,
         prepared,
         expression,
-        require_const,
-        owner_symbol_id,
-        &[],
+        ConstEvalContext {
+            require_const,
+            owner_symbol_id,
+            spec_const_env: &[],
+        },
         None,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_const_expression_in_env(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
-    require_const: bool,
-    owner_symbol_id: u32,
-    spec_const_env: &[(&str, ConstValueId)],
+    context: ConstEvalContext<'_>,
 ) -> Option<ConstValueId> {
-    evaluate_const_expression_in_env_tracked(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        index,
-        prepared,
-        expression,
-        require_const,
-        owner_symbol_id,
-        spec_const_env,
-        None,
-    )
+    evaluate_const_expression_in_env_tracked(inputs, prepared, expression, context, None)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_const_expression_in_env_tracked(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
-    require_const: bool,
-    owner_symbol_id: u32,
-    spec_const_env: &[(&str, ConstValueId)],
+    context: ConstEvalContext<'_>,
     mut non_const_exprs: Option<&mut [u64]>,
 ) -> Option<ConstValueId> {
     if !expression.is_valid() {
         return None;
     }
-    let expression_slot = dense_index.expression_slot(expression)?;
-    let track_non_const = spec_const_env.is_empty() && !require_const;
+    let expression_slot = inputs.dense_index.expression_slot(expression)?;
+    let track_non_const = context.spec_const_env.is_empty() && !context.require_const;
     if track_non_const
         && let Some(bits) = non_const_exprs.as_deref()
         && is_marked_non_const(bits, expression_slot)
     {
         return None;
     }
-    if spec_const_env.is_empty()
+    if context.spec_const_env.is_empty()
         && let Some(existing) = prepared.expression_const_id(expression_slot)
     {
         return Some(existing);
     }
 
     let result = evaluate_const_expression_inner(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        index,
+        inputs,
         prepared,
         expression,
         expression_slot,
-        require_const,
-        owner_symbol_id,
-        spec_const_env,
+        context,
         non_const_exprs.as_deref_mut(),
     );
     if result.is_none()
@@ -2433,21 +2473,26 @@ fn evaluate_const_expression_in_env_tracked(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_const_expression_inner(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
     expression_slot: u32,
-    require_const: bool,
-    owner_symbol_id: u32,
-    spec_const_env: &[(&str, ConstValueId)],
+    context: ConstEvalContext<'_>,
     mut non_const_exprs: Option<&mut [u64]>,
 ) -> Option<ConstValueId> {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+    } = inputs;
+    let ConstEvalContext {
+        require_const,
+        owner_symbol_id,
+        spec_const_env,
+    } = context;
     let folded_value: Option<PreparedConstValue> = match syntax.expressions.expression(expression) {
         ExpressionNode::Boolean(value) => Some(PreparedConstValue::Bool(*value)),
         ExpressionNode::Integer(literal) => {
@@ -2546,16 +2591,10 @@ fn evaluate_const_expression_inner(
         ExpressionNode::Block(block) => {
             if block.statements.is_empty() && block.tail.is_valid() {
                 let tail_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     block.tail,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs,
                 )?;
                 if spec_const_env.is_empty() {
@@ -2580,16 +2619,10 @@ fn evaluate_const_expression_inner(
             let mut evaluated_elements = Vec::with_capacity(element_handles.len());
             for &element_expr in element_handles {
                 let element_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     element_expr,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs.as_deref_mut(),
                 )?;
                 evaluated_elements.push(prepared.const_value(element_id)?);
@@ -2607,16 +2640,10 @@ fn evaluate_const_expression_inner(
             let mut evaluated_fields = Vec::with_capacity(fields.len());
             for field in fields {
                 let field_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     field.value,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs.as_deref_mut(),
                 )?;
                 evaluated_fields.push((
@@ -2643,16 +2670,10 @@ fn evaluate_const_expression_inner(
         }
         ExpressionNode::Indexed(indexed) => {
             let index_id = evaluate_const_expression_in_env_tracked(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
+                inputs,
                 prepared,
                 indexed.index,
-                require_const,
-                owner_symbol_id,
-                spec_const_env,
+                context,
                 non_const_exprs.as_deref_mut(),
             )?;
             let index_val = match prepared.const_value(index_id)? {
@@ -2708,16 +2729,10 @@ fn evaluate_const_expression_inner(
                     return None;
                 };
                 let element_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     element_expr,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs,
                 )?;
                 if spec_const_env.is_empty() {
@@ -2730,16 +2745,13 @@ fn evaluate_const_expression_inner(
             if !spec_const_env.is_empty()
                 && indexed.collection.is_valid()
                 && let Some(collection_id) = evaluate_const_expression_in_env(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     indexed.collection,
-                    false,
-                    owner_symbol_id,
-                    spec_const_env,
+                    ConstEvalContext {
+                        require_const: false,
+                        ..context
+                    },
                 )
                 && let Some(element_value) =
                     prepared.const_array_element(collection_id, element_index)
@@ -2791,16 +2803,10 @@ fn evaluate_const_expression_inner(
                 };
                 if let Some(field) = target_field {
                     let field_id = evaluate_const_expression_in_env_tracked(
-                        syntax,
-                        dense_index,
-                        resolved,
-                        typed,
-                        index,
+                        inputs,
                         prepared,
                         field.value,
-                        require_const,
-                        owner_symbol_id,
-                        spec_const_env,
+                        context,
                         non_const_exprs,
                     )?;
                     if spec_const_env.is_empty() {
@@ -2814,16 +2820,13 @@ fn evaluate_const_expression_inner(
             if !spec_const_env.is_empty()
                 && member.receiver.is_valid()
                 && let Some(receiver_id) = evaluate_const_expression_in_env(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     member.receiver,
-                    false,
-                    owner_symbol_id,
-                    spec_const_env,
+                    ConstEvalContext {
+                        require_const: false,
+                        ..context
+                    },
                 )
                 && let Some(field_value) =
                     prepared.const_record_field(receiver_id, member.member.as_str(syntax))
@@ -2884,16 +2887,10 @@ fn evaluate_const_expression_inner(
         }
         ExpressionNode::Unary(unary) => {
             let operand_id = evaluate_const_expression_in_env_tracked(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
+                inputs,
                 prepared,
                 unary.operand,
-                require_const,
-                owner_symbol_id,
-                spec_const_env,
+                context,
                 non_const_exprs,
             )?;
             let operand_value = prepared.const_value(operand_id)?;
@@ -2924,29 +2921,17 @@ fn evaluate_const_expression_inner(
                 }
             } else {
                 let left_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     binary.left,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs.as_deref_mut(),
                 )?;
                 let right_id = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     binary.right,
-                    require_const,
-                    owner_symbol_id,
-                    spec_const_env,
+                    context,
                     non_const_exprs,
                 )?;
                 let left_value = prepared.const_value(left_id)?;
@@ -2973,33 +2958,31 @@ fn evaluate_const_expression_inner(
                     (0, 0)
                 };
                 evaluate_binary_const(
-                    binary.operator,
-                    binary.policy,
-                    binary.negation,
-                    result_bit_width,
-                    untyped_division,
+                    BinaryConstOperation {
+                        operator: binary.operator,
+                        policy: binary.policy,
+                        negation: binary.negation,
+                        bit_width: result_bit_width,
+                        untyped_division,
+                    },
                     left_value,
                     right_value,
-                    span_start,
-                    span_end,
-                    owner_symbol_id,
-                    require_const,
+                    ConstDiagnosticSite {
+                        span_start,
+                        span_end,
+                        owner_symbol_id,
+                        require_const,
+                    },
                     prepared,
                 )
             }
         }
         ExpressionNode::Cast(cast) => {
             let inner_id = evaluate_const_expression_in_env_tracked(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
+                inputs,
                 prepared,
                 cast.value,
-                require_const,
-                owner_symbol_id,
-                spec_const_env,
+                context,
                 non_const_exprs,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
@@ -3019,10 +3002,12 @@ fn evaluate_const_expression_inner(
                 inner_value,
                 target_type,
                 typed,
-                span_start,
-                span_end,
-                owner_symbol_id,
-                require_const,
+                ConstDiagnosticSite {
+                    span_start,
+                    span_end,
+                    owner_symbol_id,
+                    require_const,
+                },
                 prepared,
             )
         }
@@ -3478,21 +3463,26 @@ fn is_untyped_numeric_const_expr(syntax: &SyntaxTrees, expr: ExpressionHandle) -
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_binary_const(
-    operator: BinaryOperator,
-    policy: ArithmeticDomain,
-    negation: bool,
-    bit_width: Option<u32>,
-    untyped_division: bool,
+    operation: BinaryConstOperation,
     left: PreparedConstValue,
     right: PreparedConstValue,
-    span_start: u64,
-    span_end: u64,
-    owner_symbol_id: u32,
-    require_const: bool,
+    site: ConstDiagnosticSite,
     prepared: &mut PreparedSideTable,
 ) -> Option<PreparedConstValue> {
+    let BinaryConstOperation {
+        operator,
+        policy,
+        negation,
+        bit_width,
+        untyped_division,
+    } = operation;
+    let ConstDiagnosticSite {
+        span_start,
+        span_end,
+        owner_symbol_id,
+        require_const,
+    } = site;
     // Normalize mixed Uint/Int operands when one side fits cleanly in the other's domain.
     let (left, right) = match (left, right) {
         (PreparedConstValue::Uint(lhs), PreparedConstValue::Int(rhs)) => {
@@ -3946,17 +3936,19 @@ fn evaluate_binary_const(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_cast_const(
     value: PreparedConstValue,
     target_type: Option<TypeId>,
     typed: &TypedSideTable,
-    span_start: u64,
-    span_end: u64,
-    owner_symbol_id: u32,
-    require_const: bool,
+    site: ConstDiagnosticSite,
     prepared: &mut PreparedSideTable,
 ) -> Option<PreparedConstValue> {
+    let ConstDiagnosticSite {
+        span_start,
+        span_end,
+        owner_symbol_id,
+        require_const,
+    } = site;
     let target_type = target_type?;
     let row = unwrap_carrier_type_row(target_type, typed)?;
     let bit_width = (row.kind == TypeKind::Int && row.data_second > 0).then_some(row.data_second);
@@ -4129,16 +4121,20 @@ fn prepare_domain_predicates(
             };
             visit_expression_tree(syntax, root_expr, &mut |expr| {
                 let _ = evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    IndexedPreparationInputs {
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        index,
+                    },
                     prepared,
                     expr,
-                    false,
-                    domain_symbol_id,
-                    &[],
+                    ConstEvalContext {
+                        require_const: false,
+                        owner_symbol_id: domain_symbol_id,
+                        spec_const_env: &[],
+                    },
                     Some(non_const_exprs),
                 );
             });
@@ -4152,17 +4148,19 @@ fn prepare_domain_predicates(
 // Pass 3: Specialization closure & per-specialization dense slice population
 // =============================================================================
 
-#[allow(clippy::too_many_arguments)]
 fn close_specializations(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
+    inputs: PreparationInputs<'_>,
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
     non_const_exprs: &mut [u64],
 ) {
+    let PreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    } = inputs;
     let mut active_spec_args: Vec<u32> = Vec::new();
     let mut call_type_args: Vec<u32> = Vec::new();
     let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
@@ -4311,46 +4309,37 @@ fn close_specializations(
                 .map_or(NONE_SENTINEL, |coercion| coercion.kind as u32);
 
             // 4. Specialized constant value.
+            let indexed_inputs = inputs.with_index(index);
+            let default_const_context = ConstEvalContext {
+                require_const: false,
+                owner_symbol_id: spec_header.declaration_symbol_id,
+                spec_const_env: &[],
+            };
             let specialized_const = if !spec_const_env.is_empty() {
                 evaluate_const_expression_in_env(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    indexed_inputs,
                     prepared,
                     expression,
-                    false,
-                    spec_header.declaration_symbol_id,
-                    &spec_const_env,
+                    ConstEvalContext {
+                        spec_const_env: &spec_const_env,
+                        ..default_const_context
+                    },
                 )
                 .or_else(|| {
                     evaluate_const_expression_in_env_tracked(
-                        syntax,
-                        dense_index,
-                        resolved,
-                        typed,
-                        index,
+                        indexed_inputs,
                         prepared,
                         expression,
-                        false,
-                        spec_header.declaration_symbol_id,
-                        &[],
+                        default_const_context,
                         Some(non_const_exprs),
                     )
                 })
             } else {
                 evaluate_const_expression_in_env_tracked(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    indexed_inputs,
                     prepared,
                     expression,
-                    false,
-                    spec_header.declaration_symbol_id,
-                    &[],
+                    default_const_context,
                     Some(non_const_exprs),
                 )
             };
@@ -4516,20 +4505,21 @@ fn close_specializations(
                     } else {
                         &[]
                     };
+                let specialization_scope = ActiveSpecializationScope {
+                    caller_type_params,
+                    active_spec_args: &active_spec_args,
+                    spec_const_env: &spec_const_env,
+                    owner_symbol_id: spec_header.declaration_symbol_id,
+                };
                 call_type_args.clear();
                 collect_static_call_args(
-                    explicit_static_args,
-                    Some(global_slot),
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs.with_index(index),
                     prepared,
-                    caller_type_params,
-                    &active_spec_args,
-                    &spec_const_env,
-                    spec_header.declaration_symbol_id,
+                    StaticCallArguments {
+                        arguments: explicit_static_args,
+                        call_slot: Some(global_slot),
+                    },
+                    specialization_scope,
                     &mut call_type_args,
                 );
 
@@ -4554,18 +4544,13 @@ fn close_specializations(
                     }
                     let mut applied = Vec::new();
                     collect_static_call_args(
-                        &application.arguments,
-                        None,
-                        syntax,
-                        dense_index,
-                        resolved,
-                        typed,
-                        index,
+                        inputs.with_index(index),
                         prepared,
-                        caller_type_params,
-                        &active_spec_args,
-                        &spec_const_env,
-                        spec_header.declaration_symbol_id,
+                        StaticCallArguments {
+                            arguments: &application.arguments,
+                            call_slot: None,
+                        },
+                        specialization_scope,
                         &mut applied,
                     );
                     if applied.len() != template.generic_param_count {
@@ -4890,11 +4875,7 @@ fn close_specializations(
                         )
                         .or_else(|| {
                             validate_applied_conformance_const_arguments(
-                                syntax,
-                                dense_index,
-                                resolved,
-                                typed,
-                                index,
+                                inputs.with_index(index),
                                 prepared,
                                 callee_machine,
                                 explicit_static_args,
@@ -4916,11 +4897,7 @@ fn close_specializations(
                     }
                     if callee_machine.is_some() {
                         seed_reflection_visitor_specializations(
-                            syntax,
-                            resolved,
-                            dense_index,
-                            typed,
-                            index,
+                            inputs.with_index(index),
                             callee_symbol_id,
                             global_slot,
                             call_type_args.first().copied(),
@@ -5237,34 +5214,33 @@ fn build_spec_const_env<'a>(
     env
 }
 
-#[allow(clippy::too_many_arguments)]
 fn evaluate_static_const_arg(
-    static_arg: &StaticMachineArgument,
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
+    static_arg: &StaticMachineArgument,
     spec_const_env: &[(&str, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        typed,
+        ..
+    } = inputs;
     if static_arg.type_reference.is_valid()
         && let TypeReferenceNode::ConstExpression(expr) = syntax
             .type_references
             .type_reference(static_arg.type_reference)
     {
         return evaluate_const_expression_in_env(
-            syntax,
-            dense_index,
-            resolved,
-            typed,
-            index,
+            inputs,
             prepared,
             *expr,
-            false,
-            owner_symbol_id,
-            spec_const_env,
+            ConstEvalContext {
+                require_const: false,
+                owner_symbol_id,
+                spec_const_env,
+            },
         )
         .or_else(|| {
             let slot = dense_index.type_reference_slot(static_arg.type_reference)?;
@@ -5296,13 +5272,8 @@ fn evaluate_static_const_arg(
 /// Validates that applied conformance arguments (such as `Selected<([Base, Base + 3])>`)
 /// match the evaluated const arguments of the callee's trait bound (`Reading<Required>`).
 /// Fails closed with `PrepareRefusalKind::ConformanceMismatch` on any evaluated mismatch.
-#[allow(clippy::too_many_arguments)]
 fn validate_applied_conformance_const_arguments(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
     callee_machine: &Machine,
     static_args: &[StaticMachineArgument],
@@ -5310,6 +5281,7 @@ fn validate_applied_conformance_const_arguments(
     spec_const_env: &[(&str, ConstValueId)],
     owner_symbol_id: u32,
 ) -> Option<PrepareRefusalKind> {
+    let syntax = inputs.syntax;
     let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
     for (param_index, callee_param) in callee_type_params.iter().enumerate() {
         let TypeParameterKind::Const { type_reference } = callee_param.kind else {
@@ -5388,16 +5360,14 @@ fn validate_applied_conformance_const_arguments(
                         .and_then(decode_spec_const_value)
                 }
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     *expr,
-                    false,
-                    owner_symbol_id,
-                    spec_const_env,
+                    ConstEvalContext {
+                        require_const: false,
+                        owner_symbol_id,
+                        spec_const_env,
+                    },
                 ),
                 _ => None,
             };
@@ -5412,29 +5382,23 @@ fn validate_applied_conformance_const_arguments(
                         .and_then(|ord| application.arguments.get(ord))
                         .and_then(|supplied_arg| {
                             evaluate_static_const_arg(
-                                supplied_arg,
-                                syntax,
-                                dense_index,
-                                resolved,
-                                typed,
-                                index,
+                                inputs,
                                 prepared,
+                                supplied_arg,
                                 spec_const_env,
                                 owner_symbol_id,
                             )
                         })
                 }
                 TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
-                    syntax,
-                    dense_index,
-                    resolved,
-                    typed,
-                    index,
+                    inputs,
                     prepared,
                     *expr,
-                    false,
-                    owner_symbol_id,
-                    spec_const_env,
+                    ConstEvalContext {
+                        require_const: false,
+                        owner_symbol_id,
+                        spec_const_env,
+                    },
                 ),
                 _ => None,
             };
@@ -5448,22 +5412,30 @@ fn validate_applied_conformance_const_arguments(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_static_call_args(
-    arguments: &[StaticMachineArgument],
-    call_slot: Option<u32>,
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
-    typed: &TypedSideTable,
-    index: &DeclarationIndex,
+    inputs: IndexedPreparationInputs<'_>,
     prepared: &mut PreparedSideTable,
-    caller_type_params: &[syntax_trees::item::TypeParameter],
-    active_spec_args: &[u32],
-    spec_const_env: &[(&str, ConstValueId)],
-    owner_symbol_id: u32,
+    call: StaticCallArguments<'_>,
+    scope: ActiveSpecializationScope<'_>,
     out: &mut Vec<u32>,
 ) {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        ..
+    } = inputs;
+    let StaticCallArguments {
+        arguments,
+        call_slot,
+    } = call;
+    let ActiveSpecializationScope {
+        caller_type_params,
+        active_spec_args,
+        spec_const_env,
+        owner_symbol_id,
+    } = scope;
     for (ordinal, static_arg) in arguments.iter().enumerate() {
         // A Product operand is resolved only after the Build selects the Product.
         // Keep its frozen occurrence distinct from static Build declarations.
@@ -5538,13 +5510,9 @@ fn collect_static_call_args(
                 TypeReferenceNode::ConstExpression(_)
             )
             && let Some(const_id) = evaluate_static_const_arg(
-                static_arg,
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
+                inputs,
                 prepared,
+                static_arg,
                 spec_const_env,
                 owner_symbol_id,
             )
