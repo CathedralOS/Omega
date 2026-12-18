@@ -54,6 +54,59 @@ public machine ops_inline_path_is_empty(
     |op_ch|::inline_path_is_empty(path)
 }
 
+public machine ops_inline_path_len_slices(
+    nodes: @[|op_ch|::ExpansionNode],
+    node_count: u64,
+    path: |op_ch|::InlineCallPath
+) -> u32
+    requires node_count <= nodes.length
+{
+    |op_ch|::inline_path_len_slices(nodes, node_count, path)
+}
+
+public machine ops_inline_path_through_slices(
+    nodes: @mutable [|op_ch|::ExpansionNode],
+    node_count: u64,
+    prefix: |op_ch|::InlineCallPath,
+    machine_id: u32,
+    operation_id: u32,
+    nested: |op_ch|::InlineCallPath
+) -> |op_ch|::InlinePathPushResult
+    requires node_count <= nodes.length
+    ensures result.node_count <= nodes.length
+{
+    |op_ch|::inline_path_through_slices(nodes, node_count, prefix, machine_id, operation_id, nested)
+}
+
+public machine ops_inline_path_flatten_slices(
+    nodes: @[|op_ch|::ExpansionNode],
+    node_count: u64,
+    path: |op_ch|::InlineCallPath,
+    stack_pending: @mutable [u32],
+    out_entries: @mutable [|op_ch|::InlinePathEntry]
+) -> |op_ch|::InlinePathFlattenResult
+    requires node_count <= nodes.length
+    requires stack_pending.length <= 1048576u64 && out_entries.length <= 1048576u64
+    ensures result.count <= out_entries.length
+{
+    |op_ch|::inline_path_flatten_slices(nodes, node_count, path, stack_pending, out_entries)
+}
+
+public machine ops_inline_path_eq_slices(
+    nodes: @[|op_ch|::ExpansionNode],
+    node_count: u64,
+    left: |op_ch|::InlineCallPath,
+    right: |op_ch|::InlineCallPath,
+    stack_pending: @mutable [u32],
+    scratch_left: @mutable [|op_ch|::InlinePathEntry],
+    scratch_right: @mutable [|op_ch|::InlinePathEntry]
+) -> bool
+    requires node_count <= nodes.length
+    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64
+{
+    |op_ch|::inline_path_eq_slices(nodes, node_count, left, right, stack_pending, scratch_left, scratch_right)
+}
+
 public machine ops_is_control_flow_terminator(
     desc: |op_ii|::SelectedInstructionKindDesc
 ) -> bool {

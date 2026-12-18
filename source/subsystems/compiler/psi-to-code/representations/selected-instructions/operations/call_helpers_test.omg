@@ -2,6 +2,7 @@
 // (`inline_path`, `private_inputs`, `dynamic`, and `tail_call`).
 
 use call_helpers.omg as ch;
+use operations_entrypoints.omg as ops_ep;
 
 public data CallHelpersTestBufs {
     arena: |ch|::InlinePathArena;
@@ -84,6 +85,137 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, diff_mach.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
     require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_suf.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
     require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_pre.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+}
+
+machine build_left_chain_slices(
+    nodes: @mutable [|ch|::ExpansionNode],
+    node_count: u64,
+    cur: |ch|::InlineCallPath,
+    idx: u64,
+    total: u64
+) -> |ch|::InlinePathPushResult
+    requires node_count <= nodes.length && idx <= total && total <= 256u64
+    ensures result.node_count <= nodes.length
+    terminates by total - idx
+{
+    match idx < total {
+        false -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
+        true -> {
+            let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
+            let step: |ch|::InlinePathPushResult = |ops_ep|::ops_inline_path_through_slices(
+                nodes,
+                node_count,
+                cur,
+                (100u64 + idx) as u32,
+                (idx + 1u64) as u32,
+                empty
+            );
+            match step.some {
+                false -> step,
+                true -> build_left_chain_slices(nodes, step.node_count, step.path, idx + 1u64, total)
+            }
+        }
+    }
+}
+
+machine build_right_chain_slices(
+    nodes: @mutable [|ch|::ExpansionNode],
+    node_count: u64,
+    cur: |ch|::InlineCallPath,
+    remaining: u64
+) -> |ch|::InlinePathPushResult
+    requires node_count <= nodes.length && remaining <= 256u64
+    ensures result.node_count <= nodes.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
+            let step: |ch|::InlinePathPushResult = |ops_ep|::ops_inline_path_through_slices(
+                nodes,
+                node_count,
+                empty,
+                (100u64 + idx) as u32,
+                (idx + 1u64) as u32,
+                cur
+            );
+            match step.some {
+                false -> step,
+                true -> build_right_chain_slices(nodes, step.node_count, step.path, idx)
+            }
+        }
+    }
+}
+
+public machine test_inline_call_path_unbounded_slices_above_64_nodes(
+    bufs: @mutable CallHelpersTestBufs
+)
+    satisfies CallHelpersTests::run
+    crashes? Trap
+{
+    let _unused: u64 = bufs.arena.count;
+    mutable nodes: [|ch|::ExpansionNode; 256];
+    let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
+
+    // 1. Build a 96-node left-leaning chain and a 96-node right-leaning chain (> CALL_MAX_INLINE_NODES=64).
+    let left_res: |ch|::InlinePathPushResult = build_left_chain_slices(@mutable nodes[..], 0u64, empty, 0u64, 96u64);
+    require_true(left_res.some && left_res.node_count == 96u64);
+    require_true(|ops_ep|::ops_inline_path_len_slices(@nodes[..], left_res.node_count, left_res.path) == 96u32);
+
+    let right_res: |ch|::InlinePathPushResult = build_right_chain_slices(@mutable nodes[..], left_res.node_count, empty, 96u64);
+    require_true(right_res.some && right_res.node_count == 192u64);
+    require_true(|ops_ep|::ops_inline_path_len_slices(@nodes[..], right_res.node_count, right_res.path) == 96u32);
+
+    // 2. Flatten the 96-node right-leaning chain with an EMPTY 0-slot stack (proves zero stack pushes!).
+    mutable zero_stack: [u32; 0] = [];
+    mutable flat_right: [|ch|::InlinePathEntry; 96];
+    let flat_r: |ch|::InlinePathFlattenResult = |ops_ep|::ops_inline_path_flatten_slices(
+        @nodes[..],
+        right_res.node_count,
+        right_res.path,
+        @mutable zero_stack[..],
+        @mutable flat_right[..]
+    );
+    require_true(!flat_r.overflowed && flat_r.count == 96u64);
+    require_true(flat_right[0u64].machine_id == 100u32 && flat_right[0u64].operation_id == 1u32);
+    require_true(flat_right[95u64].machine_id == 195u32 && flat_right[95u64].operation_id == 96u32);
+
+    // 3. Grouping-independent equality across 96-node left-leaning vs right-leaning chains.
+    mutable stack96: [u32; 96];
+    mutable flat_left: [|ch|::InlinePathEntry; 96];
+    require_true(|ops_ep|::ops_inline_path_eq_slices(
+        @nodes[..],
+        right_res.node_count,
+        left_res.path,
+        right_res.path,
+        @mutable stack96[..],
+        @mutable flat_left[..],
+        @mutable flat_right[..]
+    ));
+
+    // 4. O(1) length-mismatch fast reject (96 vs 97 nodes) works even with 0-slot scratch!
+    let longer_res: |ch|::InlinePathPushResult = |ops_ep|::ops_inline_path_through_slices(
+        @mutable nodes[..],
+        right_res.node_count,
+        left_res.path,
+        999u32,
+        999u32,
+        empty
+    );
+    require_true(longer_res.some && |ops_ep|::ops_inline_path_len_slices(@nodes[..], longer_res.node_count, longer_res.path) == 97u32);
+    mutable zero_entries_l: [|ch|::InlinePathEntry; 0] = [];
+    mutable zero_entries_r: [|ch|::InlinePathEntry; 0] = [];
+    require_true(!|ops_ep|::ops_inline_path_eq_slices(
+        @nodes[..],
+        longer_res.node_count,
+        left_res.path,
+        longer_res.path,
+        @mutable zero_stack[..],
+        @mutable zero_entries_l[..],
+        @mutable zero_entries_r[..]
+    ));
 }
 
 public machine test_private_inputs_dynamic_and_tail_call_instantiation(
