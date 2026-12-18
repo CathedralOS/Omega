@@ -277,3 +277,137 @@ public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     require_true(r_unsorted_hit.status == |poc|::COMP_OK && r_unsorted_hit.linked_handle == 800u64);
     require_true(r_unsorted_miss.status == |poc|::COMP_ERR_MISSING_SYMBOL_BINDING);
 }
+
+machine make_root_hdr(
+    has_comp: bool,
+    has_win: bool,
+    win_hash: u64
+) -> |poc|::RootObjectHeader {
+    |poc|::RootObjectHeader {
+        target_id: 1u32,
+        profile_id: 1u32,
+        has_composition_source: has_comp,
+        existing_private_count: 0u64,
+        has_windows_internet: has_win,
+        windows_internet_hash: win_hash
+    }
+}
+
+machine make_priv_csr(
+    identity: u64,
+    demand_start: u64,
+    demand_len: u64,
+    has_win: bool,
+    win_hash: u64
+) -> |poc|::PrivateObjectHeaderCsr {
+    |poc|::PrivateObjectHeaderCsr {
+        identity: identity,
+        has_callback_thunk_placement_index: true,
+        target_id: 1u32,
+        profile_id: 1u32,
+        has_hosted_entry: false,
+        has_physical_entry: false,
+        has_composition_source: false,
+        existing_private_count: 0u64,
+        has_windows_internet: has_win,
+        windows_internet_hash: win_hash,
+        demand_start: demand_start,
+        demand_len: demand_len
+    }
+}
+
+machine fill_u64_range(
+    buf: @mutable [u64],
+    dst_start: u64,
+    first_val: u64,
+    i: u64,
+    count: u64
+)
+    requires i <= count && dst_start <= buf.length && count <= buf.length - dst_start && first_val <= 100000u64 && count <= 100000u64
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            buf[dst_start + i] = first_val + i;
+            fill_u64_range(buf, dst_start, first_val, i + 1u64, count)
+        }
+    }
+}
+
+machine fill_leaf_privs_csr(
+    objs: @mutable [|poc|::PrivateObjectHeaderCsr],
+    start_idx: u64,
+    i: u64,
+    count: u64
+)
+    requires i <= count && start_idx <= objs.length && count <= objs.length - start_idx && count <= 1000u64
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            let idx: u64 = start_idx + i;
+            objs[idx] = make_priv_csr(idx + 1u64, 0u64, 0u64, false, 0u64);
+            fill_leaf_privs_csr(objs, start_idx, i + 1u64, count)
+        }
+    }
+}
+
+public machine test_private_object_composition_csr_beyond_legacy_caps()
+    satisfies PrivateObjectCompositionTests::run
+    crashes? Trap
+{
+    // 22 private objects (> MAX_COMPOSITION_DEMANDS = 16):
+    // - root directly demands 8 objects [1..=8] (> MAX_PRIVATE_REFS_PER_BODY = 4)
+    // - object 1 demands 7 objects [8..=14] (> 4, overlapping 8 to test dedup)
+    // - object 2 demands 8 objects [15..=22] (> 4)
+    // - objects 3..=22 are leaves (0 demands)
+    let root: |poc|::RootObjectHeader = make_root_hdr(false, true, 555u64);
+    mutable root_demands: [u64; 8];
+    fill_u64_range(@mutable root_demands[..], 0u64, 1u64, 0u64, 8u64);
+
+    mutable priv_demands: [u64; 15];
+    fill_u64_range(@mutable priv_demands[..], 0u64, 8u64, 0u64, 7u64);
+    fill_u64_range(@mutable priv_demands[..], 7u64, 15u64, 0u64, 8u64);
+
+    mutable priv_objs: [|poc|::PrivateObjectHeaderCsr; 22];
+    priv_objs[0u64] = make_priv_csr(1u64, 0u64, 7u64, true, 555u64);
+    priv_objs[1u64] = make_priv_csr(2u64, 7u64, 8u64, true, 555u64);
+    fill_leaf_privs_csr(@mutable priv_objs[..], 2u64, 0u64, 20u64);
+
+    // Dirty 22-slot demand scratch succeeds cleanly.
+    mutable scratch: [u64; 22];
+    fill_u64_range(@mutable scratch[..], 0u64, 9000u64, 0u64, 22u64);
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_OK);
+
+    // Negative twin 1: undersized 21-slot scratch fails closed with COMP_ERR_CAPACITY.
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..21u64]) == |poc|::COMP_ERR_CAPACITY);
+
+    // Negative twin 2: out-of-bounds CSR span on a private object fails closed with COMP_ERR_CAPACITY.
+    priv_objs[1u64].demand_len = 9u64;
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_CAPACITY);
+    priv_objs[1u64].demand_len = 8u64;
+
+    // Negative twin 3: missing transitive definition fails closed with COMP_ERR_MISSING_DEFINITION.
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..21u64], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
+
+    // Negative twin 4: duplicate private identity fails closed with COMP_ERR_CUSTODY_MISMATCH.
+    priv_objs[21u64].identity = 21u64;
+    priv_demands[14u64] = 21u64;
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_CUSTODY_MISMATCH);
+    priv_objs[21u64].identity = 22u64;
+    priv_demands[14u64] = 22u64;
+
+    // Negative twin 5: disagreeing Windows helper hash fails closed with COMP_ERR_WINDOWS_HELPER_DISAGREEMENT.
+    priv_objs[1u64].windows_internet_hash = 999u64;
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_WINDOWS_HELPER_DISAGREEMENT);
+    priv_objs[1u64].windows_internet_hash = 555u64;
+
+    // Negative twin 6: already-linked root fails closed with COMP_ERR_NOT_UNLINKED_ROOT.
+    let linked_root: |poc|::RootObjectHeader = make_root_hdr(true, true, 555u64);
+    require_true(|poc|::validate_private_object_composition_csr(@linked_root, @root_demands[..], @priv_objs[..], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_NOT_UNLINKED_ROOT);
+
+    // Negative twin 7: empty private objects with non-empty root demands fails closed with COMP_ERR_MISSING_DEFINITION.
+    require_true(|poc|::validate_private_object_composition_csr(@root, @root_demands[..], @priv_objs[..0u64], @priv_demands[..], @mutable scratch[..]) == |poc|::COMP_ERR_MISSING_DEFINITION);
+}
