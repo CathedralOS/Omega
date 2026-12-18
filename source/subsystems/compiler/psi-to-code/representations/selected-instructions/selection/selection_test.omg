@@ -5,6 +5,14 @@ public trait SelectedInstructionBodyTests {
         crashes? Trap;
 }
 
+public data SelectedInstructionBodyTestFn = machine() crashes? Trap;
+
+public machine run_selected_instruction_body_test<const Test: SelectedInstructionBodyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

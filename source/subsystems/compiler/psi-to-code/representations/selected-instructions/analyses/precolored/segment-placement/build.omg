@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "precolored_segment_placement" };
-    _ = builder.tests.group::<|test|::SegmentPlacementTests::run>();
+    _ = builder.tests.group::<|test|::SegmentPlacementTests::run, |test|::run_segment_placement_test>();
 }

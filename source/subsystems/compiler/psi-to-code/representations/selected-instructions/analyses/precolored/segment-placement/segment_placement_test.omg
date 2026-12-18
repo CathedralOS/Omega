@@ -5,6 +5,14 @@ public trait SegmentPlacementTests {
         crashes? Trap;
 }
 
+public data SegmentPlacementTestFn = machine() crashes? Trap;
+
+public machine run_segment_placement_test<const Test: SegmentPlacementTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

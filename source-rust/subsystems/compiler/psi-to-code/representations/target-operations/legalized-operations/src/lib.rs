@@ -133,6 +133,17 @@ impl LegalizedOperationPlan {
         {
             return Some(function);
         }
+        if self.scalar_functions.len() > 4
+            && self
+                .scalar_functions
+                .is_sorted_by_key(|function| function.machine)
+        {
+            return self
+                .scalar_functions
+                .binary_search_by_key(&self.entry, |function| function.machine)
+                .ok()
+                .map(|pos| &self.scalar_functions[pos]);
+        }
         self.scalar_functions
             .iter()
             .find(|function| function.machine == self.entry)

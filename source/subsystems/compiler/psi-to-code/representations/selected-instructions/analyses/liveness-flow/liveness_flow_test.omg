@@ -5,6 +5,14 @@ public trait LivenessFlowTests {
         crashes? Trap;
 }
 
+public data LivenessFlowTestFn = machine() crashes? Trap;
+
+public machine run_liveness_flow_test<const Test: LivenessFlowTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

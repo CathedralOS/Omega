@@ -20,6 +20,14 @@ public trait TargetVocabularyTests {
         crashes? Trap;
 }
 
+public data TargetVocabularyTestFn = machine() crashes? Trap;
+
+public machine run_target_vocabulary_test<const Test: TargetVocabularyTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

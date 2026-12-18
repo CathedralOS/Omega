@@ -5,6 +5,14 @@ public trait PrecoloredSplitTests {
         crashes? Trap;
 }
 
+public data PrecoloredSplitTestFn = machine() crashes? Trap;
+
+public machine run_precolored_split_test<const Test: PrecoloredSplitTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_eq_u64(
     actual: u64,
     expected: u64

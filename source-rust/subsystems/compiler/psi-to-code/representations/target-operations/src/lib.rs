@@ -41,6 +41,20 @@ pub struct TargetOperationPlan {
 
 impl TargetOperationPlan {
     pub fn function(&self, machine: MachineId) -> Option<&TargetFunction> {
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(function) = self.functions.get(probe)
+            && function.machine == machine
+        {
+            return Some(function);
+        }
+        if self.functions.len() > 4 && self.functions.is_sorted_by_key(|function| function.machine)
+        {
+            return self
+                .functions
+                .binary_search_by_key(&machine, |function| function.machine)
+                .ok()
+                .map(|pos| &self.functions[pos]);
+        }
         self.functions
             .iter()
             .find(|function| function.machine == machine)

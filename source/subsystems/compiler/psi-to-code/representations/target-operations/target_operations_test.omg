@@ -24,6 +24,14 @@ public trait TargetOperationsTests {
         crashes? Trap;
 }
 
+public data TargetOperationsTestFn = machine() crashes? Trap;
+
+public machine run_target_operations_test<const Test: TargetOperationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

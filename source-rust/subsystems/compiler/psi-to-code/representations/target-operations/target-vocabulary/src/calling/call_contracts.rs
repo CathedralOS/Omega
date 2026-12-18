@@ -44,6 +44,14 @@ impl LegalizedStructuralContract {
         {
             return Some(row);
         }
+        if self.structural_places.len() > 4 && self.structural_places.is_sorted_by_key(|row| row.id)
+        {
+            return self
+                .structural_places
+                .binary_search_by_key(&place, |row| row.id)
+                .ok()
+                .map(|pos| &self.structural_places[pos]);
+        }
         self.structural_places.iter().find(|row| row.id == place)
     }
 
@@ -59,6 +67,12 @@ impl LegalizedStructuralContract {
             && declaration.id == id
         {
             return Some(declaration);
+        }
+        if declarations.len() > 4 && declarations.is_sorted_by_key(|declaration| declaration.id) {
+            return declarations
+                .binary_search_by_key(&id, |declaration| declaration.id)
+                .ok()
+                .map(|pos| &declarations[pos]);
         }
         declarations.iter().find(|declaration| declaration.id == id)
     }

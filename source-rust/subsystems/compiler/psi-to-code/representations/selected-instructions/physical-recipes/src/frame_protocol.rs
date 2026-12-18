@@ -34,8 +34,20 @@ impl<Origin> PlannedTargetFrameProtocols<Origin> {
         &self,
         machine: semantic_vocabulary::MachineId,
     ) -> Option<&calling_conventions::StateEffectsEvidence> {
-        self.instructions
-            .functions
+        let functions = &self.instructions.functions;
+        let probe = machine.get().saturating_sub(1) as usize;
+        if let Some(function) = functions.get(probe)
+            && function.machine == machine
+        {
+            return Some(&function.effects);
+        }
+        if functions.len() > 4 && functions.is_sorted_by_key(|function| function.machine) {
+            return functions
+                .binary_search_by_key(&machine, |function| function.machine)
+                .ok()
+                .map(|pos| &functions[pos].effects);
+        }
+        functions
             .iter()
             .find(|function| function.machine == machine)
             .map(|function| &function.effects)

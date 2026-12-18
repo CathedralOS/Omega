@@ -15,6 +15,14 @@ public trait PhysicalRecipesTests {
         crashes? Trap;
 }
 
+public data PhysicalRecipesTestFn = machine() crashes? Trap;
+
+public machine run_physical_recipes_test<const Test: PhysicalRecipesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )
