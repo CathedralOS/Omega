@@ -406,7 +406,7 @@ public machine test_id_table_id_set_and_index_hasher(
     let pushed2: |idt|::IdTablePushResult = |idt|::id_table_push(popped);
     require_true(pushed2.ok && pushed2.id == 2u64);
 
-    // IdSet across word boundaries (0, 1, 64, 65, 70), union_with, len, eq, and bit-scan iteration.
+    // IdSet across word boundaries (0, 2, 65), dense/sparse edge, union_with, len, eq, and iteration.
     |idt|::idset_clear(@mutable bufs.idset_a);
     |idt|::idset_clear(@mutable bufs.idset_b);
     require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
@@ -414,13 +414,12 @@ public machine test_id_table_id_set_and_index_hasher(
     let ins0: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
     let ins2: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 2u64);
     let ins0_dup: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 0u64);
-    let ins_oob: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, |idt|::IDSET_MAX_ID);
     let ins65: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, 65u64);
     require_true(ins0.ok && ins0.inserted && ins2.ok && ins2.inserted);
-    require_true(ins0_dup.ok && !ins0_dup.inserted && !ins_oob.ok && !ins_oob.inserted);
+    require_true(ins0_dup.ok && !ins0_dup.inserted);
     require_true(ins65.ok && ins65.inserted);
     require_true(!|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
-    |idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b);
+    require_true(|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
     require_true(|idt|::idset_len(@bufs.idset_a) == 3u64 && !|idt|::idset_is_empty(@bufs.idset_a));
     require_true(|idt|::idset_contains(@bufs.idset_a, 0u64));
     require_true(|idt|::idset_contains(@bufs.idset_a, 2u64));
@@ -439,6 +438,84 @@ public machine test_id_table_id_set_and_index_hasher(
     require_true(!|idt|::idset_contains(@bufs.idset_a, 0u64));
     require_true(!|idt|::idset_remove(@mutable bufs.idset_a, 900u64));
 
+    // Sparse and extreme u64 identities (mirrors Rust `id_table::tests::set_handles_sparse_and_extreme_u64_identities_without_dense_growth`).
+    let dense_edge: u64 = |idt|::IDSET_DENSE_BIT_LIMIT - 1u64;
+    let sparse_edge: u64 = |idt|::IDSET_DENSE_BIT_LIMIT;
+    let tampered_op: u64 = 0x00ff_0000_0000_0001u64;
+    let max_id: u64 = 0xFFFF_FFFF_FFFF_FFFFu64;
+    |idt|::idset_clear(@mutable bufs.idset_a);
+    |idt|::idset_clear(@mutable bufs.idset_b);
+    let s1_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, tampered_op);
+    let s1_dup: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, tampered_op);
+    let s2_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, max_id);
+    let s3_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge);
+    let s4_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, 7u64);
+    let s5_ins: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, dense_edge);
+    require_true(s1_ins.ok && s1_ins.inserted && s1_dup.ok && !s1_dup.inserted);
+    require_true(s2_ins.ok && s2_ins.inserted && s3_ins.ok && s3_ins.inserted);
+    require_true(s4_ins.ok && s4_ins.inserted && s5_ins.ok && s5_ins.inserted);
+    require_true(|idt|::idset_len(@bufs.idset_a) == 5u64 && !|idt|::idset_is_empty(@bufs.idset_a));
+    require_true(|idt|::idset_contains(@bufs.idset_a, 7u64));
+    require_true(|idt|::idset_contains(@bufs.idset_a, dense_edge));
+    require_true(|idt|::idset_contains(@bufs.idset_a, sparse_edge));
+    require_true(|idt|::idset_contains(@bufs.idset_a, tampered_op));
+    require_true(|idt|::idset_contains(@bufs.idset_a, max_id));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 1u64));
+    let it0: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 0u64);
+    let it1: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, 8u64);
+    let it2: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge);
+    let it3: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge + 1u64);
+    let it4: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, tampered_op + 1u64);
+    require_true(it0.some && it0.value == 7u64);
+    require_true(it1.some && it1.value == dense_edge);
+    require_true(it2.some && it2.value == sparse_edge);
+    require_true(it3.some && it3.value == tampered_op);
+    require_true(it4.some && it4.value == max_id);
+
+    // Union dense + overlapping sparse sets and verify sorted iteration, removal, equality, and clear.
+    let o1: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, 2u64);
+    let o2: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, tampered_op);
+    let o3: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 42u64);
+    require_true(o1.ok && o2.ok && o3.ok);
+    require_true(|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
+    require_true(|idt|::idset_len(@bufs.idset_a) == 7u64);
+    let u_mid: |idt|::OptU64 = |idt|::idset_next_from(@bufs.idset_a, sparse_edge + 1u64);
+    require_true(u_mid.some && u_mid.value == sparse_edge + 42u64);
+    require_true(|idt|::idset_remove(@mutable bufs.idset_a, tampered_op));
+    require_true(!|idt|::idset_remove(@mutable bufs.idset_a, tampered_op));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, tampered_op));
+    require_true(|idt|::idset_len(@bufs.idset_a) == 6u64);
+
+    |idt|::idset_clear(@mutable bufs.idset_b);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, 2u64);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, 7u64);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, dense_edge);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 42u64);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, max_id);
+    require_true(|idt|::idset_eq(@bufs.idset_a, @bufs.idset_b));
+
+    |idt|::idset_clear(@mutable bufs.idset_a);
+    require_true(|idt|::idset_is_empty(@bufs.idset_a) && |idt|::idset_len(@bufs.idset_a) == 0u64);
+    require_true(!|idt|::idset_contains(@bufs.idset_a, max_id));
+
+    // Negative twin: bounded sparse overflow rejects excess sparse IDs and keeps union atomic.
+    fill_sparse_cap(@mutable bufs.idset_a, 0u64);
+    require_true(|idt|::idset_len(@bufs.idset_a) == |idt|::IDSET_OVERFLOW_CAP);
+    let dup_at_cap: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge + 3u64);
+    require_true(dup_at_cap.ok && !dup_at_cap.inserted);
+    let full_reject: |idt|::IdSetInsertResult = |idt|::idset_insert(@mutable bufs.idset_a, sparse_edge + 999u64);
+    require_true(!full_reject.ok && !full_reject.inserted);
+    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 999u64));
+
+    |idt|::idset_clear(@mutable bufs.idset_b);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, 11u64);
+    _ = |idt|::idset_insert(@mutable bufs.idset_b, sparse_edge + 999u64);
+    require_true(!|idt|::idset_union_with(@mutable bufs.idset_a, @bufs.idset_b));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, 11u64));
+    require_true(!|idt|::idset_contains(@bufs.idset_a, sparse_edge + 999u64));
+    require_true(|idt|::idset_len(@bufs.idset_a) == |idt|::IDSET_OVERFLOW_CAP);
+
     // IndexHasher determinism and sensitivity to bytes/tail/u32.
     let s1: [u8; 11] = "hello world";
     let s2: [u8; 11] = "hello worle";
@@ -448,6 +525,24 @@ public machine test_id_table_id_set_and_index_hasher(
     let hu1: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 42u32));
     let hu2: u64 = |ih|::index_hasher_finish(|ih|::index_hasher_write_u32(|ih|::index_hasher_new(), 43u32));
     require_true(hu1 != hu2);
+
+    machine fill_sparse_cap(
+        set: @mutable |idt|::IdSet,
+        i: u64
+    )
+        requires i <= |idt|::IDSET_OVERFLOW_CAP
+        terminates by |idt|::IDSET_OVERFLOW_CAP - i
+        crashes? Trap
+    {
+        transition i < |idt|::IDSET_OVERFLOW_CAP {
+            true -> {
+                let res: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + i);
+                require_true(res.ok && res.inserted);
+                fill_sparse_cap(set, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_normalized_identity_set(
