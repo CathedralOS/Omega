@@ -255,17 +255,44 @@ public machine validate_primitive_reference_presentation(
     }
 }
 
-public machine contains_membership(
+public const MAX_MEMBERSHIP_PENDING: u64 = 1048576u64;
+public const MAX_MEMBERSHIP_NODES: u64 = 1048576u64;
+const MEMBERSHIP_MEASURE_STRIDE: u64 = 1048577u64;
+
+public machine contains_membership_into(
     nodes: @[TypeGraphNode],
     edges: @[TypeFieldEdge],
     sorted_field_rows: @[FieldQualRow],
-    root_type_id: u64
+    root_type_id: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool]
 ) -> MembershipCheck {
-    mutable pending: [u64; 64];
-    mutable visited_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable visited_overflow: [u64; 64];
-    pending[0u64] = root_type_id;
-    walk(nodes, edges, sorted_field_rows, @mutable pending[..], 1u64, @mutable visited_bits[..], @mutable visited_overflow[..], 0u64, 64u64)
+    match pending.length == 0u64 || pending.length > MAX_MEMBERSHIP_PENDING || nodes.length > MAX_MEMBERSHIP_NODES || nodes.length > visited.length {
+        true -> MembershipCheck { code: ERR_CAPACITY, found: false },
+        false -> {
+            zero_visited(visited, nodes.length, 0u64);
+            pending[0u64] = root_type_id;
+            walk(nodes, edges, sorted_field_rows, pending, 1u64, visited, nodes.length)
+        }
+    }
+
+    machine zero_visited(
+        visited: @mutable [bool],
+        count: u64,
+        idx: u64
+    )
+        requires count <= visited.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> {},
+            false -> {
+                visited[idx] = false;
+                zero_visited(visited, count, idx + 1u64)
+            }
+        }
+    }
 
     machine find_node(
         nodes: @[TypeGraphNode],
@@ -283,45 +310,6 @@ public machine contains_membership(
                     true -> idx,
                     false -> find_node(nodes, type_id, idx + 1u64)
                 }
-        }
-    }
-
-    machine is_visited_overflow(
-        visited: @mutable [u64],
-        len: u64,
-        target: u64,
-        idx: u64
-    ) -> bool
-        requires len <= visited.length
-        requires idx <= len
-        terminates by len - idx
-    {
-        match idx >= len {
-            true -> false,
-            false ->
-                match visited[idx] == target {
-                    true -> true,
-                    false -> is_visited_overflow(visited, len, target, idx + 1u64)
-                }
-        }
-    }
-
-    machine is_visited(
-        visited_bits: @mutable [u64],
-        visited_overflow: @mutable [u64],
-        overflow_len: u64,
-        target: u64
-    ) -> bool
-        requires visited_bits.length == 4u64
-        requires overflow_len <= visited_overflow.length
-    {
-        match target < 256u64 {
-            true -> {
-                let word_index: u64 = target >> 6u64;
-                let bit_mask: u64 = 1u64 << (target & 63u64);
-                (visited_bits[word_index] & bit_mask) != 0u64
-            },
-            false -> is_visited_overflow(visited_overflow, overflow_len, target, 0u64)
         }
     }
 
@@ -394,93 +382,46 @@ public machine contains_membership(
         sorted_field_rows: @[FieldQualRow],
         pending: @mutable [u64],
         p_len: u64,
-        visited_bits: @mutable [u64],
-        visited_overflow: @mutable [u64],
-        overflow_len: u64,
+        visited: @mutable [bool],
         rem_v: u64
     ) -> MembershipCheck
-        requires pending.length <= 64u64
-        requires visited_bits.length == 4u64
-        requires visited_overflow.length <= 64u64
+        requires pending.length <= MAX_MEMBERSHIP_PENDING
+        requires nodes.length <= MAX_MEMBERSHIP_NODES
+        requires nodes.length <= visited.length
         requires p_len <= pending.length
-        requires p_len <= 64u64
-        requires overflow_len <= visited_overflow.length
-        requires rem_v <= 64u64
-        terminates by 65u64 * rem_v + p_len
+        requires rem_v <= nodes.length
+        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len
     {
         match p_len == 0u64 {
             true -> MembershipCheck { code: ERR_OK, found: false },
             false -> {
                 let next_p: u64 = p_len - 1u64;
                 let current: u64 = pending[next_p];
-                match is_visited(visited_bits, visited_overflow, overflow_len, current) {
-                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited_bits, visited_overflow, overflow_len, rem_v),
+                let n_idx: u64 = find_node(nodes, current, 0u64);
+                match n_idx >= nodes.length {
+                    true -> MembershipCheck { code: ERR_INTERP_LOST_STORED_TYPE, found: false },
                     false ->
-                        match rem_v == 0u64 || (current >= 256u64 && overflow_len >= visited_overflow.length) {
-                            true -> MembershipCheck { code: ERR_CAPACITY, found: false },
-                            false -> {
-                                let next_overflow_len: u64 = match current < 256u64 {
-                                    true -> {
-                                        let word_index: u64 = current >> 6u64;
-                                        let bit_mask: u64 = 1u64 << (current & 63u64);
-                                        visited_bits[word_index] = visited_bits[word_index] | bit_mask;
-                                        overflow_len
-                                    },
+                        match visited[n_idx] {
+                            true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, rem_v),
+                            false ->
+                                match rem_v == 0u64 {
+                                    true -> MembershipCheck { code: ERR_CAPACITY, found: false },
                                     false -> {
-                                        visited_overflow[overflow_len] = current;
-                                        overflow_len + 1u64
-                                    }
-                                };
-                                let next_rem_v: u64 = rem_v - 1u64;
-                                let n_idx: u64 = find_node(nodes, current, 0u64);
-                                match n_idx >= nodes.length {
-                                    true -> MembershipCheck { code: ERR_INTERP_LOST_STORED_TYPE, found: false },
-                                    false -> {
+                                        visited[n_idx] = true;
+                                        let next_rem_v: u64 = rem_v - 1u64;
                                         let node: TypeGraphNode = nodes[n_idx];
                                         match node.shape_kind == TYPE_SHAPE_FIXED_ARRAY {
                                             true ->
                                                 match node.array_is_zero_len {
-                                                    true ->
-                                                        walk(
-                                                            nodes,
-                                                            edges,
-                                                            sorted_field_rows,
-                                                            pending,
-                                                            next_p,
-                                                            visited_bits,
-                                                            visited_overflow,
-                                                            next_overflow_len,
-                                                            next_rem_v
-                                                        ),
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_rem_v),
                                                     false -> {
                                                         pending[next_p] = node.elem_type_id;
-                                                        walk(
-                                                            nodes,
-                                                            edges,
-                                                            sorted_field_rows,
-                                                            pending,
-                                                            next_p + 1u64,
-                                                            visited_bits,
-                                                            visited_overflow,
-                                                            next_overflow_len,
-                                                            next_rem_v
-                                                        )
+                                                        walk(nodes, edges, sorted_field_rows, pending, next_p + 1u64, visited, next_rem_v)
                                                     }
                                                 },
                                             false ->
                                                 match node.shape_kind == TYPE_SHAPE_OTHER {
-                                                    true ->
-                                                        walk(
-                                                            nodes,
-                                                            edges,
-                                                            sorted_field_rows,
-                                                            pending,
-                                                            next_p,
-                                                            visited_bits,
-                                                            visited_overflow,
-                                                            next_overflow_len,
-                                                            next_rem_v
-                                                        ),
+                                                    true -> walk(nodes, edges, sorted_field_rows, pending, next_p, visited, next_rem_v),
                                                     false ->
                                                         match node.shape_kind != TYPE_SHAPE_COMPOSITE {
                                                             true -> MembershipCheck { code: ERR_INVALID_TAG, found: false },
@@ -500,7 +441,7 @@ public machine contains_membership(
                                                                         match er.code != ERR_OK || er.found {
                                                                             true -> MembershipCheck { code: er.code, found: er.found },
                                                                             false ->
-                                                                                match er.next_p_len <= 64u64 && 65u64 * next_rem_v + er.next_p_len < 65u64 * rem_v + p_len {
+                                                                                match er.next_p_len <= pending.length && MEMBERSHIP_MEASURE_STRIDE * next_rem_v + er.next_p_len < MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
                                                                                     false -> MembershipCheck { code: ERR_CAPACITY, found: false },
                                                                                     true ->
                                                                                         walk(
@@ -509,9 +450,7 @@ public machine contains_membership(
                                                                                             sorted_field_rows,
                                                                                             pending,
                                                                                             er.next_p_len,
-                                                                                            visited_bits,
-                                                                                            visited_overflow,
-                                                                                            next_overflow_len,
+                                                                                            visited,
                                                                                             next_rem_v
                                                                                         )
                                                                                 }
@@ -523,7 +462,6 @@ public machine contains_membership(
                                         }
                                     }
                                 }
-                            }
                         }
                 }
             }
@@ -531,7 +469,18 @@ public machine contains_membership(
     }
 }
 
-public machine validate_storage_interpretation(
+public machine contains_membership(
+    nodes: @[TypeGraphNode],
+    edges: @[TypeFieldEdge],
+    sorted_field_rows: @[FieldQualRow],
+    root_type_id: u64
+) -> MembershipCheck {
+    mutable pending: [u64; 64];
+    mutable visited: [bool; 64];
+    contains_membership_into(nodes, edges, sorted_field_rows, root_type_id, @mutable pending[..], @mutable visited[..])
+}
+
+public machine validate_storage_interpretation_into(
     has_ref_type: bool,
     referent_type_id: u64,
     source_type_id: u64,
@@ -539,12 +488,14 @@ public machine validate_storage_interpretation(
     referent_has_shared_mutation: bool,
     nodes: @[TypeGraphNode],
     edges: @[TypeFieldEdge],
-    sorted_field_rows: @[FieldQualRow]
+    sorted_field_rows: @[FieldQualRow],
+    pending: @mutable [u64],
+    visited: @mutable [bool]
 ) -> u32 {
     match !has_ref_type {
         true -> ERR_INTERP_NO_REF_TYPE,
         false -> {
-            let ref_check: MembershipCheck = contains_membership(nodes, edges, sorted_field_rows, referent_type_id);
+            let ref_check: MembershipCheck = contains_membership_into(nodes, edges, sorted_field_rows, referent_type_id, pending, visited);
             match ref_check.code != ERR_OK {
                 true -> ref_check.code,
                 false ->
@@ -555,7 +506,7 @@ public machine validate_storage_interpretation(
                             match read_only {
                                 true -> ERR_OK,
                                 false -> {
-                                    let src_check: MembershipCheck = contains_membership(nodes, edges, sorted_field_rows, source_type_id);
+                                    let src_check: MembershipCheck = contains_membership_into(nodes, edges, sorted_field_rows, source_type_id, pending, visited);
                                     match src_check.code != ERR_OK {
                                         true -> src_check.code,
                                         false ->
@@ -571,4 +522,30 @@ public machine validate_storage_interpretation(
             }
         }
     }
+}
+
+public machine validate_storage_interpretation(
+    has_ref_type: bool,
+    referent_type_id: u64,
+    source_type_id: u64,
+    access: u32,
+    referent_has_shared_mutation: bool,
+    nodes: @[TypeGraphNode],
+    edges: @[TypeFieldEdge],
+    sorted_field_rows: @[FieldQualRow]
+) -> u32 {
+    mutable pending: [u64; 64];
+    mutable visited: [bool; 64];
+    validate_storage_interpretation_into(
+        has_ref_type,
+        referent_type_id,
+        source_type_id,
+        access,
+        referent_has_shared_mutation,
+        nodes,
+        edges,
+        sorted_field_rows,
+        @mutable pending[..],
+        @mutable visited[..]
+    )
 }

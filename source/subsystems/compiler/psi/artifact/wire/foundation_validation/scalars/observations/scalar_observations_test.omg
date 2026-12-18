@@ -311,3 +311,135 @@ public machine test_observation_terms_and_selector_checks()
         @written[..]
     ) == |so|::ERR_NO_READABLE_ROOT);
 }
+
+public machine test_validate_observation_terms_into_unbounded()
+    satisfies ScalarObservationsTests::run
+    crashes? Trap
+{
+    // Build a 600-node right-nested binary DAG (> 512 nodes and stack depth 600 > 64):
+    // each node i in 0..598 has children [599, i + 1], pushing 599 below i + 1 so
+    // DFS stack depth grows to 600 before visiting leaf 599.
+    mutable nodes: [|so|::ObsTermNode; 600];
+    mutable children: [u64; 1198];
+    fill_obs_dag(@mutable nodes[..], @mutable children[..], 0u64);
+    nodes[599u64] = |so|::ObsTermNode {
+        kind: |so|::TERM_APPLICATION,
+        scalar_type_id: 64u32,
+        value_or_app_id: 7u64,
+        catalog_scalar_type_id: 64u32,
+        root_place: 0u64,
+        field_is_bool_or_int: false,
+        field_version: |so|::VERSION_CURRENT,
+        field_path_start: 0u64,
+        field_path_len: 0u64,
+        is_closed_fixed_array_tip: false,
+        resolved_read_scalar_type_id: 0u32,
+        child_start: 0u64,
+        child_len: 0u64
+    };
+
+    let roots: [u64; 1] = [0u64];
+    let sparams: [|so|::StructuralParamSpec; 0] = [];
+    let vparams: [|so|::ScalarParamSpec; 0] = [];
+    let paths: [|so|::PathSegSpec; 0] = [];
+    let writes: [|so|::PublishedWriteSpec; 0] = [];
+    let pool: [u64; 0] = [];
+
+    // Legacy 64-stack / 512-node wrapper refuses fail-closed with ERR_WORKSTACK_OVERFLOW.
+    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots[..], @sparams[..], @vparams[..], @paths[..], @writes[..], @pool[..]) == |so|::ERR_WORKSTACK_OVERFLOW);
+
+    // Caller-owned 640-slot workstack and 20-word (640-node) visited bitset admit cleanly.
+    mutable stack_ok: [|so|::WorkItem; 640];
+    mutable visited_ok: [u64; 20];
+    require_true(|so|::validate_observation_terms_into(
+        @nodes[..],
+        @children[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @pool[..],
+        @mutable stack_ok[..],
+        @mutable visited_ok[..]
+    ) == |so|::ERR_OK);
+
+    // Negative twin 1: undersized workstack refuses with ERR_WORKSTACK_OVERFLOW.
+    mutable stack_small: [|so|::WorkItem; 32];
+    require_true(|so|::validate_observation_terms_into(
+        @nodes[..],
+        @children[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @pool[..],
+        @mutable stack_small[..],
+        @mutable visited_ok[..]
+    ) == |so|::ERR_WORKSTACK_OVERFLOW);
+
+    // Negative twin 2: undersized visited bitset (16 words = 512 nodes) refuses with ERR_WORKSTACK_OVERFLOW.
+    mutable visited_small: [u64; 16];
+    require_true(|so|::validate_observation_terms_into(
+        @nodes[..],
+        @children[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @pool[..],
+        @mutable stack_ok[..],
+        @mutable visited_small[..]
+    ) == |so|::ERR_WORKSTACK_OVERFLOW);
+
+    // Negative twin 3: deep carrier mismatch at node 599 is caught and refused with ERR_APP_CARRIER.
+    nodes[599u64].catalog_scalar_type_id = 32u32;
+    require_true(|so|::validate_observation_terms_into(
+        @nodes[..],
+        @children[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @pool[..],
+        @mutable stack_ok[..],
+        @mutable visited_ok[..]
+    ) == |so|::ERR_APP_CARRIER);
+
+    machine fill_obs_dag(
+        nodes_out: @mutable [|so|::ObsTermNode],
+        children_out: @mutable [u64],
+        idx: u64
+    )
+        requires nodes_out.length == 600u64 && children_out.length == 1198u64 && idx <= 599u64
+        terminates by 599u64 - idx
+    {
+        transition idx < 599u64 {
+            false -> {},
+            true -> {
+                let cstart: u64 = idx * 2u64;
+                children_out[cstart] = 599u64;
+                children_out[cstart + 1u64] = idx + 1u64;
+                nodes_out[idx] = |so|::ObsTermNode {
+                    kind: |so|::TERM_BINARY,
+                    scalar_type_id: 64u32,
+                    value_or_app_id: 0u64,
+                    catalog_scalar_type_id: 0u32,
+                    root_place: 0u64,
+                    field_is_bool_or_int: false,
+                    field_version: |so|::VERSION_CURRENT,
+                    field_path_start: 0u64,
+                    field_path_len: 0u64,
+                    is_closed_fixed_array_tip: false,
+                    resolved_read_scalar_type_id: 0u32,
+                    child_start: cstart,
+                    child_len: 2u64
+                };
+                fill_obs_dag(nodes_out, children_out, idx + 1u64)
+            }
+        }
+    }
+}
