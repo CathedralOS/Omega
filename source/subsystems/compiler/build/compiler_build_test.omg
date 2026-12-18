@@ -25,6 +25,8 @@ use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {compiler_project_build_driver}/driver.omg as project_build_driver;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/settings_extract.omg;
+use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
+use {build_host_requests}/activation_handles.omg as host_handles;
 
 public trait CompilerBuildRootTests {
     machine run()
@@ -291,4 +293,48 @@ public machine test_wired_all_compiler_build_entrypoints()
     require_true(|entrypoints|::compiler_build_foundation_chunk_count(10u64, 4u64) == 3u64);
     require_true(|entrypoints|::compiler_build_envelope_is_ready());
     require_true(|entrypoints|::compiler_build_verify_submodules_wired(true, 4u64) == 0u64);
+
+    // Wired package_review entrypoint positive/negative twin.
+    require_true(|entrypoints|::compiler_build_review_validate_policy_activation(true, true, true, true));
+    require_true(!|entrypoints|::compiler_build_review_validate_policy_activation(true, false, true, true));
+
+    // Wired evaluation host native-bindings, requests, and results entrypoints.
+    let empty_cells: [|host_snap|::SnapshotCell; 0] = [];
+    require_true(|entrypoints|::compiler_build_host_snapshot_strictly_ordered(@empty_cells[..], 0u64));
+    let handles: |host_handles|::ActivationHandles = |host_handles|::ActivationHandles { activation_id: 1u64 };
+    let reg_prefix: u64 = |entrypoints|::compiler_build_host_activation_prefix(handles, |host_handles|::HANDLE_KIND_REGISTRATION);
+    let inp_prefix: u64 = |entrypoints|::compiler_build_host_activation_prefix(handles, |host_handles|::HANDLE_KIND_INPUT_BINDING);
+    require_true(reg_prefix != inp_prefix);
+    require_true(|entrypoints|::compiler_build_host_validate_datagram_send(true, 64u64, 128u16) == 0u8);
+    require_true(|entrypoints|::compiler_build_host_validate_datagram_send(false, 64u64, 128u16) != 0u8);
+
+    // Wired project_build_driver entrypoint positive/negative twin.
+    let settings_req: |project_build_driver|::SettingsPhaseRequest = |project_build_driver|::SettingsPhaseRequest {
+        setting_field_shape_kind: |settings_extract|::SHAPE_PRIMITIVE_SCALAR,
+        setting_field_is_erased: false,
+        setting_array_has_literal_extent: true,
+        proof_expansion_terms_raw: 64u64,
+        build_opt_tags: [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        build_opt_count: 1u64,
+        rollback_opt_tags: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        rollback_opt_count: 0u64,
+        disable_all_optimizations: false,
+        x86_deployment_claim: |settings_norm|::X86_CLAIM_BASELINE,
+        has_explicit_elf_interpreter: false,
+        tests_disabled: false
+    };
+    let ep_ok_settings: |project_build_driver|::SettingsPhaseResult = |entrypoints|::compiler_build_resolve_and_validate_settings(
+        "linux_x86_64",
+        "proof",
+        "",
+        @settings_req
+    );
+    let ep_bad_settings: |project_build_driver|::SettingsPhaseResult = |entrypoints|::compiler_build_resolve_and_validate_settings(
+        "unknown_target",
+        "proof",
+        "",
+        @settings_req
+    );
+    require_true(ep_ok_settings.status == |project_build_driver|::DRIVER_OK);
+    require_true(ep_bad_settings.status == |project_build_driver|::DRIVER_ERR_UNKNOWN_TARGET);
 }

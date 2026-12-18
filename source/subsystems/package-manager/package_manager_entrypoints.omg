@@ -8,6 +8,10 @@ use driver/command_plan.omg as cplan;
 use driver/publication_recovery.omg as precov;
 use driver/review_admission.omg as radm;
 use driver/staged_entry.omg as sentry;
+use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
+use {package_manager_lockfile_primitives}/lockfile_entrypoints.omg as lock_ep;
+use {package_manager_lockfile_primitives}/lockfile_wire.omg as lock_wire;
+use {package_manager_source_acquisition_local}/local_entrypoints.omg as local_acq;
 
 public machine pm_validate_envelope(
     enabled: bool
@@ -72,4 +76,48 @@ public machine pm_staged_entry(
     windows: bool
 ) -> |sentry|::StagedEntry {
     |sentry|::staged_entry(path, windows)
+}
+
+public machine pm_default_lockfile_limits(
+) -> |drv|::LockfileLimits {
+    |drv|::default_lockfile_limits()
+}
+
+public machine pm_encode_omega_lock_v4(
+    targets: @[|lock_wire|::LockTargetWireRecord],
+    target_count: u64,
+    occurrences: @[|lock_wire|::LockOccurrenceWireRecord],
+    payload_pool: @[u8],
+    limits: |lock_wire|::LockWireLimits,
+    output: @mutable [u8]
+) -> |lock_wire|::LockWireEncodeResult
+    ensures result.written <= output.length
+{
+    |lock_core|::lockfile_encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
+}
+
+public machine pm_recover_omega_lock_v4(
+    text: @[u8],
+    limits: |lock_wire|::LockWireLimits,
+    targets_out: @mutable [|lock_wire|::LockTargetWireRecord],
+    occurrences_out: @mutable [|lock_wire|::LockOccurrenceWireRecord]
+) -> |lock_wire|::LockWireRecoveryResult
+    ensures result.target_count <= targets_out.length
+    ensures result.occurrence_count <= occurrences_out.length
+{
+    |lock_core|::lockfile_recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
+}
+
+public machine pm_verify_lock_targets_same_source_graph(
+    lock_text: @[u8],
+    targets: @[|lock_wire|::LockTargetWireRecord],
+    target_count: u64
+) -> u64 {
+    |lock_ep|::lockfile_entrypoints_verify_targets_same_source_graph(lock_text, targets, target_count)
+}
+
+public machine pm_local_valid_source_relative_path(
+    path: @[u8]
+) -> bool {
+    |local_acq|::local_valid_source_relative_path(path)
 }

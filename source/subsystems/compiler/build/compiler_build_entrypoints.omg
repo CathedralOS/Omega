@@ -3,6 +3,14 @@
 
 use compiler_build.omg;
 use compiler_build_envelope.omg as build_envelope;
+use {build_package_review}/package_review_entrypoints.omg as pkg_review;
+use {build_host_native_bindings}/native_bindings_entrypoints.omg as host_native;
+use {build_host_native_bindings}/snapshot_reader.omg as host_snap;
+use {build_host_requests}/host_requests_entrypoints.omg as host_req;
+use {build_host_requests}/activation_handles.omg as host_handles;
+use {build_evaluation_host_results}/host_results_entrypoints.omg as host_res;
+use {compiler_project_build_driver}/driver.omg as pb_drv;
+use {compiler_project_build_driver}/driver_entrypoints.omg as pb_ep;
 
 public machine compiler_build_foundation_scalar_bin_valid(
     bin: u8
@@ -27,4 +35,44 @@ public machine compiler_build_verify_submodules_wired(
     tape_len: u64
 ) -> u64 {
     |build_envelope|::verify_all_compiler_build_submodules_wired(allow_launch, tape_len)
+}
+
+public machine compiler_build_review_validate_policy_activation(
+    package_matches: bool,
+    published_program_matches: bool,
+    target_profile_matches: bool,
+    native_target_matches: bool
+) -> bool {
+    |pkg_review|::review_validate_policy_activation_match(package_matches, published_program_matches, target_profile_matches, native_target_matches)
+}
+
+public machine compiler_build_host_snapshot_strictly_ordered(
+    cells: @[|host_snap|::SnapshotCell],
+    count: u64
+) -> bool {
+    |host_native|::snapshot_is_strictly_ordered(cells, count)
+}
+
+public machine compiler_build_host_activation_prefix(
+    handles: |host_handles|::ActivationHandles,
+    kind: u8
+) -> u64 {
+    |host_req|::host_req_activation_prefix(handles, kind)
+}
+
+public machine compiler_build_host_validate_datagram_send(
+    send_admitted: bool,
+    payload_bytes: u64,
+    max_datagram_bytes: u16
+) -> u8 {
+    |host_res|::hr_validate_datagram_send(send_admitted, payload_bytes, max_datagram_bytes)
+}
+
+public machine compiler_build_resolve_and_validate_settings(
+    requested_target_name: @[u8],
+    setting_field_name: @[u8],
+    explicit_elf_interpreter_path: @[u8],
+    request: @|pb_drv|::SettingsPhaseRequest
+) -> |pb_drv|::SettingsPhaseResult {
+    |pb_ep|::resolve_and_validate_settings(requested_target_name, setting_field_name, explicit_elf_interpreter_path, request)
 }
