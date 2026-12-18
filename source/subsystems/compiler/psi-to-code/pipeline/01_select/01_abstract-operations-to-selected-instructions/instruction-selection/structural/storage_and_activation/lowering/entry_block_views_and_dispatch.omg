@@ -16,7 +16,7 @@
 //       * `dispatch_structural_operation` (all 40+ LegalizedScalarInstructionKind structural arms,
 //         UpgradeMutability descriptor vs reference split, BoundarySettlement exact-match & index)
 
-use activation_and_local_storage_lowering.omg as als;
+use activation/activation_and_local_storage_lowering.omg as als;
 
 public const ST_ERR_UNSUPPORTED_SHAPE: u8 = 4u8;
 

@@ -7,7 +7,7 @@
 //     check and conditional `ZeroBytes` initialization)
 //   - `EstablishRunSlice` (2-word `[base, count]` slice descriptor local slot)
 
-use activation_and_local_storage_lowering.omg as als;
+use activation/activation_and_local_storage_lowering.omg as als;
 
 public data RunPartitionInstKind [copy] {
     case FrameAddress;

@@ -8,7 +8,7 @@
 //   - `address`: ObserveStorageLocation (Address and capped least-set-bit Alignment)
 //   - `global_descriptor_table`: GlobalDescriptorTable (10B) & FxState (512B) RegisterAccess
 
-use activation_and_local_storage_lowering.omg as als;
+use activation/activation_and_local_storage_lowering.omg as als;
 
 public data PrimLocalInstKind [copy] {
     case FrameAddress;
