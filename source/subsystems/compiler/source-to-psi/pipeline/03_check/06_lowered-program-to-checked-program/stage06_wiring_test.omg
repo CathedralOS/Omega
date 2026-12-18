@@ -347,3 +347,113 @@ public machine test_wired_all_stage06_subpackage_entrypoints()
     // verdict/verdict_checks facade
     require_ok(|s6_entrypoints|::stage06_verdict_checks_reference_end_reason(0u8) != |s6_entrypoints|::stage06_verdict_checks_reference_end_reason(9u8));
 }
+
+public machine test_wired_stage06_csr_entrypoints_beyond_64()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+{
+    // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
+    mutable offsets: [u64; 71];
+    mutable targets: [u64; 3];
+    mutable color: [u8; 70];
+    mutable stack_node: [u64; 70];
+    mutable stack_edge: [u64; 70];
+    offsets[66u64] = 1u64;
+    offsets[67u64] = 1u64;
+    offsets[68u64] = 1u64;
+    offsets[69u64] = 2u64;
+    offsets[70u64] = 2u64;
+    targets[0u64] = 68u64;
+    targets[1u64] = 69u64;
+    require_ok(|s6_entrypoints|::stage06_deadlock_check_csr(
+        70u64,
+        @offsets[..],
+        @targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ) == |s6_deadlock|::DEADLOCK_OK);
+    offsets[70u64] = 3u64;
+    targets[2u64] = 65u64;
+    require_ok(|s6_entrypoints|::stage06_deadlock_check_csr(
+        70u64,
+        @offsets[..],
+        @targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..]
+    ) == |s6_deadlock|::DEADLOCK_LOCK_CYCLE);
+
+    // 2. Tarjan SCC CSR over 70 nodes (> 64): unfiltered finds {65,66,67} and {2,3};
+    //    filtering to edge kind 2 splits {2,3} into singletons.
+    mutable head: [u64; 70];
+    mutable edge_to: [u64; 5];
+    mutable edge_next: [u64; 5];
+    mutable edge_kind: [u8; 5];
+    head[65u64] = 1u64;
+    edge_to[0u64] = 66u64;
+    edge_kind[0u64] = 2u8;
+    head[66u64] = 2u64;
+    edge_to[1u64] = 67u64;
+    edge_kind[1u64] = 2u8;
+    head[67u64] = 3u64;
+    edge_to[2u64] = 65u64;
+    edge_kind[2u64] = 2u8;
+    head[2u64] = 4u64;
+    edge_to[3u64] = 3u64;
+    edge_kind[3u64] = 1u8;
+    head[3u64] = 5u64;
+    edge_to[4u64] = 2u64;
+    edge_kind[4u64] = 1u8;
+
+    mutable disc: [u64; 70];
+    mutable low: [u64; 70];
+    mutable on_stack: [u8; 70];
+    mutable t_stack: [u64; 70];
+    mutable dfs_node: [u64; 70];
+    mutable dfs_edge: [u64; 70];
+    mutable scc_id: [u64; 70];
+    mutable scc_size: [u64; 71];
+
+    let all_sccs: u64 = |s6_entrypoints|::stage06_call_progress_tarjan_scc_csr(
+        70u64,
+        5u64,
+        @head[..],
+        @edge_to[..],
+        @edge_next[..],
+        @edge_kind[..],
+        0u8,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable scc_id[..],
+        @mutable scc_size[..]
+    );
+    require_ok(all_sccs == 67u64);
+    require_ok(scc_id[65u64] == scc_id[66u64] && scc_id[66u64] == scc_id[67u64]);
+    require_ok(scc_id[2u64] == scc_id[3u64] && scc_id[2u64] != scc_id[65u64]);
+
+    let kind2_sccs: u64 = |s6_entrypoints|::stage06_call_progress_tarjan_scc_csr(
+        70u64,
+        5u64,
+        @head[..],
+        @edge_to[..],
+        @edge_next[..],
+        @edge_kind[..],
+        2u8,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_edge[..],
+        @mutable scc_id[..],
+        @mutable scc_size[..]
+    );
+    require_ok(kind2_sccs == 68u64);
+    require_ok(scc_id[65u64] == scc_id[66u64] && scc_id[66u64] == scc_id[67u64]);
+    require_ok(scc_id[2u64] != scc_id[3u64]);
+}

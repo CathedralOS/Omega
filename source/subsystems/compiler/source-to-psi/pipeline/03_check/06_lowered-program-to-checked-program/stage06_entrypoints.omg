@@ -389,6 +389,48 @@ public machine stage06_call_progress_permits_requirement(
     |s6_call_progress|::permits_requirement(program, typed, caller, application)
 }
 
+public machine stage06_call_progress_tarjan_scc_csr(
+    node_count: u64,
+    edge_count: u64,
+    head: @[u64],
+    edge_to: @[u64],
+    edge_next: @[u64],
+    edge_kind: @[u8],
+    filter_kind: u8,
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [u8],
+    t_stack: @mutable [u64],
+    dfs_node: @mutable [u64],
+    dfs_edge: @mutable [u64],
+    scc_id: @mutable [u64],
+    scc_size: @mutable [u64]
+) -> u64
+    requires node_count <= head.length
+    requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
+    requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
+    requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
+    requires node_count <= scc_id.length && node_count < scc_size.length
+{
+    |s6_call_progress|::tarjan_scc_csr(
+        node_count,
+        edge_count,
+        head,
+        edge_to,
+        edge_next,
+        edge_kind,
+        filter_kind,
+        disc,
+        low,
+        on_stack,
+        t_stack,
+        dfs_node,
+        dfs_edge,
+        scc_id,
+        scc_size
+    )
+}
+
 public machine stage06_check_lowered_is_admitted(
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool {
@@ -406,6 +448,20 @@ public machine stage06_deadlock_reset_graph(
     graph: @mutable |s6_deadlock|::DeadlockGraph
 ) {
     |s6_deadlock|::reset_deadlock_graph(graph);
+}
+
+public machine stage06_deadlock_check_csr(
+    lock_count: u64,
+    offsets: @[u64],
+    targets: @[u64],
+    color: @mutable [u8],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64]
+) -> u8
+    requires offsets.length > 0u64 && lock_count <= offsets.length - 1u64
+    requires lock_count <= color.length && lock_count <= stack_node.length && lock_count <= stack_edge.length
+{
+    |s6_deadlock|::check_deadlock_csr(lock_count, offsets, targets, color, stack_node, stack_edge)
 }
 
 public machine stage06_entry_guards_payload_equal(
