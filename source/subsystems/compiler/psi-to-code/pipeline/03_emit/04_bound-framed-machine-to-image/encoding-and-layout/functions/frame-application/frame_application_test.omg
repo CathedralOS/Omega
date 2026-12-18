@@ -709,3 +709,102 @@ public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
     let dup_ids: [u32; 3] = [1u32, 5u32, 5u32];
     assert_true(!|fa|::block_ids_strictly_sorted(@dup_ids[..]));
 }
+
+machine fill_reverse_block_offsets_80(
+    entries: @mutable [|fa|::BlockOffsetEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            entries[cursor_index] = |fa|::BlockOffsetEntry {
+                block_id: 200u32 + (reverse_slot as u32),
+                offset: reverse_slot * 16u64
+            };
+            fill_reverse_block_offsets_80(entries, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_block_offsets_80(
+    entries: @[|fa|::BlockOffsetEntry],
+    cursor_index: u64
+)
+    requires entries.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            assert_true(entries[cursor_index].block_id == 200u32 + (cursor_index as u32));
+            assert_true(entries[cursor_index].offset == cursor_index * 16u64);
+            verify_sorted_block_offsets_80(entries, cursor_index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_foreign_sites_80(
+    sites: @mutable [|fa|::ForeignCallSite],
+    cursor_index: u64
+)
+    requires sites.length >= 80u64 && cursor_index <= 80u64
+    terminates by 80u64 - cursor_index
+{
+    transition cursor_index == 80u64 {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = 79u64 - cursor_index;
+            let folded_slot: u64 = reverse_slot % 40u64;
+            sites[cursor_index] = |fa|::ForeignCallSite {
+                boundary: 10u32 + ((folded_slot / 4u64) as u32),
+                ordinal: (folded_slot % 4u64) as u32,
+                state: |fa|::FOREIGN_STATE_IMPORT
+            };
+            fill_reverse_foreign_sites_80(sites, cursor_index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_imports_40(
+    imports: @[|fa|::ImportKey],
+    cursor_index: u64
+)
+    requires imports.length >= 40u64 && cursor_index <= 40u64
+    terminates by 40u64 - cursor_index
+    crashes? Trap
+{
+    transition cursor_index == 40u64 {
+        true -> {},
+        false -> {
+            assert_true(imports[cursor_index].boundary == 10u32 + ((cursor_index / 4u64) as u32));
+            assert_true(imports[cursor_index].ordinal == (cursor_index % 4u64) as u32);
+            assert_true(imports[cursor_index].symbol_id == 100u64 + cursor_index);
+            verify_sorted_imports_40(imports, cursor_index + 1u64)
+        }
+    }
+}
+
+public machine test_frame_application_heapsorts_80()
+    satisfies FrameApplicationTests::run
+    crashes? Trap
+{
+    mutable block_offsets: [|fa|::BlockOffsetEntry; 80];
+    fill_reverse_block_offsets_80(@mutable block_offsets[..], 0u64);
+    |fa|::sort_block_offsets(@mutable block_offsets[..], 80u64);
+    verify_sorted_block_offsets_80(@block_offsets[..], 0u64);
+
+    mutable sites: [|fa|::ForeignCallSite; 80];
+    mutable imports_out: [|fa|::ImportKey; 80];
+    mutable bound_out: [u64; 80];
+    fill_reverse_foreign_sites_80(@mutable sites[..], 0u64);
+    let summary: |fa|::ImportTableSummary = |fa|::build_sorted_import_symbols(@sites[..], 80u64, 100u64, @mutable imports_out[..], @mutable bound_out[..]);
+    assert_true(summary.ok && summary.import_count == 40u64 && summary.unresolved_import_call_count == 80u64);
+    verify_sorted_imports_40(@imports_out[..], 0u64);
+    // Site 0 had folded_slot 39 -> bound symbol 139; site 39 had folded_slot 0 -> bound symbol 100.
+    assert_true(bound_out[0u64] == 139u64 && bound_out[39u64] == 100u64);
+}

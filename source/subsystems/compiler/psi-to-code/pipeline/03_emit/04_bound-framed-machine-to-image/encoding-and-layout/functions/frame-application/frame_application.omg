@@ -107,67 +107,106 @@ public data PoolPackSummary [copy] {
 // Flat sorted block-offset table helpers (replaces BTreeMap<SelectedBlockId, u64>)
 // =========================================================================
 
+machine block_offset_less(
+    left_entry: BlockOffsetEntry,
+    right_entry: BlockOffsetEntry
+) -> bool {
+    left_entry.block_id < right_entry.block_id || (left_entry.block_id == right_entry.block_id && left_entry.offset < right_entry.offset)
+}
+
 public machine sort_block_offsets(
     entries: @mutable [BlockOffsetEntry],
     count: u64
 ) {
-    match count > 1u64 {
-        true -> {
-            sort_block_offsets_outer(entries, count, 1u64);
-        },
-        false -> {}
+    let active_count: u64 = match count <= entries.length {
+        true -> count,
+        false -> entries.length
     };
-}
-
-machine sort_block_offsets_outer(
-    entries: @mutable [BlockOffsetEntry],
-    count: u64,
-    idx: u64
-)
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
-    transition (idx < count && idx < entries.length) {
-        false -> {},
-        true -> {
-            let key: BlockOffsetEntry = entries[idx];
-            match entries[idx - 1u64].block_id > key.block_id {
-                true -> {
-                    sort_block_offsets_insert(entries, idx, key);
-                },
-                false -> {}
-            };
-            sort_block_offsets_outer(entries, count, idx + 1u64)
+    transition active_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(entries, active_count, active_count / 2u64);
+            extract_max_heap(entries, active_count);
         }
     }
-}
 
-machine sort_block_offsets_insert(
-    entries: @mutable [BlockOffsetEntry],
-    pos: u64,
-    key: BlockOffsetEntry
-)
-    terminates by pos
-{
-    transition (pos > 0u64 && pos < entries.length) {
-        false -> {
-            match pos < entries.length {
-                true -> {
-                    entries[pos] = key;
-                },
-                false -> {}
-            };
-        },
-        true -> {
-            let prev: BlockOffsetEntry = entries[pos - 1u64];
-            match prev.block_id > key.block_id {
-                true -> {
-                    entries[pos] = prev;
-                    sort_block_offsets_insert(entries, pos - 1u64, key)
-                },
-                false -> {
-                    entries[pos] = key;
+    machine sift_down_block_offset(
+        heap_entries: @mutable [BlockOffsetEntry],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_entries.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match block_offset_less(heap_entries[left_child], heap_entries[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match block_offset_less(heap_entries[root_index], heap_entries[largest_child]) {
+                            true -> {
+                                let saved: BlockOffsetEntry = heap_entries[root_index];
+                                heap_entries[root_index] = heap_entries[largest_child];
+                                heap_entries[largest_child] = saved;
+                                sift_down_block_offset(heap_entries, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_entries: @mutable [BlockOffsetEntry],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_entries.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_block_offset(heap_entries, heap_size, start_index, 64u64);
+                build_max_heap(heap_entries, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_entries: @mutable [BlockOffsetEntry],
+        heap_size: u64
+    )
+        requires heap_size <= heap_entries.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: BlockOffsetEntry = heap_entries[0u64];
+                heap_entries[0u64] = heap_entries[last_index];
+                heap_entries[last_index] = saved;
+                sift_down_block_offset(heap_entries, last_index, 0u64, 64u64);
+                extract_max_heap(heap_entries, last_index)
             }
         }
     }
@@ -921,53 +960,100 @@ machine import_key_less(
     a: ImportKey,
     b: ImportKey
 ) -> bool {
-    a.boundary < b.boundary || (a.boundary == b.boundary && a.ordinal < b.ordinal)
+    a.boundary < b.boundary || (a.boundary == b.boundary && a.ordinal < b.ordinal) || (a.boundary == b.boundary && a.ordinal == b.ordinal && a.symbol_id < b.symbol_id)
 }
 
-machine sort_import_keys_outer(
+machine heapsort_import_keys(
     keys: @mutable [ImportKey],
-    count: u64,
-    idx: u64
+    count: u64
 )
-    requires idx <= count
-    terminates by count - idx
+    requires count <= keys.length
 {
-    transition (idx < count && idx < keys.length) {
-        false -> {},
-        true -> {
-            let key: ImportKey = keys[idx];
-            sort_import_keys_insert(keys, idx, key);
-            sort_import_keys_outer(keys, count, idx + 1u64)
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_max_heap(keys, count, count / 2u64);
+            extract_max_heap(keys, count);
         }
     }
-}
 
-machine sort_import_keys_insert(
-    keys: @mutable [ImportKey],
-    pos: u64,
-    key: ImportKey
-)
-    terminates by pos
-{
-    transition (pos > 0u64 && pos < keys.length) {
-        false -> {
-            match pos < keys.length {
-                true -> {
-                    keys[pos] = key;
-                },
-                false -> {}
-            };
-        },
-        true -> {
-            let prev: ImportKey = keys[pos - 1u64];
-            match import_key_less(key, prev) {
-                true -> {
-                    keys[pos] = prev;
-                    sort_import_keys_insert(keys, pos - 1u64, key)
-                },
-                false -> {
-                    keys[pos] = key;
+    machine sift_down_import_key(
+        heap_keys: @mutable [ImportKey],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap_keys.length && root_index < heap_size
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match import_key_less(heap_keys[left_child], heap_keys[right_child]) {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match import_key_less(heap_keys[root_index], heap_keys[largest_child]) {
+                            true -> {
+                                let saved: ImportKey = heap_keys[root_index];
+                                heap_keys[root_index] = heap_keys[largest_child];
+                                heap_keys[largest_child] = saved;
+                                sift_down_import_key(heap_keys, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    machine build_max_heap(
+        heap_keys: @mutable [ImportKey],
+        heap_size: u64,
+        remaining: u64
+    )
+        requires heap_size <= heap_keys.length && remaining <= heap_size
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let start_index: u64 = remaining - 1u64;
+                sift_down_import_key(heap_keys, heap_size, start_index, 64u64);
+                build_max_heap(heap_keys, heap_size, start_index)
+            }
+        }
+    }
+
+    machine extract_max_heap(
+        heap_keys: @mutable [ImportKey],
+        heap_size: u64
+    )
+        requires heap_size <= heap_keys.length
+        terminates by heap_size
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved: ImportKey = heap_keys[0u64];
+                heap_keys[0u64] = heap_keys[last_index];
+                heap_keys[last_index] = saved;
+                sift_down_import_key(heap_keys, last_index, 0u64, 64u64);
+                extract_max_heap(heap_keys, last_index)
             }
         }
     }
@@ -1174,12 +1260,7 @@ public machine build_sorted_import_symbols(
                     },
                 false -> {
                     let raw_imports: u64 = raw.unresolved_import_call_count;
-                    match raw_imports > 1u64 {
-                        true -> {
-                            sort_import_keys_outer(imports_out, raw_imports, 1u64);
-                        },
-                        false -> {}
-                    };
+                    heapsort_import_keys(imports_out, raw_imports);
                     let deduped: DedupImportsResult = dedup_and_number_imports(imports_out, raw_imports, function_symbol_count, 0u64, 0u64);
                     match !deduped.ok {
                         true -> ImportTableSummary {
