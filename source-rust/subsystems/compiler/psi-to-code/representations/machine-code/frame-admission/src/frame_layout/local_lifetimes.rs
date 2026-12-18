@@ -6,6 +6,11 @@ use selected_instructions::{
 };
 
 const NO_INDEX: u32 = NO_LOCAL_OVERLAY;
+const BLOCK_FIRST_READ: u8 = 1 << 0;
+const BLOCK_FIRST_WRITE: u8 = 1 << 1;
+const BLOCK_FIRST_SEEN_MASK: u8 = BLOCK_FIRST_READ | BLOCK_FIRST_WRITE;
+const BLOCK_LIVE_IN: u8 = 1 << 2;
+const BLOCK_LIVE_OUT: u8 = 1 << 3;
 
 #[derive(Clone, Copy)]
 struct Access {
@@ -28,9 +33,8 @@ struct Lifetime {
 #[derive(Default)]
 struct LifetimeSolveScratch {
     boundaries: Vec<u32>,
-    first_write: Vec<Option<bool>>,
-    live_in: Vec<bool>,
-    live_out: Vec<bool>,
+    // Packed per-block state bits: BLOCK_FIRST_READ | BLOCK_FIRST_WRITE | BLOCK_LIVE_IN | BLOCK_LIVE_OUT.
+    block_state: Vec<u8>,
     pending: Vec<u32>,
     block_end: Vec<u32>,
     merged: Vec<(u32, u32)>,
@@ -40,9 +44,7 @@ impl LifetimeSolveScratch {
     fn for_blocks(block_count: usize) -> Self {
         Self {
             boundaries: Vec::new(),
-            first_write: vec![None; block_count],
-            live_in: vec![false; block_count],
-            live_out: vec![false; block_count],
+            block_state: vec![0u8; block_count],
             pending: Vec::new(),
             block_end: vec![NO_INDEX; block_count],
             merged: Vec::new(),
@@ -50,12 +52,8 @@ impl LifetimeSolveScratch {
     }
 
     fn reset_for_segment(&mut self, block_count: usize) {
-        self.first_write.resize(block_count, None);
-        self.first_write.fill(None);
-        self.live_in.resize(block_count, false);
-        self.live_in.fill(false);
-        self.live_out.resize(block_count, false);
-        self.live_out.fill(false);
+        self.block_state.resize(block_count, 0);
+        self.block_state.fill(0);
         self.pending.clear();
         self.block_end.resize(block_count, NO_INDEX);
     }
@@ -159,10 +157,11 @@ impl Lifetime {
                 .filter(|access| access.start <= byte && byte < access.end)
             {
                 let block = access.block as usize;
-                if scratch.first_write[block].is_none() {
-                    scratch.first_write[block] = Some(access.write);
-                    if !access.write {
-                        scratch.live_in[block] = true;
+                if (scratch.block_state[block] & BLOCK_FIRST_SEEN_MASK) == 0 {
+                    if access.write {
+                        scratch.block_state[block] |= BLOCK_FIRST_WRITE;
+                    } else {
+                        scratch.block_state[block] |= BLOCK_FIRST_READ | BLOCK_LIVE_IN;
                         scratch.pending.push(access.block);
                     }
                 }
@@ -170,24 +169,26 @@ impl Lifetime {
             while let Some(block_index) = scratch.pending.pop() {
                 for &predecessor_index in predecessors.predecessors_of(block_index as usize) {
                     let pred = predecessor_index as usize;
-                    scratch.live_out[pred] = true;
-                    if !scratch.live_in[pred] && scratch.first_write[pred].is_none() {
-                        scratch.live_in[pred] = true;
+                    let state = scratch.block_state[pred];
+                    scratch.block_state[pred] = state | BLOCK_LIVE_OUT;
+                    if (state & (BLOCK_LIVE_IN | BLOCK_FIRST_SEEN_MASK)) == 0 {
+                        scratch.block_state[pred] |= BLOCK_LIVE_IN;
                         scratch.pending.push(predecessor_index);
                     }
                 }
             }
-            if scratch.live_in[entry] {
+            if (scratch.block_state[entry] & BLOCK_LIVE_IN) != 0 {
                 // Incoming bytes may have been established by the ABI.
                 self.pinned = true;
                 return;
             }
             for block_index in 0..block_count {
-                scratch.block_end[block_index] = if scratch.live_out[block_index] {
-                    offsets[block_index + 1] - 1
-                } else {
-                    NO_INDEX
-                };
+                scratch.block_end[block_index] =
+                    if (scratch.block_state[block_index] & BLOCK_LIVE_OUT) != 0 {
+                        offsets[block_index + 1] - 1
+                    } else {
+                        NO_INDEX
+                    };
             }
             for access in self
                 .accesses
@@ -294,7 +295,6 @@ pub fn local_storage_overlays(
     }
     let block_count = function.blocks.len();
     let mut pred_counts = vec![0u32; block_count];
-    let mut raw_edges: Vec<(u32, u32)> = Vec::new();
     let mut offsets = Vec::with_capacity(block_count + 1);
     offsets.push(0u32);
     for (block_index, (block, physical)) in selected.blocks.iter().zip(&function.blocks).enumerate()
@@ -324,7 +324,6 @@ pub fn local_storage_overlays(
                 return Vec::new();
             };
             pred_counts[target_slot] = next_count;
-            raw_edges.push((block_index as u32, target_slot as u32));
         }
     }
     let mut pred_offsets = Vec::with_capacity(block_count + 1);
@@ -339,11 +338,13 @@ pub fn local_storage_overlays(
     }
     let mut pred_blocks = vec![0u32; total_preds as usize];
     pred_counts.copy_from_slice(&pred_offsets[..block_count]);
-    for (source_block, target_block) in raw_edges {
-        let target = target_block as usize;
-        let cursor = pred_counts[target];
-        pred_blocks[cursor as usize] = source_block;
-        pred_counts[target] = cursor + 1;
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        for edge in selected_instructions::terminator_successors(&block.terminator) {
+            let target = edge.block.0 as usize;
+            let cursor = pred_counts[target];
+            pred_blocks[cursor as usize] = block_index as u32;
+            pred_counts[target] = cursor + 1;
+        }
     }
     let predecessors = PredecessorCsr {
         offsets: pred_offsets,
@@ -734,5 +735,47 @@ mod tests {
         let cfg = [vec![]];
         let a = span(&[(0, 1, 0, 4, true), (0, 2, 0, 8, false)], &cfg);
         assert!(a.pinned);
+    }
+
+    #[test]
+    fn twenty_four_block_loop_and_twenty_four_slot_coloring_parity() {
+        // 24-block chain 0 -> 1 -> ... -> 23 with backedge 23 -> 1 (exceeds legacy 16-block cap).
+        let mut cfg: Vec<Vec<u32>> = vec![Vec::new(); 24];
+        for b in 1..24u32 {
+            cfg[b as usize].push(b - 1);
+        }
+        cfg[1].push(23);
+        let a = span(
+            &[(0, 2, 0, 8, true), (1, 1, 0, 4, true), (23, 3, 0, 8, false)],
+            &cfg,
+        );
+        let mid_clobber = span(&[(12, 4, 0, 8, true)], &cfg);
+        assert!(!a.pinned);
+        assert!(!a.disjoint(&mid_clobber));
+
+        // 24 uniform single-interval slots forming 3 parallel chains of 8 disjoint intervals:
+        // peak occupancy = 3 -> exactly 3 physical homes (21 overlaid slots).
+        let slots = uniform_slots(24);
+        let lives: Vec<_> = (0..24u32)
+            .map(|i| {
+                let stage = i / 3;
+                let start = stage * 10;
+                let end = start + 5;
+                Lifetime {
+                    occupied: vec![(start, end)],
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let backing = super::color(&slots, &lives);
+        assert_eq!(backing.len(), 24);
+        let shared = backing.iter().filter(|&&b| b != NO_LOCAL_OVERLAY).count();
+        assert_eq!(shared, 21);
+        assert_eq!(backing[0], NO_LOCAL_OVERLAY);
+        assert_eq!(backing[1], NO_LOCAL_OVERLAY);
+        assert_eq!(backing[2], NO_LOCAL_OVERLAY);
+        for &owner in &backing[3..24] {
+            assert!(owner < 3);
+        }
     }
 }

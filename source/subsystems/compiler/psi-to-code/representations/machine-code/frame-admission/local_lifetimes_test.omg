@@ -697,3 +697,233 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     |au|::analyze_confined_address_reads(@bufs.addr_blocks[..], 1u64, 0u64, 0u64, 64u64, @mutable bufs.confined_result);
     require_true(!bufs.confined_result.confined);
 }
+
+public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
+    bufs: @mutable LocalLifetimesTestBufs
+)
+    satisfies LocalLifetimesTests::run
+    crashes? Trap
+{
+    require_true(bufs.graph.block_count <= 1000000u64);
+    // 1. 24-block CFG (> legacy MAX_LIFETIME_BLOCKS = 16):
+    //    chain 0 -> 1 -> ... -> 23 plus loop backedge 23 -> 1 (24 directed edges).
+    mutable edge_src: [u64; 24];
+    mutable edge_dst: [u64; 24];
+    mutable block_offsets: [u64; 25];
+    init_24_block_cfg(@mutable edge_src[..], @mutable edge_dst[..], @mutable block_offsets[..], 0u64);
+    block_offsets[24u64] = 24u64 * 8u64;
+
+    mutable pred_offsets: [u64; 25];
+    mutable write_cursors: [u64; 24];
+    mutable pred_blocks: [u64; 24];
+    let csr: |ll|::PredecessorCsrResult = |ll|::build_predecessor_csr(
+        24u64,
+        @edge_src[..],
+        @edge_dst[..],
+        24u64,
+        @mutable pred_offsets[..],
+        @mutable write_cursors[..],
+        @mutable pred_blocks[..]
+    );
+    require_true(csr.ok && csr.total_preds == 24u64);
+
+    // Loop-carried partial-byte store:
+    //   block 0 pt 2: write [0, 8)
+    //   block 1 pt 1: write [0, 4) (leaves bytes [4, 8) loop-carried!)
+    //   block 23 pt 3: read [0, 8)
+    mutable acc_a: [|ll|::LocalAccess; 3] = [
+        |ll|::LocalAccess {
+            block_index: 23u64,
+            point: 3u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: false
+        },
+        |ll|::LocalAccess {
+            block_index: 0u64,
+            point: 2u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: true
+        },
+        |ll|::LocalAccess {
+            block_index: 1u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 4u32,
+            is_write: true
+        }
+    ];
+    mutable boundaries: [u32; 8];
+    mutable block_state: [u8; 24];
+    mutable pending: [u64; 24];
+    mutable block_end: [u64; 24];
+    mutable occ_a: [|ll|::OccupiedRange; 64];
+    mutable merged: [|ll|::OccupiedRange; 64];
+
+    let res_a: |ll|::LifetimeCsrResult = |ll|::solve_local_lifetime_csr(
+        @mutable acc_a[..],
+        3u64,
+        @pred_offsets[..],
+        @pred_blocks[..],
+        @block_offsets[..],
+        24u64,
+        0u64,
+        @mutable boundaries[..],
+        @mutable block_state[..],
+        @mutable pending[..],
+        @mutable block_end[..],
+        @mutable occ_a[..],
+        0u64,
+        @mutable merged[..]
+    );
+    require_true(!res_a.pinned && res_a.occupied_count > 0u64);
+
+    // Clobber at block 12 pt 4 MUST overlap `a` (bytes [0,8) live across loop body).
+    mutable acc_mid: [|ll|::LocalAccess; 1] = [|ll|::LocalAccess { block_index: 12u64, point: 4u64, byte_start: 0u32, byte_end: 8u32, is_write: true }];
+    mutable occ_mid: [|ll|::OccupiedRange; 16];
+    let res_mid: |ll|::LifetimeCsrResult = |ll|::solve_local_lifetime_csr(
+        @mutable acc_mid[..],
+        1u64,
+        @pred_offsets[..],
+        @pred_blocks[..],
+        @block_offsets[..],
+        24u64,
+        0u64,
+        @mutable boundaries[..],
+        @mutable block_state[..],
+        @mutable pending[..],
+        @mutable block_end[..],
+        @mutable occ_mid[..],
+        0u64,
+        @mutable merged[..]
+    );
+    require_true(!res_mid.pinned && res_mid.occupied_count == 1u64);
+    require_true(!|ll|::ranges_disjoint_slices(@occ_a[..], res_a.occupied_count, @occ_mid[..], res_mid.occupied_count));
+
+    // Unestablished read reaching entry block pins conservatively.
+    mutable acc_unest: [|ll|::LocalAccess; 2] = [
+        |ll|::LocalAccess {
+            block_index: 0u64,
+            point: 1u64,
+            byte_start: 0u32,
+            byte_end: 4u32,
+            is_write: true
+        },
+        |ll|::LocalAccess {
+            block_index: 23u64,
+            point: 2u64,
+            byte_start: 0u32,
+            byte_end: 8u32,
+            is_write: false
+        }
+    ];
+    let res_unest: |ll|::LifetimeCsrResult = |ll|::solve_local_lifetime_csr(
+        @mutable acc_unest[..],
+        2u64,
+        @pred_offsets[..],
+        @pred_blocks[..],
+        @block_offsets[..],
+        24u64,
+        0u64,
+        @mutable boundaries[..],
+        @mutable block_state[..],
+        @mutable pending[..],
+        @mutable block_end[..],
+        @mutable occ_mid[..],
+        0u64,
+        @mutable merged[..]
+    );
+    require_true(res_unest.pinned);
+
+    // 2. 24-slot uniform-interval min-heap coloring (> legacy MAX_OVERLAY_SLOTS = 16):
+    //    3 parallel chains of 8 disjoint intervals -> peak occupancy = 3 -> 3 homes, 21 overlaid slots.
+    mutable starts: [u64; 24];
+    mutable ends: [u64; 24];
+    mutable eligible: [bool; 24];
+    init_24_slots(@mutable starts[..], @mutable ends[..], @mutable eligible[..], 0u64);
+    mutable candidates: [u64; 24];
+    mutable heap_last_use: [u64; 24];
+    mutable heap_home_slot: [u64; 24];
+    mutable backing: [u64; 24];
+    let col: |ll|::IntervalColoringCsrResult = |ll|::color_uniform_intervals_csr(
+        @starts[..],
+        @ends[..],
+        @eligible[..],
+        24u64,
+        @mutable candidates[..],
+        @mutable heap_last_use[..],
+        @mutable heap_home_slot[..],
+        @mutable backing[..]
+    );
+    require_true(col.ok && col.has_any_sharing && col.home_count == 3u64);
+    require_true(backing[0u64] == |ll|::NO_OVERLAY_BACKING && backing[1u64] == |ll|::NO_OVERLAY_BACKING && backing[2u64] == |ll|::NO_OVERLAY_BACKING);
+    require_true(check_21_overlaid(@backing[..], 3u64));
+
+    machine init_24_block_cfg(
+        edge_src: @mutable [u64],
+        edge_dst: @mutable [u64],
+        block_offsets: @mutable [u64],
+        idx: u64
+    )
+        requires edge_src.length == 24u64 && edge_dst.length == 24u64 && block_offsets.length == 25u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                block_offsets[idx] = idx * 8u64;
+                match idx < 23u64 {
+                    true -> {
+                        edge_src[idx] = idx;
+                        edge_dst[idx] = idx + 1u64;
+                    },
+                    false -> {
+                        edge_src[idx] = 23u64;
+                        edge_dst[idx] = 1u64;
+                    }
+                };
+                init_24_block_cfg(edge_src, edge_dst, block_offsets, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_24_slots(
+        starts: @mutable [u64],
+        ends: @mutable [u64],
+        eligible: @mutable [bool],
+        idx: u64
+    )
+        requires starts.length == 24u64 && ends.length == 24u64 && eligible.length == 24u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                let stage: u64 = idx / 3u64;
+                let st: u64 = stage * 10u64;
+                starts[idx] = st;
+                ends[idx] = st + 5u64;
+                eligible[idx] = true;
+                init_24_slots(starts, ends, eligible, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_21_overlaid(
+        backing: @[u64],
+        idx: u64
+    ) -> bool
+        requires backing.length == 24u64 && idx <= 24u64
+        terminates by 24u64 - idx
+    {
+        transition idx < 24u64 {
+            false -> true,
+            true ->
+                match backing[idx] < 3u64 {
+                    true -> check_21_overlaid(backing, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
