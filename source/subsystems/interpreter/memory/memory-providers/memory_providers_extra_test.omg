@@ -2278,3 +2278,353 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     );
     assert_true(lc_missing.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 }
+
+machine fill_path_segments(
+    segments: @mutable [|resident|::PathSegment],
+    segment_index: u64,
+    total_count: u64
+)
+    requires total_count <= segments.length
+    requires segment_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - segment_index
+{
+    transition segment_index == total_count {
+        true -> {},
+        false -> {
+            segments[segment_index] = |resident|::PathSegment {
+                kind: |resident|::PATH_SEGMENT_FIELD,
+                identity: 100u64 + segment_index
+            };
+            fill_path_segments(segments, segment_index + 1u64, total_count)
+        }
+    }
+}
+
+machine take_many_vacancies(
+    vacancies: @mutable [|resident|::StructuralPath],
+    current_count: u64,
+    target_count: u64
+) -> |resident|::SliceVacancyCommitResult
+    requires target_count <= vacancies.length
+    requires current_count <= target_count
+    terminates by target_count - current_count
+{
+    transition current_count == target_count {
+        true -> |resident|::SliceVacancyCommitResult { status: |resident|::RESIDENT_OK, count: current_count },
+        false -> {
+            let path: |resident|::StructuralPath = |resident|::push_path_segment(
+                |resident|::empty_structural_path(),
+                |resident|::PathSegment {
+                    kind: |resident|::PATH_SEGMENT_FIELD,
+                    identity: 1u64 + current_count
+                }
+            );
+            let prepared: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(
+                @vacancies[..],
+                current_count,
+                path,
+                |resident|::ACCESSOR_TAKE
+            );
+            transition prepared.status != |resident|::RESIDENT_OK {
+                true -> |resident|::SliceVacancyCommitResult { status: prepared.status, count: current_count },
+                false -> {
+                    let committed: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(
+                        prepared.change,
+                        vacancies,
+                        current_count,
+                        path
+                    );
+                    transition committed.status != |resident|::RESIDENT_OK {
+                        true -> committed,
+                        false -> {
+                            transition committed.count == current_count + 1u64 {
+                                false -> |resident|::SliceVacancyCommitResult {
+                                        status: |resident|::RESIDENT_ERR_MALFORMED,
+                                        count: current_count
+                                    },
+                                true -> take_many_vacancies(vacancies, current_count + 1u64, target_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_layout_window_entries(
+    entries: @mutable [|resident|::FieldWindowEntry],
+    entry_index: u64,
+    total_count: u64
+)
+    requires total_count <= entries.length
+    requires entry_index <= total_count
+    requires total_count <= 1024u64
+    terminates by total_count - entry_index
+{
+    transition entry_index == total_count {
+        true -> {},
+        false -> {
+            entries[entry_index] = |resident|::FieldWindowEntry {
+                field_id: 7u64,
+                has_member_identity: true,
+                member_identity: 10u64 + entry_index,
+                is_bitfield: false,
+                offset_bytes: 16u64 + entry_index * 4u64,
+                bit_offset: 0u16,
+                bit_width: 32u16
+            };
+            fill_layout_window_entries(entries, entry_index + 1u64, total_count)
+        }
+    }
+}
+
+machine fill_unit_readable_regions(
+    regions: @mutable [|prof|::ResourceRegion],
+    region_index: u64,
+    total_count: u64
+)
+    requires total_count <= regions.length
+    requires region_index <= total_count
+    terminates by total_count - region_index
+{
+    transition region_index == total_count {
+        true -> {},
+        false -> {
+            regions[region_index] = |prof|::ResourceRegion {
+                offset: region_index,
+                length: 1u64,
+                peer: |prof|::PEER_EXCLUSIVE,
+                stable: |prof|::STABLE_READ,
+                external: |prof|::empty_external_capability(),
+                atomic: |prof|::empty_atomic_capability(),
+                reach: |prof|::empty_boundary_reach()
+            };
+            fill_unit_readable_regions(regions, region_index + 1u64, total_count)
+        }
+    }
+}
+
+public machine test_resident_fields_unbounded_slices_over_legacy_caps()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    // 1. 12-segment path equality & overlap (> legacy MAX_PATH_SEGMENTS = 8).
+    mutable path_left: [|resident|::PathSegment; 12];
+    mutable path_right: [|resident|::PathSegment; 14];
+    fill_path_segments(@mutable path_left[..], 0u64, 12u64);
+    fill_path_segments(@mutable path_right[..], 0u64, 14u64);
+    assert_true(|resident|::structural_paths_equal_slices(@path_left[..], 12u64, @path_right[..], 12u64));
+    assert_true(|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
+    path_right[11u64].identity = 999u64;
+    assert_true(!|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
+
+    // 2. 12 vacancies (> legacy MAX_VACANCIES = 8): take 12, fail-closed 13th, refill #11, validate window.
+    mutable vacancies: [|resident|::StructuralPath; 12];
+    let taken_12: |resident|::SliceVacancyCommitResult = take_many_vacancies(@mutable vacancies[..], 0u64, 12u64);
+    assert_true(taken_12.status == |resident|::RESIDENT_OK && taken_12.count == 12u64);
+
+    let path_13: |resident|::StructuralPath = |resident|::push_path_segment(
+        |resident|::empty_structural_path(),
+        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 99u64 }
+    );
+    let prep_13: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(@vacancies[..], 12u64, path_13, |resident|::ACCESSOR_TAKE);
+    assert_true(prep_13.status == |resident|::RESIDENT_OK && prep_13.change.kind == |resident|::OCCUPANCY_TAKE);
+    let cap_fail: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(prep_13.change, @mutable vacancies[..], 12u64, path_13);
+    assert_true(cap_fail.status == |resident|::RESIDENT_ERR_CAPACITY && cap_fail.count == 12u64);
+
+    let path_11: |resident|::StructuralPath = |resident|::push_path_segment(
+        |resident|::empty_structural_path(),
+        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 11u64 }
+    );
+    let prep_refill_11: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(
+        @vacancies[..],
+        12u64,
+        path_11,
+        |resident|::ACCESSOR_WRITE
+    );
+    assert_true(prep_refill_11.status == |resident|::RESIDENT_OK && prep_refill_11.change.kind == |resident|::OCCUPANCY_REFILL);
+    let after_refill: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(
+        prep_refill_11.change,
+        @mutable vacancies[..],
+        12u64,
+        path_11
+    );
+    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.count == 11u64);
+
+    // 3. Rebase 16 layout entries (> legacy MAX_FIELD_WINDOW_ENTRIES = 8) + undersized output capacity twin.
+    mutable layout_16: [|resident|::FieldWindowEntry; 16];
+    mutable rebased_16: [|resident|::FieldWindowEntry; 16];
+    fill_layout_window_entries(@mutable layout_16[..], 0u64, 16u64);
+    let rebase_ok: |resident|::FieldWindowSliceRebaseResult = |mpe|::mprov_rebase_field_window_entries_into(
+        @layout_16[..],
+        16u64,
+        7u64,
+        16u64,
+        64u64,
+        @mutable rebased_16[..]
+    );
+    assert_true(rebase_ok.status == |resident|::RESIDENT_OK && rebase_ok.entry_count == 16u64 && rebased_16[15u64].offset_bytes == 60u64);
+    let rebase_cap: |resident|::FieldWindowSliceRebaseResult = |mpe|::mprov_rebase_field_window_entries_into(
+        @layout_16[..],
+        16u64,
+        7u64,
+        16u64,
+        64u64,
+        @mutable rebased_16[0u64..8u64]
+    );
+    assert_true(rebase_cap.status == |resident|::RESIDENT_ERR_CAPACITY);
+
+    // 4. validate_resident_field_window_slices at slot 11 / resident 14 with 11 active vacancies.
+    mutable allocs_16: [|storage|::AllocationSlotMeta; 16];
+    mutable residents_16: [|storage|::ResidentSlotMeta; 16];
+    fill_empty_alloc_slots(@mutable allocs_16[..], 0u64, 16u64);
+    fill_empty_resident_slots(@mutable residents_16[..], 0u64, 16u64);
+    allocs_16[11u64] = |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 64u64 };
+    residents_16[14u64] = |storage|::ResidentSlotMeta {
+        live: true,
+        window_alloc_slot: 11u64,
+        window_offset: 0u64,
+        window_length: 12u64,
+        cell_count: 1u64
+    };
+    let high_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 11u64,
+        offset: 0u64,
+        length: 12u64,
+        has_resident: true,
+        resident_slot: 14u64
+    };
+    let win_ok: |resident|::ResidentFieldWindowResult = |mpe|::mprov_validate_resident_field_window_slices(
+        @allocs_16[..],
+        @residents_16[..],
+        @vacancies[..],
+        11u64,
+        |resident|::ResidentFieldWindowRequest {
+            binding: high_binding,
+            lifecycle_matches: true,
+            schema_matches: true,
+            region_observation: |resident|::OBSERVATION_STABLE,
+            region_supplied: true,
+            image_field_matches: true,
+            region_byte_offset: 0u64,
+            region_byte_length: 12u64,
+            region_transfer_width_bits: 32u16,
+            field_type_byte_length: 12u64,
+            selected_byte_offset: 4u64,
+            selected_byte_length: 4u64,
+            selected_is_scalar: false,
+            value_layout_size: 4u64,
+            supplied_byte_length: 12u64,
+            accessor_kind: |resident|::ACCESSOR_READ,
+            source_access: |life|::ACCESS_SHARED_BORROW,
+            region_projection_authorized: true,
+            stable_supply_authorized: true,
+            path: path_11
+        }
+    );
+    assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
+
+    // 5. check_complete_stable_read_supply_slice & execute_resident_extraction_slices
+    //    over 12 contiguous 1-byte regions (> 8), slot 11 / resident 14 (> 8), and 20 domains (> 16).
+    mutable regions_12: [|prof|::ResourceRegion; 12];
+    fill_unit_readable_regions(@mutable regions_12[..], 0u64, 12u64);
+    assert_true(|mpe|::mprov_check_complete_stable_read_supply_slice(@regions_12[..], 12u64, 12u64));
+
+    mutable owner_domains: [u64; 20];
+    mutable extent_domains: [u64; 20];
+    let owner_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable owner_domains[..], 0u64, 20u64, 0u64);
+    let extent_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable extent_domains[..], 0u64, 19u64, 0u64);
+    assert_true(owner_fill.status == |life|::LIFECYCLE_OK && extent_fill.status == |life|::LIFECYCLE_OK);
+
+    let back_bytes: [u8; 16] = [
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let backing_state: |backing|::BackingState = |backing|::new_backing(1u64, 12u64, back_bytes);
+    let empty_region: |prof|::ResourceRegion = regions_12[0u64];
+    let ext_req: |resident|::ResidentExtractionRequest = |resident|::ResidentExtractionRequest {
+        owner_kind: |life|::OWNER_EXTENT,
+        granted_domain: 190u64,
+        vacant_domain: 250u64,
+        resident_domain: 180u64,
+        owner_claim_count: 1u64,
+        owner_claims_match_expected: true,
+        owner_domains: |life|::empty_domain_set(),
+        extent_domains: |life|::empty_domain_set(),
+        binding: high_binding,
+        observed_binding: high_binding,
+        schema_matches: true,
+        plan_matches: true,
+        geometry_matches: true,
+        required_bytes: 12u64,
+        layout_size_matches: true,
+        profile_identity_matches: true,
+        region_count: 0u64,
+        regions: [
+            empty_region,
+            empty_region,
+            empty_region,
+            empty_region,
+            empty_region,
+            empty_region,
+            empty_region,
+            empty_region
+        ],
+        receipt_count: 1u64,
+        expected_receipt_count: 1u64,
+        affine_frontier_matches: true
+    };
+    // Negative twin: gap in 12th region fails closed before mutating residents/domains.
+    regions_12[11u64].stable = |prof|::STABLE_NONE;
+    let ext_gap: |resident|::ResidentExtractionSliceResult = |mpe|::mprov_execute_resident_extraction_slices(
+        @allocs_16[..],
+        @mutable residents_16[..],
+        backing_state,
+        0u64,
+        @owner_domains[..],
+        20u64,
+        @mutable extent_domains[..],
+        19u64,
+        @regions_12[..],
+        12u64,
+        ext_req
+    );
+    assert_true(ext_gap.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH && residents_16[14u64].live);
+
+    // Positive path: 12 contiguous readable regions extract 12 bytes, retire slot 14, replace resident_domain with vacant_domain.
+    regions_12[11u64].stable = |prof|::STABLE_READ;
+    let ext_ok: |resident|::ResidentExtractionSliceResult = |mpe|::mprov_execute_resident_extraction_slices(
+        @allocs_16[..],
+        @mutable residents_16[..],
+        backing_state,
+        0u64,
+        @owner_domains[..],
+        20u64,
+        @mutable extent_domains[..],
+        19u64,
+        @regions_12[..],
+        12u64,
+        ext_req
+    );
+    assert_true(ext_ok.status == |resident|::RESIDENT_OK && ext_ok.extracted_length == 12u64 && ext_ok.extracted_bytes[11u64] == 21u8);
+    assert_true(!ext_ok.updated_binding.has_resident && !residents_16[14u64].live);
+    assert_true(ext_ok.updated_extent_domain_count == 19u64);
+    assert_true(!|life|::domain_slice_contains(@extent_domains[..], 19u64, 180u64));
+    assert_true(|life|::domain_slice_contains(@extent_domains[..], 19u64, 250u64));
+}

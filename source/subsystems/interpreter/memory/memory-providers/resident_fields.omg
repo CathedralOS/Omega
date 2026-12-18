@@ -321,24 +321,40 @@ machine segments_equal(
     left.kind == right.kind && left.identity == right.identity
 }
 
-machine path_prefix_equal_loop(
-    left: StructuralPath,
-    right: StructuralPath,
+machine path_prefix_equal_slice_loop(
+    left: @[PathSegment],
+    right: @[PathSegment],
     prefix_len: u64,
-    index: u64
+    segment_index: u64
 ) -> bool
-    requires prefix_len <= MAX_PATH_SEGMENTS
-    requires index <= prefix_len
-    terminates by prefix_len - index
+    requires prefix_len <= left.length
+    requires prefix_len <= right.length
+    requires segment_index <= prefix_len
+    terminates by prefix_len - segment_index
 {
-    transition (index == prefix_len) {
+    transition (segment_index == prefix_len) {
         true -> true,
         false -> {
-            transition (segments_equal(left.segments[index], right.segments[index])) {
+            transition (segments_equal(left[segment_index], right[segment_index])) {
                 false -> false,
-                true -> path_prefix_equal_loop(left, right, prefix_len, index + 1u64)
+                true -> path_prefix_equal_slice_loop(left, right, prefix_len, segment_index + 1u64)
             }
         }
+    }
+}
+
+public machine structural_paths_equal_slices(
+    left: @[PathSegment],
+    left_length: u64,
+    right: @[PathSegment],
+    right_length: u64
+) -> bool
+    requires left_length <= left.length
+    requires right_length <= right.length
+{
+    transition (left_length != right_length) {
+        true -> false,
+        false -> path_prefix_equal_slice_loop(left, right, left_length, 0u64)
     }
 }
 
@@ -346,15 +362,28 @@ public machine structural_paths_equal(
     left: StructuralPath,
     right: StructuralPath
 ) -> bool {
-    transition (left.length != right.length) {
-        true -> false,
-        false -> {
-            transition (left.length <= MAX_PATH_SEGMENTS) {
-                false -> false,
-                true -> path_prefix_equal_loop(left, right, left.length, 0u64)
-            }
-        }
+    transition (left.length <= MAX_PATH_SEGMENTS && right.length <= MAX_PATH_SEGMENTS) {
+        false -> false,
+        true -> structural_paths_equal_slices(@left.segments[..], left.length, @right.segments[..], right.length)
     }
+}
+
+// Mirrors `terminal_semantics::structural_paths_may_overlap` over unbounded caller-owned
+// path-segment slices: two paths overlap iff one is a prefix of the other.
+public machine structural_paths_may_overlap_slices(
+    left: @[PathSegment],
+    left_length: u64,
+    right: @[PathSegment],
+    right_length: u64
+) -> bool
+    requires left_length <= left.length
+    requires right_length <= right.length
+{
+    let shared_len: u64 = match (left_length <= right_length) {
+        true -> left_length,
+        false -> right_length
+    };
+    path_prefix_equal_slice_loop(left, right, shared_len, 0u64)
 }
 
 // Mirrors `terminal_semantics::structural_paths_may_overlap`:
@@ -363,51 +392,10 @@ public machine structural_paths_may_overlap(
     left: StructuralPath,
     right: StructuralPath
 ) -> bool {
-    transition (left.length <= MAX_PATH_SEGMENTS) {
+    transition (left.length <= MAX_PATH_SEGMENTS && right.length <= MAX_PATH_SEGMENTS) {
         false -> false,
-        true -> {
-            transition (right.length <= MAX_PATH_SEGMENTS) {
-                false -> false,
-                true -> {
-                    let shared_len: u64 = match (left.length <= right.length) {
-                        true -> left.length,
-                        false -> right.length
-                    };
-                    path_prefix_equal_loop(left, right, shared_len, 0u64)
-                }
-            }
-        }
+        true -> structural_paths_may_overlap_slices(@left.segments[..], left.length, @right.segments[..], right.length)
     }
-}
-
-machine pick_structural_path(
-    cond: bool,
-    when_true: StructuralPath,
-    when_false: StructuralPath
-) -> StructuralPath {
-    transition (cond) {
-        true -> when_true,
-        false -> when_false
-    }
-}
-
-machine set_vacancy_path(
-    paths: [StructuralPath; 8],
-    index: u64,
-    value: StructuralPath
-) -> [StructuralPath; 8]
-    requires index < MAX_VACANCIES
-{
-    [
-        pick_structural_path(index == 0u64, value, paths[0u64]),
-        pick_structural_path(index == 1u64, value, paths[1u64]),
-        pick_structural_path(index == 2u64, value, paths[2u64]),
-        pick_structural_path(index == 3u64, value, paths[3u64]),
-        pick_structural_path(index == 4u64, value, paths[4u64]),
-        pick_structural_path(index == 5u64, value, paths[5u64]),
-        pick_structural_path(index == 6u64, value, paths[6u64]),
-        pick_structural_path(index == 7u64, value, paths[7u64])
-    ]
 }
 
 data OverlapScan [copy] {
@@ -415,50 +403,59 @@ data OverlapScan [copy] {
     first_index: u64;
 }
 
-machine scan_vacancy_overlaps_loop(
-    vacancies: VacancyList,
+public data SliceVacancyCommitResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine scan_vacancy_overlaps_slice_loop(
+    vacancies: @[StructuralPath],
+    vacancy_count: u64,
     target_path: StructuralPath,
-    index: u64,
+    vacancy_index: u64,
     overlap_count: u64,
     first_index: u64
 ) -> OverlapScan
-    requires vacancies.count <= MAX_VACANCIES
-    requires index <= vacancies.count
-    terminates by vacancies.count - index
+    requires vacancy_count <= vacancies.length
+    requires vacancy_index <= vacancy_count
+    terminates by vacancy_count - vacancy_index
 {
-    transition (index == vacancies.count) {
+    transition (vacancy_index == vacancy_count) {
         true -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
         false -> {
-            let candidate: StructuralPath = vacancies.paths[index];
+            let candidate: StructuralPath = vacancies[vacancy_index];
             transition (structural_paths_may_overlap(candidate, target_path)) {
-                false -> scan_vacancy_overlaps_loop(vacancies, target_path, index + 1u64, overlap_count, first_index),
+                false -> scan_vacancy_overlaps_slice_loop(vacancies, vacancy_count, target_path, vacancy_index + 1u64, overlap_count, first_index),
                 true -> {
                     let next_first: u64 = match (overlap_count == 0u64) {
-                        true -> index,
+                        true -> vacancy_index,
                         false -> first_index
                     };
-                    let next_count: u64 = match (overlap_count < MAX_VACANCIES) {
+                    let next_count: u64 = match (overlap_count < 2u64) {
                         true -> overlap_count + 1u64,
                         false -> overlap_count
                     };
-                    scan_vacancy_overlaps_loop(vacancies, target_path, index + 1u64, next_count, next_first)
+                    scan_vacancy_overlaps_slice_loop(vacancies, vacancy_count, target_path, vacancy_index + 1u64, next_count, next_first)
                 }
             }
         }
     }
 }
 
-// Mirrors `OccupancyChange::prepare` in `resident_fields.rs`.
-public machine prepare_occupancy_change(
-    vacancies: VacancyList,
+// Mirrors `OccupancyChange::prepare` in `resident_fields.rs` over an unbounded caller-owned vacancy slice.
+public machine prepare_occupancy_change_slice(
+    vacancies: @[StructuralPath],
+    vacancy_count: u64,
     path: StructuralPath,
     accessor_kind: u8
-) -> OccupancyPrepareResult {
+) -> OccupancyPrepareResult
+    requires vacancy_count <= vacancies.length
+{
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    transition (vacancies.count <= MAX_VACANCIES && path.length <= MAX_PATH_SEGMENTS && accessor_kind <= ACCESSOR_SWAP) {
+    transition (path.length <= MAX_PATH_SEGMENTS && accessor_kind <= ACCESSOR_SWAP) {
         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
         true -> {
-            let scan: OverlapScan = scan_vacancy_overlaps_loop(vacancies, path, 0u64, 0u64, 0u64);
+            let scan: OverlapScan = scan_vacancy_overlaps_slice_loop(vacancies, vacancy_count, path, 0u64, 0u64, 0u64);
             transition (scan.overlap_count == 0u64) {
                 true -> {
                     transition (accessor_kind == ACCESSOR_TAKE) {
@@ -476,10 +473,10 @@ public machine prepare_occupancy_change(
                                 change: default_change
                             },
                         true -> {
-                            transition (scan.first_index < vacancies.count) {
+                            transition (scan.first_index < vacancy_count) {
                                 false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
                                 true -> {
-                                    let exact_hole: StructuralPath = vacancies.paths[scan.first_index];
+                                    let exact_hole: StructuralPath = vacancies[scan.first_index];
                                     transition (structural_paths_equal(exact_hole, path)) {
                                         true ->
                                             OccupancyPrepareResult {
@@ -490,6 +487,70 @@ public machine prepare_occupancy_change(
                                                 status: RESIDENT_ERR_CONTENT_MISMATCH,
                                                 change: default_change
                                             }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccupancyChange::prepare` in `resident_fields.rs`.
+public machine prepare_occupancy_change(
+    vacancies: VacancyList,
+    path: StructuralPath,
+    accessor_kind: u8
+) -> OccupancyPrepareResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    transition (vacancies.count <= MAX_VACANCIES) {
+        false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
+        true -> prepare_occupancy_change_slice(@vacancies.paths[..], vacancies.count, path, accessor_kind)
+    }
+}
+
+// Mirrors `OccupancyChange::commit` in `resident_fields.rs` in-place over an unbounded caller-owned vacancy slice.
+public machine commit_occupancy_change_slice(
+    change: OccupancyChange,
+    vacancies: @mutable [StructuralPath],
+    vacancy_count: u64,
+    path: StructuralPath
+) -> SliceVacancyCommitResult
+    requires vacancy_count <= vacancies.length
+    ensures result.count <= vacancies.length
+{
+    transition (change.kind == OCCUPANCY_PRESERVE) {
+        true -> SliceVacancyCommitResult { status: RESIDENT_OK, count: vacancy_count },
+        false -> {
+            transition (change.kind == OCCUPANCY_TAKE) {
+                true -> {
+                    transition (vacancy_count < vacancies.length) {
+                        false -> SliceVacancyCommitResult { status: RESIDENT_ERR_CAPACITY, count: vacancy_count },
+                        true -> {
+                            vacancies[vacancy_count] = path;
+                            SliceVacancyCommitResult { status: RESIDENT_OK, count: vacancy_count + 1u64 }
+                        }
+                    }
+                },
+                false -> {
+                    transition (change.kind == OCCUPANCY_REFILL) {
+                        false -> SliceVacancyCommitResult { status: RESIDENT_ERR_MALFORMED, count: vacancy_count },
+                        true -> {
+                            transition (change.refill_index < vacancy_count) {
+                                false -> SliceVacancyCommitResult { status: RESIDENT_ERR_MALFORMED, count: vacancy_count },
+                                true -> {
+                                    let existing: StructuralPath = vacancies[change.refill_index];
+                                    transition (structural_paths_equal(existing, path)) {
+                                        false -> SliceVacancyCommitResult { status: RESIDENT_ERR_MALFORMED, count: vacancy_count },
+                                        true -> {
+                                            let last_index: u64 = vacancy_count - 1u64;
+                                            let last_path: StructuralPath = vacancies[last_index];
+                                            vacancies[change.refill_index] = last_path;
+                                            vacancies[last_index] = empty_structural_path();
+                                            SliceVacancyCommitResult { status: RESIDENT_OK, count: last_index }
+                                        }
                                     }
                                 }
                             }
@@ -513,43 +574,40 @@ public machine commit_occupancy_change(
             transition (vacancies.count <= MAX_VACANCIES) {
                 false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
                 true -> {
-                    transition (change.kind == OCCUPANCY_TAKE) {
-                        true -> {
-                            transition (vacancies.count < MAX_VACANCIES) {
-                                false -> OccupancyCommitResult { status: RESIDENT_ERR_CAPACITY, vacancies: vacancies },
-                                true -> {
-                                    let updated_paths: [StructuralPath; 8] = set_vacancy_path(vacancies.paths, vacancies.count, path);
-                                    OccupancyCommitResult {
-                                        status: RESIDENT_OK,
-                                        vacancies: VacancyList { count: vacancies.count + 1u64, paths: updated_paths }
-                                    }
-                                }
-                            }
-                        },
+                    mutable updated: VacancyList = vacancies;
+                    let committed: SliceVacancyCommitResult = commit_occupancy_change_slice(change, @mutable updated.paths[..], updated.count, path);
+                    transition (committed.status != RESIDENT_OK) {
+                        true -> OccupancyCommitResult { status: committed.status, vacancies: vacancies },
                         false -> {
-                            transition (change.kind == OCCUPANCY_REFILL) {
-                                false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
-                                true -> {
-                                    transition (change.refill_index < vacancies.count) {
-                                        false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
-                                        true -> {
-                                            let existing: StructuralPath = vacancies.paths[change.refill_index];
-                                            transition (structural_paths_equal(existing, path)) {
-                                                false -> OccupancyCommitResult { status: RESIDENT_ERR_MALFORMED, vacancies: vacancies },
-                                                true -> {
-                                                    let last_index: u64 = vacancies.count - 1u64;
-                                                    let last_path: StructuralPath = vacancies.paths[last_index];
-                                                    let swapped: [StructuralPath; 8] = set_vacancy_path(vacancies.paths, change.refill_index, last_path);
-                                                    let cleared: [StructuralPath; 8] = set_vacancy_path(swapped, last_index, empty_structural_path());
-                                                    OccupancyCommitResult {
-                                                        status: RESIDENT_OK,
-                                                        vacancies: VacancyList { count: last_index, paths: cleared }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            updated.count = committed.count;
+                            OccupancyCommitResult { status: RESIDENT_OK, vacancies: updated }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `RuntimeProviderStorage::require_complete_resident` over an unbounded caller-owned resident slice.
+public machine require_complete_resident_slices(
+    binding: |storage|::ProviderStorageBinding,
+    residents: @[|storage|::ResidentSlotMeta],
+    vacancy_count: u64
+) -> u8 {
+    transition (!binding.has_resident) {
+        true -> RESIDENT_OK,
+        false -> {
+            transition (binding.resident_slot < residents.length) {
+                false -> RESIDENT_ERR_MALFORMED,
+                true -> {
+                    let slot: |storage|::ResidentSlotMeta = residents[binding.resident_slot];
+                    transition (!slot.live) {
+                        true -> RESIDENT_ERR_MALFORMED,
+                        false -> {
+                            transition (vacancy_count == 0u64) {
+                                true -> RESIDENT_OK,
+                                false -> RESIDENT_ERR_CONTENT_MISMATCH
                             }
                         }
                     }
@@ -565,111 +623,81 @@ public machine require_complete_resident(
     residents: [|storage|::ResidentSlotMeta; 8],
     vacancies: VacancyList
 ) -> u8 {
-    transition (!binding.has_resident) {
-        true -> RESIDENT_OK,
-        false -> {
-            transition (binding.resident_slot < |storage|::MAX_SLOTS) {
-                false -> RESIDENT_ERR_MALFORMED,
-                true -> {
-                    let slot: |storage|::ResidentSlotMeta = residents[binding.resident_slot];
-                    transition (!slot.live) {
-                        true -> RESIDENT_ERR_MALFORMED,
-                        false -> {
-                            transition (vacancies.count == 0u64) {
-                                true -> RESIDENT_OK,
-                                false -> RESIDENT_ERR_CONTENT_MISMATCH
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    require_complete_resident_slices(binding, @residents[..], vacancies.count)
 }
 
-machine pick_window_entry(
-    cond: bool,
-    when_true: FieldWindowEntry,
-    when_false: FieldWindowEntry
-) -> FieldWindowEntry {
-    transition (cond) {
-        true -> when_true,
-        false -> when_false
-    }
+public data FieldWindowSliceRebaseResult [copy] {
+    status: u8;
+    entry_count: u64;
+    size: u64;
+    align: u64;
 }
 
-machine set_window_entry(
-    entries: [FieldWindowEntry; 8],
-    index: u64,
-    value: FieldWindowEntry
-) -> [FieldWindowEntry; 8]
-    requires index < MAX_FIELD_WINDOW_ENTRIES
-{
-    [
-        pick_window_entry(index == 0u64, value, entries[0u64]),
-        pick_window_entry(index == 1u64, value, entries[1u64]),
-        pick_window_entry(index == 2u64, value, entries[2u64]),
-        pick_window_entry(index == 3u64, value, entries[3u64]),
-        pick_window_entry(index == 4u64, value, entries[4u64]),
-        pick_window_entry(index == 5u64, value, entries[5u64]),
-        pick_window_entry(index == 6u64, value, entries[6u64]),
-        pick_window_entry(index == 7u64, value, entries[7u64])
-    ]
-}
-
-machine rebase_field_window_loop(
-    source_entries: [FieldWindowEntry; 8],
+machine rebase_field_window_slice_loop(
+    source_entries: @[FieldWindowEntry],
     source_count: u64,
     target_field_id: u64,
     base_offset: u64,
     window_length: u64,
-    index: u64,
-    out_count: u64,
-    out_entries: [FieldWindowEntry; 8]
-) -> FieldWindowRebaseResult
-    requires source_count <= MAX_FIELD_WINDOW_ENTRIES
-    requires index <= source_count
-    requires out_count <= MAX_FIELD_WINDOW_ENTRIES
-    terminates by source_count - index
+    source_index: u64,
+    out_entries: @mutable [FieldWindowEntry],
+    out_count: u64
+) -> FieldWindowSliceRebaseResult
+    requires source_count <= source_entries.length
+    requires source_index <= source_count
+    requires out_count <= out_entries.length
+    ensures result.entry_count <= out_entries.length
+    terminates by source_count - source_index
 {
-    transition (index == source_count) {
+    transition (source_index == source_count) {
         true -> {
             transition (out_count == 0u64) {
-                true -> FieldWindowRebaseResult {
+                true -> FieldWindowSliceRebaseResult {
                         status: RESIDENT_ERR_MALFORMED,
-                        report: empty_field_window_report()
+                        entry_count: 0u64,
+                        size: 0u64,
+                        align: 1u64
                     },
-                false ->
-                    FieldWindowRebaseResult {
+                false -> FieldWindowSliceRebaseResult {
                         status: RESIDENT_OK,
-                        report: FieldWindowReport {
-                            entry_count: out_count,
-                            entries: out_entries,
-                            size: window_length,
-                            align: 1u64
-                        }
+                        entry_count: out_count,
+                        size: window_length,
+                        align: 1u64
                     }
             }
         },
         false -> {
-            let current: FieldWindowEntry = source_entries[index];
+            let current: FieldWindowEntry = source_entries[source_index];
             transition (current.field_id != target_field_id) {
                 true ->
-                    rebase_field_window_loop(source_entries, source_count, target_field_id, base_offset, window_length, index + 1u64, out_count, out_entries),
+                    rebase_field_window_slice_loop(
+                        source_entries,
+                        source_count,
+                        target_field_id,
+                        base_offset,
+                        window_length,
+                        source_index + 1u64,
+                        out_entries,
+                        out_count
+                    ),
                 false -> {
                     transition (current.offset_bytes < base_offset) {
-                        true -> FieldWindowRebaseResult {
+                        true -> FieldWindowSliceRebaseResult {
                                 status: RESIDENT_ERR_MALFORMED,
-                                report: empty_field_window_report()
+                                entry_count: 0u64,
+                                size: 0u64,
+                                align: 1u64
                             },
                         false -> {
-                            transition (out_count < MAX_FIELD_WINDOW_ENTRIES) {
-                                false -> FieldWindowRebaseResult {
+                            transition (out_count < out_entries.length) {
+                                false -> FieldWindowSliceRebaseResult {
                                         status: RESIDENT_ERR_CAPACITY,
-                                        report: empty_field_window_report()
+                                        entry_count: 0u64,
+                                        size: 0u64,
+                                        align: 1u64
                                     },
                                 true -> {
-                                    let rebased_entry: FieldWindowEntry = FieldWindowEntry {
+                                    out_entries[out_count] = FieldWindowEntry {
                                         field_id: current.field_id,
                                         has_member_identity: current.has_member_identity,
                                         member_identity: current.member_identity,
@@ -678,16 +706,15 @@ machine rebase_field_window_loop(
                                         bit_offset: current.bit_offset,
                                         bit_width: current.bit_width
                                     };
-                                    let next_entries: [FieldWindowEntry; 8] = set_window_entry(out_entries, out_count, rebased_entry);
-                                    rebase_field_window_loop(
+                                    rebase_field_window_slice_loop(
                                         source_entries,
                                         source_count,
                                         target_field_id,
                                         base_offset,
                                         window_length,
-                                        index + 1u64,
-                                        out_count + 1u64,
-                                        next_entries
+                                        source_index + 1u64,
+                                        out_entries,
+                                        out_count + 1u64
                                     )
                                 }
                             }
@@ -697,6 +724,23 @@ machine rebase_field_window_loop(
             }
         }
     }
+}
+
+// Mirrors `field_access.rs::field_window` over unbounded caller-owned layout and output slices:
+// filters layout entries for `target_field_id` and rebases their byte offsets by `base_offset`,
+// refusing underflow, empty result, or undersized output buffer.
+public machine rebase_field_window_entries_into(
+    layout_entries: @[FieldWindowEntry],
+    layout_count: u64,
+    target_field_id: u64,
+    base_offset: u64,
+    window_length: u64,
+    out_entries: @mutable [FieldWindowEntry]
+) -> FieldWindowSliceRebaseResult
+    requires layout_count <= layout_entries.length
+    ensures result.entry_count <= out_entries.length
+{
+    rebase_field_window_slice_loop(layout_entries, layout_count, target_field_id, base_offset, window_length, 0u64, out_entries, 0u64)
 }
 
 // Mirrors `field_access.rs::field_window`: filters layout entries for `target_field_id`
@@ -714,16 +758,35 @@ public machine rebase_field_window_entries(
                 report: empty_field_window_report()
             },
         true -> {
-            let empty_report: FieldWindowReport = empty_field_window_report();
-            rebase_field_window_loop(layout_entries, layout_count, target_field_id, base_offset, window_length, 0u64, 0u64, empty_report.entries)
+            mutable report: FieldWindowReport = empty_field_window_report();
+            let outcome: FieldWindowSliceRebaseResult = rebase_field_window_entries_into(
+                @layout_entries[..],
+                layout_count,
+                target_field_id,
+                base_offset,
+                window_length,
+                @mutable report.entries[..]
+            );
+            transition (outcome.status != RESIDENT_OK) {
+                true -> FieldWindowRebaseResult { status: outcome.status, report: empty_field_window_report() },
+                false -> {
+                    report.entry_count = outcome.entry_count;
+                    report.size = outcome.size;
+                    report.align = outcome.align;
+                    FieldWindowRebaseResult { status: RESIDENT_OK, report: report }
+                }
+            }
         }
     }
 }
 
 machine validate_resident_window_geometry(
     request: ResidentFieldWindowRequest,
-    vacancies: VacancyList
-) -> ResidentFieldWindowResult {
+    vacancies: @[StructuralPath],
+    vacancy_count: u64
+) -> ResidentFieldWindowResult
+    requires vacancy_count <= vacancies.length
+{
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let transfer_unit_bytes: u64 = (request.region_transfer_width_bits / 8u16) as u64;
     let size: u64 = request.value_layout_size;
@@ -798,7 +861,7 @@ machine validate_resident_window_geometry(
                                                                         byte_end: 0u64,
                                                                         change: default_change
                                                                     },
-                                                                false -> validate_resident_window_auth(request, vacancies, offset, size)
+                                                                false -> validate_resident_window_auth(request, vacancies, vacancy_count, offset, size)
                                                             }
                                                         }
                                                     }
@@ -818,10 +881,13 @@ machine validate_resident_window_geometry(
 
 machine validate_resident_window_auth(
     request: ResidentFieldWindowRequest,
-    vacancies: VacancyList,
+    vacancies: @[StructuralPath],
+    vacancy_count: u64,
     offset: u64,
     size: u64
-) -> ResidentFieldWindowResult {
+) -> ResidentFieldWindowResult
+    requires vacancy_count <= vacancies.length
+{
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let valid_borrow: bool = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
     transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
@@ -858,7 +924,12 @@ machine validate_resident_window_auth(
                                         change: default_change
                                     },
                                 true -> {
-                                    let prepared: OccupancyPrepareResult = prepare_occupancy_change(vacancies, request.path, request.accessor_kind);
+                                    let prepared: OccupancyPrepareResult = prepare_occupancy_change_slice(
+                                        vacancies,
+                                        vacancy_count,
+                                        request.path,
+                                        request.accessor_kind
+                                    );
                                     transition (prepared.status != RESIDENT_OK) {
                                         true -> ResidentFieldWindowResult {
                                                 status: prepared.status,
@@ -884,15 +955,19 @@ machine validate_resident_window_auth(
     }
 }
 
-// Mirrors `resident_fields.rs::resident_field_window`.
-public machine validate_resident_field_window(
-    allocs: [|storage|::AllocationSlotMeta; 8],
-    residents: [|storage|::ResidentSlotMeta; 8],
-    vacancies: VacancyList,
+// Mirrors `resident_fields.rs::resident_field_window` over unbounded caller-owned allocation,
+// resident, and vacancy slices.
+public machine validate_resident_field_window_slices(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @[|storage|::ResidentSlotMeta],
+    vacancies: @[StructuralPath],
+    vacancy_count: u64,
     request: ResidentFieldWindowRequest
-) -> ResidentFieldWindowResult {
+) -> ResidentFieldWindowResult
+    requires vacancy_count <= vacancies.length
+{
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
+    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base_slices(allocations, residents, request.binding);
     transition (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_CONTENT_MISMATCH,
@@ -908,9 +983,28 @@ public machine validate_resident_field_window(
                         byte_end: 0u64,
                         change: default_change
                     },
-                false -> validate_resident_window_geometry(request, vacancies)
+                false -> validate_resident_window_geometry(request, vacancies, vacancy_count)
             }
         }
+    }
+}
+
+// Mirrors `resident_fields.rs::resident_field_window`.
+public machine validate_resident_field_window(
+    allocs: [|storage|::AllocationSlotMeta; 8],
+    residents: [|storage|::ResidentSlotMeta; 8],
+    vacancies: VacancyList,
+    request: ResidentFieldWindowRequest
+) -> ResidentFieldWindowResult {
+    let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
+    transition (vacancies.count <= MAX_VACANCIES) {
+        false -> ResidentFieldWindowResult {
+                status: RESIDENT_ERR_MALFORMED,
+                byte_start: 0u64,
+                byte_end: 0u64,
+                change: default_change
+            },
+        true -> validate_resident_field_window_slices(@allocs[..], @residents[..], @vacancies.paths[..], vacancies.count, request)
     }
 }
 
@@ -1183,23 +1277,23 @@ public machine execute_provider_scalar_field(
 }
 
 machine check_stable_read_supply_loop(
-    regions: [|prof|::ResourceRegion; 8],
+    regions: @[|prof|::ResourceRegion],
     region_count: u64,
     required_bytes: u64,
-    index: u64,
+    region_index: u64,
     covered: u64
 ) -> bool
-    requires region_count <= 8u64
-    requires index <= region_count
-    terminates by region_count - index
+    requires region_count <= regions.length
+    requires region_index <= region_count
+    terminates by region_count - region_index
 {
     transition (covered == required_bytes) {
         true -> true,
         false -> {
-            transition (index == region_count) {
+            transition (region_index == region_count) {
                 true -> false,
                 false -> {
-                    let region: |prof|::ResourceRegion = regions[index];
+                    let region: |prof|::ResourceRegion = regions[region_index];
                     let readable: bool = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
                     transition (region.offset != covered || !readable) {
                         true -> false,
@@ -1212,7 +1306,7 @@ machine check_stable_read_supply_loop(
                                         true -> region_end,
                                         false -> required_bytes
                                     };
-                                    check_stable_read_supply_loop(regions, region_count, required_bytes, index + 1u64, next_covered)
+                                    check_stable_read_supply_loop(regions, region_count, required_bytes, region_index + 1u64, next_covered)
                                 }
                             }
                         }
@@ -1223,6 +1317,18 @@ machine check_stable_read_supply_loop(
     }
 }
 
+// Mirrors the contiguous `covered` loop in `extraction.rs::extract_access_resident`
+// over an unbounded caller-owned region slice.
+public machine check_complete_stable_read_supply_slice(
+    regions: @[|prof|::ResourceRegion],
+    region_count: u64,
+    required_bytes: u64
+) -> bool
+    requires region_count <= regions.length
+{
+    check_stable_read_supply_loop(regions, region_count, required_bytes, 0u64, 0u64)
+}
+
 // Mirrors the contiguous `covered` loop in `extraction.rs::extract_access_resident`.
 public machine check_complete_stable_read_supply(
     regions: [|prof|::ResourceRegion; 8],
@@ -1231,38 +1337,16 @@ public machine check_complete_stable_read_supply(
 ) -> bool {
     transition (region_count <= 8u64) {
         false -> false,
-        true -> check_stable_read_supply_loop(regions, region_count, required_bytes, 0u64, 0u64)
+        true -> check_complete_stable_read_supply_slice(@regions[..], region_count, required_bytes)
     }
 }
 
-machine pick_resident_slot(
-    cond: bool,
-    when_true: |storage|::ResidentSlotMeta,
-    when_false: |storage|::ResidentSlotMeta
-) -> |storage|::ResidentSlotMeta {
-    transition (cond) {
-        true -> when_true,
-        false -> when_false
-    }
-}
-
-machine clear_resident_slot(
-    residents: [|storage|::ResidentSlotMeta; 8],
-    slot_index: u64
-) -> [|storage|::ResidentSlotMeta; 8]
-    requires slot_index < |storage|::MAX_SLOTS
-{
-    let empty_slot: |storage|::ResidentSlotMeta = |storage|::empty_resident_slot();
-    [
-        pick_resident_slot(slot_index == 0u64, empty_slot, residents[0u64]),
-        pick_resident_slot(slot_index == 1u64, empty_slot, residents[1u64]),
-        pick_resident_slot(slot_index == 2u64, empty_slot, residents[2u64]),
-        pick_resident_slot(slot_index == 3u64, empty_slot, residents[3u64]),
-        pick_resident_slot(slot_index == 4u64, empty_slot, residents[4u64]),
-        pick_resident_slot(slot_index == 5u64, empty_slot, residents[5u64]),
-        pick_resident_slot(slot_index == 6u64, empty_slot, residents[6u64]),
-        pick_resident_slot(slot_index == 7u64, empty_slot, residents[7u64])
-    ]
+public data ResidentExtractionSliceResult [copy] {
+    status: u8;
+    extracted_length: u64;
+    extracted_bytes: [u8; 16];
+    updated_extent_domain_count: u64;
+    updated_binding: |storage|::ProviderStorageBinding;
 }
 
 machine bindings_equal(
@@ -1271,6 +1355,151 @@ machine bindings_equal(
 ) -> bool {
     left.allocation_slot == right.allocation_slot && left.offset == right.offset && left.length == right.length && left.has_resident == right.has_resident
         && left.resident_slot == right.resident_slot
+}
+
+machine fail_extraction_slice(
+    status: u8,
+    extent_domain_count: u64,
+    binding: |storage|::ProviderStorageBinding
+) -> ResidentExtractionSliceResult {
+    ResidentExtractionSliceResult {
+        status: status,
+        extracted_length: 0u64,
+        extracted_bytes: |backing|::zero_bytes16(),
+        updated_extent_domain_count: extent_domain_count,
+        updated_binding: binding
+    }
+}
+
+machine complete_extraction_transfer_slices(
+    residents: @mutable [|storage|::ResidentSlotMeta],
+    backing_state: |backing|::BackingState,
+    extent_domains: @mutable [u64],
+    extent_domain_count: u64,
+    request: ResidentExtractionRequest
+) -> ResidentExtractionSliceResult
+    requires extent_domain_count <= extent_domains.length
+{
+    let read_res: |backing|::BackingReadResult = |backing|::read_backing_slice(backing_state, request.binding.offset, request.required_bytes);
+    transition (!read_res.ok) {
+        true -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+        false -> {
+            transition (request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches) {
+                true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+                false -> {
+                    transition (request.binding.resident_slot < residents.length) {
+                        false -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+                        true -> {
+                            let without_count: u64 = |life|::domain_slice_remove(extent_domains, extent_domain_count, request.resident_domain);
+                            let with_vacant: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(
+                                extent_domains,
+                                without_count,
+                                request.vacant_domain
+                            );
+                            transition (with_vacant.status != |life|::LIFECYCLE_OK) {
+                                true -> fail_extraction_slice(RESIDENT_ERR_CAPACITY, extent_domain_count, request.binding),
+                                false -> {
+                                    residents[request.binding.resident_slot] = |storage|::empty_resident_slot();
+                                    let updated_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+                                        allocation_slot: request.binding.allocation_slot,
+                                        offset: request.binding.offset,
+                                        length: request.binding.length,
+                                        has_resident: false,
+                                        resident_slot: 0u64
+                                    };
+                                    ResidentExtractionSliceResult {
+                                        status: RESIDENT_OK,
+                                        extracted_length: read_res.count,
+                                        extracted_bytes: read_res.bytes,
+                                        updated_extent_domain_count: with_vacant.count,
+                                        updated_binding: updated_binding
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `extraction.rs::extract_access_resident` over unbounded caller-owned allocation,
+// resident, owner-domain, extent-domain, and profile-region slices.
+public machine execute_resident_extraction_slices(
+    allocations: @[|storage|::AllocationSlotMeta],
+    residents: @mutable [|storage|::ResidentSlotMeta],
+    backing_state: |backing|::BackingState,
+    vacancy_count: u64,
+    owner_domains: @[u64],
+    owner_domain_count: u64,
+    extent_domains: @mutable [u64],
+    extent_domain_count: u64,
+    regions: @[|prof|::ResourceRegion],
+    region_count: u64,
+    request: ResidentExtractionRequest
+) -> ResidentExtractionSliceResult
+    requires owner_domain_count <= owner_domains.length
+    requires extent_domain_count <= extent_domains.length
+    requires region_count <= regions.length
+{
+    let owner_has_resident: bool = |life|::domain_slice_contains(owner_domains, owner_domain_count, request.resident_domain);
+    transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
+        true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+        false -> {
+            let has_granted: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.granted_domain);
+            let has_vacant: bool = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.vacant_domain);
+            transition (!has_granted || has_vacant) {
+                true -> fail_extraction_slice(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
+                false -> {
+                    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base_slices(allocations, @residents[..], request.binding);
+                    transition (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
+                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                        false -> {
+                            let complete_status: u8 = require_complete_resident_slices(request.binding, @residents[..], vacancy_count);
+                            transition (complete_status != RESIDENT_OK) {
+                                true -> fail_extraction_slice(complete_status, extent_domain_count, request.binding),
+                                false -> {
+                                    transition (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
+                                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                        false -> {
+                                            transition (!request.layout_size_matches || request.required_bytes > request.binding.length) {
+                                                true -> fail_extraction_slice(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
+                                                false -> {
+                                                    transition (!request.profile_identity_matches) {
+                                                        true -> fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                                        false -> {
+                                                            let supply_ok: bool = check_complete_stable_read_supply_slice(
+                                                                regions,
+                                                                region_count,
+                                                                request.required_bytes
+                                                            );
+                                                            transition (!supply_ok) {
+                                                                true ->
+                                                                    fail_extraction_slice(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
+                                                                false ->
+                                                                    complete_extraction_transfer_slices(
+                                                                        residents,
+                                                                        backing_state,
+                                                                        extent_domains,
+                                                                        extent_domain_count,
+                                                                        request
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine fail_extraction(
@@ -1288,52 +1517,6 @@ machine fail_extraction(
     }
 }
 
-machine complete_extraction_transfer(
-    residents: [|storage|::ResidentSlotMeta; 8],
-    backing_state: |backing|::BackingState,
-    request: ResidentExtractionRequest
-) -> ResidentExtractionResult {
-    let read_res: |backing|::BackingReadResult = |backing|::read_backing_slice(backing_state, request.binding.offset, request.required_bytes);
-    transition (!read_res.ok) {
-        true -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
-        false -> {
-            transition (request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches) {
-                true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
-                false -> {
-                    let without_resident: |life|::DomainSet = |life|::domain_set_remove(request.extent_domains, request.resident_domain);
-                    let with_vacant: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(without_resident, request.vacant_domain);
-                    transition (!with_vacant.ok) {
-                        true -> fail_extraction(RESIDENT_ERR_CAPACITY, request, residents),
-                        false -> {
-                            transition (request.binding.resident_slot < |storage|::MAX_SLOTS) {
-                                false -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
-                                true -> {
-                                    let updated_residents: [|storage|::ResidentSlotMeta; 8] = clear_resident_slot(residents, request.binding.resident_slot);
-                                    let updated_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-                                        allocation_slot: request.binding.allocation_slot,
-                                        offset: request.binding.offset,
-                                        length: request.binding.length,
-                                        has_resident: false,
-                                        resident_slot: 0u64
-                                    };
-                                    ResidentExtractionResult {
-                                        status: RESIDENT_OK,
-                                        extracted_length: read_res.count,
-                                        extracted_bytes: read_res.bytes,
-                                        updated_extent_domains: with_vacant.set,
-                                        updated_binding: updated_binding,
-                                        residents: updated_residents
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Mirrors `extraction.rs::extract_access_resident`.
 public machine execute_resident_extraction(
     allocs: [|storage|::AllocationSlotMeta; 8],
@@ -1342,50 +1525,43 @@ public machine execute_resident_extraction(
     vacancies: VacancyList,
     request: ResidentExtractionRequest
 ) -> ResidentExtractionResult {
-    let owner_has_resident: bool = |life|::domain_set_contains(request.owner_domains, request.resident_domain);
-    transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
-        true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
-        false -> {
-            let has_granted: bool = |life|::domain_set_contains(request.extent_domains, request.granted_domain);
-            let has_vacant: bool = |life|::domain_set_contains(request.extent_domains, request.vacant_domain);
-            transition (!has_granted || has_vacant) {
-                true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, request, residents),
+    let owner_domain_count: u64 = match request.owner_domains.count <= |life|::MAX_DOMAINS {
+        true -> request.owner_domains.count,
+        false -> 0u64
+    };
+    let extent_domain_count: u64 = match request.extent_domains.count <= |life|::MAX_DOMAINS {
+        true -> request.extent_domains.count,
+        false -> 0u64
+    };
+    transition (request.region_count <= 8u64) {
+        false -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
+        true -> {
+            mutable updated_residents: [|storage|::ResidentSlotMeta; 8] = residents;
+            mutable updated_extent_domains: |life|::DomainSet = request.extent_domains;
+            let outcome: ResidentExtractionSliceResult = execute_resident_extraction_slices(
+                @allocs[..],
+                @mutable updated_residents[..],
+                backing_state,
+                vacancies.count,
+                @request.owner_domains.domains[..],
+                owner_domain_count,
+                @mutable updated_extent_domains.domains[..],
+                extent_domain_count,
+                @request.regions[..],
+                request.region_count,
+                request
+            );
+            transition (outcome.status != RESIDENT_OK) {
+                true -> fail_extraction(outcome.status, request, residents),
                 false -> {
-                    let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
-                    transition (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
-                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
-                        false -> {
-                            let complete_status: u8 = require_complete_resident(request.binding, residents, vacancies);
-                            transition (complete_status != RESIDENT_OK) {
-                                true -> fail_extraction(complete_status, request, residents),
-                                false -> {
-                                    transition (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
-                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
-                                        false -> {
-                                            transition (!request.layout_size_matches || request.required_bytes > request.binding.length) {
-                                                true -> fail_extraction(RESIDENT_ERR_MALFORMED, request, residents),
-                                                false -> {
-                                                    transition (!request.profile_identity_matches) {
-                                                        true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
-                                                        false -> {
-                                                            let supply_ok: bool = check_complete_stable_read_supply(
-                                                                request.regions,
-                                                                request.region_count,
-                                                                request.required_bytes
-                                                            );
-                                                            transition (!supply_ok) {
-                                                                true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, request, residents),
-                                                                false -> complete_extraction_transfer(residents, backing_state, request)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    updated_extent_domains.count = outcome.updated_extent_domain_count;
+                    ResidentExtractionResult {
+                        status: RESIDENT_OK,
+                        extracted_length: outcome.extracted_length,
+                        extracted_bytes: outcome.extracted_bytes,
+                        updated_extent_domains: updated_extent_domains,
+                        updated_binding: outcome.updated_binding,
+                        residents: updated_residents
                     }
                 }
             }
