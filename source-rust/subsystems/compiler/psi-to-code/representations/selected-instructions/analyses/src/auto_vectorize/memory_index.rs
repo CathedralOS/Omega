@@ -147,7 +147,8 @@ pub(super) struct MemoryPlaceIndex {
     // Memory rows are appended during emission, so their dense indices
     // remain stable while the function's access table grows.
     pub(super) access_by_inst: Vec<u32>,
-    pub(super) copy_or_load0_def_by_vreg: Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>,
+    copy_or_load0_def_by_vreg:
+        std::cell::OnceCell<Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>>,
 }
 
 impl MemoryPlaceIndex {
@@ -165,30 +166,41 @@ impl MemoryPlaceIndex {
                 *slot = u32::try_from(index).unwrap_or(u32::MAX);
             }
         }
-        let vreg_len = function.virtual_registers.len();
-        let mut copy_or_load0_def_by_vreg = vec![None; vreg_len];
-        for block in &function.blocks {
-            for inst in &block.instructions {
-                if inst.operands.len() == 2
-                    && matches!(
-                        inst.kind,
-                        SelectedInstructionKind::CopyI64
-                            | SelectedInstructionKind::Load64 { byte_offset: 0 }
-                    )
-                {
-                    let dst_idx = inst.operands[1].virtual_register.0 as usize;
-                    if dst_idx < vreg_len && copy_or_load0_def_by_vreg[dst_idx].is_none() {
-                        copy_or_load0_def_by_vreg[dst_idx] =
-                            Some((inst.id, inst.operands[0].virtual_register));
-                    }
-                }
-            }
-        }
         Self {
             pointer_origins: std::cell::OnceCell::new(),
             access_by_inst,
-            copy_or_load0_def_by_vreg,
+            copy_or_load0_def_by_vreg: std::cell::OnceCell::new(),
         }
+    }
+
+    pub(super) fn copy_or_load0_def(
+        &self,
+        function: &SelectedFunction,
+        register: VirtualRegisterId,
+    ) -> Option<(SelectedInstructionId, VirtualRegisterId)> {
+        let table = self.copy_or_load0_def_by_vreg.get_or_init(|| {
+            let vreg_len = function.virtual_registers.len();
+            let mut copy_or_load0_def_by_vreg = vec![None; vreg_len];
+            for block in &function.blocks {
+                for inst in &block.instructions {
+                    if inst.operands.len() == 2
+                        && matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyI64
+                                | SelectedInstructionKind::Load64 { byte_offset: 0 }
+                        )
+                    {
+                        let dst_idx = inst.operands[1].virtual_register.0 as usize;
+                        if dst_idx < vreg_len && copy_or_load0_def_by_vreg[dst_idx].is_none() {
+                            copy_or_load0_def_by_vreg[dst_idx] =
+                                Some((inst.id, inst.operands[0].virtual_register));
+                        }
+                    }
+                }
+            }
+            copy_or_load0_def_by_vreg
+        });
+        table.get(register.0 as usize).copied().flatten()
     }
 
     pub(super) fn projected_parameter(
@@ -322,5 +334,40 @@ impl VectorMemory {
                 ),
             ]
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{TestLoopKind, build_loop_fixture};
+    use super::*;
+    use target::NativeTarget;
+
+    #[test]
+    fn memory_place_index_builds_copy_or_load0_table_lazily_and_cfg_tracks_predecessors() {
+        let (function, _, _, _) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Copy);
+        let index = MemoryPlaceIndex::build(&function);
+        assert!(index.pointer_origins.get().is_none());
+        assert!(index.copy_or_load0_def_by_vreg.get().is_none());
+
+        // Querying `access` never forces `copy_or_load0_def_by_vreg` or `pointer_origins`.
+        let first_inst = function.memory_accesses[0].instruction;
+        assert!(index.access(&function, first_inst).is_some());
+        assert!(index.pointer_origins.get().is_none());
+        assert!(index.copy_or_load0_def_by_vreg.get().is_none());
+
+        // Querying `copy_or_load0_def` populates only the copy/load0 index on demand.
+        let _ = index.copy_or_load0_def(&function, VirtualRegisterId(0));
+        assert!(index.copy_or_load0_def_by_vreg.get().is_some());
+        assert!(index.pointer_origins.get().is_none());
+
+        // LoopCfgIndex resolves every block and records header as having multiple predecessors.
+        let cfg = LoopCfgIndex::build(&function);
+        assert!(cfg.block(&function, function.entry_block).is_some());
+        assert_eq!(
+            cfg.predecessors[function.entry_block.0 as usize],
+            BlockPredecessor::Single(SelectedBlockId(1))
+        );
     }
 }

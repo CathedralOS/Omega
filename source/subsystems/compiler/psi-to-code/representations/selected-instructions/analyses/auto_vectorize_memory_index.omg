@@ -1,0 +1,474 @@
+// Loop CFG predecessor indexing, pointer-origin projection chasing, dense
+// instruction-to-access indexing, and mixed-width view-parameter resolution
+// for selected-instruction auto-vectorization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/memory_index.rs` 1:1.
+
+use auto_vectorize_disjointness.omg as avd;
+
+// BlockPredecessor tags.
+public const PRED_NONE: u8 = 0u8;
+public const PRED_SINGLE: u8 = 1u8;
+public const PRED_MULTIPLE: u8 = 2u8;
+
+// PointerOrigin tags.
+public const ORIGIN_UNDEFINED: u8 = 0u8;
+public const ORIGIN_PARAMETER: u8 = 1u8;
+public const ORIGIN_PROJECTION: u8 = 2u8;
+public const ORIGIN_UNKNOWN: u8 = 3u8;
+
+// Pointer-defining instruction tags.
+public const PTR_DEF_OTHER: u8 = 0u8;
+public const PTR_DEF_COPY_I64: u8 = 1u8;
+public const PTR_DEF_ADDRESS_OFFSET: u8 = 2u8;
+public const PTR_DEF_LOAD64_ZERO: u8 = 3u8;
+
+public const NO_ACCESS_INDEX: u32 = 4294967295u32;
+
+public data BlockPredState {
+    kind: u8;
+    single_pred: u32;
+}
+
+public data CfgEdgeSpec {
+    from_block: u32;
+    to_block: u32;
+}
+
+public data VregParamInitSpec {
+    is_structural_param_undef_site: bool;
+    place_id: u32;
+}
+
+public data PointerDefInstSpec {
+    kind: u8;
+    byte_offset: u32;
+    src_vreg: u32;
+    has_def: bool;
+    def_vreg: u32;
+}
+
+public data PointerOriginEntry {
+    kind: u8;
+    place_or_vreg: u32;
+    byte_offset: u32;
+}
+
+public data ProjectedParamResult {
+    found: bool;
+    place_id: u32;
+    byte_offset: u32;
+}
+
+public data AccessRowInstSpec {
+    inst_id: u32;
+}
+
+machine clear_preds_loop(
+    preds: @mutable [BlockPredState],
+    table_len: u64,
+    idx: u64
+)
+    requires table_len <= preds.length && idx <= table_len
+    terminates by table_len - idx
+{
+    transition idx < table_len {
+        false -> {},
+        true -> {
+            preds[idx] = BlockPredState { kind: PRED_NONE, single_pred: 0u32 };
+            clear_preds_loop(preds, table_len, idx + 1u64)
+        }
+    }
+}
+
+machine record_cfg_edge(
+    preds: @mutable [BlockPredState],
+    table_len: u64,
+    from_block: u32,
+    to_block: u32
+)
+    requires table_len <= preds.length
+{
+    let dst: u64 = to_block as u64;
+    transition dst < table_len {
+        false -> {},
+        true -> {
+            let cur_kind: u8 = preds[dst].kind;
+            let cur_pred: u32 = preds[dst].single_pred;
+            match cur_kind == PRED_NONE {
+                true -> {
+                    preds[dst] = BlockPredState { kind: PRED_SINGLE, single_pred: from_block };
+                },
+                false ->
+                    match cur_kind == PRED_SINGLE && cur_pred != from_block {
+                        true -> {
+                            preds[dst] = BlockPredState { kind: PRED_MULTIPLE, single_pred: 0u32 };
+                        },
+                        false -> {}
+                    }
+            }
+        }
+    }
+}
+
+machine record_cfg_edges_loop(
+    edges: @[CfgEdgeSpec],
+    preds: @mutable [BlockPredState],
+    table_len: u64,
+    idx: u64
+)
+    requires table_len <= preds.length && idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        false -> {},
+        true -> {
+            record_cfg_edge(preds, table_len, edges[idx].from_block, edges[idx].to_block);
+            record_cfg_edges_loop(edges, preds, table_len, idx + 1u64)
+        }
+    }
+}
+
+public machine build_loop_cfg_predecessors_into(
+    table_len: u64,
+    edges: @[CfgEdgeSpec],
+    preds_out: @mutable [BlockPredState]
+)
+    requires table_len <= preds_out.length
+{
+    clear_preds_loop(preds_out, table_len, 0u64);
+    record_cfg_edges_loop(edges, preds_out, table_len, 0u64);
+}
+
+machine init_pointer_origins_loop(
+    vreg_inits: @[VregParamInitSpec],
+    origins_out: @mutable [PointerOriginEntry],
+    idx: u64
+)
+    requires vreg_inits.length <= origins_out.length && idx <= vreg_inits.length
+    terminates by vreg_inits.length - idx
+{
+    transition idx < vreg_inits.length {
+        false -> {},
+        true -> {
+            match vreg_inits[idx].is_structural_param_undef_site {
+                true -> {
+                    origins_out[idx] = PointerOriginEntry {
+                        kind: ORIGIN_PARAMETER,
+                        place_or_vreg: vreg_inits[idx].place_id,
+                        byte_offset: 0u32
+                    };
+                },
+                false -> {
+                    origins_out[idx] = PointerOriginEntry {
+                        kind: ORIGIN_UNDEFINED,
+                        place_or_vreg: 0u32,
+                        byte_offset: 0u32
+                    };
+                }
+            };
+            init_pointer_origins_loop(vreg_inits, origins_out, idx + 1u64)
+        }
+    }
+}
+
+machine apply_pointer_def_inst(
+    inst: @PointerDefInstSpec,
+    vreg_len: u64,
+    origins_out: @mutable [PointerOriginEntry]
+)
+    requires vreg_len <= origins_out.length
+{
+    match !inst.has_def {
+        true -> {},
+        false -> {
+            let dst: u64 = inst.def_vreg as u64;
+            transition dst < vreg_len {
+                false -> {},
+                true -> {
+                    let cur_kind: u8 = origins_out[dst].kind;
+                    match cur_kind == ORIGIN_UNDEFINED && inst.kind == PTR_DEF_COPY_I64 {
+                        true -> {
+                            origins_out[dst] = PointerOriginEntry {
+                                kind: ORIGIN_PROJECTION,
+                                place_or_vreg: inst.src_vreg,
+                                byte_offset: 0u32
+                            };
+                        },
+                        false ->
+                            match cur_kind == ORIGIN_UNDEFINED && inst.kind == PTR_DEF_ADDRESS_OFFSET {
+                                true -> {
+                                    origins_out[dst] = PointerOriginEntry {
+                                        kind: ORIGIN_PROJECTION,
+                                        place_or_vreg: inst.src_vreg,
+                                        byte_offset: inst.byte_offset
+                                    };
+                                },
+                                false -> {
+                                    origins_out[dst] = PointerOriginEntry { kind: ORIGIN_UNKNOWN, place_or_vreg: 0u32, byte_offset: 0u32 };
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_pointer_defs_loop(
+    insts: @[PointerDefInstSpec],
+    vreg_len: u64,
+    origins_out: @mutable [PointerOriginEntry],
+    idx: u64
+)
+    requires vreg_len <= origins_out.length && idx <= insts.length
+    terminates by insts.length - idx
+{
+    transition idx < insts.length {
+        false -> {},
+        true -> {
+            apply_pointer_def_inst(@insts[idx], vreg_len, origins_out);
+            apply_pointer_defs_loop(insts, vreg_len, origins_out, idx + 1u64)
+        }
+    }
+}
+
+machine mark_single_vreg_unknown(
+    dst: u64,
+    vreg_len: u64,
+    origins_out: @mutable [PointerOriginEntry]
+)
+    requires vreg_len <= origins_out.length
+{
+    transition dst < vreg_len {
+        true -> {
+            origins_out[dst] = PointerOriginEntry { kind: ORIGIN_UNKNOWN, place_or_vreg: 0u32, byte_offset: 0u32 };
+        },
+        false -> {}
+    }
+}
+
+machine mark_unknown_vregs_loop(
+    edge_bound_vregs: @[u32],
+    vreg_len: u64,
+    origins_out: @mutable [PointerOriginEntry],
+    idx: u64
+)
+    requires vreg_len <= origins_out.length && idx <= edge_bound_vregs.length
+    terminates by edge_bound_vregs.length - idx
+{
+    transition idx < edge_bound_vregs.length {
+        false -> {},
+        true -> {
+            mark_single_vreg_unknown(edge_bound_vregs[idx] as u64, vreg_len, origins_out);
+            mark_unknown_vregs_loop(edge_bound_vregs, vreg_len, origins_out, idx + 1u64)
+        }
+    }
+}
+
+public machine build_pointer_origins_into(
+    vreg_inits: @[VregParamInitSpec],
+    def_insts: @[PointerDefInstSpec],
+    edge_bound_vregs: @[u32],
+    origins_out: @mutable [PointerOriginEntry]
+)
+    requires vreg_inits.length <= origins_out.length
+{
+    init_pointer_origins_loop(vreg_inits, origins_out, 0u64);
+    apply_pointer_defs_loop(def_insts, vreg_inits.length, origins_out, 0u64);
+    mark_unknown_vregs_loop(edge_bound_vregs, vreg_inits.length, origins_out, 0u64);
+}
+
+machine projected_parameter_loop(
+    origins: @[PointerOriginEntry],
+    register: u32,
+    byte_offset: u32,
+    steps_remaining: u64
+) -> ProjectedParamResult
+    terminates by steps_remaining
+{
+    transition steps_remaining == 0u64 {
+        true -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+        false -> {
+            let idx: u64 = register as u64;
+            transition idx < origins.length {
+                false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+                true -> {
+                    let kind: u8 = origins[idx].kind;
+                    let target: u32 = origins[idx].place_or_vreg;
+                    let disp: u32 = origins[idx].byte_offset;
+                    match kind == ORIGIN_PARAMETER {
+                        true -> ProjectedParamResult { found: true, place_id: target, byte_offset: byte_offset },
+                        false ->
+                            match kind == ORIGIN_PROJECTION {
+                                true -> {
+                                    let next_off: u64 = (byte_offset as u64) + (disp as u64);
+                                    transition next_off <= 4294967295u64 {
+                                        false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+                                        true -> projected_parameter_loop(origins, target, next_off as u32, steps_remaining - 1u64)
+                                    }
+                                },
+                                false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine projected_parameter(
+    origins: @[PointerOriginEntry],
+    register: u32
+) -> ProjectedParamResult {
+    projected_parameter_loop(origins, register, 0u32, origins.length)
+}
+
+machine clear_access_table_loop(
+    table: @mutable [u32],
+    table_len: u64,
+    idx: u64
+)
+    requires table_len <= table.length && idx <= table_len
+    terminates by table_len - idx
+{
+    transition idx < table_len {
+        false -> {},
+        true -> {
+            table[idx] = NO_ACCESS_INDEX;
+            clear_access_table_loop(table, table_len, idx + 1u64)
+        }
+    }
+}
+
+machine record_access_row(
+    slot_idx: u64,
+    row_idx: u64,
+    table_len: u64,
+    table: @mutable [u32]
+)
+    requires table_len <= table.length
+{
+    transition slot_idx < table_len && row_idx < 4294967295u64 {
+        true ->
+            match table[slot_idx] == NO_ACCESS_INDEX {
+                true -> {
+                    table[slot_idx] = row_idx as u32;
+                },
+                false -> {}
+            },
+        false -> {}
+    }
+}
+
+machine fill_access_table_loop(
+    rows: @[AccessRowInstSpec],
+    table: @mutable [u32],
+    table_len: u64,
+    idx: u64
+)
+    requires table_len <= table.length && idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> {},
+        true -> {
+            record_access_row(rows[idx].inst_id as u64, idx, table_len, table);
+            fill_access_table_loop(rows, table, table_len, idx + 1u64)
+        }
+    }
+}
+
+public machine build_access_by_inst_into(
+    table_len: u64,
+    rows: @[AccessRowInstSpec],
+    table_out: @mutable [u32]
+)
+    requires table_len <= table_out.length
+{
+    clear_access_table_loop(table_out, table_len, 0u64);
+    fill_access_table_loop(rows, table_out, table_len, 0u64);
+}
+
+machine param_is_view_type_loop(
+    params: @[|avd|::StructuralParamContract],
+    place_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    transition idx < params.length {
+        false -> false,
+        true ->
+            match params[idx].place_id == place_id {
+                true ->
+                    params[idx].has_type_decl && (params[idx].type_shape == |avd|::SHAPE_ELEMENT_VIEW || params[idx].type_shape == |avd|::SHAPE_BYTE_SEQ_BORROWED_VIEW
+                        || params[idx].type_shape == |avd|::SHAPE_BYTE_SEQ_BOUNDED_VIEW),
+                false -> param_is_view_type_loop(params, place_id, idx + 1u64)
+            }
+    }
+}
+
+public machine view_data_parameter(
+    origins: @[PointerOriginEntry],
+    params: @[|avd|::StructuralParamContract],
+    descriptor_vreg: u32
+) -> ProjectedParamResult {
+    let proj: ProjectedParamResult = projected_parameter(origins, descriptor_vreg);
+    match proj.found && proj.byte_offset == 0u32 && param_is_view_type_loop(params, proj.place_id, 0u64) {
+        true -> ProjectedParamResult { found: true, place_id: proj.place_id, byte_offset: 0u32 },
+        false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 }
+    }
+}
+
+machine find_entry_load0_src_loop(
+    entry_insts: @[PointerDefInstSpec],
+    remaining: u64,
+    root_vreg: u32
+) -> ProjectedParamResult
+    requires remaining <= entry_insts.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match entry_insts[idx].has_def && entry_insts[idx].def_vreg == root_vreg {
+                false -> find_entry_load0_src_loop(entry_insts, idx, root_vreg),
+                true ->
+                    match entry_insts[idx].kind == PTR_DEF_LOAD64_ZERO && entry_insts[idx].byte_offset == 0u32 {
+                        true -> ProjectedParamResult {
+                                found: true,
+                                place_id: entry_insts[idx].src_vreg,
+                                byte_offset: 0u32
+                            },
+                        false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 }
+                    }
+            }
+        }
+    }
+}
+
+public machine mixed_width_parameter(
+    origins: @[PointerOriginEntry],
+    entry_insts: @[PointerDefInstSpec],
+    params: @[|avd|::StructuralParamContract],
+    base_kind: u8,
+    root_vreg: u32
+) -> ProjectedParamResult {
+    let direct: ProjectedParamResult = projected_parameter(origins, root_vreg);
+    match direct.found && direct.byte_offset == 0u32 {
+        true -> ProjectedParamResult { found: true, place_id: direct.place_id, byte_offset: 0u32 },
+        false ->
+            match base_kind == |avd|::BASE_PTR_DIRECT {
+                false -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+                true -> {
+                    let load0: ProjectedParamResult = find_entry_load0_src_loop(entry_insts, entry_insts.length, root_vreg);
+                    match !load0.found {
+                        true -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
+                        false -> view_data_parameter(origins, params, load0.place_id)
+                    }
+                }
+            }
+    }
+}
