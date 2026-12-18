@@ -157,15 +157,16 @@ machine find_settled_source_loop(
     }
 }
 
-public machine remember_settled(
-    settled: @mutable [SettledSourceEntry; 16],
+public machine remember_settled_slice(
+    settled: @mutable [SettledSourceEntry],
     len: u64,
     incoming: SettledSourceEntry
 ) -> RememberSettledResult
-    requires len <= MAX_SETTLED
+    requires len <= settled.length
+    ensures result.new_len <= settled.length
 {
     let found: u64 = find_settled_source_loop(@settled[..], len, incoming.source_id, 0u64);
-    transition found < len && found < MAX_SETTLED {
+    transition found < len {
         true -> {
             let earlier: SettledSourceEntry = settled[found];
             match incoming.capture_digest != earlier.capture_digest {
@@ -200,7 +201,7 @@ public machine remember_settled(
             }
         },
         false -> {
-            transition len < MAX_SETTLED {
+            transition len < settled.length {
                 true -> {
                     settled[len] = incoming;
                     RememberSettledResult { err: STATUS_OK, index: len, new_len: len + 1u64 }
@@ -209,6 +210,16 @@ public machine remember_settled(
             }
         }
     }
+}
+
+public machine remember_settled(
+    settled: @mutable [SettledSourceEntry; 16],
+    len: u64,
+    incoming: SettledSourceEntry
+) -> RememberSettledResult
+    requires len <= MAX_SETTLED
+{
+    remember_settled_slice(@mutable settled[..], len, incoming)
 }
 
 // =========================================================================
@@ -831,40 +842,87 @@ public data SortedInsertResult [copy] {
     new_len: u64;
 }
 
-machine find_insert_pos_loop(
+machine lower_bound_u64(
     buf: @[u64],
     len: u64,
-    key: u64,
-    idx: u64
+    lo: u64,
+    span: u64,
+    key: u64
 ) -> u64
-    requires len <= buf.length, idx <= len
-    terminates by len - idx
+    requires len <= buf.length && lo <= len && span <= len - lo
+    ensures result <= len
+    terminates by span
 {
-    transition idx < len {
-        true -> {
-            match buf[idx] >= key {
-                true -> idx,
-                false -> find_insert_pos_loop(buf, len, key, idx + 1u64)
+    transition span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            let rem: u64 = span - half;
+            match half < span && half <= len - lo && rem >= 1u64 {
+                true -> {
+                    let mid: u64 = lo + half;
+                    match buf[mid] < key {
+                        true -> lower_bound_u64(buf, len, mid + 1u64, rem - 1u64, key),
+                        false -> lower_bound_u64(buf, len, lo, half, key)
+                    }
+                },
+                false -> lo
             }
-        },
-        false -> len
+        }
     }
 }
 
-machine shift_right_loop(
-    buf: @mutable [u64; 16],
+machine shift_right_slice_loop(
+    buf: @mutable [u64],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur, cur < MAX_PREPARED
+    requires pos <= cur, cur < buf.length
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
             buf[cur] = buf[cur - 1u64];
-            shift_right_loop(buf, pos, cur - 1u64)
+            shift_right_slice_loop(buf, pos, cur - 1u64)
         },
         false -> {}
+    }
+}
+
+public machine insert_sorted_unique_id_slice(
+    buf: @mutable [u64],
+    len: u64,
+    key: u64
+) -> SortedInsertResult
+    requires len <= buf.length
+    ensures result.new_len <= buf.length
+{
+    transition len > 0u64 && buf[len - 1u64] < key {
+        true -> {
+            transition len < buf.length {
+                true -> {
+                    buf[len] = key;
+                    SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                },
+                false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+            }
+        },
+        false -> {
+            let pos: u64 = lower_bound_u64(@buf[..], len, 0u64, len, key);
+            transition pos < len && buf[pos] == key {
+                true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: len },
+                false -> {
+                    transition len < buf.length {
+                        true -> {
+                            shift_right_slice_loop(buf, pos, len);
+                            buf[pos] = key;
+                            SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
+                        },
+                        false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -875,31 +933,5 @@ public machine insert_sorted_unique_id(
 ) -> SortedInsertResult
     requires len <= MAX_PREPARED
 {
-    transition len > 0u64 && buf[len - 1u64] < key {
-        true -> {
-            transition len < MAX_PREPARED {
-                true -> {
-                    buf[len] = key;
-                    SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
-                },
-                false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
-            }
-        },
-        false -> {
-            let pos: u64 = find_insert_pos_loop(@buf[..], len, key, 0u64);
-            transition pos < len && pos < MAX_PREPARED && buf[pos] == key {
-                true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: len },
-                false -> {
-                    transition len < MAX_PREPARED && pos <= len {
-                        true -> {
-                            shift_right_loop(buf, pos, len);
-                            buf[pos] = key;
-                            SortedInsertResult { err: STATUS_OK, new_len: len + 1u64 }
-                        },
-                        false -> SortedInsertResult { err: ERR_CAPACITY, new_len: len }
-                    }
-                }
-            }
-        }
-    }
+    insert_sorted_unique_id_slice(@mutable buf[..], len, key)
 }
