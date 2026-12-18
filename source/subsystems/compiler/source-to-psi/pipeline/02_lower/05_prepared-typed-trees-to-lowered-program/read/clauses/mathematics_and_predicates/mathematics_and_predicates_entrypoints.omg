@@ -31,3 +31,45 @@ public machine plan_of_value_reads(
 ) -> |preds|::OfValuePlan {
     |preds|::plan_of_value_reads(ancestor_count, own_count)
 }
+
+public machine sort_level_into(
+    exprs: @[|math|::LevelExpr],
+    binders: @[u64],
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [|math|::LevelValue],
+    state: @mutable [u64]
+) -> |math|::LevelValue
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+{
+    |math|::sort_level_into(exprs, binders, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, state)
+}
+
+public machine type_reference_sort_with_levels_into(
+    exprs: @[|math|::LevelExpr],
+    level_binders: @[u64],
+    sort_kind: u64,
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [|math|::LevelValue],
+    state: @mutable [u64]
+) -> u64
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+{
+    |math|::type_reference_sort_with_levels_into(exprs, level_binders, sort_kind, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, state)
+}
+
+public machine is_mathematical_term_into(
+    nodes: @[|math|::MathTermNode],
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    |math|::is_mathematical_term_into(nodes, root, stack, visited)
+}

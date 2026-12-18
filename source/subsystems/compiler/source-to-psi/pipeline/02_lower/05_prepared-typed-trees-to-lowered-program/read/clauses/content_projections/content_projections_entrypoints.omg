@@ -28,3 +28,37 @@ public machine validate_cast_value_expr(
 ) -> u64 {
     |nat|::validate_cast_value_expr(exprs, subject_symbol, root_expr)
 }
+
+public machine validate_cast_value_expr_into(
+    exprs: @[|nat|::NatExprNode],
+    subject_symbol: u64,
+    root_expr: u64,
+    pending: @mutable [u64],
+    step_budget: u64
+) -> u64 {
+    |nat|::validate_cast_value_expr_into(exprs, subject_symbol, root_expr, pending, step_budget)
+}
+
+public machine lower_content_natural_into(
+    exprs: @[|nat|::NatExprNode],
+    cast_flags: |nat|::CastHeaderFlags,
+    subject_symbol: u64,
+    root_expr: u64,
+    max_succ_depth: u64,
+    pending: @mutable [u64],
+    step_budget: u64
+) -> |nat|::ContentNaturalResult {
+    |nat|::lower_content_natural_into(exprs, cast_flags, subject_symbol, root_expr, max_succ_depth, pending, step_budget)
+}
+
+public machine lower_nonnegative_content_term_into(
+    terms: @[|nat|::MathTermNode],
+    term_count: u64,
+    path_steps: @[|nat|::PathStep],
+    carrier_fields: @[|nat|::CarrierFieldRow],
+    carrier_record_id: u64,
+    subject_place: u64,
+    results: @mutable [|nat|::NonnegTermResult]
+) -> |nat|::NonnegTermResult {
+    |nat|::lower_nonnegative_content_term_into(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, results)
+}

@@ -81,6 +81,46 @@ machine find_binder_index(
     }
 }
 
+public const MAX_MATH_WORKSTACK: u64 = 1048576u64;
+public const MAX_MATH_NODES: u64 = 1048576u64;
+const MATH_MEASURE_STRIDE: u64 = 1048577u64;
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            buf[idx] = 0u64;
+            zero_u64_slice(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine zero_bool_slice(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> {},
+        false -> {
+            buf[idx] = false;
+            zero_bool_slice(buf, count, idx + 1u64)
+        }
+    }
+}
+
 machine eval_level_stack(
     exprs: @[LevelExpr],
     binders: @[u64],
@@ -91,13 +131,14 @@ machine eval_level_stack(
     state: @mutable [u64],
     rem_unvisited: u64
 ) -> bool
-    requires work_idx.length <= 64u64
+    requires work_idx.length <= MAX_MATH_WORKSTACK
     requires work_idx.length == work_phase.length
     requires sp <= work_idx.length
     requires vals.length == exprs.length
-    requires state.length >= 128u64
-    requires rem_unvisited <= 128u64
-    terminates by 65u64 * rem_unvisited + sp
+    requires exprs.length <= MAX_MATH_NODES
+    requires exprs.length <= state.length
+    requires rem_unvisited <= exprs.length
+    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp
 {
     match sp == 0u64 {
         true -> true,
@@ -105,7 +146,7 @@ machine eval_level_stack(
             let top: u64 = sp - 1u64;
             let idx: u64 = work_idx[top];
             let phase: u64 = work_phase[top];
-            match idx < exprs.length && idx < 128u64 {
+            match idx < exprs.length {
                 false -> false,
                 true -> {
                     let node: LevelExpr = exprs[idx];
@@ -228,7 +269,41 @@ machine eval_level_stack(
     }
 }
 
-// Mirrors mathematics.rs::sort_level with a tail-recursive explicit stack.
+// Mirrors mathematics.rs::sort_level over caller-owned workstack and state slices.
+public machine sort_level_into(
+    exprs: @[LevelExpr],
+    binders: @[u64],
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [LevelValue],
+    state: @mutable [u64]
+) -> LevelValue
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+{
+    match is_named_arg {
+        true -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
+        false ->
+            match arg_symbol_or_expr < exprs.length && work_idx.length > 0u64 && work_idx.length <= MAX_MATH_WORKSTACK && exprs.length <= MAX_MATH_NODES
+                    && exprs.length <= state.length {
+                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
+                true -> {
+                    zero_u64_slice(state, exprs.length, 0u64);
+                    work_idx[0u64] = arg_symbol_or_expr;
+                    work_phase[0u64] = 0u64;
+                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, state, exprs.length);
+                    match ok {
+                        true -> vals[arg_symbol_or_expr],
+                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Legacy 64-stack / 128-node wrapper over `sort_level_into`.
 public machine sort_level(
     exprs: @[LevelExpr],
     binders: @[u64],
@@ -242,31 +317,12 @@ public machine sort_level(
     requires work_idx.length == work_phase.length
     requires vals.length == exprs.length
 {
-    match is_named_arg {
-        true -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
-        false ->
-            match arg_symbol_or_expr < exprs.length && work_idx.length > 0u64 {
-                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
-                true -> {
-                    mutable state: [u64; 128];
-                    let init_rem: u64 = match exprs.length <= 128u64 {
-                        true -> exprs.length,
-                        false -> 128u64
-                    };
-                    work_idx[0u64] = arg_symbol_or_expr;
-                    work_phase[0u64] = 0u64;
-                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, @mutable state [..], init_rem);
-                    match ok {
-                        true -> vals[arg_symbol_or_expr],
-                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
-                    }
-                }
-            }
-    }
+    mutable state: [u64; 128];
+    sort_level_into(exprs, binders, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
 }
 
-// Mirrors mathematics.rs::type_reference_sort_with_levels.
-public machine type_reference_sort_with_levels(
+// Mirrors mathematics.rs::type_reference_sort_with_levels over caller-owned state scratch.
+public machine type_reference_sort_with_levels_into(
     exprs: @[LevelExpr],
     level_binders: @[u64],
     sort_kind: u64,
@@ -274,9 +330,9 @@ public machine type_reference_sort_with_levels(
     arg_symbol_or_expr: u64,
     work_idx: @mutable [u64],
     work_phase: @mutable [u64],
-    vals: @mutable [LevelValue]
+    vals: @mutable [LevelValue],
+    state: @mutable [u64]
 ) -> u64
-    requires work_idx.length <= 64u64
     requires work_idx.length == work_phase.length
     requires vals.length == exprs.length
 {
@@ -293,7 +349,7 @@ public machine type_reference_sort_with_levels(
                 },
                 false -> {
                     let empty_binders: [u64; 0] = [];
-                    let lv: LevelValue = sort_level(exprs, @empty_binders[..], false, arg_symbol_or_expr, work_idx, work_phase, vals);
+                    let lv: LevelValue = sort_level_into(exprs, @empty_binders[..], false, arg_symbol_or_expr, work_idx, work_phase, vals, state);
                     match lv.kind == LEVEL_CONSTANT && lv.value == 0u64 {
                         true -> sort_kind,
                         false -> SORT_NONE
@@ -303,6 +359,25 @@ public machine type_reference_sort_with_levels(
     }
 }
 
+// Legacy 64-stack / 128-node wrapper over `type_reference_sort_with_levels_into`.
+public machine type_reference_sort_with_levels(
+    exprs: @[LevelExpr],
+    level_binders: @[u64],
+    sort_kind: u64,
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [LevelValue]
+) -> u64
+    requires work_idx.length <= 64u64
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+{
+    mutable state: [u64; 128];
+    type_reference_sort_with_levels_into(exprs, level_binders, sort_kind, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
+}
+
 machine is_math_term_loop(
     nodes: @[MathTermNode],
     stack: @mutable [u64],
@@ -310,18 +385,19 @@ machine is_math_term_loop(
     visited: @mutable [bool],
     rem_unvisited: u64
 ) -> bool
-    requires stack.length <= 64u64
+    requires stack.length <= MAX_MATH_WORKSTACK
     requires sp <= stack.length
-    requires visited.length >= 128u64
-    requires rem_unvisited <= 128u64
-    terminates by 65u64 * rem_unvisited + sp
+    requires nodes.length <= MAX_MATH_NODES
+    requires nodes.length <= visited.length
+    requires rem_unvisited <= nodes.length
+    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp
 {
     match sp == 0u64 {
         true -> false,
         false -> {
             let next_sp: u64 = sp - 1u64;
             let idx: u64 = stack[next_sp];
-            match idx < nodes.length && idx < 128u64 {
+            match idx < nodes.length {
                 false -> is_math_term_loop(nodes, stack, next_sp, visited, rem_unvisited),
                 true ->
                     match visited[idx] {
@@ -381,7 +457,24 @@ machine is_math_term_loop(
     }
 }
 
-// Mirrors mathematics.rs::is_mathematical_term with single-lookup dispatch.
+// Mirrors mathematics.rs::is_mathematical_term over caller-owned stack and visited slices.
+public machine is_mathematical_term_into(
+    nodes: @[MathTermNode],
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    match root < nodes.length && stack.length > 0u64 && stack.length <= MAX_MATH_WORKSTACK && nodes.length <= MAX_MATH_NODES && nodes.length <= visited.length {
+        false -> false,
+        true -> {
+            zero_bool_slice(visited, nodes.length, 0u64);
+            stack[0u64] = root;
+            is_math_term_loop(nodes, stack, 1u64, visited, nodes.length)
+        }
+    }
+}
+
+// Legacy 64-stack / 128-node wrapper over `is_mathematical_term_into`.
 public machine is_mathematical_term(
     nodes: @[MathTermNode],
     root: u64,
@@ -389,18 +482,8 @@ public machine is_mathematical_term(
 ) -> bool
     requires stack.length <= 64u64
 {
-    match root < nodes.length && stack.length > 0u64 {
-        false -> false,
-        true -> {
-            mutable visited: [bool; 128];
-            let init_rem: u64 = match nodes.length <= 128u64 {
-                true -> nodes.length,
-                false -> 128u64
-            };
-            stack[0u64] = root;
-            is_math_term_loop(nodes, stack, 1u64, @mutable visited[..], init_rem)
-        }
-    }
+    mutable visited: [bool; 128];
+    is_mathematical_term_into(nodes, root, stack, @mutable visited[..])
 }
 
 machine count_leading_levels(
