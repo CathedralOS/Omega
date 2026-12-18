@@ -77,42 +77,49 @@ pub struct SourcePosition {
 
 impl SourcePosition {
     pub fn of(source: &str, byte_offset: usize) -> Self {
-        if byte_offset == 0 {
-            return SourcePosition { line: 1, column: 1 };
-        }
-        let bytes = source.as_bytes();
-        let clamped_byte_offset = byte_offset.min(bytes.len());
-        let source_prefix = &bytes[..clamped_byte_offset];
+        LineCursor::new(source).advance_to(byte_offset)
+    }
+}
 
-        let mut preceding_newline_count = 0usize;
-        let mut line_start_byte_offset = 0usize;
-        let mut last_line_or_bits = 0u8;
-        for (byte_index, &byte) in source_prefix.iter().enumerate() {
+/// One-based Unicode scalar positions for a single UTF-8 source.
+/// Sorted queries cost O(bytes traversed + queries), including offsets inside a scalar.
+#[derive(Debug, Clone, Copy)]
+pub struct LineCursor<'source> {
+    source: &'source str,
+    offset: usize,
+    position: SourcePosition,
+}
+
+impl<'source> LineCursor<'source> {
+    pub const fn new(source: &'source str) -> Self {
+        Self {
+            source,
+            offset: 0,
+            position: SourcePosition { line: 1, column: 1 },
+        }
+    }
+
+    pub const fn source(&self) -> &'source str {
+        self.source
+    }
+
+    pub fn advance_to(&mut self, byte_offset: usize) -> SourcePosition {
+        let target = byte_offset.min(self.source.len());
+        if target < self.offset {
+            *self = Self::new(self.source);
+        }
+        // Count a scalar when its leading byte enters the prefix. A query can
+        // split a scalar, so slicing the str itself would be incorrect.
+        for &byte in &self.source.as_bytes()[self.offset..target] {
             if byte == b'\n' {
-                preceding_newline_count += 1;
-                line_start_byte_offset = byte_index + 1;
-                last_line_or_bits = 0;
-            } else {
-                last_line_or_bits |= byte;
+                self.position.line += 1;
+                self.position.column = 1;
+            } else if byte & 0xc0 != 0x80 {
+                self.position.column += 1;
             }
         }
-
-        // Single-pass ASCII fast path: if every byte on the final line is < 0x80,
-        // byte length equals Unicode scalar count with zero second-pass reads.
-        // Otherwise count non-continuation lead bytes (`(b & 0xC0) != 0x80`).
-        let preceding_scalar_count = if last_line_or_bits < 0x80 {
-            source_prefix.len() - line_start_byte_offset
-        } else {
-            source_prefix[line_start_byte_offset..]
-                .iter()
-                .filter(|&&byte| (byte & 0xC0) != 0x80)
-                .count()
-        };
-
-        SourcePosition {
-            line: preceding_newline_count + 1,
-            column: preceding_scalar_count + 1,
-        }
+        self.offset = target;
+        self.position
     }
 }
 
@@ -295,9 +302,14 @@ mod tests {
 
     #[test]
     fn source_position_matches_char_indices_for_utf8_and_mid_scalar_offsets() {
-        let samples = ["", "abc", "é\nx", "a\n€😀z\n\nend"];
+        let samples = ["", "abc", "é\nx", "a\r\n€😀z\n\nend"];
         for sample in samples {
-            for offset in 0..=(sample.len() + 2) {
+            let mut cursor = LineCursor::new(sample);
+            for offset in (0..=(sample.len() + 2)).chain([usize::MAX, 1, 1, 0]) {
+                assert_eq!(
+                    cursor.advance_to(offset),
+                    SourcePosition::of(sample, offset)
+                );
                 let mut expected_line = 1;
                 let mut expected_col = 1;
                 for (char_byte_index, scalar) in sample.char_indices() {

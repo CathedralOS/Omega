@@ -5,10 +5,9 @@ Target-neutral `dirty`-gated Structure-of-Arrays (SoA) unwind and line-map table
 Each table stores entries in parallel flat `Vec` columns with zero hard caps and
 an explicit `dirty` gate:
 - When `!dirty`, `reset_dirty()` returns `0` immediately in O(1) without touching
-  any column vector (0 ns reset for frameless or debug-free modules/functions).
+  any column vector.
 - When `dirty`, `reset_dirty()` clears every column while retaining heap capacity
-  so subsequent functions/modules reuse hot L1/L2 backing memory with zero
-  reallocations.
+  so subsequent functions reuse the allocation up to its capacity.
 - `LineMapTable::record_from_byte_offsets` composes `diagnostics::LineCursor` to
   convert sorted `(code_offset, source_byte_offset)` pairs into `(line, column)`
   entries in O(N) total time.
@@ -28,7 +27,7 @@ pub struct UnwindEntry {
 }
 
 /// Target-neutral `dirty`-gated SoA unwind table (growable, zero hard caps).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct UnwindTable {
     code_starts: Vec<u32>,
     code_lengths: Vec<u32>,
@@ -39,6 +38,12 @@ pub struct UnwindTable {
     sort_order: Vec<usize>,
     dirty: bool,
     sorted: bool,
+}
+
+impl Default for UnwindTable {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl UnwindTable {
@@ -131,6 +136,20 @@ impl UnwindTable {
         })
     }
 
+    /// Replace the previous function's rows. A frameless function has no
+    /// table to emit. The borrowed result expires before the next reset.
+    pub fn record_function(&mut self, entries: &[UnwindEntry]) -> Option<&Self> {
+        self.reset_dirty();
+        for &entry in entries {
+            self.push(entry);
+        }
+        if !self.is_dirty() {
+            return None;
+        }
+        self.ensure_sorted_by_code_start();
+        Some(self)
+    }
+
     /// Sort entries by `code_start` in place if they were appended out of order.
     /// Permutes all six SoA columns in place via cycle decomposition so column
     /// backing allocations and capacities are preserved across `reset_dirty`.
@@ -140,7 +159,6 @@ impl UnwindTable {
             self.sorted = true;
             return;
         }
-        self.sort_order.clear();
         self.sort_order.extend(0..len);
         self.sort_order
             .sort_unstable_by_key(|&index| self.code_starts[index]);
@@ -220,7 +238,6 @@ impl UnwindTable {
         self.frame_bytes.clear();
         self.saved_register_masks.clear();
         self.flags.clear();
-        self.sort_order.clear();
         self.dirty = false;
         self.sorted = true;
         cleared
@@ -238,7 +255,7 @@ pub struct LineMapEntry {
 }
 
 /// Target-neutral `dirty`-gated SoA line-map table (growable, zero hard caps).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LineMapTable {
     code_offsets: Vec<u32>,
     source_ids: Vec<u32>,
@@ -247,6 +264,12 @@ pub struct LineMapTable {
     flags: Vec<u8>,
     dirty: bool,
     sorted: bool,
+}
+
+impl Default for LineMapTable {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LineMapTable {
@@ -335,7 +358,32 @@ impl LineMapTable {
         source: &str,
         code_and_byte_offsets: &[(u32, usize)],
     ) {
-        let mut cursor = LineCursor::new(source);
+        self.record_with_cursor(
+            source_id,
+            &mut LineCursor::new(source),
+            code_and_byte_offsets,
+        );
+    }
+
+    /// Start a fresh function without deduplicating against its predecessor.
+    /// Keep one cursor per source across functions in source order.
+    pub fn record_function(
+        &mut self,
+        source_id: u32,
+        cursor: &mut LineCursor<'_>,
+        code_and_byte_offsets: &[(u32, usize)],
+    ) -> Option<&Self> {
+        self.reset_dirty();
+        self.record_with_cursor(source_id, cursor, code_and_byte_offsets);
+        self.is_dirty().then_some(self)
+    }
+
+    fn record_with_cursor(
+        &mut self,
+        source_id: u32,
+        cursor: &mut LineCursor<'_>,
+        code_and_byte_offsets: &[(u32, usize)],
+    ) {
         for &(code_offset, byte_offset) in code_and_byte_offsets {
             let line_column = cursor.advance_to(byte_offset);
             let column = u16::try_from(line_column.column).unwrap_or(u16::MAX);
@@ -412,6 +460,54 @@ impl LineMapTable {
 #[cfg(test)]
 mod tests {
     use super::{LineMapEntry, LineMapTable, UnwindEntry, UnwindTable};
+
+    #[test]
+    fn function_emission_skips_clean_tables_and_reuses_storage_and_source_progress() {
+        let mut unwind = UnwindTable::default();
+        let mut lines = LineMapTable::default();
+        let mut cursor = diagnostics::LineCursor::new("a\r\nb\nc");
+        assert!(unwind.is_sorted() && lines.is_sorted());
+        let entry = UnwindEntry {
+            code_start: 16,
+            code_length: 8,
+            prologue_length: 4,
+            frame_bytes: 32,
+            saved_register_mask: 1,
+            flags: 0,
+        };
+        let earlier = UnwindEntry {
+            code_start: 0,
+            ..entry
+        };
+        let rows = unwind.record_function(&[entry, earlier]).unwrap();
+        assert_eq!(rows.get(0), Some(earlier));
+        let starts = unwind.code_starts.as_ptr();
+        let rows = lines
+            .record_function(7, &mut cursor, &[(8, 0), (4, 3)])
+            .unwrap();
+        assert!(!rows.is_sorted());
+        let offsets = lines.code_offsets.as_ptr();
+
+        let rows = lines
+            .record_function(7, &mut cursor, &[(0, 3), (4, 5)])
+            .unwrap();
+        assert!(rows.is_sorted());
+        assert_eq!(rows.get(0).unwrap().line, 2);
+        assert_eq!(rows.get(1).unwrap().line, 3);
+        assert_eq!(cursor.current_byte_offset(), 5);
+        for _ in 0..2 {
+            assert!(unwind.record_function(&[]).is_none());
+            assert!(lines.record_function(7, &mut cursor, &[]).is_none());
+            assert!(unwind.lookup_code_offset(16).is_none());
+            assert!(lines.lookup_code_offset(0).is_none());
+        }
+        assert_eq!(cursor.current_byte_offset(), 5);
+        assert_eq!(unwind.record_function(&[entry]).unwrap().len(), 1);
+        let rows = lines.record_function(7, &mut cursor, &[(0, 0)]).unwrap();
+        assert_eq!(rows.get(0).unwrap().line, 1);
+        assert_eq!(unwind.code_starts.as_ptr(), starts);
+        assert_eq!(lines.code_offsets.as_ptr(), offsets);
+    }
 
     #[test]
     fn unwind_table_tracks_dirty_sorts_and_looks_up_ranges() {
