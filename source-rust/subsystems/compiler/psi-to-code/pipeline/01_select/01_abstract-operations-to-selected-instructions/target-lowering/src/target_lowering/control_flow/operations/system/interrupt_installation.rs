@@ -9,7 +9,6 @@ use target_operations::{
     TargetUnitOperation,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,

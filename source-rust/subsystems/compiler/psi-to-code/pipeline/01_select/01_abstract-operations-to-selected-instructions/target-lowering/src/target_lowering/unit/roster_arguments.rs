@@ -19,7 +19,6 @@ fn argument_type_mismatch(callee: MachineId, place: PlaceId) -> LoweringError {
     LoweringError::StructuralCallArgumentTypeMismatch { callee, place }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_structural_argument(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -354,7 +353,6 @@ fn owned_owner_home(
     .then_some(producer)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn local_array_loan(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -402,7 +400,6 @@ pub(crate) fn local_array_loan(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn fixed_array_view_argument(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,

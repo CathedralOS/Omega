@@ -1281,7 +1281,6 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     pass2
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_address_promotions(
     function_index: usize,
     function: &mut SelectedFunction,

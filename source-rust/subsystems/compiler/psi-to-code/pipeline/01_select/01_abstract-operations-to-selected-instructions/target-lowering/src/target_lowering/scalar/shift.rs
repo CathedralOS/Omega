@@ -5,7 +5,6 @@ use abstract_operations::{IntegerShiftDirection, IntegerShiftPolicy};
 use semantic_vocabulary::{IntegerType, ValueId};
 use target_operations::TargetIntegerExpression;
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::target_lowering::scalar) fn lower_shift(
     values: &ScalarValues<'_>,
     result: ValueId,

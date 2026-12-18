@@ -26,7 +26,6 @@ use normalized_foreign::{
     lower_normalized_foreign_result, lower_normalized_foreign_scalar_arguments_with_result,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_boundary_call(
     operation: &AbstractOperation,
     function: &AbstractFunction,

@@ -508,7 +508,6 @@ pub(crate) fn established_view_source(
     Ok(Some((*structural_type, source)))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn byte_argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,

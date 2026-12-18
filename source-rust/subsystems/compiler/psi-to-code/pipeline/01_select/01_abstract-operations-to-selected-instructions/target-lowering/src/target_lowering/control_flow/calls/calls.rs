@@ -32,7 +32,6 @@ enum CallContract {
     Ordinary,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_no_normal(
     operation: &AbstractOperation,
     function: &AbstractFunction,
@@ -148,7 +147,6 @@ struct Invocation<'a> {
     result: &'a AbstractStructuralCallResult,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_call(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,
@@ -418,7 +416,6 @@ pub(crate) fn lower_call(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn land_result(
     contract: CallContract,
     call: &Invocation<'_>,
@@ -753,7 +750,6 @@ fn scalar_argument(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn structural_argument(
     argument: &StructuralArgument,
     formal: &StructuralCallFormal<'_>,
@@ -969,7 +965,6 @@ pub(crate) fn structural_argument(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_cleanup_calls(
     terminator: &AbstractOperation,
     function: &AbstractFunction,

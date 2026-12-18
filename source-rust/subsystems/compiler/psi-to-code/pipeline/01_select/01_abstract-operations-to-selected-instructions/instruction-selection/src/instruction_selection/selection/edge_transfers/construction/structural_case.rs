@@ -13,7 +13,6 @@ use selected_instructions::{
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn snapshot(
     function: usize,
     successor: &mut SelectedSuccessor,
@@ -292,7 +291,6 @@ pub(crate) fn snapshot(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn snapshot_wide(
     function: usize,
     edge: semantic_vocabulary::EdgeId,

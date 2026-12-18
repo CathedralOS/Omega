@@ -1144,7 +1144,6 @@ fn scalar(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn arithmetic_instruction(
     machine: MachineId,
     facts: &[optimization_unit::AcceptedObligationFact],

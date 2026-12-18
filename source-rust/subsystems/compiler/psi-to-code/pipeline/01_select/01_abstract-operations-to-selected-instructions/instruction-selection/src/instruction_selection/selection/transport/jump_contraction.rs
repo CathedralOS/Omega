@@ -1693,7 +1693,6 @@ fn rebuild_block_param_table(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn can_fold_target(
     function: &SelectedFunction,
     a: &selected_instructions::SelectedBlock,
@@ -1832,7 +1831,6 @@ struct EmittedCopies {
     leftover: Option<selected_instructions::SelectedInstructionProvenanceData>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_binding_copies(
     function: &mut SelectedFunction,
     bindings: &[selected_instructions::SelectedValueBinding],

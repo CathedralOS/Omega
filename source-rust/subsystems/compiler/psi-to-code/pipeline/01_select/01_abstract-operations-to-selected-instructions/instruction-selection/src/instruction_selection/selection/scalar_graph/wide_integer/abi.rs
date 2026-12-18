@@ -533,7 +533,6 @@ pub(crate) fn emit_wide_call(
 }
 
 /// Emit a function return for a wide (`> 64`-bit) fixed integer.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_wide_return(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,

@@ -132,7 +132,6 @@ pub(crate) fn lower_integer_widen(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_integer_constant(
     machine: MachineId,
     psi_operation: OperationId,
@@ -199,7 +198,6 @@ pub(crate) fn lower_boolean_constant(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_ieee_float_constant(
     psi_operation: OperationId,
     result: ValueId,

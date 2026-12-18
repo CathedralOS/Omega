@@ -89,7 +89,6 @@ pub(crate) fn validate_table(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_code_selector(
     builder: &mut Builder<'_>,
     checks: &Checks<'_>,

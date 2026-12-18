@@ -79,7 +79,6 @@ pub(crate) enum ReferenceEndpoint {
     BorrowedArgument(StructuralTypeId),
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn reference_referent_projection(
     mut root: StructuralTypeId,
     mut path: &[StructuralPathSegment],
@@ -271,7 +270,6 @@ pub(crate) fn reference_projection_regions<'path>(
     })
 }
 
-#[allow(clippy::type_complexity)]
 fn contiguous_primitive_projection(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -339,7 +337,6 @@ fn contiguous_primitive_projection(
     }
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn primitive_read_projection(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -359,7 +356,6 @@ pub(crate) fn primitive_read_projection(
     (projection.scalar == scalar).then_some(projection)
 }
 
-#[allow(clippy::type_complexity)]
 fn contiguous_primitive_read_projection(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -847,7 +843,6 @@ pub(crate) fn runtime_storage_projection<'types>(
 
 type RuntimeProjection = (StructuralTypeId, ValueShape, u32, Vec<RuntimeIndex>);
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn runtime_descriptor_projection(
     root: StructuralTypeId,
     path: &[StructuralPathSegment],

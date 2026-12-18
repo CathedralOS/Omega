@@ -16,7 +16,6 @@ use super::super::structural_layout::{
 use crate::target_lowering::control_flow::scalar_sources::{resolved_source, runtime_indices};
 use target_operations::TargetStructuralArgumentSource;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_field_store(
     operation: &AbstractOperation,
     function: &AbstractFunction,

@@ -17,7 +17,6 @@ use target_operations::{
 use terminal_psi::StructuralTypeShape;
 use terminal_semantics::ScalarRepresentationViewPair;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_operation(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,

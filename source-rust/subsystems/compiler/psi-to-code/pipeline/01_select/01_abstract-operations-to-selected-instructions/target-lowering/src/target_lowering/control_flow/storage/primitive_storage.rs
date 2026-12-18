@@ -181,7 +181,6 @@ pub(crate) fn retain_result(
     Ok(home)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,

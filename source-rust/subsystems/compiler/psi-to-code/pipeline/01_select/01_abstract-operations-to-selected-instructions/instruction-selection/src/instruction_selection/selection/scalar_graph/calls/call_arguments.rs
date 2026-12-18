@@ -856,7 +856,6 @@ pub(crate) fn validated_call_key(
     Ok(key)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_call(
     builder: &mut Builder<'_>,
     owner: target_vocabulary::CallSiteOwner,

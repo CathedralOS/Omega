@@ -257,7 +257,6 @@ fn u64_mod_width(
     e.bin(SelectedInstructionKind::WrappingSubtractI64, r, sub_d)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_shift(
     row: &LegalizedScalarInstruction,
     value: ValueId,

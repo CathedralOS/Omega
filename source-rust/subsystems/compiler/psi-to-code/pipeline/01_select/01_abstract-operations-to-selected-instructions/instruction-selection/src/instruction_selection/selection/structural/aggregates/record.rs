@@ -404,7 +404,6 @@ pub(crate) fn structural_operand_writes_whole_shape(
 /// Keep small (`<= 16` byte) immutable scalar-only records directly in
 /// `Transport.fragments` instead of allocating a local stack slot and
 /// storing/reloading every field.
-#[allow(clippy::too_many_arguments)]
 fn establish_in_fragments(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -749,7 +748,6 @@ fn uncovered_zero_chunks(byte_size: u32, merged: &[(u32, u32)]) -> Vec<(u32, u8)
     }
     chunks
 }
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_fields(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -891,7 +889,6 @@ pub(crate) fn chunk(remaining: u32, source_offset: u32, destination_offset: u32)
         })
         .unwrap_or(1)
 }
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn store(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
@@ -929,7 +926,6 @@ pub(crate) fn store(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_structural_operand(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
