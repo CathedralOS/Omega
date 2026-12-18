@@ -21,6 +21,19 @@ public machine prog_provenance_is_empty(
     |sp_prov|::prov_is_empty(p)
 }
 
+public machine prog_provenance_work_settles_slices(
+    operations: @[u32],
+    op_count: u64,
+    edges: @[u32],
+    edge_count: u64,
+    work: @[|sp_prov|::WorkSettlement],
+    work_count: u64
+) -> bool
+    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length
+{
+    |sp_prov|::prov_work_settles_only_claimed_sites_slices(operations, op_count, edges, edge_count, work, work_count)
+}
+
 public machine prog_fn_ids_are_positions(
     f: @|sp_sf|::SelectedFunctionSummary
 ) -> bool {

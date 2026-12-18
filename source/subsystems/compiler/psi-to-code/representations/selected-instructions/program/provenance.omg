@@ -355,39 +355,211 @@ machine is_work_strictly_ascending(
     }
 }
 
-machine check_work_entries(
-    p: @SelectedInstructionProvenance,
+public data AttachInlinedResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Appends `(machine_id, obligation_id)` to caller-owned `target_inlined[0..count]`
+// if not already present. Returns `ok: false` if `count > target_inlined.length`
+// or the buffer is full when inserting a new entry.
+public machine prov_push_inlined_obligation_slice(
+    target_inlined: @mutable [InlinedObligation],
+    count: u64,
+    machine_id: u64,
+    obligation_id: u32
+) -> AttachInlinedResult
+    ensures result.count <= target_inlined.length
+{
+    match count <= target_inlined.length {
+        false -> AttachInlinedResult { ok: false, count: 0u64 },
+        true ->
+            match contains_inlined_obligation(@target_inlined[..], 0u64, count, machine_id, obligation_id) {
+                true -> AttachInlinedResult { ok: true, count: count },
+                false ->
+                    match count < target_inlined.length {
+                        true -> {
+                            target_inlined[count] = InlinedObligation { machine_id: machine_id, obligation_id: obligation_id };
+                            AttachInlinedResult { ok: true, count: count + 1u64 }
+                        },
+                        false -> AttachInlinedResult { ok: false, count: count }
+                    }
+            }
+    }
+}
+
+// Unbounded slice-backed counterpart to `prov_attach_inlined` without the 64-entry cap:
+// appends `callee_obligations` (attributed to `callee_machine_id`) and `callee_nested`
+// into `target_inlined[0..target_count]` with deduplication.
+public machine prov_attach_inlined_slices(
+    target_inlined: @mutable [InlinedObligation],
+    target_count: u64,
+    callee_obligations: @[u32],
+    callee_nested: @[InlinedObligation],
+    callee_machine_id: u64
+) -> AttachInlinedResult
+    ensures result.count <= target_inlined.length
+{
+    match target_count <= target_inlined.length {
+        false -> AttachInlinedResult { ok: false, count: 0u64 },
+        true -> {
+            let after_own: AttachInlinedResult = append_own_loop(target_inlined, target_count, callee_obligations, 0u64, callee_machine_id);
+            match after_own.ok {
+                false -> after_own,
+                true -> append_nested_loop(target_inlined, after_own.count, callee_nested, 0u64)
+            }
+        }
+    }
+
+    machine append_own_loop(
+        target_inlined: @mutable [InlinedObligation],
+        count: u64,
+        callee_obligations: @[u32],
+        index: u64,
+        callee_machine_id: u64
+    ) -> AttachInlinedResult
+        requires count <= target_inlined.length && index <= callee_obligations.length
+        ensures result.count <= target_inlined.length
+        terminates by callee_obligations.length - index
+    {
+        transition index < callee_obligations.length {
+            false -> AttachInlinedResult { ok: true, count: count },
+            true -> {
+                let next: AttachInlinedResult = prov_push_inlined_obligation_slice(target_inlined, count, callee_machine_id, callee_obligations[index]);
+                match next.ok {
+                    false -> next,
+                    true -> append_own_loop(target_inlined, next.count, callee_obligations, index + 1u64, callee_machine_id)
+                }
+            }
+        }
+    }
+
+    machine append_nested_loop(
+        target_inlined: @mutable [InlinedObligation],
+        count: u64,
+        callee_nested: @[InlinedObligation],
+        index: u64
+    ) -> AttachInlinedResult
+        requires count <= target_inlined.length && index <= callee_nested.length
+        ensures result.count <= target_inlined.length
+        terminates by callee_nested.length - index
+    {
+        transition index < callee_nested.length {
+            false -> AttachInlinedResult { ok: true, count: count },
+            true -> {
+                let entry: InlinedObligation = callee_nested[index];
+                let next: AttachInlinedResult = prov_push_inlined_obligation_slice(target_inlined, count, entry.machine_id, entry.obligation_id);
+                match next.ok {
+                    false -> next,
+                    true -> append_nested_loop(target_inlined, next.count, callee_nested, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine is_u32_nondecreasing(
+    buf: @[u32],
+    i: u64,
+    n: u64
+) -> bool
+    requires n <= buf.length && i >= 1u64 && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        false -> true,
+        true ->
+            match buf[i - 1u64] <= buf[i] {
+                true -> is_u32_nondecreasing(buf, i + 1u64, n),
+                false -> false
+            }
+    }
+}
+
+machine bsearch_u32(
+    buf: @[u32],
+    lo: u64,
+    span: u64,
+    needle: u32
+) -> bool
+    requires lo <= buf.length && span <= buf.length - lo
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < buf.length - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u32 = buf[mid];
+                    match cur == needle {
+                        true -> true,
+                        false ->
+                            match cur < needle {
+                                true -> bsearch_u32(buf, mid + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u32(buf, lo, half, needle)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_u32(
+    buf: @[u32],
+    n: u64,
+    sorted: bool,
+    needle: u32
+) -> bool
+    requires n <= buf.length
+{
+    match sorted {
+        true -> bsearch_u32(buf, 0u64, n, needle),
+        false -> contains_u32(buf, 0u64, n, needle)
+    }
+}
+
+machine check_work_entries_slices(
+    operations: @[u32],
+    oc: u64,
+    ops_sorted: bool,
+    edges: @[u32],
+    ec: u64,
+    edges_sorted: bool,
+    work: @[WorkSettlement],
     work_index: u64,
     wc: u64,
-    oc: u64,
-    ec: u64,
     unique_by_order: bool
 ) -> bool
-    requires work_index <= wc && wc <= 64u64 && oc <= 64u64 && ec <= 64u64
+    requires oc <= operations.length && ec <= edges.length && work_index <= wc && wc <= work.length
     terminates by wc - work_index
 {
     transition work_index < wc {
         true -> {
-            let s: WorkSettlement = p.work[work_index];
+            let s: WorkSettlement = work[work_index];
             match s.units == 0u64 {
                 true -> false,
                 _ -> {
                     let claimed: bool = match s.site.kind == SITE_KIND_OPERATION {
-                        true -> contains_u32(@p.operations[..], 0u64, oc, s.site.id),
+                        true -> has_u32(operations, oc, ops_sorted, s.site.id),
                         _ ->
                             match s.site.kind == SITE_KIND_EDGE {
-                                true -> contains_u32(@p.edges[..], 0u64, ec, s.site.id),
+                                true -> has_u32(edges, ec, edges_sorted, s.site.id),
                                 _ -> false
                             }
                     };
                     match claimed {
                         true ->
                             match unique_by_order {
-                                true -> check_work_entries(p, work_index + 1u64, wc, oc, ec, true),
+                                true -> check_work_entries_slices(operations, oc, ops_sorted, edges, ec, edges_sorted, work, work_index + 1u64, wc, true),
                                 _ ->
-                                    match has_duplicate_prior_site(@p.work[..], 0u64, work_index, s.site) {
+                                    match has_duplicate_prior_site(work, 0u64, work_index, s.site) {
                                         true -> false,
-                                        _ -> check_work_entries(p, work_index + 1u64, wc, oc, ec, false)
+                                        _ -> check_work_entries_slices(operations, oc, ops_sorted, edges, ec, edges_sorted, work, work_index + 1u64, wc, false)
                                     }
                             },
                         _ -> false
@@ -396,6 +568,39 @@ machine check_work_entries(
             }
         },
         _ -> true
+    }
+}
+
+// Unbounded slice-backed provenance work-custody validator lifting the 64-entry
+// fixed-array caps. Uses O(log N) binary search when `operations` / `edges` are
+// nondecreasing and O(W) uniqueness checking when `work` is strictly ascending.
+public machine prov_work_settles_only_claimed_sites_slices(
+    operations: @[u32],
+    op_count: u64,
+    edges: @[u32],
+    edge_count: u64,
+    work: @[WorkSettlement],
+    work_count: u64
+) -> bool
+    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length
+{
+    match work_count == 0u64 {
+        true -> true,
+        _ -> {
+            let ops_sorted: bool = match op_count <= 1u64 {
+                true -> true,
+                false -> is_u32_nondecreasing(operations, 1u64, op_count)
+            };
+            let edges_sorted: bool = match edge_count <= 1u64 {
+                true -> true,
+                false -> is_u32_nondecreasing(edges, 1u64, edge_count)
+            };
+            let unique_by_order: bool = match work_count <= 1u64 {
+                true -> true,
+                _ -> is_work_strictly_ascending(work, 1u64, work_count)
+            };
+            check_work_entries_slices(operations, op_count, ops_sorted, edges, edge_count, edges_sorted, work, 0u64, work_count, unique_by_order)
+        }
     }
 }
 
@@ -409,13 +614,7 @@ public machine prov_work_settles_only_claimed_sites(
         true -> true,
         _ ->
             match wc <= PROV_MAX_WORK && oc <= PROV_MAX_OPS && ec <= PROV_MAX_EDGES {
-                true -> {
-                    let unique_by_order: bool = match wc <= 1u64 {
-                        true -> true,
-                        _ -> is_work_strictly_ascending(@p.work[..], 1u64, wc)
-                    };
-                    check_work_entries(p, 0u64, wc, oc, ec, unique_by_order)
-                },
+                true -> prov_work_settles_only_claimed_sites_slices(@p.operations[..], oc, @p.edges[..], ec, @p.work[..], wc),
                 _ -> false
             }
     }
