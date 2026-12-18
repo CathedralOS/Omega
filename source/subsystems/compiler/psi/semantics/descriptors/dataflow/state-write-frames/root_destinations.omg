@@ -185,41 +185,57 @@ public machine dest_path_prefix(
     DestPath { len: final_len, segs: path.segs }
 }
 
-machine dest_path_cmp_loop(
-    a: DestPath,
-    b: DestPath,
+public data DestPathSpan [copy] {
+    seg_start: u64;
+    seg_len: u64;
+}
+
+machine dest_path_cmp_slices_loop(
+    a: @[u64],
+    b: @[u64],
     i: u64,
-    min_len: u64,
-    a_len: u64,
-    b_len: u64
+    min_len: u64
 ) -> i8
-    requires i <= min_len && min_len <= RD_MAX_SEGMENTS
+    requires min_len <= a.length && min_len <= b.length && i <= min_len
     reaches none
     terminates by min_len - i
 {
     match i < min_len {
         true -> {
-            let sa: u64 = a.segs[i];
-            let sb: u64 = b.segs[i];
+            let sa: u64 = a[i];
+            let sb: u64 = b[i];
             match sa < sb {
                 true -> -1i8,
                 false ->
                     match sa > sb {
                         true -> 1i8,
-                        false -> dest_path_cmp_loop(a, b, i + 1u64, min_len, a_len, b_len)
+                        false -> dest_path_cmp_slices_loop(a, b, i + 1u64, min_len)
                     }
             }
         },
         false ->
-            match a_len < b_len {
+            match a.length < b.length {
                 true -> -1i8,
                 false ->
-                    match a_len > b_len {
+                    match a.length > b.length {
                         true -> 1i8,
                         false -> 0i8
                     }
             }
     }
+}
+
+public machine dest_path_cmp_slices(
+    a: @[u64],
+    b: @[u64]
+) -> i8
+    reaches none
+{
+    let min_len: u64 = match a.length < b.length {
+        true -> a.length,
+        false -> b.length
+    };
+    dest_path_cmp_slices_loop(a, b, 0u64, min_len)
 }
 
 public machine dest_path_cmp(
@@ -236,30 +252,37 @@ public machine dest_path_cmp(
         true -> RD_MAX_SEGMENTS,
         false -> b.len
     };
-    let min_len: u64 = match a_len < b_len {
-        true -> a_len,
-        false -> b_len
-    };
-    dest_path_cmp_loop(a, b, 0u64, min_len, a_len, b_len)
+    dest_path_cmp_slices(@a.segs[0u64..a_len], @b.segs[0u64..b_len])
 }
 
-machine dest_path_starts_with_loop(
-    full: DestPath,
-    prefix: DestPath,
-    i: u64,
-    p_len: u64
+machine dest_path_starts_with_slices_loop(
+    full: @[u64],
+    prefix: @[u64],
+    i: u64
 ) -> bool
-    requires i <= p_len && p_len <= RD_MAX_SEGMENTS
+    requires prefix.length <= full.length && i <= prefix.length
     reaches none
-    terminates by p_len - i
+    terminates by prefix.length - i
 {
-    match i < p_len {
+    match i < prefix.length {
         true ->
-            match full.segs[i] != prefix.segs[i] {
+            match full[i] != prefix[i] {
                 true -> false,
-                false -> dest_path_starts_with_loop(full, prefix, i + 1u64, p_len)
+                false -> dest_path_starts_with_slices_loop(full, prefix, i + 1u64)
             },
         false -> true
+    }
+}
+
+public machine dest_path_starts_with_slices(
+    full: @[u64],
+    prefix: @[u64]
+) -> bool
+    reaches none
+{
+    match prefix.length > full.length {
+        true -> false,
+        false -> dest_path_starts_with_slices_loop(full, prefix, 0u64)
     }
 }
 
@@ -277,10 +300,7 @@ public machine dest_path_starts_with(
         true -> RD_MAX_SEGMENTS,
         false -> prefix.len
     };
-    match p_len > f_len {
-        true -> false,
-        false -> dest_path_starts_with_loop(full, prefix, 0u64, p_len)
-    }
+    dest_path_starts_with_slices(@full.segs[0u64..f_len], @prefix.segs[0u64..p_len])
 }
 
 // A strong write subsumes any weak alternatives of its own parameter.
@@ -476,6 +496,252 @@ public machine root_destinations_accepts(
                 match overlaps_strict_path(rows[index].writes, strong) {
                     true -> true,
                     false -> descendant_conflict(rows, path, strong, index + 1u64)
+                }
+        }
+    }
+}
+
+public data DestinationSpan [copy] {
+    path: DestPathSpan;
+    writes: DestinationWrites;
+}
+
+machine span_cmp(
+    segs: @[u64],
+    a: DestPathSpan,
+    b: DestPathSpan
+) -> i8
+    reaches none
+{
+    match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+        false -> 0i8,
+        true -> {
+            let a_end: u64 = a.seg_start + a.seg_len;
+            let b_end: u64 = b.seg_start + b.seg_len;
+            dest_path_cmp_slices(@segs[a.seg_start..a_end], @segs[b.seg_start..b_end])
+        }
+    }
+}
+
+machine span_starts_with(
+    segs: @[u64],
+    full: DestPathSpan,
+    prefix: DestPathSpan
+) -> bool
+    reaches none
+{
+    match full.seg_start <= segs.length && full.seg_len <= segs.length - full.seg_start && prefix.seg_start <= segs.length && prefix.seg_len <= segs.length - prefix.seg_start {
+        false -> false,
+        true -> {
+            let f_end: u64 = full.seg_start + full.seg_len;
+            let p_end: u64 = prefix.seg_start + prefix.seg_len;
+            dest_path_starts_with_slices(@segs[full.seg_start..f_end], @segs[prefix.seg_start..p_end])
+        }
+    }
+}
+
+machine span_rows_valid_and_sorted(
+    rows: @[DestinationSpan],
+    segs: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    reaches none
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> true,
+        true -> {
+            let cur: DestPathSpan = rows[idx].path;
+            match cur.seg_start <= segs.length && cur.seg_len <= segs.length - cur.seg_start {
+                false -> false,
+                true -> {
+                    let ordered: bool = match idx == 0u64 {
+                        true -> true,
+                        false -> span_cmp(segs, rows[idx - 1u64].path, cur) < 0i8
+                    };
+                    match ordered {
+                        false -> false,
+                        true -> span_rows_valid_and_sorted(rows, segs, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_bound_spans(
+    rows: @[DestinationSpan],
+    segs: @[u64],
+    start: u64,
+    span: u64,
+    path: DestPathSpan
+) -> u64
+    requires start <= rows.length && span <= rows.length - start
+    ensures result <= rows.length
+    reaches none
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> start,
+        false -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= remaining && half < rows.length - start {
+                true -> {
+                    let middle: u64 = start + half;
+                    match span_cmp(segs, rows[middle].path, path) < 0i8 {
+                        true -> lower_bound_spans(rows, segs, middle + 1u64, remaining - half, path),
+                        false -> lower_bound_spans(rows, segs, start, half, path)
+                    }
+                },
+                false -> start
+            }
+        }
+    }
+}
+
+// Unbounded CSR span-backed root destination insert over arbitrary path segment depths.
+// Fails closed (`inserted: false`) if `path` or any existing row span is out of bounds or unsorted.
+public machine root_destinations_insert_spans(
+    rows: @mutable [DestinationSpan],
+    count: u64,
+    segs: @[u64],
+    path: DestPathSpan,
+    strong: bool,
+    parameter: u64
+) -> DestinationInsert
+    requires count <= rows.length
+    ensures result.count <= rows.length
+    reaches none
+{
+    transition !(path.seg_start <= segs.length && path.seg_len <= segs.length - path.seg_start && span_rows_valid_and_sorted(@rows[..count], segs, 0u64)) {
+        true -> DestinationInsert { inserted: false, count: count },
+        false -> {
+            let position: u64 = lower_bound_spans(@rows[..count], segs, 0u64, count, path);
+            transition {
+                position < count && span_cmp(segs, rows[position].path, path) == 0i8 -> {
+                    let previous: DestinationWrites = rows[position].writes;
+                    rows[position].writes = match strong {
+                        true -> DestinationWrites::Strong { parameter: parameter },
+                        false ->
+                            match previous {
+                                DestinationWrites::Weak { parameter as existing } ->
+                                    match existing == parameter {
+                                        true -> previous,
+                                        false -> DestinationWrites::MultipleWeak
+                                    },
+                                _ -> previous
+                            }
+                    };
+                    DestinationInsert { inserted: true, count: count }
+                },
+                count == rows.length -> DestinationInsert { inserted: false, count: count },
+                _ -> {
+                    let writes: DestinationWrites = match strong {
+                        true -> DestinationWrites::Strong { parameter: parameter },
+                        false -> DestinationWrites::Weak { parameter: parameter }
+                    };
+                    shift_right_spans(rows, position, count);
+                    rows[position] = DestinationSpan { path: path, writes: writes };
+                    DestinationInsert { inserted: true, count: count + 1u64 }
+                }
+            }
+        }
+    }
+
+    machine shift_right_spans(
+        rows: @mutable [DestinationSpan],
+        position: u64,
+        cursor: u64
+    )
+        requires position <= cursor && cursor < rows.length
+        reaches none
+        terminates by cursor - position
+    {
+        transition cursor > position {
+            true -> {
+                let previous: u64 = cursor - 1u64;
+                rows[cursor] = rows[previous];
+                shift_right_spans(rows, position, previous)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Unbounded CSR span-backed root destination overlap/compatibility check over arbitrary path depths.
+// Fails closed (`false`) if `path` or any existing row span is out of bounds or unsorted.
+public machine root_destinations_accepts_spans(
+    rows: @[DestinationSpan],
+    segs: @[u64],
+    path: DestPathSpan,
+    strong: bool,
+    parameter: u64
+) -> bool
+    reaches none
+{
+    transition !(path.seg_start <= segs.length && path.seg_len <= segs.length - path.seg_start && span_rows_valid_and_sorted(rows, segs, 0u64)) {
+        true -> false,
+        false -> {
+            let position: u64 = lower_bound_spans(rows, segs, 0u64, rows.length, path);
+            transition {
+                ancestor_conflict_spans(rows, segs, path, strong, 0u64) -> false,
+                position < rows.length && span_cmp(segs, rows[position].path, path) == 0i8 -> {
+                    let current: DestinationWrites = rows[position].writes;
+                    let compatible: bool = match current {
+                        DestinationWrites::Strong { parameter as existing } -> !strong && existing == parameter,
+                        DestinationWrites::Weak { parameter as existing } -> !strong || existing == parameter,
+                        DestinationWrites::MultipleWeak -> !strong
+                    };
+                    compatible && !descendant_conflict_spans(rows, segs, path, strong, position + 1u64)
+                },
+                _ -> !descendant_conflict_spans(rows, segs, path, strong, position)
+            }
+        }
+    }
+
+    machine ancestor_conflict_spans(
+        rows: @[DestinationSpan],
+        segs: @[u64],
+        path: DestPathSpan,
+        strong: bool,
+        length: u64
+    ) -> bool
+        requires length <= path.seg_len
+        reaches none
+        terminates by path.seg_len - length
+    {
+        transition length < path.seg_len {
+            false -> false,
+            true -> {
+                let prefix: DestPathSpan = DestPathSpan { seg_start: path.seg_start, seg_len: length };
+                let position: u64 = lower_bound_spans(rows, segs, 0u64, rows.length, prefix);
+                transition position < rows.length && span_cmp(segs, rows[position].path, prefix) == 0i8 && overlaps_strict_path(rows[position].writes, strong) {
+                    true -> true,
+                    false -> ancestor_conflict_spans(rows, segs, path, strong, length + 1u64)
+                }
+            }
+        }
+    }
+
+    machine descendant_conflict_spans(
+        rows: @[DestinationSpan],
+        segs: @[u64],
+        path: DestPathSpan,
+        strong: bool,
+        index: u64
+    ) -> bool
+        requires index <= rows.length
+        reaches none
+        terminates by rows.length - index
+    {
+        transition index < rows.length && span_starts_with(segs, rows[index].path, path) {
+            false -> false,
+            true ->
+                match overlaps_strict_path(rows[index].writes, strong) {
+                    true -> true,
+                    false -> descendant_conflict_spans(rows, segs, path, strong, index + 1u64)
                 }
         }
     }

@@ -898,3 +898,104 @@ public machine test_wired_all_state_write_frames_entrypoints()
     assert_true(|entry|::state_write_frames_is_extent_access_view_origin(0u64, true, false));
     assert_true(!|entry|::state_write_frames_is_extent_access_view_origin(9u64, true, true));
 }
+
+public machine test_unbounded_destination_spans_and_site_lookup()
+    satisfies DescriptorDataflowStateWriteFramesTests::run
+    crashes? Trap
+{
+    // 1. 12-segment CSR destination paths (> RD_MAX_SEGMENTS=4):
+    // segs[0..12]  = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] (deep path p12)
+    // segs[12..22] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 99]         (sibling p10_sib diverging at depth 9 > 4!)
+    mutable segs: [u64; 22];
+    init_deep_segs(@mutable segs[..], 0u64);
+    segs[21u64] = 99u64;
+
+    let p9_anc: |rd|::DestPathSpan = |rd|::DestPathSpan { seg_start: 0u64, seg_len: 9u64 };
+    let p12_deep: |rd|::DestPathSpan = |rd|::DestPathSpan { seg_start: 0u64, seg_len: 12u64 };
+    let p10_sib: |rd|::DestPathSpan = |rd|::DestPathSpan { seg_start: 12u64, seg_len: 10u64 };
+    let p_oob: |rd|::DestPathSpan = |rd|::DestPathSpan { seg_start: 20u64, seg_len: 5u64 };
+
+    assert_true(|entry|::state_write_frames_dest_path_cmp_slices(@segs[0u64..12u64], @segs[12u64..22u64]) < 0i8);
+    assert_true(|entry|::state_write_frames_dest_path_starts_with_slices(@segs[0u64..12u64], @segs[0u64..9u64]));
+    assert_true(!|entry|::state_write_frames_dest_path_starts_with_slices(@segs[12u64..22u64], @segs[0u64..10u64]));
+
+    mutable rows: [|rd|::DestinationSpan; 4];
+    // Insert strong write at depth-12 leaf p12_deep (param 7).
+    let ins1: |rd|::DestinationInsert = |entry|::state_write_frames_root_destinations_insert_spans(@mutable rows[..], 0u64, @segs[..], p12_deep, true, 7u64);
+    assert_true(ins1.inserted && ins1.count == 1u64);
+    // Insert weak write at sibling p10_sib (param 3) -> accepted (disjoint past depth 9!).
+    assert_true(|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..1u64], @segs[..], p10_sib, false, 3u64));
+    let ins2: |rd|::DestinationInsert = |entry|::state_write_frames_root_destinations_insert_spans(@mutable rows[..], 1u64, @segs[..], p10_sib, false, 3u64);
+    assert_true(ins2.inserted && ins2.count == 2u64);
+
+    // Descendant conflict: ancestor p9_anc has strong descendant p12_deep -> rejected even for weak write!
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..2u64], @segs[..], p9_anc, false, 7u64));
+    // Exact match compatibility on p12_deep: weak same-param 7 accepted, weak other-param 8 rejected, strong rejected!
+    assert_true(|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..2u64], @segs[..], p12_deep, false, 7u64));
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..2u64], @segs[..], p12_deep, false, 8u64));
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..2u64], @segs[..], p12_deep, true, 7u64));
+
+    // Ancestor conflict past depth 4: strong ancestor p9_anc blocks weak/strong descendant p12_deep.
+    mutable rows_anc: [|rd|::DestinationSpan; 2];
+    let ins_anc: |rd|::DestinationInsert = |entry|::state_write_frames_root_destinations_insert_spans(
+        @mutable rows_anc[..],
+        0u64,
+        @segs[..],
+        p9_anc,
+        true,
+        5u64
+    );
+    assert_true(ins_anc.inserted && ins_anc.count == 1u64);
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@rows_anc[0u64..1u64], @segs[..], p12_deep, false, 5u64));
+
+    // Negative twin A: out-of-bounds span fails closed on both insert and accepts.
+    let ins_oob: |rd|::DestinationInsert = |entry|::state_write_frames_root_destinations_insert_spans(@mutable rows[..], 2u64, @segs[..], p_oob, false, 1u64);
+    assert_true(!ins_oob.inserted && ins_oob.count == 2u64);
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@rows[0u64..2u64], @segs[..], p_oob, false, 1u64));
+
+    // Negative twin B: unsorted existing span rows fail closed.
+    mutable bad_rows: [|rd|::DestinationSpan; 2] = [rows[1u64], rows[0u64]];
+    assert_true(!|entry|::state_write_frames_root_destinations_accepts_spans(@bad_rows[..], @segs[..], p10_sib, false, 3u64));
+
+    // 2. Uncapped static callback site binary search via facade.
+    let sites: [|wf|::SortedSiteEntry; 3] = [
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_INVOKE_NO_NORMAL,
+            site_id: 42u64,
+            row_index: 9u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_EXTERNAL_COMPLETION,
+            site_id: 42u64,
+            row_index: 4u64
+        },
+        |wf|::SortedSiteEntry {
+            site_kind: |wf|::SITE_KIND_CLEANUP,
+            site_id: 7u64,
+            row_index: 12u64
+        }
+    ];
+    assert_true(|entry|::state_write_frames_find_sorted_site_row(@sites[..], 3u64, |wf|::SITE_KIND_CLEANUP, 7u64) == 12u64);
+    assert_true(|entry|::state_write_frames_lookup_static_callback_site(@sites[..], 3u64, |wf|::SITE_KIND_INVOKE_NO_NORMAL, 42u64) == 4u64);
+    assert_true(|entry|::state_write_frames_find_sorted_site_row(@sites[..], 3u64, 99u8, 42u64) == |wf|::NO_SITE_INDEX);
+
+    machine init_deep_segs(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires buf.length == 22u64 && idx <= 22u64
+        terminates by 22u64 - idx
+    {
+        transition idx == 22u64 {
+            true -> {},
+            false -> {
+                let rel: u64 = match idx < 12u64 {
+                    true -> idx,
+                    false -> idx - 12u64
+                };
+                buf[idx] = 10u64 + rel;
+                init_deep_segs(buf, idx + 1u64)
+            }
+        }
+    }
+}
