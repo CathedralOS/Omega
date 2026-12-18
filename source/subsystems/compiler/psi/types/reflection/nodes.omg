@@ -109,24 +109,69 @@ public data SchemaGraph {
     lifetimes: [TextSpan; 8];
 }
 
+public data SchemaGraphHeader [copy] {
+    node_count: u64;
+    root: u32;
+    authority_kind: u8;
+    requester: TextSpan;
+    source_revision: TextSpan;
+    revision: u64;
+    bytes_len: u64;
+    handles_len: u64;
+    u64s_len: u64;
+    tparams_len: u64;
+    lifetimes_len: u64;
+}
+
 public data GovernedFieldsResult [copy] {
     status: u8;
     count: u64;
     fields: [u32; 32];
 }
 
+public data GovernedFieldsSliceResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine schema_header_of(
+    g: @SchemaGraph
+) -> SchemaGraphHeader
+    reaches none
+{
+    SchemaGraphHeader {
+        node_count: g.node_count,
+        root: g.root,
+        authority_kind: g.authority_kind,
+        requester: g.requester,
+        source_revision: g.source_revision,
+        revision: g.revision,
+        bytes_len: g.bytes_len,
+        handles_len: g.handles_len,
+        u64s_len: g.u64s_len,
+        tparams_len: g.tparams_len,
+        lifetimes_len: g.lifetimes_len
+    }
+}
+
 public machine text_none(
-) -> TextSpan {
+) -> TextSpan
+    reaches none
+{
     TextSpan { start: 0u32, len: 0u32, some: false }
 }
 
 public machine range_empty(
-) -> RangeSpan {
+) -> RangeSpan
+    reaches none
+{
     RangeSpan { start: 0u32, len: 0u32 }
 }
 
 public machine node_invalid(
-) -> SchemaNode {
+) -> SchemaNode
+    reaches none
+{
     SchemaNode {
         kind: NODE_INVALID,
         shape: SHAPE_EMPTY,
@@ -154,52 +199,153 @@ public machine node_invalid(
     }
 }
 
+public machine schema_push_node_slice(
+    hdr: @mutable SchemaGraphHeader,
+    nodes: @mutable [SchemaNode],
+    node: SchemaNode
+) -> u32
+    reaches none
+{
+    match hdr.node_count < nodes.length && hdr.node_count <= 4294967295u64 {
+        true -> {
+            let node_index: u64 = hdr.node_count;
+            nodes[node_index] = node;
+            hdr.node_count = node_index + 1u64;
+            node_index as u32
+        },
+        _ -> 0u32
+    }
+}
+
+public machine schema_init_slice(
+    hdr: @mutable SchemaGraphHeader,
+    nodes: @mutable [SchemaNode],
+    authority_kind: u8
+) -> bool
+    reaches none
+{
+    hdr.node_count = 0u64;
+    hdr.root = 0u32;
+    hdr.authority_kind = authority_kind;
+    hdr.requester = text_none();
+    hdr.source_revision = text_none();
+    hdr.revision = 0u64;
+    hdr.bytes_len = 0u64;
+    hdr.handles_len = 0u64;
+    hdr.u64s_len = 0u64;
+    hdr.tparams_len = 0u64;
+    hdr.lifetimes_len = 0u64;
+    match nodes.length > 0u64 {
+        true -> {
+            // Slot 0 is always NODE_INVALID (matches SchemaNodeHandle::INVALID).
+            _ = schema_push_node_slice(hdr, nodes, node_invalid());
+            true
+        },
+        _ -> false
+    }
+}
+
 public machine schema_init(
     g: @mutable SchemaGraph,
     authority_kind: u8
-) {
-    g.node_count = 0u64;
-    g.root = 0u32;
-    g.authority_kind = authority_kind;
-    g.requester = text_none();
-    g.source_revision = text_none();
-    g.revision = 0u64;
-    g.bytes_len = 0u64;
-    g.handles_len = 0u64;
-    g.u64s_len = 0u64;
-    g.tparams_len = 0u64;
-    g.lifetimes_len = 0u64;
-    // Slot 0 is always NODE_INVALID (matches SchemaNodeHandle::INVALID).
-    _ = schema_push_node(g, node_invalid());
+)
+    reaches none
+{
+    mutable hdr: SchemaGraphHeader = zero_value::<SchemaGraphHeader>();
+    _ = schema_init_slice(@mutable hdr, @mutable g.nodes[..], authority_kind);
+    g.node_count = hdr.node_count;
+    g.root = hdr.root;
+    g.authority_kind = hdr.authority_kind;
+    g.requester = hdr.requester;
+    g.source_revision = hdr.source_revision;
+    g.revision = hdr.revision;
+    g.bytes_len = hdr.bytes_len;
+    g.handles_len = hdr.handles_len;
+    g.u64s_len = hdr.u64s_len;
+    g.tparams_len = hdr.tparams_len;
+    g.lifetimes_len = hdr.lifetimes_len;
 }
 
-public machine schema_push_bytes(
-    g: @mutable SchemaGraph,
+public machine schema_push_bytes_slice(
+    hdr: @mutable SchemaGraphHeader,
+    bytes: @mutable [u8],
     src: @[u8]
-) -> TextSpan {
-    match g.bytes_len <= SCHEMA_MAX_BYTES && src.length <= SCHEMA_MAX_BYTES - g.bytes_len {
+) -> TextSpan
+    reaches none
+{
+    match hdr.bytes_len <= bytes.length && src.length <= bytes.length - hdr.bytes_len && hdr.bytes_len <= 4294967295u64 && src.length <= 4294967295u64 {
         true -> {
-            let start: u64 = g.bytes_len;
-            copy(g, src, start, 0u64);
-            g.bytes_len = start + src.length;
+            let start: u64 = hdr.bytes_len;
+            copy(bytes, src, start, 0u64);
+            hdr.bytes_len = start + src.length;
             TextSpan { start: start as u32, len: src.length as u32, some: true }
         },
         _ -> text_none()
     }
 
     machine copy(
-        g: @mutable SchemaGraph,
+        bytes: @mutable [u8],
         src: @[u8],
         base: u64,
         byte_index: u64
     )
-        requires byte_index <= src.length && base <= SCHEMA_MAX_BYTES && src.length <= SCHEMA_MAX_BYTES - base
+        requires byte_index <= src.length && base <= bytes.length && src.length <= bytes.length - base
+        reaches none
         terminates by src.length - byte_index
     {
         transition byte_index < src.length {
             true -> {
-                g.bytes[base + byte_index] = src[byte_index];
-                copy(g, src, base, byte_index + 1u64)
+                bytes[base + byte_index] = src[byte_index];
+                copy(bytes, src, base, byte_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine schema_push_bytes(
+    g: @mutable SchemaGraph,
+    src: @[u8]
+) -> TextSpan
+    reaches none
+{
+    mutable hdr: SchemaGraphHeader = schema_header_of(g);
+    let span: TextSpan = schema_push_bytes_slice(@mutable hdr, @mutable g.bytes[..], src);
+    g.bytes_len = hdr.bytes_len;
+    span
+}
+
+public machine schema_push_handles_slice(
+    hdr: @mutable SchemaGraphHeader,
+    handles: @mutable [u32],
+    src: @[u32]
+) -> RangeSpan
+    reaches none
+{
+    match hdr.handles_len <= handles.length && src.length <= handles.length - hdr.handles_len && hdr.handles_len <= 4294967295u64 && src.length <= 4294967295u64 {
+        true -> {
+            let start: u64 = hdr.handles_len;
+            copy_h(handles, src, start, 0u64);
+            hdr.handles_len = start + src.length;
+            RangeSpan { start: start as u32, len: src.length as u32 }
+        },
+        _ -> range_empty()
+    }
+
+    machine copy_h(
+        handles: @mutable [u32],
+        src: @[u32],
+        base: u64,
+        handle_index: u64
+    )
+        requires handle_index <= src.length && base <= handles.length && src.length <= handles.length - base
+        reaches none
+        terminates by src.length - handle_index
+    {
+        transition handle_index < src.length {
+            true -> {
+                handles[base + handle_index] = src[handle_index];
+                copy_h(handles, src, base, handle_index + 1u64)
             },
             _ -> {}
         }
@@ -209,30 +355,46 @@ public machine schema_push_bytes(
 public machine schema_push_handles(
     g: @mutable SchemaGraph,
     src: @[u32]
-) -> RangeSpan {
-    match g.handles_len <= SCHEMA_MAX_HANDLES && src.length <= SCHEMA_MAX_HANDLES - g.handles_len {
+) -> RangeSpan
+    reaches none
+{
+    mutable hdr: SchemaGraphHeader = schema_header_of(g);
+    let span: RangeSpan = schema_push_handles_slice(@mutable hdr, @mutable g.handles[..], src);
+    g.handles_len = hdr.handles_len;
+    span
+}
+
+public machine schema_push_u64s_slice(
+    hdr: @mutable SchemaGraphHeader,
+    u64s: @mutable [u64],
+    src: @[u64]
+) -> RangeSpan
+    reaches none
+{
+    match hdr.u64s_len <= u64s.length && src.length <= u64s.length - hdr.u64s_len && hdr.u64s_len <= 4294967295u64 && src.length <= 4294967295u64 {
         true -> {
-            let start: u64 = g.handles_len;
-            copy_h(g, src, start, 0u64);
-            g.handles_len = start + src.length;
+            let start: u64 = hdr.u64s_len;
+            copy_u(u64s, src, start, 0u64);
+            hdr.u64s_len = start + src.length;
             RangeSpan { start: start as u32, len: src.length as u32 }
         },
         _ -> range_empty()
     }
 
-    machine copy_h(
-        g: @mutable SchemaGraph,
-        src: @[u32],
+    machine copy_u(
+        u64s: @mutable [u64],
+        src: @[u64],
         base: u64,
-        handle_index: u64
+        value_index: u64
     )
-        requires handle_index <= src.length && base <= SCHEMA_MAX_HANDLES && src.length <= SCHEMA_MAX_HANDLES - base
-        terminates by src.length - handle_index
+        requires value_index <= src.length && base <= u64s.length && src.length <= u64s.length - base
+        reaches none
+        terminates by src.length - value_index
     {
-        transition handle_index < src.length {
+        transition value_index < src.length {
             true -> {
-                g.handles[base + handle_index] = src[handle_index];
-                copy_h(g, src, base, handle_index + 1u64)
+                u64s[base + value_index] = src[value_index];
+                copy_u(u64s, src, base, value_index + 1u64)
             },
             _ -> {}
         }
@@ -242,88 +404,80 @@ public machine schema_push_handles(
 public machine schema_push_u64s(
     g: @mutable SchemaGraph,
     src: @[u64]
-) -> RangeSpan {
-    match g.u64s_len <= SCHEMA_MAX_U64S && src.length <= SCHEMA_MAX_U64S - g.u64s_len {
-        true -> {
-            let start: u64 = g.u64s_len;
-            copy_u(g, src, start, 0u64);
-            g.u64s_len = start + src.length;
-            RangeSpan { start: start as u32, len: src.length as u32 }
-        },
-        _ -> range_empty()
-    }
-
-    machine copy_u(
-        g: @mutable SchemaGraph,
-        src: @[u64],
-        base: u64,
-        value_index: u64
-    )
-        requires value_index <= src.length && base <= SCHEMA_MAX_U64S && src.length <= SCHEMA_MAX_U64S - base
-        terminates by src.length - value_index
-    {
-        transition value_index < src.length {
-            true -> {
-                g.u64s[base + value_index] = src[value_index];
-                copy_u(g, src, base, value_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
+) -> RangeSpan
+    reaches none
+{
+    mutable hdr: SchemaGraphHeader = schema_header_of(g);
+    let span: RangeSpan = schema_push_u64s_slice(@mutable hdr, @mutable g.u64s[..], src);
+    g.u64s_len = hdr.u64s_len;
+    span
 }
 
 public machine schema_push_node(
     g: @mutable SchemaGraph,
     node: SchemaNode
-) -> u32 {
-    match g.node_count < SCHEMA_MAX_NODES {
-        true -> {
-            let node_index: u64 = g.node_count;
-            g.nodes[node_index] = node;
-            g.node_count = node_index + 1u64;
-            node_index as u32
-        },
-        _ -> 0u32
-    }
+) -> u32
+    reaches none
+{
+    mutable hdr: SchemaGraphHeader = schema_header_of(g);
+    let handle: u32 = schema_push_node_slice(@mutable hdr, @mutable g.nodes[..], node);
+    g.node_count = hdr.node_count;
+    handle
 }
 
-machine span_bytes_eq(
-    g: @SchemaGraph,
+machine span_in_bounds_slice(
+    bytes: @[u8],
+    bytes_len: u64,
+    s: TextSpan
+) -> bool
+    reaches none
+{
+    let start: u64 = s.start as u64;
+    let length: u64 = s.len as u64;
+    bytes_len <= bytes.length && start <= bytes_len && length <= bytes_len - start
+}
+
+machine span_bytes_eq_slice(
+    bytes: @[u8],
+    bytes_len: u64,
     a: TextSpan,
     b: TextSpan
-) -> bool {
+) -> bool
+    reaches none
+{
     let left_start: u64 = a.start as u64;
     let left_length: u64 = a.len as u64;
     let right_start: u64 = b.start as u64;
     let right_length: u64 = b.len as u64;
-    match left_length == right_length && span_in_bounds(g, a) && span_in_bounds(g, b) && left_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - left_start
-            && right_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - right_start {
+    match left_length == right_length && span_in_bounds_slice(bytes, bytes_len, a) && span_in_bounds_slice(bytes, bytes_len, b) && left_start <= bytes.length
+            && left_length <= bytes.length - left_start && right_start <= bytes.length && left_length <= bytes.length - right_start {
         true ->
             match left_start == right_start {
                 true -> true,
-                _ -> cmp(g, left_start, right_start, left_length, 0u64)
+                _ -> cmp(bytes, left_start, right_start, left_length, 0u64)
             },
         _ -> false
     }
 
     machine cmp(
-        g: @SchemaGraph,
+        bytes: @[u8],
         left_start: u64,
         right_start: u64,
         byte_count: u64,
         byte_index: u64
     ) -> bool
         requires byte_index <= byte_count
-            && left_start <= SCHEMA_MAX_BYTES
-            && byte_count <= SCHEMA_MAX_BYTES - left_start
-            && right_start <= SCHEMA_MAX_BYTES
-            && byte_count <= SCHEMA_MAX_BYTES - right_start
+            && left_start <= bytes.length
+            && byte_count <= bytes.length - left_start
+            && right_start <= bytes.length
+            && byte_count <= bytes.length - right_start
+        reaches none
         terminates by byte_count - byte_index
     {
         transition byte_index < byte_count {
             true ->
-                match g.bytes[left_start + byte_index] == g.bytes[right_start + byte_index] {
-                    true -> cmp(g, left_start, right_start, byte_count, byte_index + 1u64),
+                match bytes[left_start + byte_index] == bytes[right_start + byte_index] {
+                    true -> cmp(bytes, left_start, right_start, byte_count, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -332,26 +486,20 @@ machine span_bytes_eq(
 }
 
 // Lexicographic byte-span comparison: 0 = less, 1 = equal, 2 = greater, 3 = invalid span.
-machine span_in_bounds(
-    g: @SchemaGraph,
-    s: TextSpan
-) -> bool {
-    let start: u64 = s.start as u64;
-    let length: u64 = s.len as u64;
-    g.bytes_len <= SCHEMA_MAX_BYTES && start <= g.bytes_len && length <= g.bytes_len - start
-}
-
-machine span_bytes_cmp(
-    g: @SchemaGraph,
+machine span_bytes_cmp_slice(
+    bytes: @[u8],
+    bytes_len: u64,
     a: TextSpan,
     b: TextSpan
-) -> u8 {
+) -> u8
+    reaches none
+{
     let left_start: u64 = a.start as u64;
     let left_length: u64 = a.len as u64;
     let right_start: u64 = b.start as u64;
     let right_length: u64 = b.len as u64;
-    match span_in_bounds(g, a) && span_in_bounds(g, b) && left_start <= SCHEMA_MAX_BYTES && left_length <= SCHEMA_MAX_BYTES - left_start && right_start <= SCHEMA_MAX_BYTES
-            && right_length <= SCHEMA_MAX_BYTES - right_start {
+    match span_in_bounds_slice(bytes, bytes_len, a) && span_in_bounds_slice(bytes, bytes_len, b) && left_start <= bytes.length && left_length <= bytes.length - left_start
+            && right_start <= bytes.length && right_length <= bytes.length - right_start {
         true -> {
             match left_start == right_start && left_length == right_length {
                 true -> 1u8,
@@ -360,7 +508,7 @@ machine span_bytes_cmp(
                         true -> left_length,
                         false -> right_length
                     };
-                    cmp_step(g, left_start, left_length, right_start, right_length, shared_length, 0u64)
+                    cmp_step(bytes, left_start, left_length, right_start, right_length, shared_length, 0u64)
                 }
             }
         },
@@ -368,7 +516,7 @@ machine span_bytes_cmp(
     }
 
     machine cmp_step(
-        g: @SchemaGraph,
+        bytes: @[u8],
         left_start: u64,
         left_length: u64,
         right_start: u64,
@@ -379,18 +527,19 @@ machine span_bytes_cmp(
         requires byte_index <= shared_length
             && shared_length <= left_length
             && shared_length <= right_length
-            && left_start <= SCHEMA_MAX_BYTES
-            && left_length <= SCHEMA_MAX_BYTES - left_start
-            && right_start <= SCHEMA_MAX_BYTES
-            && right_length <= SCHEMA_MAX_BYTES - right_start
+            && left_start <= bytes.length
+            && left_length <= bytes.length - left_start
+            && right_start <= bytes.length
+            && right_length <= bytes.length - right_start
+        reaches none
         terminates by shared_length - byte_index
     {
         transition byte_index < shared_length {
             true -> {
-                let left_byte: u8 = g.bytes[left_start + byte_index];
-                let right_byte: u8 = g.bytes[right_start + byte_index];
+                let left_byte: u8 = bytes[left_start + byte_index];
+                let right_byte: u8 = bytes[right_start + byte_index];
                 match left_byte == right_byte {
-                    true -> cmp_step(g, left_start, left_length, right_start, right_length, shared_length, byte_index + 1u64),
+                    true -> cmp_step(bytes, left_start, left_length, right_start, right_length, shared_length, byte_index + 1u64),
                     _ ->
                         match left_byte < right_byte {
                             true -> 0u8,
@@ -411,14 +560,17 @@ machine span_bytes_cmp(
     }
 }
 
-machine param_position_cmp(
-    g: @SchemaGraph,
+machine param_position_cmp_slice(
+    bytes: @[u8],
+    bytes_len: u64,
     left_owner: TextSpan,
     left_pos: u32,
     right_owner: TextSpan,
     right_pos: u32
-) -> u8 {
-    let owner_order: u8 = span_bytes_cmp(g, left_owner, right_owner);
+) -> u8
+    reaches none
+{
+    let owner_order: u8 = span_bytes_cmp_slice(bytes, bytes_len, left_owner, right_owner);
     match owner_order != 1u8 {
         true -> owner_order,
         _ ->
@@ -433,25 +585,31 @@ machine param_position_cmp(
     }
 }
 
-// Validates `SemanticSchemaGraph::from_nodes` structural invariants:
+// Validates `SemanticSchemaGraph::from_nodes` structural invariants over caller-owned slices:
 // root declaration, dependent identity/revision, parameter binders, and coverage.
-public machine schema_validate(
-    g: @SchemaGraph
-) -> u8 {
-    let root_index: u64 = g.root as u64;
-    match g.node_count > SCHEMA_MAX_NODES || g.bytes_len > SCHEMA_MAX_BYTES || g.handles_len > SCHEMA_MAX_HANDLES || g.u64s_len > SCHEMA_MAX_U64S {
+public machine schema_validate_slice(
+    hdr: SchemaGraphHeader,
+    nodes: @[SchemaNode],
+    bytes: @[u8],
+    handles: @[u32],
+    u64s_cap: u64
+) -> u8
+    reaches none
+{
+    let root_index: u64 = hdr.root as u64;
+    match hdr.node_count > nodes.length || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length || hdr.u64s_len > u64s_cap {
         true -> SCHEMA_ERR_BAD_ROOT,
         _ -> {
-            let node_count: u64 = g.node_count;
-            match root_index == 0u64 || root_index >= node_count || g.nodes[root_index].kind != NODE_DECLARATION {
+            let node_count: u64 = hdr.node_count;
+            match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
                 true -> SCHEMA_ERR_BAD_ROOT,
                 _ -> {
-                    let subj: SchemaNode = g.nodes[root_index];
+                    let subj: SchemaNode = nodes[root_index];
                     let dep_bad: bool = subj.handles_b.len > 0u32 && (!subj.identity_is_hermetic || subj.text_a.len == 0u32 || !subj.text_f.some
-                        || subj.text_f.len == 0u32 || g.source_revision.len == 0u32);
+                        || subj.text_f.len == 0u32 || hdr.source_revision.len == 0u32);
                     match dep_bad {
                         true -> SCHEMA_ERR_DEPENDENT_IDENTITY,
-                        _ -> check_nodes(g, node_count, 0u64, 0u64, subj.handles_b.len as u64)
+                        _ -> check_nodes(nodes, bytes, hdr.bytes_len, handles, hdr.handles_len, node_count, 0u64, 0u64, subj.handles_b.len as u64)
                     }
                 }
             }
@@ -459,18 +617,23 @@ public machine schema_validate(
     }
 
     machine check_nodes(
-        g: @SchemaGraph,
+        nodes: @[SchemaNode],
+        bytes: @[u8],
+        bytes_len: u64,
+        handles: @[u32],
+        handles_len: u64,
         node_count: u64,
         node_index: u64,
         param_cnt: u64,
         expected_params: u64
     ) -> u8
-        requires node_index <= node_count && param_cnt <= node_index && node_count <= SCHEMA_MAX_NODES
+        requires node_index <= node_count && param_cnt <= node_index && node_count <= nodes.length && handles_len <= handles.length
+        reaches none
         terminates by node_count - node_index
     {
         transition node_index < node_count {
             true -> {
-                let nd: SchemaNode = g.nodes[node_index];
+                let nd: SchemaNode = nodes[node_index];
                 let kind_ok: bool = match node_index == 0u64 {
                     true -> nd.kind == NODE_INVALID,
                     false -> nd.kind >= NODE_DECLARATION && nd.kind <= NODE_PARAM_REF
@@ -484,13 +647,13 @@ public machine schema_validate(
                         };
                         match nd.kind == NODE_DECLARATION {
                             true -> {
-                                let st: u8 = check_decl_params(g, node_count, nd.handles_b);
+                                let st: u8 = check_decl_params(nodes, bytes, bytes_len, handles, handles_len, node_count, nd.handles_b);
                                 match st != SCHEMA_OK {
                                     true -> st,
-                                    _ -> check_nodes(g, node_count, node_index + 1u64, next_pc, expected_params)
+                                    _ -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
                                 }
                             },
-                            _ -> check_nodes(g, node_count, node_index + 1u64, next_pc, expected_params)
+                            _ -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
                         }
                     }
                 }
@@ -504,21 +667,29 @@ public machine schema_validate(
     }
 
     machine check_decl_params(
-        g: @SchemaGraph,
+        nodes: @[SchemaNode],
+        bytes: @[u8],
+        bytes_len: u64,
+        handles: @[u32],
+        handles_len: u64,
         node_count: u64,
         refs: RangeSpan
     ) -> u8
-        requires node_count <= SCHEMA_MAX_NODES
+        requires node_count <= nodes.length && handles_len <= handles.length
+        reaches none
     {
         let start: u64 = refs.start as u64;
         let len: u64 = refs.len as u64;
-        match g.handles_len <= SCHEMA_MAX_HANDLES && start <= g.handles_len && len <= g.handles_len - start && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
-            true -> walk(g, node_count, start, len, 0u64, false, text_none(), 0u32, true),
+        match start <= handles_len && len <= handles_len - start && start <= handles.length && len <= handles.length - start {
+            true -> walk(nodes, bytes, bytes_len, handles, node_count, start, len, 0u64, false, text_none(), 0u32, true),
             _ -> SCHEMA_ERR_BAD_PARAM_BINDER
         }
 
         machine walk(
-            g: @SchemaGraph,
+            nodes: @[SchemaNode],
+            bytes: @[u8],
+            bytes_len: u64,
+            handles: @[u32],
             node_count: u64,
             start: u64,
             len: u64,
@@ -528,24 +699,46 @@ public machine schema_validate(
             previous_position: u32,
             strictly_sorted: bool
         ) -> u8
-            requires parameter_index <= len && node_count <= SCHEMA_MAX_NODES && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start
+            requires parameter_index <= len && node_count <= nodes.length && start <= handles.length && len <= handles.length - start
+            reaches none
             terminates by len - parameter_index
         {
             transition parameter_index < len {
                 true -> {
-                    let h: u64 = g.handles[start + parameter_index] as u64;
-                    match h > 0u64 && h < node_count && h < SCHEMA_MAX_NODES {
+                    let h: u64 = handles[start + parameter_index] as u64;
+                    match h > 0u64 && h < node_count {
                         true -> {
-                            let binder: SchemaNode = g.nodes[h];
+                            let binder: SchemaNode = nodes[h];
                             let missing: bool = binder.kind != NODE_PARAM_REF || binder.text_b.len == 0u32 || binder.text_d.len == 0u32 || binder.text_e.len == 0u32
-                                || binder.text_a.len == 0u32 || binder.text_c.len == 0u32 || !span_in_bounds(g, binder.text_d);
+                                || binder.text_a.len == 0u32 || binder.text_c.len == 0u32 || !span_in_bounds_slice(bytes, bytes_len, binder.text_d);
                             match missing {
                                 true -> SCHEMA_ERR_BAD_PARAM_BINDER,
                                 _ ->
                                     match !has_previous {
-                                        true -> walk(g, node_count, start, len, parameter_index + 1u64, true, binder.text_d, binder.declaration_position, true),
+                                        true ->
+                                            walk(
+                                                nodes,
+                                                bytes,
+                                                bytes_len,
+                                                handles,
+                                                node_count,
+                                                start,
+                                                len,
+                                                parameter_index + 1u64,
+                                                true,
+                                                binder.text_d,
+                                                binder.declaration_position,
+                                                true
+                                            ),
                                         _ -> {
-                                            let order: u8 = param_position_cmp(g, previous_owner, previous_position, binder.text_d, binder.declaration_position);
+                                            let order: u8 = param_position_cmp_slice(
+                                                bytes,
+                                                bytes_len,
+                                                previous_owner,
+                                                previous_position,
+                                                binder.text_d,
+                                                binder.declaration_position
+                                            );
                                             match order == 3u8 {
                                                 true -> SCHEMA_ERR_BAD_PARAM_BINDER,
                                                 _ ->
@@ -555,7 +748,10 @@ public machine schema_validate(
                                                             match strictly_sorted && order == 0u8 {
                                                                 true ->
                                                                     walk(
-                                                                        g,
+                                                                        nodes,
+                                                                        bytes,
+                                                                        bytes_len,
+                                                                        handles,
                                                                         node_count,
                                                                         start,
                                                                         len,
@@ -566,8 +762,11 @@ public machine schema_validate(
                                                                         true
                                                                     ),
                                                                 _ ->
-                                                                    match parameter_index <= SCHEMA_MAX_HANDLES - start && has_dup_param(
-                                                                            g,
+                                                                    match parameter_index <= handles.length - start && has_dup_param(
+                                                                            nodes,
+                                                                            bytes,
+                                                                            bytes_len,
+                                                                            handles,
                                                                             node_count,
                                                                             start,
                                                                             parameter_index,
@@ -578,7 +777,10 @@ public machine schema_validate(
                                                                         true -> SCHEMA_ERR_DUP_PARAM,
                                                                         _ ->
                                                                             walk(
-                                                                                g,
+                                                                                nodes,
+                                                                                bytes,
+                                                                                bytes_len,
+                                                                                handles,
                                                                                 node_count,
                                                                                 start,
                                                                                 len,
@@ -604,7 +806,10 @@ public machine schema_validate(
         }
 
         machine has_dup_param(
-            g: @SchemaGraph,
+            nodes: @[SchemaNode],
+            bytes: @[u8],
+            bytes_len: u64,
+            handles: @[u32],
             node_count: u64,
             start: u64,
             limit: u64,
@@ -612,19 +817,20 @@ public machine schema_validate(
             pos: u32,
             prior_index: u64
         ) -> bool
-            requires prior_index <= limit && node_count <= SCHEMA_MAX_NODES && start <= SCHEMA_MAX_HANDLES && limit <= SCHEMA_MAX_HANDLES - start
+            requires prior_index <= limit && node_count <= nodes.length && start <= handles.length && limit <= handles.length - start
+            reaches none
             terminates by limit - prior_index
         {
             transition prior_index < limit {
                 true -> {
-                    let prev_h: u64 = g.handles[start + prior_index] as u64;
-                    match prev_h < node_count && prev_h < SCHEMA_MAX_NODES {
+                    let prev_h: u64 = handles[start + prior_index] as u64;
+                    match prev_h < node_count {
                         true ->
-                            match g.nodes[prev_h].declaration_position == pos && span_bytes_eq(g, g.nodes[prev_h].text_d, owner) {
+                            match nodes[prev_h].declaration_position == pos && span_bytes_eq_slice(bytes, bytes_len, nodes[prev_h].text_d, owner) {
                                 true -> true,
-                                _ -> has_dup_param(g, node_count, start, limit, owner, pos, prior_index + 1u64)
+                                _ -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
                             },
-                        _ -> has_dup_param(g, node_count, start, limit, owner, pos, prior_index + 1u64)
+                        _ -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, pos, prior_index + 1u64)
                     }
                 },
                 _ -> false
@@ -633,84 +839,63 @@ public machine schema_validate(
     }
 }
 
-data GovernedFieldsState [copy] {
-    seen_mask: u64;
-    output: GovernedFieldsResult;
+public machine schema_validate(
+    g: @SchemaGraph
+) -> u8
+    reaches none
+{
+    schema_validate_slice(schema_header_of(g), @g.nodes[..], @g.bytes[..], @g.handles[..], SCHEMA_MAX_U64S)
 }
 
-// Collects and validates governed fields owned by the root declaration
-// (direct fields with `owner_case == 0` plus case payload fields whose
-// `owner_case` matches the owning case handle, with zero duplicates).
-public machine schema_governed_fields(
-    g: @SchemaGraph
-) -> GovernedFieldsResult {
-    mutable state: GovernedFieldsState = GovernedFieldsState {
-        seen_mask: 0u64,
-        output: GovernedFieldsResult {
-            status: SCHEMA_OK,
-            count: 0u64,
-            fields: [
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32
-            ]
-        }
-    };
-    let root_index: u64 = g.root as u64;
-    match g.node_count > SCHEMA_MAX_NODES || g.handles_len > SCHEMA_MAX_HANDLES {
+machine clear_seen_slice(
+    seen: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len && len <= seen.length
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
         true -> {
-            state.output.status = SCHEMA_ERR_BAD_ROOT;
-            state.output
+            seen[idx] = false;
+            clear_seen_slice(seen, idx + 1u64, len)
         },
+        _ -> {}
+    }
+}
+
+// Collects and validates governed fields owned by the root declaration into caller-owned slices
+// (direct fields with `owner_case == 0` plus case payload fields whose `owner_case` matches
+// the owning case handle, with zero duplicates via `seen: @mutable [bool]`).
+public machine schema_governed_fields_slice(
+    hdr: SchemaGraphHeader,
+    nodes: @[SchemaNode],
+    handles: @[u32],
+    seen: @mutable [bool],
+    fields_out: @mutable [u32]
+) -> GovernedFieldsSliceResult
+    reaches none
+{
+    mutable count: u64 = 0u64;
+    let root_index: u64 = hdr.root as u64;
+    match hdr.node_count > nodes.length || hdr.handles_len > handles.length || hdr.node_count > seen.length {
+        true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
         _ -> {
-            let node_count: u64 = g.node_count;
-            match root_index == 0u64 || root_index >= node_count || g.nodes[root_index].kind != NODE_DECLARATION {
-                true -> {
-                    state.output.status = SCHEMA_ERR_BAD_ROOT;
-                    state.output
-                },
+            let node_count: u64 = hdr.node_count;
+            match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
+                true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
                 _ -> {
-                    let mems: RangeSpan = g.nodes[root_index].handles_a;
+                    clear_seen_slice(seen, 0u64, node_count);
+                    let mems: RangeSpan = nodes[root_index].handles_a;
                     let start: u64 = mems.start as u64;
                     let len: u64 = mems.len as u64;
-                    match start <= g.handles_len && len <= g.handles_len - start && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start {
+                    match start <= hdr.handles_len && len <= hdr.handles_len - start && start <= handles.length && len <= handles.length - start {
                         true -> {
-                            state.output.status = walk_members(g, node_count, start, len, 0u64, @mutable state);
-                            state.output
+                            let st: u8 = walk_members(nodes, handles, hdr.handles_len, node_count, start, len, 0u64, seen, fields_out, @mutable count);
+                            GovernedFieldsSliceResult { status: st, count: count }
                         },
-                        _ -> {
-                            state.output.status = SCHEMA_ERR_BAD_MEMBER;
-                            state.output
-                        }
+                        _ -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_MEMBER, count: 0u64 }
                     }
                 }
             }
@@ -718,22 +903,24 @@ public machine schema_governed_fields(
     }
 
     machine push_unique(
-        state: @mutable GovernedFieldsState,
+        seen: @mutable [bool],
+        fields_out: @mutable [u32],
+        count: @mutable u64,
         field_handle: u32,
         field_slot: u64
     ) -> u8
-        requires field_slot < SCHEMA_MAX_NODES
+        requires field_slot < seen.length
+        reaches none
     {
-        let bit: u64 = 1u64 << field_slot;
-        match (state.seen_mask & bit) != 0u64 {
+        match seen[field_slot] {
             true -> SCHEMA_ERR_DUP_FIELD,
             _ -> {
-                let field_count: u64 = state.output.count;
-                match field_count < 32u64 {
+                let field_count: u64 = $count;
+                match field_count < fields_out.length {
                     true -> {
-                        state.seen_mask = state.seen_mask | bit;
-                        state.output.fields[field_count] = field_handle;
-                        state.output.count = field_count + 1u64;
+                        seen[field_slot] = true;
+                        fields_out[field_count] = field_handle;
+                        $count = field_count + 1u64;
                         SCHEMA_OK
                     },
                     _ -> SCHEMA_ERR_BAD_MEMBER
@@ -743,29 +930,39 @@ public machine schema_governed_fields(
     }
 
     machine walk_members(
-        g: @SchemaGraph,
+        nodes: @[SchemaNode],
+        handles: @[u32],
+        handles_len: u64,
         node_count: u64,
         start: u64,
         len: u64,
         member_index: u64,
-        state: @mutable GovernedFieldsState
+        seen: @mutable [bool],
+        fields_out: @mutable [u32],
+        count: @mutable u64
     ) -> u8
-        requires member_index <= len && node_count <= SCHEMA_MAX_NODES && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start
+        requires member_index <= len
+            && node_count <= nodes.length
+            && node_count <= seen.length
+            && handles_len <= handles.length
+            && start <= handles.length
+            && len <= handles.length - start
+        reaches none
         terminates by len - member_index
     {
         transition member_index < len {
             true -> {
-                let member_handle: u32 = g.handles[start + member_index];
+                let member_handle: u32 = handles[start + member_index];
                 let member_slot: u64 = member_handle as u64;
-                match member_slot > 0u64 && member_slot < node_count && member_slot < SCHEMA_MAX_NODES {
+                match member_slot > 0u64 && member_slot < node_count {
                     true -> {
-                        let nd: SchemaNode = g.nodes[member_slot];
+                        let nd: SchemaNode = nodes[member_slot];
                         match nd.kind == NODE_FIELD && nd.owner_case == 0u32 {
                             true -> {
-                                let st: u8 = push_unique(state, member_handle, member_slot);
+                                let st: u8 = push_unique(seen, fields_out, count, member_handle, member_slot);
                                 match st != SCHEMA_OK {
                                     true -> st,
-                                    _ -> walk_members(g, node_count, start, len, member_index + 1u64, state)
+                                    _ -> walk_members(nodes, handles, handles_len, node_count, start, len, member_index + 1u64, seen, fields_out, count)
                                 }
                             },
                             _ ->
@@ -773,13 +970,35 @@ public machine schema_governed_fields(
                                     true -> {
                                         let pstart: u64 = nd.handles_a.start as u64;
                                         let plen: u64 = nd.handles_a.len as u64;
-                                        match g.handles_len <= SCHEMA_MAX_HANDLES && pstart <= g.handles_len && plen <= g.handles_len - pstart
-                                                && pstart <= SCHEMA_MAX_HANDLES && plen <= SCHEMA_MAX_HANDLES - pstart {
+                                        match pstart <= handles_len && plen <= handles_len - pstart && pstart <= handles.length && plen <= handles.length - pstart {
                                             true -> {
-                                                let cst: u8 = walk_payloads(g, node_count, member_handle, pstart, plen, 0u64, state);
+                                                let cst: u8 = walk_payloads(
+                                                    nodes,
+                                                    handles,
+                                                    node_count,
+                                                    member_handle,
+                                                    pstart,
+                                                    plen,
+                                                    0u64,
+                                                    seen,
+                                                    fields_out,
+                                                    count
+                                                );
                                                 match cst != SCHEMA_OK {
                                                     true -> cst,
-                                                    _ -> walk_members(g, node_count, start, len, member_index + 1u64, state)
+                                                    _ ->
+                                                        walk_members(
+                                                            nodes,
+                                                            handles,
+                                                            handles_len,
+                                                            node_count,
+                                                            start,
+                                                            len,
+                                                            member_index + 1u64,
+                                                            seen,
+                                                            fields_out,
+                                                            count
+                                                        )
                                                 }
                                             },
                                             _ -> SCHEMA_ERR_BAD_MEMBER
@@ -797,33 +1016,37 @@ public machine schema_governed_fields(
     }
 
     machine walk_payloads(
-        g: @SchemaGraph,
+        nodes: @[SchemaNode],
+        handles: @[u32],
         node_count: u64,
         case_h: u32,
         start: u64,
         len: u64,
         payload_index: u64,
-        state: @mutable GovernedFieldsState
+        seen: @mutable [bool],
+        fields_out: @mutable [u32],
+        count: @mutable u64
     ) -> u8
-        requires payload_index <= len && node_count <= SCHEMA_MAX_NODES && start <= SCHEMA_MAX_HANDLES && len <= SCHEMA_MAX_HANDLES - start
+        requires payload_index <= len && node_count <= nodes.length && node_count <= seen.length && start <= handles.length && len <= handles.length - start
+        reaches none
         terminates by len - payload_index
     {
         transition payload_index < len {
             true -> {
-                let payload_handle: u32 = g.handles[start + payload_index];
+                let payload_handle: u32 = handles[start + payload_index];
                 let payload_slot: u64 = payload_handle as u64;
-                match payload_slot > 0u64 && payload_slot < node_count && payload_slot < SCHEMA_MAX_NODES {
+                match payload_slot > 0u64 && payload_slot < node_count {
                     true ->
-                        match g.nodes[payload_slot].kind != NODE_FIELD {
+                        match nodes[payload_slot].kind != NODE_FIELD {
                             true -> SCHEMA_ERR_BAD_MEMBER,
                             _ ->
-                                match g.nodes[payload_slot].owner_case != case_h {
+                                match nodes[payload_slot].owner_case != case_h {
                                     true -> SCHEMA_ERR_WRONG_CASE_OWNER,
                                     _ -> {
-                                        let st: u8 = push_unique(state, payload_handle, payload_slot);
+                                        let st: u8 = push_unique(seen, fields_out, count, payload_handle, payload_slot);
                                         match st != SCHEMA_OK {
                                             true -> st,
-                                            _ -> walk_payloads(g, node_count, case_h, start, len, payload_index + 1u64, state)
+                                            _ -> walk_payloads(nodes, handles, node_count, case_h, start, len, payload_index + 1u64, seen, fields_out, count)
                                         }
                                     }
                                 }
@@ -834,4 +1057,23 @@ public machine schema_governed_fields(
             _ -> SCHEMA_OK
         }
     }
+}
+
+public machine schema_governed_fields(
+    g: @SchemaGraph
+) -> GovernedFieldsResult
+    reaches none
+{
+    mutable seen: [bool; 16];
+    mutable output: GovernedFieldsResult = zero_value::<GovernedFieldsResult>();
+    let res: GovernedFieldsSliceResult = schema_governed_fields_slice(
+        schema_header_of(g),
+        @g.nodes[..],
+        @g.handles[..],
+        @mutable seen[..],
+        @mutable output.fields[..]
+    );
+    output.status = res.status;
+    output.count = res.count;
+    output
 }
