@@ -72,12 +72,36 @@ pub(in crate::planning::package_review) fn reviewed_services(
             return Err(incomplete());
         }
         // `ServiceId` is 1-based while `service_owners` is a dense 0-based table.
-        let owner_raw = declarations
+        let Some(owner_raw) = declarations
             .service_owners
             .get((service.id.get() - 1) as usize)
             .copied()
             .flatten()
-            .ok_or_else(incomplete)?;
+        else {
+            if let Some(intrinsic_name @ ("MachineControl" | "PortIo")) =
+                module.identities.text(service.identity)
+            {
+                let mut digest = [0u8; 32];
+                for (index, byte) in b"core/hardware/assembly.omg".iter().enumerate() {
+                    digest[index] = *byte;
+                }
+                let declaration = PackageReviewNominalIdentity {
+                    owner: PackageReviewNominalOwner::ToolchainSource(
+                        PackageReviewToolchainSourceIdentity { digest },
+                    ),
+                    path: format!("core/hardware/assembly.omg::{intrinsic_name}"),
+                };
+                reviewed.push(ReviewedService {
+                    id: service.id,
+                    identity: PackageReviewServiceIdentity {
+                        declaration,
+                        application: None,
+                    },
+                });
+                continue;
+            }
+            return Err(incomplete());
+        };
         let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
             syntax
                 .resolved
@@ -420,7 +444,14 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         );
         let provider_declaration =
             nominal_identity_from_parts(conf_file, &conf_path, exact_toolchain_sources)?;
-        let realizing_package = plan.origin_package_identity.or(Some(package));
+        let realizing_package = if matches!(
+            provider_declaration.owner,
+            PackageReviewNominalOwner::ToolchainSource(_)
+        ) {
+            None
+        } else {
+            plan.origin_package_identity.or(Some(package))
+        };
 
         // Record the covered ServiceId if present in `reviewed_services`.
         let matched_service = reviewed_services
@@ -547,7 +578,8 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                             },
                         });
                     }
-                    syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                    syntax_trees::item::TypeParameterKind::Const { type_reference }
+                    | syntax_trees::item::TypeParameterKind::Value { type_reference } => {
                         let canonical =
                             callables::declared_type(declarations, files, type_reference, None)?;
                         static_parameters.push(PackagePolicyTypeParameter {
@@ -568,24 +600,41 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             if source_params.len() != surface_method.parameter_count {
                 return Err(incomplete());
             }
+            let use_conf_signature = conf_machine.is_some()
+                && conf_params.is_some_and(|list| list.len() == source_params.len());
+            let active_lifetime_names = if use_conf_signature {
+                &conf_machine.unwrap().lifetime_parameters
+            } else {
+                &signature.lifetime_parameters
+            };
+            let active_sig_type_params = if use_conf_signature {
+                ast.items
+                    .type_parameters(conf_machine.unwrap().type_parameters)
+            } else {
+                sig_type_params
+            };
             let mut lifetimes = ProviderRegions {
-                names: &signature.lifetime_parameters,
-                count: signature.lifetime_parameters.len(),
+                names: active_lifetime_names,
+                count: active_lifetime_names.len(),
             };
             let mut parameters = Vec::with_capacity(source_params.len());
             for (index, &param_handle) in source_params.iter().enumerate() {
                 let param = ast.items.state_parameter(param_handle);
                 // Prefer the conformance member's parameter type when present so
                 // concrete specializations on the provider override the trait's abstract type.
-                let preferred_ref = conf_params
-                    .and_then(|list| list.get(index))
-                    .map(|&handle| ast.items.state_parameter(handle).type_reference)
-                    .unwrap_or(param.type_reference);
+                let preferred_ref = if use_conf_signature {
+                    conf_params
+                        .and_then(|list| list.get(index))
+                        .map(|&handle| ast.items.state_parameter(handle).type_reference)
+                        .unwrap_or(param.type_reference)
+                } else {
+                    param.type_reference
+                };
                 let canonical = provider_member_type(
                     declarations,
                     files,
                     trait_type_params,
-                    sig_type_params,
+                    active_sig_type_params,
                     preferred_ref,
                     &mut lifetimes,
                     false,
@@ -599,10 +648,14 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 });
             }
             let result = if surface_method.has_result {
-                let preferred_ref = conf_state
-                    .map(|state| state.return_type)
-                    .filter(|handle| handle.is_valid())
-                    .unwrap_or(signature.return_type);
+                let preferred_ref = if use_conf_signature {
+                    conf_state
+                        .map(|state| state.return_type)
+                        .filter(|handle| handle.is_valid())
+                        .unwrap_or(signature.return_type)
+                } else {
+                    signature.return_type
+                };
                 if !preferred_ref.is_valid() {
                     return Err(incomplete());
                 }
@@ -610,7 +663,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     declarations,
                     files,
                     trait_type_params,
-                    sig_type_params,
+                    active_sig_type_params,
                     preferred_ref,
                     &mut lifetimes,
                     true,
@@ -760,7 +813,11 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 admitted_same_stack_bytes: row.admitted_same_stack_bytes,
                 binding: PackagePolicyProviderBinding::CheckedAdapter {
                     machine_identity: machine_id_text,
-                    machine_package_identity: machine_package_identity.or(realizing_package),
+                    machine_package_identity: if realizing_package.is_none() {
+                        None
+                    } else {
+                        machine_package_identity.or(realizing_package)
+                    },
                 },
                 compiler_intrinsic_execution: None,
                 installation_reach: None,

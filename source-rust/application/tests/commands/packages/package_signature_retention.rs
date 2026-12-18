@@ -1214,3 +1214,100 @@ public boundary trait PublicEntry: |calling|::Calling<PrivatePolicy<Box<u64>, 8>
         "{diagnostic}"
     );
 }
+
+#[test]
+fn retains_outcome_contracts_cross_width_comparisons_and_domain_aliases() {
+    let update = [
+        "packages",
+        "update",
+        "--offline",
+        "--target",
+        "macos_x86_64",
+        "--dangerously-accept-all",
+    ];
+    let positive = project::stage(
+        "pkgrev-tail-contracts-pos",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"public data Outcome [copy] { case Ok; case Err; }
+public data Item [copy] { code: u64; }
+public data Pair [copy] { items: [Item; 2]; }
+data Counter [copy] { value: u32; }
+data StepFn<S> = machine(state: @mutable S) -> u32 reaches none;
+data Stepper<'a, some S> {
+    state: @'a mutable S;
+    step: StepFn<S>;
+}
+machine read_counter(c: @mutable Counter) -> u32 { c.value }
+machine invoke_stepper(stepper: @mutable Stepper) -> u32 { (stepper.step)(stepper.state) }
+
+
+public machine pick(value: u32) -> Outcome
+ensures Outcome::Ok -> { value >= 5 }
+{
+    transition value >= 5 {
+        true -> Outcome::Ok,
+        false -> Outcome::Err,
+    }
+}
+
+public machine read_slice(values: @[u64], position: i32) -> u64
+requires 0 <= position && position < values.length
+{
+    values[position]
+}
+
+public machine make_pair(code: u64) -> Pair
+ensures result.items[0].code == 7 && result.items[1].code == code
+{
+    Pair { items: [Item { code: 7 }, Item { code: code }] }
+}
+
+public domain f64::TravelTime;
+machine overloaded(value: f64) -> f64 { value }
+machine overloaded(value: f64) -> f64 in TravelTime { value as +TravelTime }
+
+public machine observe(value: f64) -> f64 in TravelTime {
+    mutable c: Counter = Counter { value: 42 };
+    mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
+    let _step: u32 = invoke_stepper(@mutable s);
+    let first: f64 = overloaded(value);
+    overloaded(first)
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
+    assert!(accepted, "{diagnostic}");
+    let lock = std::fs::read_to_string(positive.path().join("omega.lock")).unwrap();
+    assert!(
+        lock.contains("omega-policy-decisions") && lock.contains("decisions 0"),
+        "expected clean accepted package review lock:\n{lock}"
+    );
+
+    let negative = project::stage(
+        "pkgrev-tail-contracts-neg",
+        &[
+            ("build.omg", PACKAGE_BUILD),
+            (
+                "main.omg",
+                r#"public data Outcome [copy] { case Ok; case Err; }
+public machine bad_pick(value: u32) -> Outcome
+ensures Outcome::Ok -> { value >= 5 }
+{
+    Outcome::Ok
+}
+"#,
+            ),
+        ],
+    );
+    let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
+    assert!(
+        !accepted,
+        "unproved outcome-specific contract must fail closed"
+    );
+    assert!(!diagnostic.is_empty(), "expected refusal diagnostic");
+}

@@ -155,7 +155,7 @@ pub(super) fn layout_query_operand(
     })
 }
 
-fn target_dependent_const_expression(
+pub(super) fn target_dependent_const_expression(
     declarations: &PackageDeclarations,
     files: &SourceMap,
     owner_path: &str,

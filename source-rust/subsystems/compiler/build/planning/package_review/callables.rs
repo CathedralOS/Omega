@@ -40,6 +40,7 @@ impl Inventory<'_> {
         identity: PackageReviewNominalIdentity,
         role: PackagePolicyCallableRole,
         entry: MachineId,
+        owner_lifetimes: &[syntax_trees::identifier::Identifier],
     ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
         let syntax = &self.declarations.syntax.ast;
         let module = self.module;
@@ -101,9 +102,13 @@ impl Inventory<'_> {
                 }
             }
         }
+        let mut combined_lifetimes: Vec<syntax_trees::identifier::Identifier> =
+            Vec::with_capacity(owner_lifetimes.len() + machine.lifetime_parameters.len());
+        combined_lifetimes.extend_from_slice(owner_lifetimes);
+        combined_lifetimes.extend_from_slice(&machine.lifetime_parameters);
         let mut lifetimes = SignatureRegions {
-            names: &machine.lifetime_parameters,
-            count: machine.lifetime_parameters.len(),
+            names: &combined_lifetimes,
+            count: combined_lifetimes.len(),
             public_owner: machine.is_public.then_some(identity.path.as_str()),
         };
         let mut contracts =
@@ -2017,7 +2022,18 @@ pub(super) fn declared_type(
             }
             let (name, public) = match syntax.ast.root_item(handle) {
                 Item::Data(data)
-                    if data.generic_instance.is_none() && data.type_parameters.is_empty() =>
+                    if data.generic_instance.is_none()
+                        && syntax
+                            .ast
+                            .items
+                            .type_parameters(data.type_parameters)
+                            .iter()
+                            .all(|param| {
+                                matches!(
+                                    param.kind,
+                                    syntax_trees::item::TypeParameterKind::SomeType
+                                )
+                            }) =>
                 {
                     (&data.name, data.is_public)
                 }
@@ -2056,11 +2072,57 @@ pub(super) fn declared_type(
             constraints,
         } = syntax.ast.type_references.type_reference(constrained)
         {
-            for ordinal in 0..syntax.ast.type_references.constraints(*constraints).len() {
-                let symbol = syntax
-                    .resolved
-                    .constraint_domain(&syntax.dense_index, constrained, ordinal)
-                    .ok_or_else(|| unavailable("a resolved domain constraint"))?;
+            for (ordinal, constraint) in syntax
+                .ast
+                .type_references
+                .constraints(*constraints)
+                .iter()
+                .enumerate()
+            {
+                let symbol = if let Some(symbol) =
+                    syntax
+                        .resolved
+                        .constraint_domain(&syntax.dense_index, constrained, ordinal)
+                {
+                    symbol
+                } else {
+                    let subject_carrier = syntax
+                        .type_reference_type(*base_type)
+                        .map(|ty| syntax.typed.type_pool.peel_references(ty))
+                        .ok_or_else(|| unavailable("a resolved domain constraint"))?;
+                    let lookup_name = constraint
+                        .name
+                        .as_str(&syntax.ast)
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or_default();
+                    let mut domain_matches = syntax
+                        .ast
+                        .root_item_handles()
+                        .iter()
+                        .copied()
+                        .filter_map(|handle| {
+                            let Item::Domain(candidate) = syntax.ast.root_item(handle) else {
+                                return None;
+                            };
+                            let sym = syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
+                            let target = syntax
+                                .type_reference_type(candidate.target_type)
+                                .map(|ty| syntax.typed.type_pool.peel_references(ty))?;
+                            if target == subject_carrier
+                                && (candidate.name.as_str(&syntax.ast) == lookup_name
+                                    || syntax.resolved.domain_named(sym.raw(), lookup_name))
+                            {
+                                Some(sym)
+                            } else {
+                                None
+                            }
+                        });
+                    match (domain_matches.next(), domain_matches.next()) {
+                        (Some(sym), None) => sym,
+                        _ => return Err(unavailable("a resolved domain constraint")),
+                    }
+                };
                 let mut owners = syntax
                     .ast
                     .root_item_handles()

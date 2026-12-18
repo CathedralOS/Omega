@@ -33,6 +33,14 @@ fn reachable_from_retained(
                 pending.push(call.inputs.callee);
             }
         }
+        for block in &body.blocks {
+            if let Some((_, terminal_psi::ExternalReach::Machine(callee))) =
+                block.terminator.external_reach()
+                && !visited.contains(&callee)
+            {
+                pending.push(callee);
+            }
+        }
         for formation in &body.call_formations {
             if let Some(callee) = formation.tail_callee
                 && !visited.contains(&callee)
@@ -42,7 +50,8 @@ fn reachable_from_retained(
         }
         if let Some(original) = module.unoptimized_machine_behavior(machine_id) {
             for operation in &original.operations {
-                if let terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { callee, .. } =
+                if let terminal_psi::UnoptimizedBehaviorOperation::Invocation { callee, .. }
+                | terminal_psi::UnoptimizedBehaviorOperation::NominalCleanup { callee, .. } =
                     operation
                     && !visited.contains(callee)
                 {
@@ -129,7 +138,10 @@ fn check_internal_helper(
     {
         return Err(missing());
     }
-    let has_effects = writes_nonempty
+    let has_ambient_effects = !reach.is_empty()
+        || !entries.is_empty()
+        || !contract.published_service_ceiling.is_empty()
+        || !contract.published_synchronous_entries.is_empty()
         || suspends
         || blocks
         || contract.published_may_suspend
@@ -137,6 +149,18 @@ fn check_internal_helper(
         || !contract.crash_routes.is_empty()
         || contract.termination != semantic_vocabulary::Termination::Terminates
         || body.callable_invocations().next().is_some();
+    let exposed_indirectly = module
+        .execution
+        .callables
+        .descriptors
+        .iter()
+        .any(|descriptor| descriptor.machine == instance)
+        || module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| candidate.candidate == instance);
+    let has_effects = has_ambient_effects || (writes_nonempty && exposed_indirectly);
     if has_effects && !reachable_from_retained.contains(&instance) {
         return Err(missing());
     }
@@ -174,7 +198,12 @@ pub(super) fn project(
     let mut candidates = Vec::new();
     let mut callables = Vec::new();
     let mut retained = Vec::new();
-    let mut entries = Vec::new();
+    let mut entries: Vec<(
+        &syntax_trees::item::Machine,
+        PackageReviewNominalIdentity,
+        semantic_vocabulary::MachineId,
+        &[syntax_trees::identifier::Identifier],
+    )> = Vec::new();
     let mut generic_public_entries = Vec::new();
     let mut deferred_helpers = Vec::new();
     let mut public_data = Vec::new();
@@ -294,7 +323,7 @@ pub(super) fn project(
                     .map(|(_, body)| *body)
                 {
                     retained.push(body);
-                    entries.push((machine, identity, body));
+                    entries.push((machine, identity, body, &[]));
                 } else if machine.is_public && !machine.type_parameters.is_empty() {
                     generic_public_entries.push((machine, identity));
                 } else {
@@ -335,7 +364,12 @@ pub(super) fn project(
                             member_identity.path.push_str(member.name.as_str(ast));
                             retained.push(instance);
                             retained_members.push(instance);
-                            entries.push((member, member_identity, instance));
+                            entries.push((
+                                member,
+                                member_identity,
+                                instance,
+                                &witness.lifetime_parameters,
+                            ));
                         }
                     }
                 }
@@ -389,7 +423,12 @@ pub(super) fn project(
                                 member_identity.path.push_str(member.name.as_str(ast));
                                 retained.push(instance);
                                 retained_members.push(instance);
-                                entries.push((member, member_identity, instance));
+                                entries.push((
+                                    member,
+                                    member_identity,
+                                    instance,
+                                    &witness.lifetime_parameters,
+                                ));
                             }
                         }
                     }
@@ -458,6 +497,9 @@ pub(super) fn project(
             Item::TypeAlias(alias) => {
                 type_aliases.push(super::extent::alias(declarations, files, identity, alias)?)
             }
+            Item::Measure(_) => {}
+            Item::Machine(machine)
+                if !machine.is_public && machine.boundary && machine.bodyless => {}
             _ => return Err(unavailable(format!("the complete declaration of {path}"))),
         }
     }
@@ -472,8 +514,10 @@ pub(super) fn project(
         let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
             return Err(incomplete());
         };
-        let mut hooks = entries.iter().filter(|(_, _, candidate)| candidate == body);
-        let (Some((hook, identity, _)), None) = (hooks.next(), hooks.next()) else {
+        let mut hooks = entries
+            .iter()
+            .filter(|(_, _, candidate, _)| candidate == body);
+        let (Some((hook, identity, _, _)), None) = (hooks.next(), hooks.next()) else {
             return Err(incomplete());
         };
         let state = ast.items.state(
@@ -541,6 +585,7 @@ pub(super) fn project(
         build_identity.clone(),
         PackagePolicyCallableRole::Build,
         entry,
+        &[],
     )?);
     let reachable = reachable_from_retained(module, &retained);
     let mut checked_helpers = Vec::with_capacity(deferred_helpers.len());
@@ -556,17 +601,49 @@ pub(super) fn project(
         files,
     };
     let mut public_retained_ids: Vec<semantic_vocabulary::MachineId> = Vec::new();
-    for (machine, identity, body) in entries {
+    for (machine, identity, body, owner_lifetimes) in entries {
         let role = if machine.is_public {
             public_retained_ids.push(body);
             PackagePolicyCallableRole::Public
         } else {
             PackagePolicyCallableRole::PrivateChecked
         };
-        callables.push(inventory.callable(machine, identity, role, body)?);
+        callables.push(inventory.callable(machine, identity, role, body, owner_lifetimes)?);
     }
     for (machine, identity) in generic_public_entries {
         callables.push(inventory.public_generic_callable(machine, identity)?);
+    }
+    let mut duplicate_paths: Vec<String> = Vec::new();
+    for (index, callable) in callables.iter().enumerate() {
+        if callables[index + 1..]
+            .iter()
+            .any(|other| other.identity == callable.identity)
+            && !duplicate_paths.contains(&callable.identity.path)
+        {
+            duplicate_paths.push(callable.identity.path.clone());
+        }
+    }
+    if !duplicate_paths.is_empty() {
+        for callable in &mut callables {
+            if duplicate_paths.contains(&callable.identity.path) {
+                let params: Vec<&str> = callable
+                    .parameters
+                    .iter()
+                    .map(|param| param.type_identity.canonical.as_str())
+                    .collect();
+                let result = callable
+                    .return_type
+                    .as_ref()
+                    .map(|ty| ty.canonical.as_str())
+                    .unwrap_or("unit");
+                callable.identity.path = format!(
+                    "{}#({})->({})",
+                    callable.identity.path,
+                    params.join(","),
+                    result
+                );
+            }
+        }
     }
     callables.sort_by(|left, right| left.identity.cmp(&right.identity));
     let policy = &checked.prepared.policy;
@@ -838,7 +915,7 @@ pub(super) fn project(
             &program,
             roots.iter().copied(),
         )?;
-        Ok::<_, String>((program, reachable))
+        Ok::<_, String>((program, reachable, called_internally))
     });
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
@@ -940,11 +1017,25 @@ pub(super) fn project(
                             if !is_reviewed_machine(body.id) {
                                 return true;
                             }
-                            let Ok((program, reachable)) = origins.as_ref() else {
+                            let Ok((program, reachable, called_internally)) = origins.as_ref() else {
                                 return true;
                             };
+                            let is_dead_private = !public_retained_ids.contains(&body.id)
+                                && called_internally.binary_search(&body.id).is_err()
+                                && !module
+                                    .execution
+                                    .callables
+                                    .descriptors
+                                    .iter()
+                                    .any(|desc| desc.machine == body.id)
+                                && !boundary_implementations
+                                    .iter()
+                                    .any(|binding| binding.machine == body.id);
                             match reachable.operation(body.id, operation.id) {
                                 Ok(Some(reached)) => {
+                                    if is_dead_private && reached.selected_machines.is_empty() {
+                                        return false;
+                                    }
                                     return !reached.targets_are_resolved()
                                         || reached
                                             .selected_machines
