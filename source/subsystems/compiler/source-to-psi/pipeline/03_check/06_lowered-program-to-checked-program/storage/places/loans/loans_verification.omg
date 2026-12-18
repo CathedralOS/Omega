@@ -1187,6 +1187,28 @@ machine borrowed_storage_worklist_step(
     }
 }
 
+public machine structural_type_has_borrowed_storage_into(
+    type_nodes: @[StructuralTypeNode],
+    type_count: u64,
+    type_children: @[StructuralTypeChild],
+    target_type: u64,
+    worklist: @mutable [u64]
+) -> bool
+    requires type_count <= type_nodes.length
+{
+    match worklist.length == 0u64 {
+        true -> true,
+        false -> {
+            worklist[0u64] = target_type;
+            let step_budget: u64 = match worklist.length <= 1048576u64 {
+                true -> worklist.length,
+                false -> 1048576u64
+            };
+            borrowed_storage_worklist_step(type_nodes, type_count, type_children, worklist, 1u64, step_budget)
+        }
+    }
+}
+
 public machine structural_type_has_borrowed_storage(
     type_nodes: @[StructuralTypeNode],
     type_count: u64,
@@ -1196,8 +1218,7 @@ public machine structural_type_has_borrowed_storage(
     requires type_count <= type_nodes.length
 {
     mutable worklist: [u64; 64];
-    worklist[0u64] = target_type;
-    borrowed_storage_worklist_step(type_nodes, type_count, type_children, @mutable worklist[..], 1u64, 64u64)
+    structural_type_has_borrowed_storage_into(type_nodes, type_count, type_children, target_type, @mutable worklist[..])
 }
 
 machine find_child_field_type_step(

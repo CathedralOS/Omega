@@ -84,7 +84,7 @@ public data LeafWalkResult [copy] {
     visited_count: u64;
 }
 
-data InlineFrame [copy] {
+public data InlineFrame [copy] {
     kind: u8;
     owner_type: u64;
     cur: u64;
@@ -93,7 +93,7 @@ data InlineFrame [copy] {
     case_end: u64;
 }
 
-data WalkFrame [copy] {
+public data WalkFrame [copy] {
     kind: u8;
     elem_type: u64;
     cur: u64;
@@ -595,6 +595,19 @@ machine inline_dfs_step(
     }
 }
 
+public machine inline_array_element_into(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    elem_type: u64,
+    memo: @mutable [u8],
+    stack: @mutable [InlineFrame]
+) -> InlineCheckResult
+    requires decls.length <= memo.length
+{
+    inline_dfs_step(decls, fields, cases, memo, stack, 0u64, true, elem_type, false, false, 1048576u64)
+}
+
 public machine inline_array_element(
     decls: @[TypeDecl],
     fields: @[FieldDecl],
@@ -605,7 +618,7 @@ public machine inline_array_element(
     requires decls.length <= memo.length
 {
     mutable stack: [InlineFrame; 64];
-    inline_dfs_step(decls, fields, cases, memo, @mutable stack[..], 0u64, true, elem_type, false, false, 1048576u64)
+    inline_array_element_into(decls, fields, cases, elem_type, memo, @mutable stack[..])
 }
 
 machine zero_memo(
@@ -1327,6 +1340,189 @@ machine walk_stack_step(
     }
 }
 
+// 1:1 port of `leaves.rs::any_leaf` using caller-owned mutable path buffer,
+// shared memo table, and caller-owned DFS stacks.
+public machine walk_any_leaf_into(
+    decls: @[TypeDecl],
+    fields: @[FieldDecl],
+    cases: @[CaseDecl],
+    shape: PlaceShape,
+    path_buf: @mutable [|lin|::Segment],
+    initial_len: u64,
+    est_offsets: @[u64],
+    est_segs: @[|lin|::Segment],
+    est_count: u64,
+    target_offsets: @[u64],
+    target_segs: @[|lin|::Segment],
+    target_count: u64,
+    memo: @mutable [u8],
+    inline_stack: @mutable [InlineFrame],
+    walk_stack: @mutable [WalkFrame]
+) -> LeafWalkResult
+    requires initial_len <= path_buf.length
+    requires decls.length <= memo.length
+    requires est_count < est_offsets.length
+    requires target_count < target_offsets.length
+{
+    zero_memo(memo, 0u64, decls.length);
+    let init: LeafWalkResult = LeafWalkResult {
+        status: |lin|::STATUS_OK,
+        matched: false,
+        visited_count: 0u64
+    };
+    match shape.kind == PLACE_SHAPE_LEAF {
+        true -> visit_leaf(path_buf, initial_len, target_offsets, target_segs, target_count, init),
+        false ->
+            match walk_stack.length == 0u64 {
+                true -> LeafWalkResult {
+                        status: |lin|::STATUS_BUFFER_TOO_SMALL,
+                        matched: false,
+                        visited_count: 0u64
+                    },
+                false ->
+                    match shape.kind == PLACE_SHAPE_ARRAY_WINDOW {
+                        true ->
+                            match shape.b <= shape.c {
+                                false -> LeafWalkResult {
+                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                        matched: false,
+                                        visited_count: 0u64
+                                    },
+                                true -> {
+                                    let popped_len: u64 = match initial_len > 0u64 {
+                                        true -> initial_len - 1u64,
+                                        false -> 0u64
+                                    };
+                                    let check: InlineCheckResult = match shape.c - shape.b > 1u64 {
+                                        true -> inline_array_element_into(decls, fields, cases, shape.a, memo, inline_stack),
+                                        false -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false }
+                                    };
+                                    match check.status == |lin|::STATUS_OK {
+                                        false -> LeafWalkResult { status: check.status, matched: false, visited_count: 0u64 },
+                                        true ->
+                                            match shape.c - shape.b > 1u64 && check.is_inline && path_in_table(
+                                                    path_buf,
+                                                    popped_len,
+                                                    est_offsets,
+                                                    est_segs,
+                                                    0u64,
+                                                    est_count
+                                                ) {
+                                                true -> init,
+                                                false -> {
+                                                    walk_stack[0u64] = WalkFrame {
+                                                        kind: WFRAME_ARRAY,
+                                                        elem_type: shape.a,
+                                                        cur: shape.b,
+                                                        end: shape.c,
+                                                        case_cur: 0u64,
+                                                        case_end: 0u64,
+                                                        path_depth: popped_len
+                                                    };
+                                                    walk_stack_step(
+                                                        decls,
+                                                        fields,
+                                                        cases,
+                                                        path_buf,
+                                                        est_offsets,
+                                                        est_segs,
+                                                        est_count,
+                                                        target_offsets,
+                                                        target_segs,
+                                                        target_count,
+                                                        memo,
+                                                        walk_stack,
+                                                        1u64,
+                                                        init,
+                                                        1048576u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match shape.kind == PLACE_SHAPE_TYPED {
+                                true -> {
+                                    walk_stack[0u64] = WalkFrame {
+                                        kind: WFRAME_TYPE,
+                                        elem_type: shape.a,
+                                        cur: 0u64,
+                                        end: 0u64,
+                                        case_cur: 0u64,
+                                        case_end: 0u64,
+                                        path_depth: initial_len
+                                    };
+                                    walk_stack_step(
+                                        decls,
+                                        fields,
+                                        cases,
+                                        path_buf,
+                                        est_offsets,
+                                        est_segs,
+                                        est_count,
+                                        target_offsets,
+                                        target_segs,
+                                        target_count,
+                                        memo,
+                                        walk_stack,
+                                        1u64,
+                                        init,
+                                        1048576u64
+                                    )
+                                },
+                                false ->
+                                    match shape.kind == PLACE_SHAPE_PAYLOAD && shape.a < cases.length {
+                                        false -> LeafWalkResult {
+                                                status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                matched: false,
+                                                visited_count: 0u64
+                                            },
+                                        true -> {
+                                            let c: CaseDecl = cases[shape.a];
+                                            match c.field_start <= c.field_end && c.field_end <= fields.length {
+                                                false -> LeafWalkResult {
+                                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
+                                                        matched: false,
+                                                        visited_count: 0u64
+                                                    },
+                                                true -> {
+                                                    walk_stack[0u64] = WalkFrame {
+                                                        kind: WFRAME_FIELDS,
+                                                        elem_type: 0u64,
+                                                        cur: c.field_start,
+                                                        end: c.field_end,
+                                                        case_cur: 0u64,
+                                                        case_end: 0u64,
+                                                        path_depth: initial_len
+                                                    };
+                                                    walk_stack_step(
+                                                        decls,
+                                                        fields,
+                                                        cases,
+                                                        path_buf,
+                                                        est_offsets,
+                                                        est_segs,
+                                                        est_count,
+                                                        target_offsets,
+                                                        target_segs,
+                                                        target_count,
+                                                        memo,
+                                                        walk_stack,
+                                                        1u64,
+                                                        init,
+                                                        1048576u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 // 1:1 port of `leaves.rs::any_leaf` using one mutable path buffer, one shared memo, and one flat stack.
 public machine walk_any_leaf(
     decls: @[TypeDecl],
@@ -1348,154 +1544,23 @@ public machine walk_any_leaf(
     requires est_count < est_offsets.length
     requires target_count < target_offsets.length
 {
-    zero_memo(memo, 0u64, decls.length);
-    let init: LeafWalkResult = LeafWalkResult {
-        status: |lin|::STATUS_OK,
-        matched: false,
-        visited_count: 0u64
-    };
-    mutable stack: [WalkFrame; 64];
-    match shape.kind == PLACE_SHAPE_LEAF {
-        true -> visit_leaf(path_buf, initial_len, target_offsets, target_segs, target_count, init),
-        false ->
-            match shape.kind == PLACE_SHAPE_ARRAY_WINDOW {
-                true ->
-                    match shape.b <= shape.c {
-                        false -> LeafWalkResult {
-                                status: |lin|::STATUS_FOREIGN_IDENTITY,
-                                matched: false,
-                                visited_count: 0u64
-                            },
-                        true -> {
-                            let popped_len: u64 = match initial_len > 0u64 {
-                                true -> initial_len - 1u64,
-                                false -> 0u64
-                            };
-                            let check: InlineCheckResult = match shape.c - shape.b > 1u64 {
-                                true -> inline_array_element(decls, fields, cases, shape.a, memo),
-                                false -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false }
-                            };
-                            match check.status == |lin|::STATUS_OK {
-                                false -> LeafWalkResult { status: check.status, matched: false, visited_count: 0u64 },
-                                true ->
-                                    match shape.c - shape.b > 1u64 && check.is_inline && path_in_table(
-                                            path_buf,
-                                            popped_len,
-                                            est_offsets,
-                                            est_segs,
-                                            0u64,
-                                            est_count
-                                        ) {
-                                        true -> init,
-                                        false -> {
-                                            stack[0u64] = WalkFrame {
-                                                kind: WFRAME_ARRAY,
-                                                elem_type: shape.a,
-                                                cur: shape.b,
-                                                end: shape.c,
-                                                case_cur: 0u64,
-                                                case_end: 0u64,
-                                                path_depth: popped_len
-                                            };
-                                            walk_stack_step(
-                                                decls,
-                                                fields,
-                                                cases,
-                                                path_buf,
-                                                est_offsets,
-                                                est_segs,
-                                                est_count,
-                                                target_offsets,
-                                                target_segs,
-                                                target_count,
-                                                memo,
-                                                @mutable stack[..],
-                                                1u64,
-                                                init,
-                                                1048576u64
-                                            )
-                                        }
-                                    }
-                            }
-                        }
-                    },
-                false ->
-                    match shape.kind == PLACE_SHAPE_TYPED {
-                        true -> {
-                            stack[0u64] = WalkFrame {
-                                kind: WFRAME_TYPE,
-                                elem_type: shape.a,
-                                cur: 0u64,
-                                end: 0u64,
-                                case_cur: 0u64,
-                                case_end: 0u64,
-                                path_depth: initial_len
-                            };
-                            walk_stack_step(
-                                decls,
-                                fields,
-                                cases,
-                                path_buf,
-                                est_offsets,
-                                est_segs,
-                                est_count,
-                                target_offsets,
-                                target_segs,
-                                target_count,
-                                memo,
-                                @mutable stack[..],
-                                1u64,
-                                init,
-                                1048576u64
-                            )
-                        },
-                        false ->
-                            match shape.kind == PLACE_SHAPE_PAYLOAD && shape.a < cases.length {
-                                false -> LeafWalkResult {
-                                        status: |lin|::STATUS_FOREIGN_IDENTITY,
-                                        matched: false,
-                                        visited_count: 0u64
-                                    },
-                                true -> {
-                                    let c: CaseDecl = cases[shape.a];
-                                    match c.field_start <= c.field_end && c.field_end <= fields.length {
-                                        false -> LeafWalkResult {
-                                                status: |lin|::STATUS_FOREIGN_IDENTITY,
-                                                matched: false,
-                                                visited_count: 0u64
-                                            },
-                                        true -> {
-                                            stack[0u64] = WalkFrame {
-                                                kind: WFRAME_FIELDS,
-                                                elem_type: 0u64,
-                                                cur: c.field_start,
-                                                end: c.field_end,
-                                                case_cur: 0u64,
-                                                case_end: 0u64,
-                                                path_depth: initial_len
-                                            };
-                                            walk_stack_step(
-                                                decls,
-                                                fields,
-                                                cases,
-                                                path_buf,
-                                                est_offsets,
-                                                est_segs,
-                                                est_count,
-                                                target_offsets,
-                                                target_segs,
-                                                target_count,
-                                                memo,
-                                                @mutable stack[..],
-                                                1u64,
-                                                init,
-                                                1048576u64
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
-    }
+    mutable inline_stack: [InlineFrame; 64];
+    mutable walk_stack: [WalkFrame; 64];
+    walk_any_leaf_into(
+        decls,
+        fields,
+        cases,
+        shape,
+        path_buf,
+        initial_len,
+        est_offsets,
+        est_segs,
+        est_count,
+        target_offsets,
+        target_segs,
+        target_count,
+        memo,
+        @mutable inline_stack[..],
+        @mutable walk_stack[..]
+    )
 }

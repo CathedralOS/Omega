@@ -944,3 +944,125 @@ public machine test_streamed_forwarded_view_arrivals_and_fail_closed()
     );
     assert_true(!bad_slot.ok);
 }
+
+machine fill_72_conjunct_nodes(
+    nodes: @mutable [|sc|::PropNode],
+    children: @mutable [u64],
+    parts: @mutable [u64],
+    index: u64
+)
+    requires nodes.length >= 74u64
+    requires children.length >= 144u64
+    requires parts.length >= 72u64
+    requires index <= 72u64
+    terminates by 72u64 - index
+{
+    transition index < 72u64 {
+        false -> {},
+        true -> {
+            nodes[index] = |sc|::PropNode {
+                kind: |sc|::PROP_SCALAR_FACT,
+                tag: index + 1u64,
+                val0: 0u64,
+                val1: |sc|::INVALID_ID,
+                has_place: false,
+                place_root: 0u64,
+                child_start: 0u64,
+                child_end: 0u64
+            };
+            children[index] = index;
+            children[72u64 + index] = index;
+            parts[index] = index;
+            fill_72_conjunct_nodes(nodes, children, parts, index + 1u64)
+        }
+    }
+}
+
+public machine test_scope_into_beyond_64_conjuncts_and_fail_closed()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    let places: [|sc|::PlaceRootInfo; 1] = [|sc|::PlaceRootInfo { kind: |sc|::PLACE_PARAM, owner_block: 0u64, position: 0u64, matches_formal: true }];
+    let values: [|sc|::ValueRowInfo; 1] = [|sc|::ValueRowInfo { origin_kind: |sc|::VAL_MACHINE_PARAM, scalar_kind: |sc|::SCALAR_INT_OR_FLOAT, owner_block: 0u64, root_place: 0u64, op_allowed_bool: false, op_block: 0u64 }];
+    let doms: [|sc|::DomInterval; 1] = [|sc|::DomInterval { enter: 0u64, exit: 1u64 }];
+    let entry_reads: [u64; 0] = [];
+
+    mutable nodes: [|sc|::PropNode; 74];
+    mutable children: [u64; 144];
+    mutable parts: [u64; 72];
+    fill_72_conjunct_nodes(@mutable nodes[..], @mutable children[..], @mutable parts[..], 0u64);
+    nodes[72u64] = |sc|::PropNode {
+        kind: |sc|::PROP_CONJUNCTION,
+        tag: 0u64,
+        val0: |sc|::INVALID_ID,
+        val1: |sc|::INVALID_ID,
+        has_place: false,
+        place_root: 0u64,
+        child_start: 0u64,
+        child_end: 72u64
+    };
+    nodes[73u64] = |sc|::PropNode {
+        kind: |sc|::PROP_CONJUNCTION,
+        tag: 0u64,
+        val0: |sc|::INVALID_ID,
+        val1: |sc|::INVALID_ID,
+        has_place: false,
+        place_root: 0u64,
+        child_start: 72u64,
+        child_end: 144u64
+    };
+
+    mutable stack128: [u64; 128];
+    mutable empty_stack: [u64; 0];
+    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 0u64, @entry_reads[..], @nodes[..], @children[..], 72u64, @mutable stack128[..]));
+    assert_true(!|sc|::in_scope_into(
+        @places[..],
+        @values[..],
+        @doms[..],
+        true,
+        0u64,
+        @entry_reads[..],
+        @nodes[..],
+        @children[..],
+        72u64,
+        @mutable empty_stack[..]
+    ));
+
+    mutable flat128: [u64; 128];
+    let norm_ok: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @parts[..],
+        true,
+        @mutable flat128[..],
+        @mutable stack128[..]
+    );
+    assert_true(norm_ok.kind == |sc|::PROP_CONJUNCTION && norm_ok.child_count == 72u64 && flat128[0u64] == 0u64 && flat128[71u64] == 71u64);
+
+    mutable small_stack: [u64; 32];
+    let norm_fail: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @parts[..],
+        true,
+        @mutable flat128[..],
+        @mutable small_stack[..]
+    );
+    assert_true(norm_fail.kind == |sc|::PROP_TRUTH && norm_fail.child_count == 0u64);
+
+    let arrivals: [u64; 2] = [72u64, 73u64];
+    mutable arms_out: [u64; 4];
+    mutable common_out: [u64; 128];
+    mutable leaves128: [u64; 128];
+    let factored: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
+        @nodes[..],
+        @children[..],
+        @arrivals[..],
+        @mutable arms_out[..],
+        @mutable common_out[..],
+        @mutable stack128[..],
+        @mutable leaves128[..]
+    );
+    assert_true(factored.kind == |sc|::PROP_CONJUNCTION && factored.arm_count == 2u64 && factored.common_count == 72u64);
+    assert_true(common_out[0u64] == 0u64 && common_out[71u64] == 71u64);
+}

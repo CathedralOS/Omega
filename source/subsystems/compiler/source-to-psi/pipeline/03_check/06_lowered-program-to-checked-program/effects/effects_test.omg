@@ -394,3 +394,181 @@ public machine test_wired_all_stage06_effects_entrypoints()
     );
     fail_if(sr != |sreach|::STATIC_REACH_OK);
 }
+
+machine fill_72_app_children(
+    args: @mutable [|sreach|::StaticAppArgRow],
+    index: u64
+)
+    requires args.length >= 73u64
+    requires index <= 72u64
+    terminates by 72u64 - index
+{
+    transition index < 72u64 {
+        false -> {},
+        true -> {
+            args[1u64 + index] = |sreach|::StaticAppArgRow {
+                caller: 1u64,
+                requirement: 10u64,
+                selected: 10u64,
+                conformance_idx: 1u64,
+                child_start: 0u64,
+                child_count: 0u64
+            };
+            fill_72_app_children(args, index + 1u64)
+        }
+    }
+}
+
+public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
+    satisfies Stage06EffectsTests::run
+    crashes? Trap
+{
+    let machines: [|sreach|::MachineMetaRow; 2] = [
+        |sreach|::MachineMetaRow {
+            id: 1u64,
+            has_declaration: true,
+            has_blocks: true,
+            has_runtime_envelope: true,
+            published_may_suspend: false,
+            published_may_block: false
+        },
+        |sreach|::MachineMetaRow {
+            id: 2u64,
+            has_declaration: false,
+            has_blocks: true,
+            has_runtime_envelope: false,
+            published_may_suspend: false,
+            published_may_block: false
+        }
+    ];
+    let reqs: [u64; 1] = [10u64];
+    let undecl: [u64; 0] = [];
+    let params: [|sreach|::StaticReachParamRow; 1] = [|sreach|::StaticReachParamRow { owner: 1u64, requirement: 10u64, has_originating_header: true }];
+    let conformances: [|sreach|::StaticConformanceRow; 2] = [
+        |sreach|::StaticConformanceRow {
+            header_matches: true,
+            envelope_matches: true,
+            declaration_matches: true,
+            impl_kind: |sreach|::IMPL_MACHINE,
+            impl_owner: 0u64,
+            impl_target: 2u64
+        },
+        |sreach|::StaticConformanceRow {
+            header_matches: true,
+            envelope_matches: true,
+            declaration_matches: true,
+            impl_kind: |sreach|::IMPL_PARAMETER,
+            impl_owner: 1u64,
+            impl_target: 10u64
+        }
+    ];
+    let generic_decls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: false, published_may_block: false }];
+    let app_roots: [u64; 1] = [0u64];
+    mutable app_args: [|sreach|::StaticAppArgRow; 73];
+    app_args[0u64] = |sreach|::StaticAppArgRow {
+        caller: 1u64,
+        requirement: 10u64,
+        selected: 2u64,
+        conformance_idx: 0u64,
+        child_start: 1u64,
+        child_count: 72u64
+    };
+    fill_72_app_children(@mutable app_args[..], 0u64);
+
+    // Legacy 64-slot wrapper fails closed on 72-child fanout.
+    let legacy_res: u64 = |sreach|::validate_static_reach_module(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        73u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64
+    );
+    fail_if(legacy_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
+
+    // Caller-owned 128-slot pending stack + 2-word visited bitset succeeds cleanly.
+    mutable pending128: [u64; 128];
+    mutable visited2: [u64; 2];
+    let lifted_res: u64 = |sreach|::validate_static_reach_module_into(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        73u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64,
+        @mutable pending128[..],
+        @mutable visited2[..]
+    );
+    fail_if(lifted_res != |sreach|::STATIC_REACH_OK);
+
+    // Undersized pending (0 slots) and undersized visited_words (1 word < 73 args) fail closed.
+    mutable empty_pending: [u64; 0];
+    let empty_res: u64 = |sreach|::validate_static_reach_module_into(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        73u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64,
+        @mutable empty_pending[..],
+        @mutable visited2[..]
+    );
+    fail_if(empty_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
+
+    mutable visited1: [u64; 1];
+    let small_vis_res: u64 = |sreach|::validate_static_reach_module_into(
+        @machines[..],
+        2u64,
+        @reqs[..],
+        1u64,
+        @undecl[..],
+        0u64,
+        true,
+        @params[..],
+        1u64,
+        @app_roots[..],
+        1u64,
+        @app_args[..],
+        73u64,
+        @conformances[..],
+        2u64,
+        @generic_decls[..],
+        1u64,
+        @mutable pending128[..],
+        @mutable visited1[..]
+    );
+    fail_if(small_vis_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
+}

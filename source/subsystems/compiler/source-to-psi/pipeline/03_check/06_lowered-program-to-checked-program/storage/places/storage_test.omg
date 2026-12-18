@@ -1191,3 +1191,126 @@ public machine test_origin_graph_worklist_beyond_64_nodes()
     let bad_status: u64 = |pc|::propagate_origin_graph_worklist(80u64, @offsets[..], @targets[..], @mutable masks[..], @mutable in_wl[..], @mutable wl[..]);
     assert_true(bad_status != 0u64);
 }
+
+machine fill_70_deep_record_chain(
+    decls: @mutable [|lf|::TypeDecl],
+    fields: @mutable [|lf|::FieldDecl],
+    index: u64
+)
+    requires decls.length >= 70u64
+    requires fields.length >= 69u64
+    requires index <= 70u64
+    terminates by 70u64 - index
+{
+    transition index < 70u64 {
+        false -> {},
+        true -> {
+            match index < 69u64 {
+                true -> {
+                    decls[index] = |lf|::TypeDecl {
+                        owns_linear_claim: false,
+                        has_nominal_cleanup: false,
+                        has_quotient_carrier: false,
+                        is_shared_view: false,
+                        shape_kind: |lf|::SHAPE_RECORD,
+                        packed: true,
+                        a: index,
+                        b: index + 1u64,
+                        c: 0u64,
+                        d: 0u64
+                    };
+                    fields[index] = |lf|::FieldDecl {
+                        field_id: index + 1u64,
+                        erased: false,
+                        kind: |lf|::FIELD_STRUCTURAL,
+                        nested_type: index + 1u64
+                    };
+                },
+                false -> {
+                    decls[index] = |lf|::TypeDecl {
+                        owns_linear_claim: false,
+                        has_nominal_cleanup: false,
+                        has_quotient_carrier: false,
+                        is_shared_view: false,
+                        shape_kind: |lf|::SHAPE_PRIMITIVE_SCALAR,
+                        packed: false,
+                        a: 0u64,
+                        b: 0u64,
+                        c: 0u64,
+                        d: 0u64
+                    };
+                }
+            };
+            fill_70_deep_record_chain(decls, fields, index + 1u64)
+        }
+    }
+}
+
+public machine test_leaves_into_beyond_64_depth_and_fail_closed()
+    satisfies StorageTests::run
+    crashes? Trap
+{
+    mutable decls: [|lf|::TypeDecl; 70];
+    mutable fields: [|lf|::FieldDecl; 69];
+    fill_70_deep_record_chain(@mutable decls[..], @mutable fields[..], 0u64);
+    let cases: [|lf|::CaseDecl; 0] = [];
+    mutable memo: [u8; 70];
+    mutable inline_stack80: [|lf|::InlineFrame; 80];
+    mutable walk_stack80: [|lf|::WalkFrame; 80];
+
+    let inline_ok: |lf|::InlineCheckResult = |lf|::inline_array_element_into(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        0u64,
+        @mutable memo[..],
+        @mutable inline_stack80[..]
+    );
+    assert_true(inline_ok.status == |lin|::STATUS_OK && inline_ok.is_inline);
+
+    mutable path_buf: [|lin|::Segment; 80];
+    let est_offsets: [u64; 1] = [0u64];
+    let est_segs: [|lin|::Segment; 0] = [];
+    let target_offsets: [u64; 1] = [0u64];
+    let target_segs: [|lin|::Segment; 0] = [];
+    let shape: |lf|::PlaceShape = |lf|::PlaceShape { kind: |lf|::PLACE_SHAPE_TYPED, a: 0u64, b: 0u64, c: 0u64 };
+    let walk_ok: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        shape,
+        @mutable path_buf[..],
+        0u64,
+        @est_offsets[..],
+        @est_segs[..],
+        0u64,
+        @target_offsets[..],
+        @target_segs[..],
+        0u64,
+        @mutable memo[..],
+        @mutable inline_stack80[..],
+        @mutable walk_stack80[..]
+    );
+    assert_true(walk_ok.status == |lin|::STATUS_OK && walk_ok.visited_count == 1u64);
+
+    // Undersized walk stack fails closed with STATUS_BUFFER_TOO_SMALL.
+    mutable empty_walk: [|lf|::WalkFrame; 0];
+    let walk_fail: |lf|::LeafWalkResult = |lf|::walk_any_leaf_into(
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        shape,
+        @mutable path_buf[..],
+        0u64,
+        @est_offsets[..],
+        @est_segs[..],
+        0u64,
+        @target_offsets[..],
+        @target_segs[..],
+        0u64,
+        @mutable memo[..],
+        @mutable inline_stack80[..],
+        @mutable empty_walk[..]
+    );
+    assert_true(walk_fail.status == |lin|::STATUS_BUFFER_TOO_SMALL);
+}

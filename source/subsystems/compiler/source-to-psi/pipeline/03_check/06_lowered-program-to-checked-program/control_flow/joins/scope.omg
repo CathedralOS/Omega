@@ -453,8 +453,8 @@ machine in_scope_stack_step(
     }
 }
 
-// 1:1 port of `scope::in_scope` with zero-stack leaf fast path.
-public machine in_scope(
+// 1:1 port of `scope::in_scope` with zero-stack leaf fast path and caller-owned DFS stack.
+public machine in_scope_into(
     places: @[PlaceRootInfo],
     values: @[ValueRowInfo],
     doms: @[DomInterval],
@@ -463,7 +463,8 @@ public machine in_scope(
     entry_reads: @[u64],
     nodes: @[PropNode],
     children: @[u64],
-    root_node: u64
+    root_node: u64,
+    stack: @mutable [u64]
 ) -> bool {
     match root_node < nodes.length {
         false -> false,
@@ -480,29 +481,48 @@ public machine in_scope(
                                 false ->
                                     match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
                                         false -> false,
-                                        true -> {
-                                            mutable stack: [u64; 64];
-                                            stack[0u64] = root_node;
-                                            in_scope_stack_step(
-                                                places,
-                                                values,
-                                                doms,
-                                                has_doms,
-                                                block,
-                                                entry_reads,
-                                                nodes,
-                                                children,
-                                                @mutable stack[..],
-                                                1u64,
-                                                1048576u64
-                                            )
-                                        }
+                                        true ->
+                                            match stack.length == 0u64 {
+                                                true -> false,
+                                                false -> {
+                                                    stack[0u64] = root_node;
+                                                    in_scope_stack_step(
+                                                        places,
+                                                        values,
+                                                        doms,
+                                                        has_doms,
+                                                        block,
+                                                        entry_reads,
+                                                        nodes,
+                                                        children,
+                                                        stack,
+                                                        1u64,
+                                                        1048576u64
+                                                    )
+                                                }
+                                            }
                                     }
                             }
                     }
             }
         }
     }
+}
+
+// 1:1 port of `scope::in_scope` with zero-stack leaf fast path.
+public machine in_scope(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    root_node: u64
+) -> bool {
+    mutable stack: [u64; 64];
+    in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, @mutable stack[..])
 }
 
 machine insert_u64_asc(
@@ -708,15 +728,17 @@ machine flatten_connective_step(
     }
 }
 
-// 1:1 port of `scope::connective`: flattens nested same-kind connectives,
-// short-circuits on zero, drops units, sorts/dedups, and collapses 0/1 results.
-// Conservatively returns `PROP_TRUTH` on overflow, malformed spans, or invalid node IDs.
-public machine normalize_connective(
+// 1:1 port of `scope::connective` with caller-owned DFS stack: flattens nested
+// same-kind connectives, short-circuits on zero, drops units, sorts/dedups, and
+// collapses 0/1 results. Conservatively returns `PROP_TRUTH` on overflow,
+// undersized stack, malformed spans, or invalid node IDs.
+public machine normalize_connective_into(
     nodes: @[PropNode],
     children: @[u64],
     parts: @[u64],
     conjunction: bool,
-    flat_out: @mutable [u64]
+    flat_out: @mutable [u64],
+    stack: @mutable [u64]
 ) -> ConnectiveResult
     ensures result.child_count <= flat_out.length
 {
@@ -765,53 +787,58 @@ public machine normalize_connective(
                                                         },
                                                         false -> truth_connective_result()
                                                     },
-                                                true -> {
-                                                    mutable stack: [u64; 64];
-                                                    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
-                                                    flatten_connective_step(
-                                                        nodes,
-                                                        children,
-                                                        conjunction,
-                                                        unit_kind,
-                                                        zero_kind,
-                                                        same_kind,
-                                                        @mutable stack[..],
-                                                        sp,
-                                                        flat_out,
-                                                        0u64,
-                                                        1048576u64
-                                                    )
-                                                }
+                                                true ->
+                                                    match parts.length <= stack.length {
+                                                        false -> truth_connective_result(),
+                                                        true -> {
+                                                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, stack, 0u64);
+                                                            flatten_connective_step(
+                                                                nodes,
+                                                                children,
+                                                                conjunction,
+                                                                unit_kind,
+                                                                zero_kind,
+                                                                same_kind,
+                                                                stack,
+                                                                sp,
+                                                                flat_out,
+                                                                0u64,
+                                                                1048576u64
+                                                            )
+                                                        }
+                                                    }
                                             }
                                     }
                             }
                         }
                     }
                 },
-                false -> {
-                    mutable stack: [u64; 64];
-                    match parts.length <= 64u64 {
+                false ->
+                    match parts.length <= stack.length {
                         false -> truth_connective_result(),
                         true -> {
-                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
-                            flatten_connective_step(
-                                nodes,
-                                children,
-                                conjunction,
-                                unit_kind,
-                                zero_kind,
-                                same_kind,
-                                @mutable stack[..],
-                                sp,
-                                flat_out,
-                                0u64,
-                                1048576u64
-                            )
+                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, stack, 0u64);
+                            flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, sp, flat_out, 0u64, 1048576u64)
                         }
                     }
-                }
             }
     }
+}
+
+// 1:1 port of `scope::connective`: flattens nested same-kind connectives,
+// short-circuits on zero, drops units, sorts/dedups, and collapses 0/1 results.
+// Conservatively returns `PROP_TRUTH` on overflow, malformed spans, or invalid node IDs.
+public machine normalize_connective(
+    nodes: @[PropNode],
+    children: @[u64],
+    parts: @[u64],
+    conjunction: bool,
+    flat_out: @mutable [u64]
+) -> ConnectiveResult
+    ensures result.child_count <= flat_out.length
+{
+    mutable stack: [u64; 64];
+    normalize_connective_into(nodes, children, parts, conjunction, flat_out, @mutable stack[..])
 }
 
 // Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`
@@ -897,19 +924,24 @@ machine collect_sorted_conjuncts(
     nodes: @[PropNode],
     children: @[u64],
     arm_node: u64,
-    out: @mutable [u64]
+    out: @mutable [u64],
+    stack: @mutable [u64]
 ) -> u64
     ensures result <= out.length
 {
-    mutable stack: [u64; 64];
-    stack[0u64] = arm_node;
-    let raw: u64 = collect_arm_conjuncts_step(nodes, children, @mutable stack[..], 1u64, out, 0u64, 1048576u64);
-    match raw > 1u64 {
-        true -> {
-            sort_u64_asc(out, 1u64, raw);
-            dedup_u64_sorted(out, 0u64, 0u64, raw)
-        },
-        false -> raw
+    match stack.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            stack[0u64] = arm_node;
+            let raw: u64 = collect_arm_conjuncts_step(nodes, children, stack, 1u64, out, 0u64, 1048576u64);
+            match raw > 1u64 {
+                true -> {
+                    sort_u64_asc(out, 1u64, raw);
+                    dedup_u64_sorted(out, 0u64, 0u64, raw)
+                },
+                false -> raw
+            }
+        }
     }
 }
 
@@ -920,7 +952,9 @@ machine intersect_all_arms_step(
     arm_idx: u64,
     arm_count: u64,
     shared: @mutable [u64],
-    s_len: u64
+    s_len: u64,
+    stack: @mutable [u64],
+    leaves: @mutable [u64]
 ) -> u64
     requires arm_idx <= arm_count && arm_count <= arms.length
     requires s_len <= shared.length
@@ -930,14 +964,58 @@ machine intersect_all_arms_step(
     match arm_idx < arm_count && s_len > 0u64 {
         false -> s_len,
         true -> {
-            mutable leaves: [u64; 64];
-            let l_len: u64 = collect_sorted_conjuncts(nodes, children, arms[arm_idx], @mutable leaves[..]);
+            let l_len: u64 = collect_sorted_conjuncts(nodes, children, arms[arm_idx], leaves, stack);
             let merge_budget: u64 = match s_len <= 4611686018427387903u64 && l_len <= 4611686018427387903u64 {
                 true -> s_len + l_len,
                 false -> 1048576u64
             };
-            let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, @leaves[..], 0u64, l_len, merge_budget);
-            intersect_all_arms_step(nodes, children, arms, arm_idx + 1u64, arm_count, shared, next_s)
+            let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, leaves, 0u64, l_len, merge_budget);
+            intersect_all_arms_step(nodes, children, arms, arm_idx + 1u64, arm_count, shared, next_s, stack, leaves)
+        }
+    }
+}
+
+// 1:1 port of `scope::joined_predicate` common-conjunct factoring across arrival arms
+// using caller-owned `stack` and `leaves` scratch slices: extracts every conjunct
+// present in ALL disjunction arms into `common_out` using O(S + L) sorted intersection,
+// returning `PROP_CONJUNCTION` when common facts were factored out.
+public machine factor_joined_predicate_into(
+    nodes: @[PropNode],
+    children: @[u64],
+    arrivals: @[u64],
+    arms_out: @mutable [u64],
+    common_out: @mutable [u64],
+    stack: @mutable [u64],
+    leaves: @mutable [u64]
+) -> JoinedPredicateResult
+    ensures result.arm_count <= arms_out.length
+    ensures result.common_count <= common_out.length
+{
+    let disj: ConnectiveResult = normalize_connective_into(nodes, children, arrivals, false, arms_out, stack);
+    match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
+        false -> JoinedPredicateResult {
+                kind: disj.kind,
+                common_count: 0u64,
+                arm_count: disj.child_count,
+                single_node: disj.single_node
+            },
+        true -> {
+            let init_common: u64 = collect_sorted_conjuncts(nodes, children, arms_out[0u64], common_out, stack);
+            let final_common: u64 = intersect_all_arms_step(nodes, children, arms_out, 1u64, disj.child_count, common_out, init_common, stack, leaves);
+            match final_common == 0u64 {
+                true -> JoinedPredicateResult {
+                        kind: PROP_DISJUNCTION,
+                        common_count: 0u64,
+                        arm_count: disj.child_count,
+                        single_node: INVALID_ID
+                    },
+                false -> JoinedPredicateResult {
+                        kind: PROP_CONJUNCTION,
+                        common_count: final_common,
+                        arm_count: disj.child_count,
+                        single_node: INVALID_ID
+                    }
+            }
         }
     }
 }
@@ -955,33 +1033,9 @@ public machine factor_joined_predicate(
     ensures result.arm_count <= arms_out.length
     ensures result.common_count <= common_out.length
 {
-    let disj: ConnectiveResult = normalize_connective(nodes, children, arrivals, false, arms_out);
-    match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
-        false -> JoinedPredicateResult {
-                kind: disj.kind,
-                common_count: 0u64,
-                arm_count: disj.child_count,
-                single_node: disj.single_node
-            },
-        true -> {
-            let init_common: u64 = collect_sorted_conjuncts(nodes, children, arms_out[0u64], common_out);
-            let final_common: u64 = intersect_all_arms_step(nodes, children, arms_out, 1u64, disj.child_count, common_out, init_common);
-            match final_common == 0u64 {
-                true -> JoinedPredicateResult {
-                        kind: PROP_DISJUNCTION,
-                        common_count: 0u64,
-                        arm_count: disj.child_count,
-                        single_node: INVALID_ID
-                    },
-                false -> JoinedPredicateResult {
-                        kind: PROP_CONJUNCTION,
-                        common_count: final_common,
-                        arm_count: disj.child_count,
-                        single_node: INVALID_ID
-                    }
-            }
-        }
-    }
+    mutable stack: [u64; 64];
+    mutable leaves: [u64; 64];
+    factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, @mutable stack[..], @mutable leaves[..])
 }
 
 machine find_rename_target(
