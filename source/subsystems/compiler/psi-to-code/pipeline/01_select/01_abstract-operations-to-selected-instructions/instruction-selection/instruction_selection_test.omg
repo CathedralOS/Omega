@@ -154,8 +154,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
     wide_widths[68u64] = 16u32;
     wide_is_src[69u64] = true;
     let wide_origin: [u64; 1] = [69u64];
-    require_ok(|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
-    let wide_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
+    require_ok(|isep|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
+    let wide_res: |cas|::ScalarOriginsResult = |isep|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -171,8 +171,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
 
     // Undersized scratch slices fail closed.
     mutable short_bool: [bool; 69];
-    require_ok(!|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
-    let short_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
+    require_ok(!|isep|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
+    let short_res: |cas|::ScalarOriginsResult = |isep|::collect_scalar_storage_origins_with_scratch(
         70u64,
         @wide_edges[..],
         @wide_has_w[..],
@@ -657,7 +657,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
         result_byte_size: 16u32,
         result_alignment: 8u32
     };
-    let est_err: u8 = |insel|::stage01_isel_emit_establish_run_slice(
+    let est_err: u8 = |isep|::stage01_isel_emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -669,7 +669,7 @@ public machine test_stage01_wired_isel_and_storage_activation_facade(
     // Positive twin: register source place pointer, then establish_run_slice succeeds
     rp_ptrs[0u64] = |ssa_als|::StoragePointerEntry { place: 1u64, vreg: 10u32 };
     rp_st.ptr_len = 1u64;
-    let est_ok: u8 = |insel|::stage01_isel_emit_establish_run_slice(
+    let est_ok: u8 = |isep|::stage01_isel_emit_establish_run_slice(
         @mutable rp_st,
         @mutable rp_slots[..],
         @mutable rp_insts[..],
@@ -808,7 +808,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     mutable selected: [u8; 72];
     mutable ready_heap: [u64; 72];
     mutable out_order: [u64; 72];
-    let ok_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+    let ok_res: |bosp|::BlockOrderResult = |isep|::derive_block_order_with_scratch(
         72u64,
         71u64,
         @edge_start[..],
@@ -824,7 +824,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     require_ok(out_order[0u64] == 71u64 && out_order[35u64] == 36u64 && out_order[71u64] == 0u64);
 
     // Negative twin: out-of-bounds entry block fails closed.
-    let bad_entry: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+    let bad_entry: |bosp|::BlockOrderResult = |isep|::derive_block_order_with_scratch(
         72u64,
         72u64,
         @edge_start[..],

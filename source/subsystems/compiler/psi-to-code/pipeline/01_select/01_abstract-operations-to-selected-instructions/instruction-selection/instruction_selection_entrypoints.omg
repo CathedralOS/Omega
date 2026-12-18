@@ -1,6 +1,8 @@
 // Canonical package entrypoints wiring all four sibling modules of
 // `source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection`.
 
+use {structural_storage_and_activation}/activation_and_local_storage_lowering.omg as is_ssa_als;
+use {structural_storage_and_activation}/run_partition_lowering.omg as is_ssa_rp;
 use block_order_and_shared_params.omg as bosp;
 use call_abi_and_storage_origin.omg as cas;
 use float_hoist_and_tail_call.omg as fht;
@@ -62,4 +64,71 @@ public machine can_promote_function_tail_calls(
 public machine stage01_instruction_selection_ready(
 ) -> bool {
     |insel|::stage01_instruction_selection_ready()
+}
+
+public machine derive_block_order_with_scratch(
+    block_count: u64,
+    entry: u64,
+    edge_start: @[u64],
+    edge_count: @[u64],
+    edge_targets: @[u64],
+    postorder: @[u64],
+    in_deg: @mutable [u64],
+    selected: @mutable [u8],
+    ready_heap: @mutable [u64],
+    out_order: @mutable [u64]
+) -> |bosp|::BlockOrderResult
+    requires block_count <= edge_start.length && block_count <= edge_count.length
+    requires block_count <= in_deg.length && block_count <= selected.length
+    requires block_count <= ready_heap.length && block_count <= out_order.length
+{
+    |bosp|::derive_block_order_with_scratch(block_count, entry, edge_start, edge_count, edge_targets, postorder, in_deg, selected, ready_heap, out_order)
+}
+
+public machine validate_origin_inventory_with_scratch(
+    node_count: u64,
+    origins: @[u64],
+    edges: @[|cas|::OriginDepEdge],
+    reached: @mutable [bool]
+) -> bool {
+    |cas|::validate_origin_inventory_with_scratch(node_count, origins, edges, reached)
+}
+
+public machine collect_scalar_storage_origins_with_scratch(
+    node_count: u64,
+    edges: @[|cas|::OriginDepEdge],
+    has_width: @[bool],
+    widths: @[u32],
+    is_unknown: @[bool],
+    is_storage_origin: @[bool],
+    seen: @mutable [bool],
+    stack: @mutable [u64],
+    out_widths: @mutable [u32],
+    out_sources: @mutable [u64]
+) -> |cas|::ScalarOriginsResult
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
+{
+    |cas|::collect_scalar_storage_origins_with_scratch(
+        node_count,
+        edges,
+        has_width,
+        widths,
+        is_unknown,
+        is_storage_origin,
+        seen,
+        stack,
+        out_widths,
+        out_sources
+    )
+}
+
+public machine stage01_isel_emit_establish_run_slice(
+    st: @mutable |is_ssa_rp|::RunPartitionState,
+    slots: @mutable [|is_ssa_als|::SelectedLocalSlot],
+    insts: @mutable [|is_ssa_rp|::RunPartitionInst],
+    fps: @mutable [|is_ssa_als|::StorageFootprint],
+    ptrs: @mutable [|is_ssa_als|::StoragePointerEntry],
+    spec: |is_ssa_rp|::EstablishRunSliceSpec
+) -> u8 {
+    |insel|::stage01_isel_emit_establish_run_slice(st, slots, insts, fps, ptrs, spec)
 }
