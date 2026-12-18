@@ -4822,3 +4822,118 @@ public machine main() -> u64 {
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn short_circuit_boolean_preserves_left_operand_observations_and_obligations() {
+    use diagnostics::CheckingRefusalKind::{UnprovedCallRequirement, UnprovedOperationSafety};
+
+    // 1. Negative + positive twins: `lhs || true` and `lhs && false` must preserve
+    //    operation safety obligations in `lhs` rather than folding `lhs` away.
+    for (operator, rhs) in [("||", "true"), ("&&", "false")] {
+        let negative_div = format!(
+            "public machine main(divisor: u64) -> bool {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
+        );
+        let errors = check_additive_pipeline(&negative_div)
+            .err()
+            .unwrap_or_else(|| {
+                panic!("unproved division on lhs of `{operator} {rhs}` must be refused")
+            });
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.refusal_kind == Some(UnprovedOperationSafety.into())),
+            "expected UnprovedOperationSafety for `{operator} {rhs}`, got: {errors:?}"
+        );
+
+        let positive_div = format!(
+            "public machine main(divisor: u64) -> bool requires divisor > 0u64 {{ (10u64 / divisor == 2u64) {operator} {rhs} }}"
+        );
+        check_additive_pipeline(&positive_div).unwrap_or_else(|errors| {
+            panic!("proved division on lhs of `{operator} {rhs}` must pass: {errors:?}")
+        });
+
+        let negative_call = format!(
+            r#"
+machine require_positive(value: u64) -> bool
+    requires value > 0u64
+{{
+    value == 1u64
+}}
+
+public machine main(value: u64) -> bool {{
+    require_positive(value) {operator} {rhs}
+}}
+"#
+        );
+        let call_errors = check_additive_pipeline(&negative_call)
+            .err()
+            .unwrap_or_else(|| {
+                panic!("unproved call requirement on lhs of `{operator} {rhs}` must be refused")
+            });
+        assert!(
+            call_errors
+                .iter()
+                .any(|error| error.refusal_kind == Some(UnprovedCallRequirement.into())),
+            "expected UnprovedCallRequirement for `{operator} {rhs}`, got: {call_errors:?}"
+        );
+
+        let positive_call = format!(
+            r#"
+machine require_positive(value: u64) -> bool
+    requires value > 0u64
+{{
+    value == 1u64
+}}
+
+public machine main(value: u64) -> bool
+    requires value > 0u64
+{{
+    require_positive(value) {operator} {rhs}
+}}
+"#
+        );
+        check_additive_pipeline(&positive_call).unwrap_or_else(|errors| {
+            panic!("proved call requirement on lhs of `{operator} {rhs}` must pass: {errors:?}")
+        });
+    }
+
+    // 2. Runtime side-effect preservation: `lhs || true` and `lhs && false` must
+    //    still execute `lhs`, while `true || rhs` and `false && rhs` short-circuit `rhs`.
+    let side_effects_source = r#"
+machine bump_and_false(hits: @mutable u64) -> bool {
+    $hits = $hits +% 1u64;
+    false
+}
+
+machine bump_and_true(hits: @mutable u64) -> bool {
+    $hits = $hits +% 1u64;
+    true
+}
+
+public machine main() -> bool {
+    mutable evaluated_hits: u64 = 0u64;
+    let first: bool = bump_and_false(@mutable evaluated_hits) || true;
+    let second: bool = bump_and_true(@mutable evaluated_hits) && false;
+
+    mutable skipped_hits: u64 = 0u64;
+    let third: bool = true || bump_and_true(@mutable skipped_hits);
+    let fourth: bool = false && bump_and_true(@mutable skipped_hits);
+
+    first && !second && third && !fourth && evaluated_hits == 2u64 && skipped_hits == 0u64
+}
+"#;
+    assert_main_returns_true(side_effects_source);
+
+    // 3. Constant-left short-circuiting still skips `rhs` obligations (used by generic
+    //    type-equality guards like `T == u64 && ...`).
+    for (lhs, operator) in [("true", "||"), ("false", "&&")] {
+        let short_circuited = format!(
+            "public machine main(divisor: u64) -> bool {{ {lhs} {operator} (10u64 / divisor == 2u64) }}"
+        );
+        check_additive_pipeline(&short_circuited).unwrap_or_else(|errors| {
+            panic!(
+                "`{lhs} {operator} rhs` must short-circuit rhs without evaluating it: {errors:?}"
+            )
+        });
+    }
+}
