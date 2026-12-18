@@ -1420,7 +1420,7 @@ fn analyze_loop_at_header(
         None
     } else {
         if !matches!(pass, LoopPass::Selection { has_neon: true, .. })
-            || matches!(limit, LoopLimit::Constant(end) if end < 4 || end > u64::MAX >> 2)
+            || matches!(limit, LoopLimit::Constant(end) if !(4..=(u64::MAX >> 2)).contains(&end))
             || constraints.keys.packed_load32_indexed.is_none()
             || constraints.keys.packed_store32_indexed.is_none()
         {

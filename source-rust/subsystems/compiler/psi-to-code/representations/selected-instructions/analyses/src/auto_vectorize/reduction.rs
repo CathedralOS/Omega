@@ -19,8 +19,7 @@ pub(super) struct ForwardedBases(SmallMap<LocalStorageSlotId, VirtualRegisterId>
 impl ForwardedBases {
     pub(super) fn parse(header: &SelectedBlock) -> Option<Self> {
         let mut bases = SmallMap::new();
-        for pair in header.instructions.chunks_exact(2) {
-            let [address, load] = pair else { break };
+        for pair @ [address, load] in header.instructions.as_chunks::<2>().0 {
             let Kind::FrameAddress {
                 slot:
                     FrameStorageSlotId::Local(
