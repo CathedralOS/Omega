@@ -1,0 +1,196 @@
+use bits.omg;
+use huffman.omg;
+use lz77.omg;
+
+data Block {
+    tokens: [|lz77|::Token; 64];
+    tree: |huffman|::Tree;
+    book: |huffman|::Book;
+}
+
+public machine compress(
+    input: @[u8],
+    writer: @mutable |bits|::Writer
+) -> bool
+    terminates?
+{
+    mutable block: Block;
+    block.tree.weights = [1, 1, 1, 1, 0, 0, 0];
+    transition input.length <= 64 {
+        true -> scan(input, writer, @mutable block, 0, 0),
+        _ -> false
+    }
+    machine scan(
+        input: @[u8],
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        position: u64,
+        count: u64
+    ) -> bool
+        terminates?
+    {
+        transition position < input.length && position < 64 && count < 64 {
+            true -> tokenize(input, writer, block, position, count),
+            _ -> header(writer, block, input.length, count)
+        }
+    }
+    machine tokenize(
+        input: @[u8],
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        position: u64,
+        count: u64
+    ) -> bool
+        requires position < input.length && position < 64 && count < 64
+        terminates?
+    {
+        let token: |lz77|::Token = |lz77|::longest(input, position);
+        block.tokens[count] = token;
+        transition token.symbol < 4 && token.span > 0 && token.span <= 18 {
+            true -> tally(input, writer, block, position + token.span, count + 1, token.symbol),
+            _ -> false
+        }
+    }
+    machine tally(
+        input: @[u8],
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        position: u64,
+        count: u64,
+        symbol: u64
+    ) -> bool
+        requires symbol < 4
+        terminates?
+    {
+        let weight: u64 = block.tree.weights[symbol];
+        transition weight <= 64 {
+            true -> update(input, writer, block, position, count, symbol, weight + 1),
+            _ -> false
+        }
+    }
+    machine update(
+        input: @[u8],
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        position: u64,
+        count: u64,
+        symbol: u64,
+        weight: u64
+    ) -> bool
+        requires symbol < 4
+        terminates?
+    {
+        block.tree.weights[symbol] = weight;
+        transition {
+            _ -> scan(input, writer, block, position, count)
+        }
+    }
+    machine header(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        size: u64,
+        count: u64
+    ) -> bool
+        terminates?
+    {
+        let valid: bool = |huffman|::construct(@mutable block.tree, @mutable block.book);
+        |bits|::put(writer, size, 8);
+        |bits|::put(writer, block.book.lengths[0], 2);
+        |bits|::put(writer, block.book.lengths[1], 2);
+        |bits|::put(writer, block.book.lengths[2], 2);
+        |bits|::put(writer, block.book.lengths[3], 2);
+        transition valid {
+            true -> emit(writer, block, count, 0),
+            _ -> false
+        }
+    }
+    machine emit(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < count && index < 64 {
+            true -> code(writer, block, count, index),
+            _ -> writer.failed == false
+        }
+    }
+    machine code(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index < 64
+        terminates?
+    {
+        let token: |lz77|::Token = block.tokens[index];
+        transition token.symbol < 4 {
+            true -> prefix(writer, block, count, index + 1, token),
+            _ -> false
+        }
+    }
+    machine prefix(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        next: u64,
+        token: |lz77|::Token
+    ) -> bool
+        requires token.symbol < 4
+        terminates?
+    {
+        |bits|::put(writer, block.book.codes[token.symbol], block.book.lengths[token.symbol]);
+        transition token.symbol {
+            2 -> literal(writer, block, count, next, token.payload),
+            3 -> reference(writer, block, count, next, token),
+            _ -> emit(writer, block, count, next)
+        }
+    }
+    machine literal(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        next: u64,
+        value: u64
+    ) -> bool
+        terminates?
+    {
+        |bits|::put(writer, value, 8);
+        transition {
+            _ -> emit(writer, block, count, next)
+        }
+    }
+    machine reference(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        next: u64,
+        token: |lz77|::Token
+    ) -> bool
+        terminates?
+    {
+        transition token.payload >= 1 && token.span >= 3 {
+            true -> pair(writer, block, count, next, token.payload - 1, token.span - 3),
+            _ -> false
+        }
+    }
+    machine pair(
+        writer: @mutable |bits|::Writer,
+        block: @mutable Block,
+        count: u64,
+        next: u64,
+        distance: u64,
+        length: u64
+    ) -> bool
+        terminates?
+    {
+        |bits|::put(writer, distance, 4);
+        |bits|::put(writer, length, 4);
+        transition {
+            _ -> emit(writer, block, count, next)
+        }
+    }
+}

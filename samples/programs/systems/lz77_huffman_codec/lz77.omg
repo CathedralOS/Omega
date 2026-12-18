@@ -1,0 +1,86 @@
+public data Token [copy] {
+    symbol: u64;
+    payload: u64;
+    span: u64;
+}
+
+// Probe nearest first. Comparing against the input also covers overlaps.
+machine common(
+    bytes: @[u8],
+    source: u64,
+    target: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    transition source < bytes.length && target < bytes.length && length < 18 {
+        true -> compare(bytes, source, target, length),
+        _ -> length
+    }
+    machine compare(
+        bytes: @[u8],
+        source: u64,
+        target: u64,
+        length: u64
+    ) -> u64
+        requires source < bytes.length && target < bytes.length && length < 18
+        terminates?
+    {
+        transition bytes[source] == bytes[target] {
+            true -> common(bytes, source + 1, target + 1, length + 1),
+            _ -> length
+        }
+    }
+}
+
+machine literal(
+    value: u8
+) -> u64 {
+    transition value {
+        0 -> 0,
+        255 -> 1,
+        _ -> 2
+    }
+}
+
+public machine longest(
+    bytes: @[u8],
+    position: u64
+) -> Token
+    requires position < bytes.length
+    terminates?
+{
+    let value: u8 = bytes[position];
+    let initial: Token = Token { symbol: literal(value), payload: value as u64, span: 1 };
+    transition {
+        _ -> search(bytes, position, 1, initial)
+    }
+    machine search(
+        bytes: @[u8],
+        position: u64,
+        distance: u64,
+        best: Token
+    ) -> Token
+        terminates?
+    {
+        transition distance <= position && distance <= 16 {
+            true -> probe(bytes, position, distance, best),
+            _ -> best
+        }
+    }
+    machine probe(
+        bytes: @[u8],
+        position: u64,
+        distance: u64,
+        best: Token
+    ) -> Token
+        requires distance <= position && distance <= 16
+        terminates?
+    {
+        let length: u64 = common(bytes, position - distance, position, 0);
+        transition length >= 3 && length > best.span {
+            true -> search(bytes, position, distance + 1, Token { symbol: 3, payload: distance, span: length }),
+            _ -> search(bytes, position, distance + 1, best)
+        }
+    }
+}

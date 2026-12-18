@@ -1,0 +1,1 @@
+LZ77 + canonical Huffman: 4 bit-exact round trips, 5 malformed streams rejected

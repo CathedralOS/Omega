@@ -1,0 +1,216 @@
+public data Book {
+    lengths: [u64; 4];
+    codes: [u64; 4];
+}
+
+public data Tree {
+    weights: [u64; 7];
+    parents: [u64; 7];
+}
+
+// A zero weight marks an unused node or one already linked to a parent.
+// Strict comparison breaks ties by creation order.
+machine minimum(
+    tree: @Tree,
+    skip: u64,
+    node: u64,
+    best: u64,
+    weight: u64
+) -> u64
+    terminates?
+{
+    transition node < 7 {
+        true -> visit(tree, skip, node, best, weight),
+        _ -> best
+    }
+    machine visit(
+        tree: @Tree,
+        skip: u64,
+        node: u64,
+        best: u64,
+        weight: u64
+    ) -> u64
+        requires node < 7
+        terminates?
+    {
+        let candidate: u64 = tree.weights[node];
+        transition node != skip && candidate > 0 && candidate < weight {
+            true -> minimum(tree, skip, node + 1, node, candidate),
+            _ -> minimum(tree, skip, node + 1, best, weight)
+        }
+    }
+}
+
+machine depth(
+    tree: @Tree,
+    node: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    transition node < 6 && length < 3 {
+        true -> ascend(tree, node, length),
+        _ -> length
+    }
+    machine ascend(
+        tree: @Tree,
+        node: u64,
+        length: u64
+    ) -> u64
+        requires node < 6 && length < 3
+        terminates?
+    {
+        transition {
+            _ -> depth(tree, tree.parents[node], length + 1)
+        }
+    }
+}
+
+public machine construct(
+    tree: @mutable Tree,
+    book: @mutable Book
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> merge(tree, book, 4)
+    }
+    machine merge(
+        tree: @mutable Tree,
+        book: @mutable Book,
+        parent: u64
+    ) -> bool
+        terminates?
+    {
+        let first: u64 = minimum(tree, 7, 0, 7, 69);
+        let second: u64 = minimum(tree, first, 0, 7, 69);
+        transition first < 7 && second < 7 && parent < 7 {
+            true -> join(tree, book, parent, first, second),
+            _ -> false
+        }
+    }
+    machine join(
+        tree: @mutable Tree,
+        book: @mutable Book,
+        parent: u64,
+        first: u64,
+        second: u64
+    ) -> bool
+        requires first < 7 && second < 7 && parent < 7
+        terminates?
+    {
+        let left: u64 = tree.weights[first];
+        let right: u64 = tree.weights[second];
+        tree.parents[first] = parent;
+        tree.parents[second] = parent;
+        tree.weights[first] = 0;
+        tree.weights[second] = 0;
+        transition left <= 68 && right <= 68 {
+            true -> install(tree, book, parent, left + right),
+            _ -> false
+        }
+    }
+    machine install(
+        tree: @mutable Tree,
+        book: @mutable Book,
+        parent: u64,
+        weight: u64
+    ) -> bool
+        requires parent < 7
+        terminates?
+    {
+        tree.weights[parent] = weight;
+        transition parent == 6 {
+            true -> measure(tree, book),
+            _ -> merge(tree, book, parent + 1)
+        }
+    }
+    machine measure(
+        tree: @mutable Tree,
+        book: @mutable Book
+    ) -> bool
+        terminates?
+    {
+        book.lengths[0] = depth(tree, 0, 0);
+        book.lengths[1] = depth(tree, 1, 0);
+        book.lengths[2] = depth(tree, 2, 0);
+        book.lengths[3] = depth(tree, 3, 0);
+        transition {
+            _ -> canonical(book)
+        }
+    }
+}
+
+// At each new width append a zero to the next available code.
+// A complete tree exhausts exactly eight slots at width three.
+public machine canonical(
+    book: @mutable Book
+) -> bool
+    terminates?
+{
+    transition {
+        _ -> assign(book, 1, 0, 0)
+    }
+    machine assign(
+        book: @mutable Book,
+        width: u64,
+        symbol: u64,
+        code: u64
+    ) -> bool
+        terminates?
+    {
+        transition symbol < 4 && code <= 8 {
+            true -> visit(book, width, symbol, code),
+            _ -> advance(book, width, code)
+        }
+    }
+    machine visit(
+        book: @mutable Book,
+        width: u64,
+        symbol: u64,
+        code: u64
+    ) -> bool
+        requires symbol < 4 && code <= 8
+        terminates?
+    {
+        transition book.lengths[symbol] == width {
+            true -> record(book, width, symbol, code),
+            _ -> assign(book, width, symbol + 1, code)
+        }
+    }
+    machine record(
+        book: @mutable Book,
+        width: u64,
+        symbol: u64,
+        code: u64
+    ) -> bool
+        requires symbol < 4 && code <= 8
+        terminates?
+    {
+        book.codes[symbol] = code;
+        transition {
+            _ -> assign(book, width, symbol + 1, code + 1)
+        }
+    }
+    machine advance(
+        book: @mutable Book,
+        width: u64,
+        code: u64
+    ) -> bool
+        terminates?
+    {
+        transition width < 3 && code < 8 {
+            true -> assign(book, width + 1, 0, code << 1),
+            _ -> complete(width, book, code)
+        }
+    }
+    machine complete(
+        width: u64,
+        book: @mutable Book,
+        code: u64
+    ) -> bool {
+        transition {
+            _ -> width == 3 && code == 8 && book.lengths[0] > 0 && book.lengths[1] > 0 && book.lengths[2] > 0 && book.lengths[3] > 0
+        }
+    }
+}

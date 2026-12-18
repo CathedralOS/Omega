@@ -3,7 +3,9 @@ use {omega}/language/core/process/process_exit.omg;
 use main.omg as app;
 use {omega}/build/dependency.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "lz77_huffman_codec" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let allowed: [BoundaryServiceReference; 2] = [
