@@ -1,6 +1,6 @@
 use arguments/cursor.omg;
 use arguments/build_inputs.omg as capture;
-use {omega_package_manager}/driver/command_plan.omg as planning;
+use {omega_package_manager}/driver/planning/command_plan.omg as planning;
 use {cli_options}/compile.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments.omg as argv;

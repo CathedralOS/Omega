@@ -10,8 +10,8 @@
 // descent with `terminates by`.
 
 use driver/driver.omg as pm_driver;
-use driver/proposal_recovery.omg as proposal_codec;
-use driver/publication_lifecycle.omg as pub_lifecycle;
+use driver/transactions/proposal_recovery.omg as proposal_codec;
+use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
 use {package_manager_lockfile_primitives}/lockfile_wire.omg as lfw;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;

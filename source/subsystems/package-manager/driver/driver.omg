@@ -4,11 +4,19 @@
 // cache custody & audit policy checks, source-audit request/report handling,
 // local capture exclusion policy, tamper-proof review decision verification,
 // and publication transaction staging/commit/recovery verification.
+//
+// Directory map:
+// - Root: `driver` (main orchestration), `staged_entry` (staged entry paths)
+// - `planning/`: `accepted_graph`, `cache_policy`, `command_plan`,
+//   `source_policy`
+// - `review/`: `build_edit`, `review_admission`, `upgrade_compare`
+// - `transactions/`: `proposal_recovery`, `publication_lifecycle`,
+//   `publication_recovery`, `transaction_driver`
 
-use driver/cache_policy.omg;
-use driver/publication_lifecycle.omg;
-use driver/source_policy.omg;
-use driver/upgrade_compare.omg;
+use driver/planning/cache_policy.omg;
+use driver/planning/source_policy.omg;
+use driver/review/upgrade_compare.omg;
+use driver/transactions/publication_lifecycle.omg;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_facade}/package_manager_facade.omg as facade_policy;
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;

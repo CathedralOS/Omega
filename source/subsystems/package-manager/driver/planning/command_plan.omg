@@ -1,7 +1,7 @@
 // Keep caller spellings in the command arena. A selection names work to
 // plan after the project pair is observed. It grants no source access.
-use driver/accepted_graph.omg;
-use driver/source_policy.omg as policy;
+use driver/planning/accepted_graph.omg;
+use driver/planning/source_policy.omg as policy;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
 use {pm_dependency_declarations_edit}/identity.omg;
