@@ -3,7 +3,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use production/field_projection.omg as projection;
+use production/values/field_projection.omg as projection;
 
 public machine writable(
     access: u8

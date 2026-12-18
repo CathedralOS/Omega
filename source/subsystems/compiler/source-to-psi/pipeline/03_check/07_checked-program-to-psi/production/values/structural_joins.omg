@@ -1,7 +1,7 @@
 // A match can carry one result from each arm. Owned nominal values use
 // a structural edge argument and a block place, never a scalar value id.
-use production/field_projection.omg as projection;
-use production/boolean_edges.omg;
+use production/values/field_projection.omg as projection;
+use production/machines/boolean_edges.omg;
 use cleanup.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use production/storage_types.omg as storage;

@@ -1,11 +1,11 @@
 // Machine signatures and their call sites select the same return carrier.
 // The contract owns a result place. Each edge supplies a distinct source.
 use production/storage_types.omg as storage;
-use production/returned_borrow.omg;
+use production/values/returned_borrow.omg;
 use production/stored_views.omg as views;
 use applied_storage.omg as applied;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
-use production/field_projection.omg as projection;
+use production/values/field_projection.omg as projection;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

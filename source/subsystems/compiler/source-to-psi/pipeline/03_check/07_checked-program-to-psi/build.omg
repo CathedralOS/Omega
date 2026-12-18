@@ -3,7 +3,7 @@ use checked_program_to_psi_test.omg as stage07_tests;
 use publish_canonical_psiart_test.omg as canonical_tests;
 use product_queries_test.omg as query_tests;
 use boundary_identity_test.omg as identity_tests;
-use production/provider_candidates_test.omg as candidate_tests;
+use production/providers/provider_candidates_test.omg as candidate_tests;
 use cleanup_test.omg as cleanup_tests;
 use constant_storage_test.omg as constant_tests;
 

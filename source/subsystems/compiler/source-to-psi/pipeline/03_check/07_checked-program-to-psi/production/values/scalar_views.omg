@@ -2,8 +2,8 @@
 // original SSA value through a cast and an immutable binding. Materialize
 // the cell at the read, with a loan that ends before the next operation.
 // A deferred source is never a published place that could escape.
-use production/returned_borrow.omg;
-use production/field_projection.omg as projection;
+use production/values/returned_borrow.omg;
+use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

@@ -27,7 +27,7 @@ For a shared byte prefix `@items[0..count]`, the publisher keeps the checked end
 
 ## Branches and storage
 
-A mutable integer borrowed in either arm needs a single home before the branch. [Structural joins](production/structural_joins.omg) carry the selected place and path into a mutable block parameter. Passing an indexed element keeps its selector. A whole record store through a reference keeps the destination binding and replaces the referent. A variant field store uses the active constructor's case and the field ordinal within that case.
+A mutable integer borrowed in either arm needs a single home before the branch. [Structural joins](production/values/structural_joins.omg) carry the selected place and path into a mutable block parameter. Passing an indexed element keeps its selector. A whole record store through a reference keeps the destination binding and replaces the referent. A variant field store uses the active constructor's case and the field ordinal within that case.
 
 [Cleanup](cleanup.omg) keeps intact affine locals live through a terminal arm that still borrows them. On return it settles arm-local results first, then inherited locals, then parameters. A second incoming path or an unaccounted transfer prevents that cleanup.
 
@@ -35,7 +35,7 @@ A mutable integer borrowed in either arm needs a single home before the branch. 
 
 Exact addition, subtraction and multiplication use the same machine-local obligation sequence as indexing and shifts. Stage 07 checks the instruction slot and attaches a seal derived from the operand definitions. Literal definitions support equality transport. For computed values the proof uses checked operand bounds and the direct integer affine rule. Only an explicit wrapping policy produces a wrapping arithmetic leaf.
 
-Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
+Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/values/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
 
 ## Registered test groups
 
@@ -53,8 +53,8 @@ An authored assembly instruction names a graph and supplies register inputs. The
 
 The application gate and canonical publication both use the checked verdict. A direct gate refusal alone does not protect consumers of the canonical artifact.
 
-* In `crashes_abort_runtime_callable/invalid`, the selected machine can abort. Its closed callback type omits that route. The caller's own Abort permission cannot expand the callback's contract. [Callback binding](production/callbacks.omg) checks both the stored binding and the formal before erasing the private call.
-* The `invalid_local` cases under `may_write_choice`, `may_write_named_state` and `may_write_nested_helper` select the second of two mutable arguments. A write of 9 through the result invalidates the old index 1 into a four-element array. The verdict's range does not identify the post-write storage version. [Returned borrow handling](production/returned_borrow.omg) tracks possible homes through parameter forwarding and literal branches. [Integer evidence](production/integer_evidence.omg) withholds stale bounds on a fresh read. When the selector is unknown, every mutable argument remains a possible source.
+* In `crashes_abort_runtime_callable/invalid`, the selected machine can abort. Its closed callback type omits that route. The caller's own Abort permission cannot expand the callback's contract. [Callback binding](production/machines/callbacks.omg) checks both the stored binding and the formal before erasing the private call.
+* The `invalid_local` cases under `may_write_choice`, `may_write_named_state` and `may_write_nested_helper` select the second of two mutable arguments. A write of 9 through the result invalidates the old index 1 into a four-element array. The verdict's range does not identify the post-write storage version. [Returned borrow handling](production/values/returned_borrow.omg) tracks possible homes through parameter forwarding and literal branches. [Integer evidence](production/values/integer_evidence.omg) withholds stale bounds on a fresh read. When the selector is unknown, every mutable argument remains a possible source.
 * In `data_where_standing/write_only/controls`, `forbidden_read` reads through write-only access and `recast_owner_violation` changes the owning type of a mutable projection. Both are negative controls even though neither path contains `invalid`.
 
 A returned mutable scalar loan can pass through consecutive bindings and reloads before a single non-crashing consumer. Each reload consumes its binding. The call releases the carrier, and the possible source homes still lose their old bounds.

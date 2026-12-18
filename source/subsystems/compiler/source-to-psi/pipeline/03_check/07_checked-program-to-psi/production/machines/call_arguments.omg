@@ -1,15 +1,15 @@
 // Checked signatures select the lanes. Never recover argument types from wire widths.
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use production/machine_order.omg;
-use production/field_projection.omg as projection;
+use production/machines/machine_order.omg;
+use production/values/field_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
-use production/callbacks.omg;
+use production/machines/callbacks.omg;
 
 public data Formals [copy] {
     case Parameters(first: u64);

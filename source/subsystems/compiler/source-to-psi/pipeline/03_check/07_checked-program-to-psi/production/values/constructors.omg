@@ -2,7 +2,7 @@
 // records operands in declaration order. Pair that roster with the exact
 // fields emitted by storage_types, including the selected case's slice.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use production/field_projection.omg as projection;
+use production/values/field_projection.omg as projection;
 use production/storage_types.omg as storage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;

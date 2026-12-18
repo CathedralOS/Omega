@@ -1,7 +1,7 @@
 // A whole array lends its elements to a call. The parameter names the
 // slice, while the temporary place holds the shared reference descriptor.
-use production/returned_borrow.omg;
-use production/field_projection.omg as projection;
+use production/values/returned_borrow.omg;
+use production/values/field_projection.omg as projection;
 use production/stored_views.omg as views;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
 use production/storage_types.omg as storage;
