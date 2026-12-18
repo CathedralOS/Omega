@@ -1,3 +1,5 @@
+mod aarch64_control;
+
 use super::aarch64_decode::{
     PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
     encode_post_index_single,
@@ -309,7 +311,7 @@ fn list_scheduler_serializes_barriers_including_preceding_zero_reg_ops() {
     assert_eq!(schedule_region(&[nop, DecodedInsn::BARRIER, load]), None);
 }
 
-fn make_row(
+pub(super) fn make_row(
     id: u32,
     offset: u64,
     bytes: Vec<u8>,

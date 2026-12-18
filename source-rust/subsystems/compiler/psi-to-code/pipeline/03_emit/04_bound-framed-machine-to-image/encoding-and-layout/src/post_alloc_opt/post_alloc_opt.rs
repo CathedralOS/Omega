@@ -5,6 +5,7 @@
 //! fixups automatically track tighter block layouts, and is replayed
 //! deterministically by `frame_application::validate` under `--every-validator`.
 
+mod aarch64_arguments;
 mod aarch64_control;
 mod aarch64_decode;
 mod aarch64_ldpstp;
@@ -45,6 +46,13 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PlacementContext<'a> {
+    pub controls: &'a crate::pgo_layout::ResolvedControls,
+    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
+    pub next_machine: Option<semantic_vocabulary::MachineId>,
+}
+
 /// Optimize a framed `FunctionFragment` in place. Both targets elide fallthrough
 /// jumps. AArch64 also folds loop tests and pairs transfers. x86-64 relaxes
 /// conditional branches and schedules instructions within basic blocks.
@@ -53,7 +61,7 @@ pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    controls: Option<&crate::pgo_layout::ResolvedControls>,
+    placement: Option<PlacementContext<'_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
@@ -94,11 +102,17 @@ pub(crate) fn optimize_function_fragment(
     changed |= elide_fallthrough_jumps(fragment);
     if architecture == Architecture::Aarch64 {
         changed |= aarch64_control::fold_tests(fragment, &successors);
-    } else if let Some(controls) = controls {
+        if let Some(contracts) = placement.and_then(|context| context.contracts) {
+            changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+        }
+    } else if let Some(PlacementContext { controls, .. }) = placement {
         changed |= shorten_x86_64_conditional_branches(fragment, controls);
     }
     if changed {
         rebuild_fragment_layout(fragment, epilogues)?;
+    }
+    if let Some(context) = placement {
+        crate::text_placement::elide_adjacent_tail(fragment, architecture, context.next_machine);
     }
     #[cfg(feature = "recovery-trace")]
     trace_spans(fragment, "layout");
@@ -110,7 +124,7 @@ pub(crate) fn optimize_function_fragment(
 pub(crate) fn replay_optimized_source(
     source: &FunctionFragment,
     architecture: Architecture,
-    controls: Option<&crate::pgo_layout::ResolvedControls>,
+    placement: Option<PlacementContext<'_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<FunctionFragment, FunctionFragmentFrameApplicationError> {
     let mut optimized = source.clone();
@@ -118,7 +132,7 @@ pub(crate) fn replay_optimized_source(
         &mut optimized,
         &mut [],
         architecture,
-        controls,
+        placement,
         frame_layout,
     )?;
     Ok(optimized)

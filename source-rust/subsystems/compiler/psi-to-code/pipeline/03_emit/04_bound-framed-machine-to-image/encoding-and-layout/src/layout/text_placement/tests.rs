@@ -245,6 +245,137 @@ fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentIn
     }
 }
 
+fn forwarding_fragment(caller: MachineId, callee: MachineId, tail: bool) -> FunctionFragment {
+    let operation = OperationId::new(1).unwrap();
+    let mut argument = make_empty_inst(0, operation);
+    argument.bytes = 0xaa01_03e0_u32.to_le_bytes().to_vec(); // mov x0, x1
+    make_fragment(
+        caller,
+        vec![
+            argument,
+            make_call_inst(Architecture::Aarch64, 1, 4, operation, callee, tail),
+        ],
+    )
+}
+
+#[test]
+fn adjacent_sibling_falls_through_and_retains_checked_stack_edge() {
+    let caller = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    let mut fragment = forwarding_fragment(caller, callee, true);
+    let control = fragment.blocks[0].instructions[1].control.clone();
+    elide_adjacent_tail(&mut fragment, Architecture::Aarch64, Some(callee));
+    assert_eq!(fragment.bytes, 0xaa01_03e0_u32.to_le_bytes());
+    assert_eq!(fragment.blocks[0].byte_count, 4);
+    let tail = &fragment.blocks[0].instructions[1];
+    assert_eq!(tail.control, control);
+    assert!(tail.bytes.is_empty());
+    assert_eq!(tail.internal_machine_fixup().unwrap().patch_byte_width, 0);
+    let target = make_fragment(
+        callee,
+        vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation)],
+    );
+    for platform in [
+        target::NativeTarget::macos_arm64(),
+        target::NativeTarget::linux_arm64(),
+    ] {
+        let plan = make_plan(platform, callee, vec![fragment.clone(), target.clone()]);
+        let placed = place_fixed_frame(&plan, false).unwrap();
+        check_placed_section(&plan, &placed, false).unwrap();
+        check_internal_calls_resolved(&placed, &plan).unwrap();
+        assert_eq!(placed.byte_count, 8);
+        assert_eq!(placed.semantic_entry_offset, 4);
+        assert_eq!(placed.functions[0].blocks[0].instructions[1].byte_count, 0);
+        let edge = &placed.resolved_internal_machine_calls[0];
+        assert_eq!(edge.callee, callee);
+        assert_eq!(edge.caller, caller);
+        assert_eq!(edge.call_section_offset, 4);
+        assert_eq!(edge.callee_section_offset, 4);
+        assert_eq!(edge.displacement, 0);
+        assert_eq!(edge.call_byte_count, 0);
+        assert_eq!(edge.field_byte_width, 0);
+        let mut tampered = placed.clone();
+        tampered.resolved_internal_machine_calls[0].callee_section_offset += 4;
+        assert!(check_placed_section(&plan, &tampered, false).is_err());
+        let mut wrong_width = placed.clone();
+        wrong_width.resolved_internal_machine_calls[0].field_byte_width = 4;
+        assert!(check_placed_section(&plan, &wrong_width, false).is_err());
+        let mut missing = placed;
+        missing.resolved_internal_machine_calls.clear();
+        assert!(check_placed_section(&plan, &missing, false).is_err());
+    }
+}
+
+#[test]
+fn adjacent_tail_requires_a_nonempty_prefix_and_an_exact_direct_branch() {
+    let caller = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let other = MachineId::new(3).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    let direct = forwarding_fragment(caller, callee, true);
+    let mut malformed = direct.clone();
+    malformed.blocks[0].instructions[1]
+        .internal_machine_fixup
+        .as_mut()
+        .unwrap()
+        .addend = 4;
+    let trampoline = make_fragment(
+        caller,
+        vec![make_call_inst(
+            Architecture::Aarch64,
+            0,
+            0,
+            operation,
+            callee,
+            true,
+        )],
+    );
+    for (original, architecture, next) in [
+        (direct.clone(), Architecture::Aarch64, None),
+        (direct.clone(), Architecture::Aarch64, Some(other)),
+        (direct, Architecture::X86_64, Some(callee)),
+        (malformed, Architecture::Aarch64, Some(callee)),
+        (trampoline, Architecture::Aarch64, Some(callee)),
+        (
+            forwarding_fragment(caller, callee, false),
+            Architecture::Aarch64,
+            Some(callee),
+        ),
+    ] {
+        let mut candidate = original.clone();
+        elide_adjacent_tail(&mut candidate, architecture, next);
+        assert_eq!(candidate, original);
+    }
+}
+
+#[test]
+fn placement_rejects_fallthrough_if_the_function_order_changes() {
+    let caller = MachineId::new(1).unwrap();
+    let callee = MachineId::new(2).unwrap();
+    let other = MachineId::new(3).unwrap();
+    let operation = OperationId::new(1).unwrap();
+    let mut fragment = forwarding_fragment(caller, callee, true);
+    elide_adjacent_tail(&mut fragment, Architecture::Aarch64, Some(callee));
+    let returning = |machine| {
+        make_fragment(
+            machine,
+            vec![make_ret_inst(Architecture::Aarch64, 0, 0, operation)],
+        )
+    };
+    let mut plan = make_plan(
+        target::NativeTarget::macos_arm64(),
+        caller,
+        vec![fragment, returning(callee), returning(other)],
+    );
+    let mut placed = place_fixed_frame(&plan, false).unwrap();
+    plan.functions.swap(1, 2);
+    placed.functions[1].machine = other;
+    placed.functions[2].machine = callee;
+    assert!(place_fixed_frame(&plan, false).is_err());
+    assert!(check_placed_section(&plan, &placed, false).is_err());
+}
+
 #[test]
 fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
     let machine = MachineId::new(1).unwrap();

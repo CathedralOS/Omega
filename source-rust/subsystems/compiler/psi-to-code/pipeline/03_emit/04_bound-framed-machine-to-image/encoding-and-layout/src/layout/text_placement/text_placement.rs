@@ -436,9 +436,11 @@ fn resolve_trampoline_target(
 }
 
 mod place;
+mod tail_fallthrough;
 mod validate;
 
 pub(crate) use place::place_fixed_frame;
+pub(crate) use tail_fallthrough::{allows_adjacent_tails, elide_adjacent_tail};
 use validate::{check_placed_section, placed_call_state};
 
 #[cfg(test)]

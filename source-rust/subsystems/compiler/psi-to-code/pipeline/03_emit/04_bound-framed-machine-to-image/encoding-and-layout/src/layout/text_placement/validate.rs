@@ -211,6 +211,15 @@ fn check_placed_functions(
                             );
                         }
                     };
+                    if source_row.bytes.is_empty()
+                        && (!matches!(
+                            source_row.control,
+                            FunctionFragmentControlProvenance::TailCall { .. }
+                        ) || fragments.functions.get(index + 1).map(|next| next.machine)
+                            != Some(callee))
+                    {
+                        return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
+                    }
                     match owner {
                         target_vocabulary::CallSiteOwner::Operation(operation)
                             if source_row.provenance.operations.contains(&operation) => {}
@@ -416,10 +425,11 @@ fn check_internal_call(
             RelocationFreeTextSectionPlacementError::MissingInternalMachineTarget(effective_callee),
         )?
     };
+    let field_width = if call.bytes.is_empty() { 0 } else { 4 };
     if fixup.state != FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1
         || fixup.addend != 0
         || fixup.callee != call.callee
-        || fixup.patch_byte_width != 4
+        || fixup.patch_byte_width != field_width
     {
         return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
     }
@@ -431,10 +441,11 @@ fn check_internal_call(
         .patch_function_offset
         .checked_sub(call.offset)
         .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?;
-    let field = slice_bytes(candidate_bytes, fixup.patch_function_offset, 4)?;
-    let field: [u8; 4] = field
-        .try_into()
-        .map_err(|_| RelocationFreeTextSectionPlacementError::ArtifactMismatch)?;
+    let field = || {
+        slice_bytes(candidate_bytes, fixup.patch_function_offset, 4)?
+            .try_into()
+            .map_err(|_| RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+    };
     let (kind, displacement) = match (architecture, fixup.kind) {
         (
             Architecture::X86_64,
@@ -456,7 +467,24 @@ fn check_internal_call(
             if slice_bytes(candidate_bytes, fixup.opcode_function_offset, 1)? != [expected_opcode] {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
-            (kind, i32::from_le_bytes(field))
+            (kind, i32::from_le_bytes(field()?))
+        }
+        (
+            Architecture::Aarch64,
+            kind @ FunctionFragmentInternalMachineFixupKind::Aarch64BranchImmediate26FromInstructionToInternalMachineV1,
+        ) if call.bytes.is_empty() => {
+            // No field exists to decode. Verify the actual fallthrough address
+            // against the resolved callee, including the final function extent.
+            if call.offset == 0
+                || call.offset != candidate_bytes.len() as u64
+                || opcode_relative != 0
+                || patch_relative != 0
+                || fixup.reference_function_offset != call.offset
+                || checked_add(section_offset, call.offset)? != callee_offset
+            {
+                return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
+            }
+            (kind, 0)
         }
         (
             Architecture::Aarch64,
@@ -475,7 +503,7 @@ fn check_internal_call(
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
-            let instruction = u32::from_le_bytes(field);
+            let instruction = u32::from_le_bytes(field()?);
             if instruction & 0xfc00_0000 != opcode_word {
                 return Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch);
             }
@@ -503,7 +531,7 @@ fn check_internal_call(
         || row.next_instruction_function_offset != fixup.reference_function_offset
         || row.next_instruction_section_offset != reference
         || row.callee_section_offset != callee_offset
-        || row.field_byte_width != 4
+        || row.field_byte_width != field_width
         || row.addend != 0
         || row.displacement != displacement
     {
@@ -511,7 +539,7 @@ fn check_internal_call(
     }
     Ok((
         fixup.patch_function_offset,
-        checked_add(fixup.patch_function_offset, 4)?,
+        checked_add(fixup.patch_function_offset, u64::from(field_width))?,
     ))
 }
 

@@ -127,6 +127,7 @@ pub(super) fn emit_functions(
         rows
     });
     let selections = program.context.publication.selections();
+    let adjacent_tails = crate::text_placement::allows_adjacent_tails(program);
     let run_pgo_layout = selections.contains(optimization_core::Optimization::PgoBlockLayout);
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
@@ -224,7 +225,15 @@ pub(super) fn emit_functions(
                 &mut fragment,
                 &mut frame.epilogues,
                 selected.target.architecture,
-                Some(&resolved_controls),
+                Some(crate::post_alloc_opt::PlacementContext {
+                    controls: &resolved_controls,
+                    contracts: Some(&program.context.contracts),
+                    next_machine: selected
+                        .functions
+                        .get(index + 1)
+                        .filter(|_| adjacent_tails)
+                        .map(|next| next.machine),
+                }),
                 frame_layout,
             )?;
         }

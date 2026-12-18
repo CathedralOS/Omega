@@ -2,7 +2,7 @@
 //!
 //! Runs on framed `FunctionFragment`s right before `post_alloc_opt` and
 //! `frame_application::patch_branches`, and is replayed deterministically by
-//! `frame_application::validate` and `prepare_branch_origins` under
+//! `frame_application::validate` under
 //! `--every-validator` (`FixedFrameCorrespondence`).
 //!
 //! Key guarantees:

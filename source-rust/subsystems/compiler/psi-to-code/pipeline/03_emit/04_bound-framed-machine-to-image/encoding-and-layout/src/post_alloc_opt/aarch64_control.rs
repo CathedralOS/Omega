@@ -25,6 +25,9 @@ pub(super) fn fold_tests(fragment: &mut FunctionFragment, successors: &Successor
         let Some(Branch::Conditional(condition)) = branch.branch.as_deref() else {
             continue;
         };
+        if !condition.decoded_register_reads.is_empty() {
+            continue;
+        }
         let [.., update, compare] = body else {
             continue;
         };
@@ -35,7 +38,13 @@ pub(super) fn fold_tests(fragment: &mut FunctionFragment, successors: &Successor
         };
         let Some(combined) = subtract_and_test(arithmetic, test, condition.predicate, || {
             let targets = successors.of(source);
-            !targets.is_empty()
+            targets.len() == 2
+                && targets
+                    .iter()
+                    .any(|&target| blocks[target as usize].block == condition.when_taken_block)
+                && targets.iter().any(|&target| {
+                    blocks[target as usize].block == condition.when_fallthrough_block
+                })
                 && targets
                     .iter()
                     .all(|&target| flags_unused(blocks, successors, target as usize))
@@ -55,8 +64,7 @@ pub(super) fn fold_tests(fragment: &mut FunctionFragment, successors: &Successor
         compare.bytes.clear();
         changed = true;
     }
-    thread_repeated_tests(blocks, successors);
-    changed
+    thread_repeated_tests(blocks, successors) || changed
 }
 
 const SET_FLAGS: u32 = 1 << 29;
@@ -142,6 +150,7 @@ fn guard(block: &Block) -> Option<(u32, &Conditional)> {
         return None;
     };
     if !matches!(compare.control, Control::None)
+        || !condition.decoded_register_reads.is_empty()
         || compare.branch.is_some()
         || compare.internal_machine_fixup.is_some()
         || compare.image_address_fixup.is_some()
@@ -174,7 +183,7 @@ fn leaves_inputs_unchanged(row: &Row, inputs: u128) -> bool {
 /// scalar cleanup. The taken edge knows its result. The next block on the
 /// fallthrough edge knows the opposite result if it has no other entrance
 /// and preserves the inputs. That path must also discard the skipped flags.
-fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) {
+fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> bool {
     let mut incoming = Vec::<u8>::new();
     let mut redirects = Vec::new();
     for (source, block) in blocks.iter().enumerate() {
@@ -237,6 +246,7 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) {
             redirects.push((source, test.when_fallthrough_block));
         }
     }
+    let redirected = !redirects.is_empty();
     for (source, destination) in redirects {
         if let Some(Branch::Conditional(condition)) = blocks[source]
             .instructions
@@ -246,4 +256,5 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) {
             condition.when_taken_block = destination;
         }
     }
+    redirected
 }
