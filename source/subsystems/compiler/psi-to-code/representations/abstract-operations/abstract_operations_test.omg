@@ -14,13 +14,13 @@ use {native_optimization_unit_semantics}/results_and_case_conditions.omg as ores
 use {native_optimization_unit_semantics}/storage_and_access.omg as osto;
 use {native_optimization_unit_semantics}/unit_flow_operations_and_calls.omg as ous;
 use abstract_operation_program.omg as ir;
-use abstract_operations_entrypoints.omg as aoe;
-use atomic_coherence.omg as ac;
-use calls.omg;
-use control_flow.omg as cf;
-use quotients.omg as quot;
-use replay_requirements.omg as rreq;
-use storage_mutations.omg as sm;
+use abstract_operations.omg as aoe;
+use operations/calls.omg;
+use operations/control_flow.omg as cf;
+use semantics/atomic_coherence.omg as ac;
+use semantics/quotients.omg as quot;
+use semantics/replay_requirements.omg as rreq;
+use semantics/storage_mutations.omg as sm;
 
 public data AoTestBufs {
     ws: |ac|::AtomicWorkspace;

@@ -1,4 +1,4 @@
-use {native_abstract_operations}/storage_mutations.omg as rep_00;
+use {native_abstract_operations}/semantics/storage_mutations.omg as rep_00;
 use {native_optimization_unit_semantics}/cleanup_and_callable_contracts.omg as rep_01;
 use {native_optimization_unit}/identity_and_unoptimized.omg as rep_02;
 use {backend_verified_optimization_input}/emission_admission.omg as rep_03;

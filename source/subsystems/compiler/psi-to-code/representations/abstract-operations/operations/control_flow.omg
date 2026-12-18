@@ -1,7 +1,7 @@
 // Abstract operation plan lookups, block binary/dense search, and arrival-parameter resolution.
 // Mirrors `lib.rs` and `control_flow.rs` 1:1 with O(1) dense 1-based ID probes.
 
-use calls.omg;
+use operations/calls.omg;
 
 public data IdRow [copy] {
     id: u64;

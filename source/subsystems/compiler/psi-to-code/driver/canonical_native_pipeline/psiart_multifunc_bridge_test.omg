@@ -8,7 +8,7 @@ use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
-use {native_abstract_operations}/calls.omg as abstract_calls;
+use {native_abstract_operations}/operations/calls.omg as abstract_calls;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
