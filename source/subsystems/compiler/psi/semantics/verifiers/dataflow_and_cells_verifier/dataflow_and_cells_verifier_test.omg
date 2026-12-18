@@ -533,6 +533,18 @@ public machine test_wired_dataflow_and_cells_verifier_entrypoints()
     mutable bad_spin: |spin_verifier|::SpinTerminationRequest = spin_req;
     bad_spin.orbit_step = 0u64;
     assert_true(!|ep|::dataflow_and_cells_verify_spin_termination(@bad_spin).admitted);
+
+    // Module projection & combined request builder entrypoints (positive + fail-closed twins).
+    let proj_df: |dataflow_verifier|::DescriptorDataflowRequest = |ep|::dataflow_and_cells_project_descriptor_dataflow(1u64, 2u64, true);
+    let proj_cells: |cells_verifier|::PrivateCellsRequest = |ep|::dataflow_and_cells_project_private_cells(1u64, 2u64, true);
+    let proj_spin: |spin_verifier|::SpinTerminationRequest = |ep|::dataflow_and_cells_project_spin_termination(2u64, true);
+    let mod_req: |combined_verifier|::DataflowCellsSpinRequest = |ep|::dataflow_and_cells_module_request(1u64, 2u64, true);
+    let mod_req_unpublished: |combined_verifier|::DataflowCellsSpinRequest = |ep|::dataflow_and_cells_module_request(1u64, 2u64, false);
+    assert_true(|ep|::dataflow_and_cells_verify_descriptor_dataflow(@proj_df).admitted);
+    assert_true(|ep|::dataflow_and_cells_verify_private_cells(@proj_cells).admitted);
+    assert_true(|ep|::dataflow_and_cells_verify_spin_termination(@proj_spin).admitted);
+    assert_true(|ep|::dataflow_and_cells_verify_all(@mod_req).admitted);
+    assert_true(!|ep|::dataflow_and_cells_verify_all(@mod_req_unpublished).admitted);
 }
 
 // ---------- Descriptor Dataflow Unbounded Slice-Stage Helpers & Tests ----------
@@ -739,7 +751,7 @@ public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
         expected_site_row: 59u64
     };
 
-    let ok_res: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+    let ok_res: |dataflow_verifier|::DataflowStage1To4Result = |ep|::dataflow_and_cells_verify_dataflow_engine_slots_and_frames_slices(
         @cfg,
         @origins[..],
         @mutable origin_buf[..],
@@ -755,7 +767,7 @@ public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
     assert_true(ok_res.normalized_origin_count == 12u64);
 
     // Negative twin: undersized origin_storage_scratch (8 < 12) fails closed.
-    let small_orig: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+    let small_orig: |dataflow_verifier|::DataflowStage1To4Result = |ep|::dataflow_and_cells_verify_dataflow_engine_slots_and_frames_slices(
         @cfg,
         @origins[..],
         @mutable origin_buf[0u64..8u64],
@@ -771,7 +783,7 @@ public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
     assert_true(small_orig.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY);
 
     // Negative twin: empty flow_cache_ids_scratch fails closed.
-    let small_cache: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+    let small_cache: |dataflow_verifier|::DataflowStage1To4Result = |ep|::dataflow_and_cells_verify_dataflow_engine_slots_and_frames_slices(
         @cfg,
         @origins[..],
         @mutable origin_buf[..],
@@ -788,7 +800,7 @@ public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
 
     // Negative twin: shared referent at step 11 (beyond legacy 8-step cap) fails closed.
     steps[11u64] = |slot_writes|::step_referent(1u64);
-    let non_writable: |dataflow_verifier|::DataflowStage1To4Result = |dataflow_verifier|::verify_dataflow_engine_slots_and_frames_slices(
+    let non_writable: |dataflow_verifier|::DataflowStage1To4Result = |ep|::dataflow_and_cells_verify_dataflow_engine_slots_and_frames_slices(
         @cfg,
         @origins[..],
         @mutable origin_buf[..],
@@ -869,7 +881,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
         reborrow_previous_live_at_birth: false
     };
 
-    let ok_res: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    let ok_res: |dataflow_verifier|::DataflowStage5To8Result = |ep|::dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
         @cfg,
         @equations[..],
         @mutable exp_entries[..],
@@ -883,7 +895,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
     assert_true(ok_res.resolved_write_count == 10u64);
 
     // Negative twin: undersized expansion_entries_scratch (4 < 10) fails closed.
-    let small_exp: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    let small_exp: |dataflow_verifier|::DataflowStage5To8Result = |ep|::dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
         @cfg,
         @equations[..],
         @mutable exp_entries[0u64..4u64],
@@ -898,7 +910,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
 
     // Negative twin: cycle equation at index 9 fails closed.
     equations[9u64] = 11u64;
-    let cyc_exp: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    let cyc_exp: |dataflow_verifier|::DataflowStage5To8Result = |ep|::dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
         @cfg,
         @equations[..],
         @mutable exp_entries[..],
@@ -914,7 +926,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
 
     // Negative twin: overlapping write at index 9 fails closed.
     write_locs[9u64] = |overlap_tracker|::loc_1(1u64, 1u64);
-    let overlap_res: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    let overlap_res: |dataflow_verifier|::DataflowStage5To8Result = |ep|::dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
         @cfg,
         @equations[..],
         @mutable exp_entries[..],
@@ -931,7 +943,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
     // Negative twin: queried_case_id outside 16-case set fails closed.
     mutable bad_case_cfg: |dataflow_verifier|::DataflowStorageTransferCasesScalarConfig = cfg;
     bad_case_cfg.queried_case_id = 99u64;
-    let bad_case: |dataflow_verifier|::DataflowStage5To8Result = |dataflow_verifier|::verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
+    let bad_case: |dataflow_verifier|::DataflowStage5To8Result = |ep|::dataflow_and_cells_verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
         @bad_case_cfg,
         @equations[..],
         @mutable exp_entries[..],
@@ -1035,7 +1047,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
         handback_exclusive_borrow: true
     };
 
-    let ok_res: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+    let ok_res: |dataflow_verifier|::DescriptorDataflowVerdict = |ep|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @cfg,
         12u64,
         1u64,
@@ -1066,7 +1078,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     // Negative twin: escape_initial_count exceeding worklist fails closed (no silent clamp).
     mutable bad_esc_cfg: |dataflow_verifier|::DataflowTransportLiveLoansExitScalarConfig = cfg;
     bad_esc_cfg.escape_initial_count = 20u64;
-    let bad_esc: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+    let bad_esc: |dataflow_verifier|::DescriptorDataflowVerdict = |ep|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @bad_esc_cfg,
         12u64,
         1u64,
@@ -1095,7 +1107,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     assert_true(bad_esc.refusal_code == |dataflow_verifier|::DATAFLOW_REFUSED_LIVE_POSITION_ESCAPE);
 
     // Negative twin: undersized loan_grounded_scratch (4 < 12) fails closed.
-    let small_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+    let small_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |ep|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @cfg,
         12u64,
         1u64,
@@ -1125,7 +1137,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
 
     // Negative twin: self-cyclic ungrounded loan at index 11 fails closed.
     loan_arrivals[10u64] = 11u64;
-    let cyc_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+    let cyc_loan: |dataflow_verifier|::DescriptorDataflowVerdict = |ep|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @cfg,
         12u64,
         1u64,
@@ -1155,7 +1167,7 @@ public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     loan_arrivals[10u64] = 10u64;
 
     // Negative twin: undersized consumed_indices_scratch (2 < 6) fails closed.
-    let small_cons: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_dataflow_transport_live_loans_and_exit_slices(
+    let small_cons: |dataflow_verifier|::DescriptorDataflowVerdict = |ep|::dataflow_and_cells_verify_dataflow_transport_live_loans_and_exit_slices(
         @cfg,
         12u64,
         1u64,
@@ -1350,7 +1362,7 @@ public machine test_private_cells_stage1_4_unbounded_slices()
         computed_targets_resolved: true
     };
 
-    let ok_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    let ok_res: |cells_verifier|::PrivateCellsStage1To4Result = |ep|::dataflow_and_cells_verify_private_cells_engine_scalar_aggregate_dispatch_slices(
         @cfg,
         @active_machines[..],
         @bound_clauses[..],
@@ -1368,7 +1380,7 @@ public machine test_private_cells_stage1_4_unbounded_slices()
     mutable rec_cfg: |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig = cfg;
     rec_cfg.callee_machine_id = 12u64;
     rec_cfg.callee_terminates = false;
-    let rec_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    let rec_res: |cells_verifier|::PrivateCellsStage1To4Result = |ep|::dataflow_and_cells_verify_private_cells_engine_scalar_aggregate_dispatch_slices(
         @rec_cfg,
         @active_machines[..],
         @bound_clauses[..],
@@ -1383,7 +1395,7 @@ public machine test_private_cells_stage1_4_unbounded_slices()
     mutable visit_cfg: |cells_verifier|::PrivateCellsEngineScalarAggregateDispatchConfig = cfg;
     visit_cfg.arrival_prior_visits = |scalar_access|::MAX_CERTAIN_BLOCK_REVISITS;
     visit_cfg.arrival_machine_terminates = false;
-    let visit_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    let visit_res: |cells_verifier|::PrivateCellsStage1To4Result = |ep|::dataflow_and_cells_verify_private_cells_engine_scalar_aggregate_dispatch_slices(
         @visit_cfg,
         @active_machines[..],
         @bound_clauses[..],
@@ -1401,7 +1413,7 @@ public machine test_private_cells_stage1_4_unbounded_slices()
         has_borrowed_storage: true,
         located: false
     };
-    let opaque_res: |cells_verifier|::PrivateCellsStage1To4Result = |cells_verifier|::verify_private_cells_engine_scalar_aggregate_dispatch_slices(
+    let opaque_res: |cells_verifier|::PrivateCellsStage1To4Result = |ep|::dataflow_and_cells_verify_private_cells_engine_scalar_aggregate_dispatch_slices(
         @cfg,
         @active_machines[..],
         @bound_clauses[..],
@@ -1620,7 +1632,7 @@ public machine test_private_cells_stage5_7_unbounded_slices()
         guard_while_blocks_replacement: true
     };
 
-    let ok_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+    let ok_res: |cells_verifier|::PrivateCellsStage5To7Result = |ep|::dataflow_and_cells_verify_private_cells_locations_effects_and_guards_slices(
         @cfg,
         @cell_homes[..],
         @path_segments[..],
@@ -1638,7 +1650,7 @@ public machine test_private_cells_stage5_7_unbounded_slices()
         start_or_id: 10u64,
         end: 10u64
     };
-    let alias_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+    let alias_res: |cells_verifier|::PrivateCellsStage5To7Result = |ep|::dataflow_and_cells_verify_private_cells_locations_effects_and_guards_slices(
         @cfg,
         @cell_homes[..],
         @path_segments[..],
@@ -1662,7 +1674,7 @@ public machine test_private_cells_stage5_7_unbounded_slices()
         is_literal: false,
         literal_answer: false
     };
-    let guard_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+    let guard_res: |cells_verifier|::PrivateCellsStage5To7Result = |ep|::dataflow_and_cells_verify_private_cells_locations_effects_and_guards_slices(
         @bad_guard_cfg,
         @cell_homes[..],
         @path_segments[..],
@@ -1675,7 +1687,7 @@ public machine test_private_cells_stage5_7_unbounded_slices()
 
     // Negative twin: owned ctor access at index 9 (beyond legacy 4-slot cap) fails closed.
     ctor_accesses[9u64] = |effect_guards|::ACCESS_OWNED;
-    let ctor_res: |cells_verifier|::PrivateCellsStage5To7Result = |cells_verifier|::verify_private_cells_locations_effects_and_guards_slices(
+    let ctor_res: |cells_verifier|::PrivateCellsStage5To7Result = |ep|::dataflow_and_cells_verify_private_cells_locations_effects_and_guards_slices(
         @cfg,
         @cell_homes[..],
         @path_segments[..],
@@ -1747,7 +1759,7 @@ public machine test_private_cells_stage8_10_unbounded_slices()
         location_spec: loc_spec
     };
 
-    let ok_res: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+    let ok_res: |cells_verifier|::PrivateCellsVerdict = |ep|::dataflow_and_cells_verify_private_cells_waits_params_and_locks_slices(
         @cfg,
         64u64,
         13u64,
@@ -1767,7 +1779,7 @@ public machine test_private_cells_stage8_10_unbounded_slices()
 
     // Negative twin: undersized restoration_entries_scratch (8 < 12) fails closed.
     init_private_candidates(@mutable candidates[..], 0u64);
-    let small_entries: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+    let small_entries: |cells_verifier|::PrivateCellsVerdict = |ep|::dataflow_and_cells_verify_private_cells_waits_params_and_locks_slices(
         @cfg,
         64u64,
         13u64,
@@ -1786,7 +1798,7 @@ public machine test_private_cells_stage8_10_unbounded_slices()
 
     // Negative twin: undersized active_cond scratch (16 < 20) fails closed on overflow.
     init_private_candidates(@mutable candidates[..], 0u64);
-    let small_conds: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+    let small_conds: |cells_verifier|::PrivateCellsVerdict = |ep|::dataflow_and_cells_verify_private_cells_waits_params_and_locks_slices(
         @cfg,
         64u64,
         13u64,
@@ -1807,7 +1819,7 @@ public machine test_private_cells_stage8_10_unbounded_slices()
     init_private_candidates(@mutable candidates[..], 0u64);
     mutable bad_lock_cfg: |cells_verifier|::PrivateCellsWaitsParamsLocksConfig = cfg;
     bad_lock_cfg.requested_lock_guard = |branch_locks|::GuardConj { pos_mask: 0u64, neg_mask: (1u64 << 20u64) - 1u64 };
-    let bad_lock: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_waits_params_and_locks_slices(
+    let bad_lock: |cells_verifier|::PrivateCellsVerdict = |ep|::dataflow_and_cells_verify_private_cells_waits_params_and_locks_slices(
         @bad_lock_cfg,
         64u64,
         13u64,
@@ -2127,7 +2139,7 @@ public machine test_spin_stage1_3_unbounded_slices()
         orbit_initial_value: 3u64
     };
 
-    let ok_res: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+    let ok_res: |spin_verifier|::SpinStage1To3Result = |ep|::dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
         @cfg,
         @obs_blocks[..],
         @retry_flags[..],
@@ -2145,7 +2157,7 @@ public machine test_spin_stage1_3_unbounded_slices()
     assert_true(ok_res.dag_visited_count == 18u64);
 
     // Negative twin: undersized dag_worklist_scratch (10 < 20) fails closed.
-    let small_work: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+    let small_work: |spin_verifier|::SpinStage1To3Result = |ep|::dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
         @cfg,
         @obs_blocks[..],
         @retry_flags[..],
@@ -2162,7 +2174,7 @@ public machine test_spin_stage1_3_unbounded_slices()
 
     // Negative twin: internal cycle inside 20-block retry DAG (block 17 jumps to block 1) fails closed.
     obs_blocks[17u64].succ0 = 1u64;
-    let cyc_dag: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+    let cyc_dag: |spin_verifier|::SpinStage1To3Result = |ep|::dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
         @cfg,
         @obs_blocks[..],
         @retry_flags[..],
@@ -2179,7 +2191,7 @@ public machine test_spin_stage1_3_unbounded_slices()
     obs_blocks[17u64].succ0 = 0u64;
 
     // Negative twin: undersized expr_results_scratch (16 < 20) fails closed.
-    let small_expr: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+    let small_expr: |spin_verifier|::SpinStage1To3Result = |ep|::dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
         @cfg,
         @obs_blocks[..],
         @retry_flags[..],
@@ -2198,7 +2210,7 @@ public machine test_spin_stage1_3_unbounded_slices()
     expr_steps[19u64].op = |spin_expr|::APPLY_DIV_TRAP;
     expr_steps[19u64].can_trap = true;
     expr_steps[19u64].rhs = |spin_expr|::ExprInput { kind: |spin_expr|::INPUT_SUPPLIED_LITERAL, val: 0u64 };
-    let trap_expr: |spin_verifier|::SpinStage1To3Result = |spin_verifier|::verify_spin_conditions_observations_and_orbits_slices(
+    let trap_expr: |spin_verifier|::SpinStage1To3Result = |ep|::dataflow_and_cells_verify_spin_conditions_observations_and_orbits_slices(
         @cfg,
         @obs_blocks[..],
         @retry_flags[..],
@@ -2317,7 +2329,7 @@ public machine test_spin_stage4_6_unbounded_slices()
         }
     };
 
-    let ok_res: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+    let ok_res: |spin_verifier|::SpinTerminationVerdict = |ep|::dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
         @cfg,
         4u64,
         22u64,
@@ -2337,7 +2349,7 @@ public machine test_spin_stage4_6_unbounded_slices()
     assert_true(ok_res.synthesized_wait_positive);
 
     // Negative twin: undersized pred_answers_scratch (16 <= 20 nodes) fails closed.
-    let small_pred: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+    let small_pred: |spin_verifier|::SpinTerminationVerdict = |ep|::dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
         @cfg,
         4u64,
         22u64,
@@ -2357,7 +2369,7 @@ public machine test_spin_stage4_6_unbounded_slices()
 
     // Negative twin: vacant resident entry at index 7 (beyond slot 0) fails closed.
     resident_entries[7u64].is_vacant = true;
-    let vacant_res: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+    let vacant_res: |spin_verifier|::SpinTerminationVerdict = |ep|::dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
         @cfg,
         4u64,
         22u64,
@@ -2377,7 +2389,7 @@ public machine test_spin_stage4_6_unbounded_slices()
     resident_entries[7u64].is_vacant = false;
 
     // Negative twin: undersized cycle_visited_scratch (8 < 12 blocks) fails closed.
-    let small_cyc: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+    let small_cyc: |spin_verifier|::SpinTerminationVerdict = |ep|::dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
         @cfg,
         4u64,
         22u64,
@@ -2397,7 +2409,7 @@ public machine test_spin_stage4_6_unbounded_slices()
 
     // Negative twin: private tainted branch at block 11 in 12-block cycle fails closed.
     tainted_branches[0u64].origin.is_private = true;
-    let priv_cyc: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_predicates_custody_and_cycles_slices(
+    let priv_cyc: |spin_verifier|::SpinTerminationVerdict = |ep|::dataflow_and_cells_verify_spin_predicates_custody_and_cycles_slices(
         @cfg,
         4u64,
         22u64,
