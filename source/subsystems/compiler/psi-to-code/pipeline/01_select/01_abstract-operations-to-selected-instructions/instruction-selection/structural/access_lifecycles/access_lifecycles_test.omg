@@ -1107,3 +1107,125 @@ public machine test_wired_all_access_lifecycles_entrypoints()
     assert_true(|ale|::al_checked_add_u64_ok(10u64, 20u64));
     assert_true(!|ale|::al_checked_add_u64_ok(18446744073709551615u64, 1u64));
 }
+
+machine fill_reach_services(
+    reach_services: @mutable [u64],
+    service_index: u64,
+    service_count: u64
+)
+    requires service_count <= 1024u64 && service_count <= reach_services.length && service_index <= service_count
+    terminates by service_count - service_index
+    reaches none
+{
+    match service_index == service_count {
+        true -> {},
+        false -> {
+            reach_services[service_index] = service_index + 100u64;
+            fill_reach_services(reach_services, service_index + 1u64, service_count)
+        }
+    }
+}
+
+machine fill_adjacent_regions(
+    regions: @mutable [|rp|::RegionSpec],
+    region_index: u64,
+    region_count: u64,
+    reach_count: u64
+)
+    requires region_count <= 1024u64 && region_count <= regions.length && region_index <= region_count
+    terminates by region_count - region_index
+    reaches none
+{
+    match region_index == region_count {
+        true -> {},
+        false -> {
+            regions[region_index] = |rp|::RegionSpec {
+                start: region_index * 16u64,
+                length: 16u64,
+                peer: 0u64,
+                stable: 3u64,
+                external: 1u64,
+                atomic: 0u64,
+                external_read: 1u64,
+                external_write: 1u64,
+                external_rules_start: 0u64,
+                external_rules_count: 1u64,
+                atomic_rules_start: 0u64,
+                atomic_rules_count: 0u64,
+                reach_start: 0u64,
+                reach_count: reach_count
+            };
+            fill_adjacent_regions(regions, region_index + 1u64, region_count, reach_count)
+        }
+    }
+}
+
+public machine test_resource_profile_exceeds_32_regions_and_reach_services()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    // 40 adjacent 16-byte regions (total 640 bytes, > legacy 32 regions),
+    // each referencing all 40 nonzero reach services (> legacy 32 reach services).
+    let ext_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
+    let empty_atom: [|rp|::TransferRule; 0] = [];
+    mutable reach_services: [u64; 40];
+    fill_reach_services(@mutable reach_services[..], 0u64, 40u64);
+    mutable regions: [|rp|::RegionSpec; 40];
+    fill_adjacent_regions(@mutable regions[..], 0u64, 40u64, 40u64);
+
+    // Positive: validate_profile accepts 40 disjoint regions with 40 reach services each.
+    assert_true(|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
+
+    // Positive: assess_profile and assess_run both succeed across all 40 regions requiring the 40th service (139).
+    let req_last_service: [u64; 1] = [139u64];
+    let field_descriptors: [|rp|::FieldDescriptorSpec; 1] = [|rp|::FieldDescriptorSpec { container_byte_offset: 0u64, transfer_width_bits: 64u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: true, atomic_ops_mask: 0u16 }];
+    let empty_field_regions: [|rp|::FieldRegionSpec; 0] = [];
+    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
+        layout_size_bytes: 16u64,
+        layout_align: 8u64,
+        has_fixed_size: true
+    };
+    let single_res: |rp|::CompatibilityResult = |rp|::assess_profile(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach_services[..],
+        @req_last_service[..],
+        @field_descriptors[..],
+        @empty_field_regions[..],
+        placement,
+        |rp|::LIFECYCLE_INITIALIZE,
+        640u64
+    );
+    assert_true(single_res.ok && single_res.well_formed && single_res.compatible && single_res.modulus == 8u64 && single_res.residue == 0u64);
+
+    let run_res: |rp|::CompatibilityResult = |rp|::assess_run(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach_services[..],
+        @req_last_service[..],
+        @field_descriptors[..],
+        @empty_field_regions[..],
+        placement,
+        40u64,
+        64u64,
+        640u64,
+        |rp|::SUPPLY_DESTINATION
+    );
+    assert_true(run_res.ok && run_res.well_formed && run_res.compatible);
+
+    // Negative twin 1: zero reach service at index 39 (>32) fails closed.
+    reach_services[39u64] = 0u64;
+    assert_true(!|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
+    reach_services[39u64] = 139u64;
+
+    // Negative twin 2: overlap at region 39 (>32) fails closed.
+    regions[39u64].start = 620u64;
+    assert_true(!|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
+    regions[39u64].start = 624u64;
+
+    // Negative twin 3: out-of-bounds reach_count (41 > reach_services.length) fails closed.
+    regions[39u64].reach_count = 41u64;
+    assert_true(!|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
+}

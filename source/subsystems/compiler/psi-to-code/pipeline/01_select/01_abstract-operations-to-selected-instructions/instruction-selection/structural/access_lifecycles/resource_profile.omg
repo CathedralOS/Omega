@@ -332,7 +332,7 @@ machine profile_scan_regions(
                         false -> true,
                         true -> validate_transfer_rules(atom_rules, r.atomic_rules_start, r.atomic_rules_count, true)
                     };
-                    let reach_bounds_ok: bool = r.reach_count <= MAX_REACH_SERVICES && r.reach_start <= reach_services.length && r.reach_count <= reach_services.length - r.reach_start;
+                    let reach_bounds_ok: bool = r.reach_start <= reach_services.length && r.reach_count <= reach_services.length - r.reach_start;
                     let reach_ok: bool = match reach_bounds_ok {
                         false -> false,
                         true -> profile_check_reach_nonzero(reach_services, r.reach_start, r.reach_count, 0u64)
@@ -357,10 +357,7 @@ public machine validate_profile(
 ) -> bool
     reaches none
 {
-    match regions.length <= MAX_REGIONS {
-        false -> false,
-        true -> profile_scan_regions(regions, ext_rules, atom_rules, reach_services, available, 0u64)
-    }
+    profile_scan_regions(regions, ext_rules, atom_rules, reach_services, available, 0u64)
 }
 
 machine reach_contains_scan(
@@ -779,11 +776,11 @@ machine extend_same_region_inner(
     terminates by regions.length - pos
     reaches none
 {
-    match pos == regions.length {
+    match pos == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let cand: RegionSpec = regions[pos];
-            let next_cov: u64 = match covered < target_end && cand.length <= U64_MAX - cand.start {
+            let next_cov: u64 = match cand.length <= U64_MAX - cand.start {
                 false -> covered,
                 true -> {
                     let c_end: u64 = cand.start + cand.length;
@@ -813,11 +810,14 @@ machine extend_same_region_outer(
     terminates by regions.length - step
     reaches none
 {
-    match step == regions.length {
+    match step == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let next_cov: u64 = extend_same_region_inner(regions, ext_rules, atom_rules, reach_services, original, target_end, 0u64, covered);
-            extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, step + 1u64, next_cov)
+            match next_cov == covered {
+                true -> covered,
+                false -> extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, step + 1u64, next_cov)
+            }
         }
     }
 }
@@ -851,11 +851,11 @@ machine extend_stable_inner(
     terminates by regions.length - pos
     reaches none
 {
-    match pos == regions.length {
+    match pos == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let cand: RegionSpec = regions[pos];
-            let next_cov: u64 = match covered < target_end && cand.length <= U64_MAX - cand.start {
+            let next_cov: u64 = match cand.length <= U64_MAX - cand.start {
                 false -> covered,
                 true -> {
                     let c_end: u64 = cand.start + cand.length;
@@ -886,11 +886,14 @@ machine extend_stable_outer(
     terminates by regions.length - step
     reaches none
 {
-    match step == regions.length {
+    match step == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let next_cov: u64 = extend_stable_inner(regions, reach_services, required_services, read, write, target_end, 0u64, covered);
-            extend_stable_outer(regions, reach_services, required_services, read, write, target_end, step + 1u64, next_cov)
+            match next_cov == covered {
+                true -> covered,
+                false -> extend_stable_outer(regions, reach_services, required_services, read, write, target_end, step + 1u64, next_cov)
+            }
         }
     }
 }
@@ -927,14 +930,13 @@ machine extend_repeated_inner(
     terminates by regions.length - pos
     reaches none
 {
-    match !state.ok || pos == regions.length {
+    match !state.ok || pos == regions.length || state.covered >= target_end {
         true -> state,
         false -> {
             let cand: RegionSpec = regions[pos];
-            let next_state: CoverageOutcome = match
-            state.covered < target_end && cand.length <= U64_MAX - cand.start {
-                false ->
-                state, true -> {
+            let next_state: CoverageOutcome = match cand.length <= U64_MAX - cand.start {
+                false -> state,
+                true -> {
                     let c_end: u64 = cand.start + cand.length;
                     let contains: bool = cand.start <= state.covered && state.covered < c_end;
                     match contains {
@@ -982,8 +984,7 @@ machine extend_repeated_inner(
                         }
                     }
                 }
-            }
-            ;
+            };
             extend_repeated_inner(regions, ext_rules, atom_rules, reach_services, required_services, f_reg, width, mask, target_end, pos + 1u64, next_state)
         }
     }
@@ -1006,7 +1007,7 @@ machine extend_repeated_outer(
     terminates by regions.length - step
     reaches none
 {
-    match !state.ok || step == regions.length {
+    match !state.ok || step == regions.length || state.covered >= target_end {
         true -> state,
         false -> {
             let next_state: CoverageOutcome = extend_repeated_inner(
@@ -1022,7 +1023,23 @@ machine extend_repeated_outer(
                 0u64,
                 state
             );
-            extend_repeated_outer(regions, ext_rules, atom_rules, reach_services, required_services, f_reg, width, mask, target_end, step + 1u64, next_state)
+            match !next_state.ok || next_state.covered == state.covered {
+                true -> next_state,
+                false ->
+                    extend_repeated_outer(
+                        regions,
+                        ext_rules,
+                        atom_rules,
+                        reach_services,
+                        required_services,
+                        f_reg,
+                        width,
+                        mask,
+                        target_end,
+                        step + 1u64,
+                        next_state
+                    )
+            }
         }
     }
 }
