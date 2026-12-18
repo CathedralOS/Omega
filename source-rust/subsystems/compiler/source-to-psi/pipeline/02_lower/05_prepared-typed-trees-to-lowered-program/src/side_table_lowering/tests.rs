@@ -8436,3 +8436,270 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
     expected.sort_unstable();
     assert_eq!(method.domain_memberships, expected);
 }
+
+#[test]
+fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
+    use syntax_trees::expression::{
+        MatchFieldAction, MatchPattern, TableDestructurePattern, TableMatchArm,
+        TableMatchExpression, TableMatchField, TableMemberExpression, TableSavedSubject,
+    };
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_ty = make_named_type(&mut syntax, "u64");
+    let inner_members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("x", 10),
+            type_reference: u64_ty,
+            ..Default::default()
+        })],
+    );
+    let inner_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Inner", 0),
+        is_public: false,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Affine,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: inner_members,
+    }));
+
+    let inner_ty_ref = make_named_type(&mut syntax, "Inner");
+    let one_payload_handle = syntax.items.append_data_payload_field(DataField {
+        name: make_ident("inner", 30),
+        type_reference: inner_ty_ref,
+        ..Default::default()
+    });
+    let one_fields = HandleSpan::from_parts(one_payload_handle, 1);
+    let outer_members = push_data_members(
+        &mut syntax,
+        vec![
+            DataMember::Variant(DataVariant {
+                name: make_ident("One", 25),
+                payload: one_fields,
+                ..Default::default()
+            }),
+            DataMember::Variant(DataVariant {
+                name: make_ident("Two", 45),
+                payload: HandleSpan::empty(),
+                ..Default::default()
+            }),
+        ],
+    );
+    let outer_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Outer", 21),
+        is_public: false,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Affine,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: outer_members,
+    }));
+
+    let param_ty = make_named_type(&mut syntax, "Outer");
+    let ret_ty = make_named_type(&mut syntax, "u64");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("v", 60),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    // Mirror Stage 01 `rewrite_row_bindings`: arm body reads `SavedSubject.inner.x`.
+    let subject_expr = make_name_expr(&mut syntax, &["v"]);
+    let capture = syntax.expressions.insert_match_subject(subject_expr);
+    let subject_capture_span = syntax.expressions.insert_match_captures([capture]);
+    let one_head = make_name_expr(&mut syntax, &["Outer", "One"]);
+    let bind_field = syntax.expressions.insert_match_fields([TableMatchField {
+        component: language_core::PatternComponent::default(),
+        selector: language_core::PatternSelector::default(),
+        member: make_ident("inner", 70),
+        action: MatchFieldAction::Bind(make_ident("inner", 70)),
+    }]);
+    let destructure_pat = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+            subject_binding: ExpressionHandle::invalid(),
+            application_type: Default::default(),
+            head: one_head,
+            fields: bind_field,
+            has_rest: false,
+            guard: ExpressionHandle::invalid(),
+            proof_selectors: HandleSpan::empty(),
+        })]);
+    let saved_subject =
+        syntax
+            .expressions
+            .insert(ExpressionNode::SavedSubject(TableSavedSubject {
+                component: language_core::PatternComponent::default(),
+                capture,
+                pattern_head: one_head,
+            }));
+    let inner_member = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: saved_subject,
+            access_source_span: dummy_span(76, 82),
+            qualifier: None,
+            member: make_ident("inner", 76),
+            position: None,
+            case_variant: Some(Box::new(make_ident("One", 66))),
+        }));
+    let x_member = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: inner_member,
+            access_source_span: dummy_span(82, 84),
+            qualifier: None,
+            member: make_ident("x", 83),
+            position: None,
+            case_variant: None,
+        }));
+    let wildcard_pat = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Wildcard]);
+    let fallback_zero = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let arms = syntax.expressions.insert_match_arms([
+        TableMatchArm {
+            patterns: destructure_pat,
+            guard: ExpressionHandle::invalid(),
+            value: x_member,
+            source_span: dummy_span(65, 86),
+        },
+        TableMatchArm {
+            patterns: wildcard_pat,
+            guard: ExpressionHandle::invalid(),
+            value: fallback_zero,
+            source_span: dummy_span(87, 96),
+        },
+    ]);
+    let match_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Match(TableMatchExpression {
+            subjects: subject_capture_span,
+            arms,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(match_expr));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("read_x", 55),
+        parameters: params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("read_x", 55),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let inner_sym = SymbolId::new(1).unwrap();
+    let outer_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    let one_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, inner_item, inner_sym);
+    resolved.bind_item_symbol(&dense_index, outer_item, outer_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, one_head, one_sym);
+    resolved.record_variant_owner(one_sym, outer_sym, 0);
+
+    let inner_type = typed.type_pool.intern_data(inner_sym.raw());
+    let outer_type = typed.type_pool.intern_data(outer_sym.raw());
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(inner_ty_ref).unwrap(),
+        inner_type,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(param_ty).unwrap(),
+        outer_type,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(subject_expr).unwrap(),
+        outer_type,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(saved_subject).unwrap(),
+        outer_type,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(inner_member).unwrap(),
+        inner_type,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(x_member).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(fallback_zero).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(match_expr).unwrap(),
+        TypeId::U64,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("parser-rewritten match destructuring of affine sum should lower cleanly");
+
+    // Ensure no spurious duplicate local slot was allocated to move `inner` out of `v`
+    // before `SavedSubject.inner.x` reads it.
+    let machine = elaboration
+        .module
+        .machines
+        .first()
+        .expect("lowered machine");
+    let duplicate_inner_moves = machine
+        .blocks
+        .iter()
+        .flat_map(|block| block.operations.iter())
+        .filter(|op| {
+            matches!(
+                op.kind,
+                terminal_psi::OperationKind::MoveStructuralField { .. }
+                    | terminal_psi::OperationKind::MoveStructuralValue { .. }
+            )
+        })
+        .count();
+    assert_eq!(
+        duplicate_inner_moves, 0,
+        "match arm rewritten to SavedSubject must not emit a duplicate structural move for affine payload"
+    );
+}

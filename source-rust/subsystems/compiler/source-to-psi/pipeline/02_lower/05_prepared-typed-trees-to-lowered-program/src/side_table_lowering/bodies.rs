@@ -3341,6 +3341,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut arm_bindings = Vec::new();
                     let mut arm_cond: Option<Expression> = None;
 
+                    let arm_target_expr = if arm.target.is_valid() {
+                        self.context
+                            .syntax
+                            .statements
+                            .transition_target(arm.target)
+                            .expression()
+                            .unwrap_or_else(ExpressionHandle::invalid)
+                    } else {
+                        ExpressionHandle::invalid()
+                    };
+                    let arm_guard_expr = match arm.guard {
+                        TransitionGuardNode::When(expr) => expr,
+                        _ => ExpressionHandle::invalid(),
+                    };
                     for (subject_index, pat) in arm.patterns.iter().enumerate() {
                         let Some(subject_expr) = lowered_subjects.get(subject_index) else {
                             break;
@@ -3348,6 +3362,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let (bindings, pat_cond) = self.lower_subject_pattern_check(
                             subject_expr,
                             pat.pattern,
+                            arm_target_expr,
+                            arm_guard_expr,
                             arm_origin,
                         )?;
                         arm_bindings.extend(bindings);
@@ -7308,13 +7324,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             }
                             let saved_name_len = self.scope.name_slots.len();
                             let saved_sym_len = self.scope.symbol_slots.len();
+                            let emit_bindings = self.destructure_arm_needs_explicit_bindings(
+                                destructure,
+                                arm.value,
+                                arm.guard,
+                            );
                             let (field_bindings, field_cond) = self.lower_destructure_fields(
                                 record_id,
                                 case_index,
                                 &subject_expr,
                                 destructure,
                                 arm_origin,
-                                true,
+                                emit_bindings,
                             )?;
                             let prev_active_case = self.active_dispatch_case.replace(case_index);
                             let lowered_arm = (|| -> Checked<(Option<Expression>, Expression)> {
@@ -7482,6 +7503,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let (bindings, pat_cond) = self.lower_subject_pattern_check(
                         &saved_match_subject(operand),
                         pattern,
+                        arm.value,
+                        arm.guard,
                         arm_origin,
                     )?;
                     arm_bindings.extend(bindings);
@@ -7795,10 +7818,158 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok((bindings, condition))
     }
 
+    fn destructure_arm_needs_explicit_bindings(
+        &self,
+        destructure: TableDestructurePattern,
+        arm_value: ExpressionHandle,
+        arm_guard: ExpressionHandle,
+    ) -> bool {
+        let syntax = self.context.syntax;
+        let match_fields = syntax.expressions.match_fields(destructure.fields);
+        let mut bound_names: Vec<&str> = Vec::new();
+        for field in match_fields {
+            if let MatchFieldAction::Bind(ident) = &field.action {
+                bound_names.push(ident.as_str(syntax));
+            }
+        }
+        if bound_names.is_empty() {
+            return false;
+        }
+        let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
+        for root in [arm_value, arm_guard, destructure.guard] {
+            if root.is_valid() {
+                expr_stack.push(root);
+            }
+        }
+        let mut stmt_stack: Vec<StatementHandle> = Vec::new();
+        while !expr_stack.is_empty() || !stmt_stack.is_empty() {
+            if let Some(expr) = expr_stack.pop() {
+                if !expr.is_valid() {
+                    continue;
+                }
+                match syntax.expressions.expression(expr) {
+                    ExpressionNode::Name { members, .. } => {
+                        let idents = syntax.expressions.identifier_path_members(*members);
+                        if idents.len() == 1
+                            && self
+                                .context
+                                .resolved
+                                .expression_symbol(self.context.dense_index, expr)
+                                .is_none()
+                            && bound_names.contains(&idents[0].as_str(syntax))
+                        {
+                            return true;
+                        }
+                    }
+                    ExpressionNode::Borrow(borrow) => expr_stack.push(borrow.target),
+                    ExpressionNode::Binary(bin) => {
+                        expr_stack.push(bin.left);
+                        expr_stack.push(bin.right);
+                    }
+                    ExpressionNode::Unary(unary) => expr_stack.push(unary.operand),
+                    ExpressionNode::Cast(cast) => expr_stack.push(cast.value),
+                    ExpressionNode::Call(call) => {
+                        expr_stack.push(call.receiver);
+                        expr_stack.push(call.callee);
+                        expr_stack.extend_from_slice(
+                            syntax.expressions.expression_handles(call.arguments),
+                        );
+                    }
+                    ExpressionNode::Member(member) => expr_stack.push(member.receiver),
+                    ExpressionNode::Indexed(indexed) => {
+                        expr_stack.push(indexed.collection);
+                        expr_stack.push(indexed.index);
+                    }
+                    ExpressionNode::ArrayLiteral(elements) => {
+                        expr_stack
+                            .extend_from_slice(syntax.expressions.expression_handles(*elements));
+                    }
+                    ExpressionNode::StructLiteral(lit) => {
+                        for field in syntax.expressions.struct_fields(lit.fields) {
+                            expr_stack.push(field.value);
+                        }
+                    }
+                    ExpressionNode::Block(block) => {
+                        stmt_stack.extend_from_slice(
+                            syntax.statements.block_statements(block.statements),
+                        );
+                        expr_stack.push(block.tail);
+                    }
+                    ExpressionNode::Match(match_expr) => {
+                        for &capture_handle in syntax.expressions.match_captures(*match_expr) {
+                            expr_stack
+                                .push(syntax.expressions.match_subject(capture_handle).subject);
+                        }
+                        for nested_arm in syntax.expressions.match_arms(match_expr.arms) {
+                            expr_stack.push(nested_arm.guard);
+                            expr_stack.push(nested_arm.value);
+                        }
+                    }
+                    ExpressionNode::Membership(membership) => expr_stack.push(membership.value),
+                    ExpressionNode::Range(range) => {
+                        expr_stack.push(range.start);
+                        expr_stack.push(range.end);
+                    }
+                    _ => {}
+                }
+            } else if let Some(stmt) = stmt_stack.pop() {
+                if !stmt.is_valid() {
+                    continue;
+                }
+                match syntax.statements.statement(stmt) {
+                    StatementNode::LocalData(local) => expr_stack.push(local.initial_value),
+                    StatementNode::Assignment(assign) => {
+                        expr_stack.push(assign.target);
+                        expr_stack.push(assign.value);
+                    }
+                    StatementNode::Call(call) => expr_stack.push(call.expression),
+                    StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+                        expr_stack.push(proof_stmt.call);
+                    }
+                    StatementNode::Expression(expr) => expr_stack.push(*expr),
+                    StatementNode::Transition(transition) => {
+                        if let TransitionGuardNode::When(expr) = transition.guard {
+                            expr_stack.push(expr);
+                        }
+                        if transition.target.is_valid()
+                            && let Some(expr) = syntax
+                                .statements
+                                .transition_target(transition.target)
+                                .expression()
+                        {
+                            expr_stack.push(expr);
+                        }
+                    }
+                    StatementNode::Dispatch(dispatch_handle) => {
+                        let dispatch = syntax.statements.dispatch(*dispatch_handle);
+                        expr_stack.extend_from_slice(
+                            syntax.statements.expression_handles(dispatch.subjects),
+                        );
+                        for arm in &dispatch.arms {
+                            if let TransitionGuardNode::When(expr) = arm.guard {
+                                expr_stack.push(expr);
+                            }
+                            if arm.target.is_valid()
+                                && let Some(expr) =
+                                    syntax.statements.transition_target(arm.target).expression()
+                            {
+                                expr_stack.push(expr);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     fn lower_subject_pattern_check(
         &mut self,
         subject_expr: &Expression,
         pattern: MatchPattern,
+        arm_value: ExpressionHandle,
+        arm_guard: ExpressionHandle,
         arm_origin: SourceOrigin,
     ) -> Checked<(Vec<Statement>, Option<Expression>)> {
         let sum_record_id = match subject_expr.result {
@@ -7865,13 +8036,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     result: Some(ValueType::plain(ScalarType::Boolean)),
                     source: arm_origin,
                 };
+                let emit_bindings =
+                    self.destructure_arm_needs_explicit_bindings(destructure, arm_value, arm_guard);
                 let (bindings, field_cond) = self.lower_destructure_fields(
                     record_id,
                     case_index,
                     subject_expr,
                     destructure,
                     arm_origin,
-                    true,
+                    emit_bindings,
                 )?;
                 let with_fields = conjoin_optional_expr(Some(is_case), field_cond, arm_origin);
                 let combined =
