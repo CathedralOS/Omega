@@ -116,6 +116,7 @@ fn arithmetic_match_lands_anonymous_arms_in_either_order() {
     for arms in [
         "true -> 15.0, false -> dt * 60.0",
         "false -> dt * 60.0, true -> 15.0",
+        "true -> (712.0 + 252.0 + 192.0) * 0.5, false -> dt * 60.0",
     ] {
         let source = format!(
             "machine advance(frames: f32, dt: f32) -> f32 {{
