@@ -256,3 +256,186 @@ public machine verify_and_settle_components_stage_csr(
         emitted_products
     )
 }
+
+public machine collect_component_descriptions_slice(
+    supplier_package_ids: @[u64],
+    supplier_component_ids: @[u64],
+    output: @mutable [|facade|::ComponentDescriptionEntry]
+) -> u64
+    reaches none
+    ensures result <= output.length && result <= supplier_package_ids.length && result <= supplier_component_ids.length
+{
+    |facade|::collect_component_descriptions_slice(supplier_package_ids, supplier_component_ids, output)
+}
+
+public machine orchestrate_native_driver_csr(
+    program: |facade|::NativeProgram,
+    config: |facade|::CanonicalDriverConfig,
+    callback_entries: @[u32],
+    interrupt_operations: @[u32],
+    assumptions: @[|installation_inputs|::InstallationAssumptionRow],
+    access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
+    private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate],
+    supplier_roots: @[u64],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierCsrNode],
+    supplier_dep_targets: @[u64],
+    import_bindings: @[|component_settlement|::ImportBindingRow],
+    plan_digests: @[u64],
+    supplier_bindings: @[|component_settlement|::SupplierBindingRow],
+    reached_boundaries: @[u64],
+    candidate_products: @[|component_settlement|::ComponentProductRow],
+    component_call_specs: @[|components|::ComponentCallSettlementSpec],
+    receiver_identities: @[u32],
+    ack_entries: @[|callback_thunks|::AckEntryRow],
+    fatal_entries: @[|callback_thunks|::FatalEntryRow],
+    installed_interrupt_entries: @[|callback_thunks|::InstalledInterruptEntryRow],
+    handler_dep_offsets: @[u64],
+    handler_dep_targets: @[u64],
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
+    private_references: @[|image_and_callables|::PrivateReferenceRow],
+    cohort_entries: @[u64],
+    callback_ids_wide: @mutable [u64],
+    interrupt_ops_wide: @mutable [u64],
+    projected_assumptions: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow],
+    wide_bootstrap_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    wide_delivery_keys: @mutable [|inputs_and_suppliers|::AssumptionKey],
+    env_bootstrap_keys: @mutable [|installation_inputs|::KeyPair],
+    env_delivery_keys: @mutable [|installation_inputs|::KeyPair],
+    matched_view_ids: @mutable [u32],
+    dag_colors_scratch: @mutable [u8],
+    dag_frame_nodes: @mutable [u64],
+    dag_frame_cursors: @mutable [u64],
+    dag_verified_out: @mutable [u64],
+    requested_keys: @mutable [u64],
+    owner_keys: @mutable [u64],
+    dependency_offsets: @mutable [u64],
+    dependency_targets_out: @mutable [u64],
+    stack_kind: @mutable [u8],
+    stack_package: @mutable [u64],
+    stack_publication: @mutable [u64],
+    open_keys: @mutable [u64],
+    verified_keys: @mutable [u64],
+    verified_entries: @mutable [|component_suppliers|::SupplierEntry],
+    bound_call_indices: @mutable [u32],
+    emitted_products: @mutable [|component_settlement|::ComponentProductRow],
+    prepared_slots: @mutable [|callback_thunks|::PreparedEntrySlot],
+    handler_states: @mutable [u8],
+    handler_stack_nodes: @mutable [u64],
+    handler_stack_next: @mutable [u64],
+    before_root: @mutable [u64],
+    after_root: @mutable [u64],
+    demand_occurrences: @mutable [|image_and_callables|::CallbackOccurrenceRow],
+    demand_has_placement: @mutable [bool],
+    demand_by_placement: @mutable [u64],
+    demand_queued: @mutable [bool],
+    demand_pending: @mutable [u64]
+) -> |facade|::CanonicalDriverOutcome
+    reaches none
+{
+    |facade|::orchestrate_native_driver_csr(
+        program,
+        config,
+        callback_entries,
+        interrupt_operations,
+        assumptions,
+        access_view_inputs,
+        private_entry_ram_initializers,
+        anchor_candidates,
+        supplier_roots,
+        supplier_catalog,
+        supplier_dep_targets,
+        import_bindings,
+        plan_digests,
+        supplier_bindings,
+        reached_boundaries,
+        candidate_products,
+        component_call_specs,
+        receiver_identities,
+        ack_entries,
+        fatal_entries,
+        installed_interrupt_entries,
+        handler_dep_offsets,
+        handler_dep_targets,
+        root_handlers,
+        retained_handlers,
+        callback_occurrences,
+        private_references,
+        cohort_entries,
+        callback_ids_wide,
+        interrupt_ops_wide,
+        projected_assumptions,
+        wide_bootstrap_keys,
+        wide_delivery_keys,
+        env_bootstrap_keys,
+        env_delivery_keys,
+        matched_view_ids,
+        dag_colors_scratch,
+        dag_frame_nodes,
+        dag_frame_cursors,
+        dag_verified_out,
+        requested_keys,
+        owner_keys,
+        dependency_offsets,
+        dependency_targets_out,
+        stack_kind,
+        stack_package,
+        stack_publication,
+        open_keys,
+        verified_keys,
+        verified_entries,
+        bound_call_indices,
+        emitted_products,
+        prepared_slots,
+        handler_states,
+        handler_stack_nodes,
+        handler_stack_next,
+        before_root,
+        after_root,
+        demand_occurrences,
+        demand_has_placement,
+        demand_by_placement,
+        demand_queued,
+        demand_pending
+    )
+}
+
+public machine review_side_table_providers_with_scratch(
+    spec: |inputs_and_suppliers|::SideTableProviderReviewSpec,
+    closed_providers: @[|inputs_and_suppliers|::SideTableProviderChoiceRow],
+    independent_packages_out: @mutable [u64]
+) -> |inputs_and_suppliers|::SideTableProviderReviewSummary
+    reaches none
+    ensures result.independent_package_count <= independent_packages_out.length
+{
+    |facade|::review_side_table_providers_with_scratch(spec, closed_providers, independent_packages_out)
+}
+
+public machine prepare_side_table_source_cohort_program_csr(
+    config: |facade|::SideTableCohortPrepareConfig,
+    closed_providers: @[|inputs_and_suppliers|::SideTableProviderChoiceRow],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierCsrNode],
+    supplier_dep_targets: @[u64],
+    independent_packages_scratch: @mutable [u64],
+    dag_colors_scratch: @mutable [u8],
+    dag_frame_nodes: @mutable [u64],
+    dag_frame_cursors: @mutable [u64],
+    verified_suppliers_out: @mutable [u64]
+) -> |facade|::SideTableCohortPrepareSummary
+    reaches none
+    ensures result.verified_supplier_count <= verified_suppliers_out.length
+{
+    |facade|::prepare_side_table_source_cohort_program_csr(
+        config,
+        closed_providers,
+        supplier_catalog,
+        supplier_dep_targets,
+        independent_packages_scratch,
+        dag_colors_scratch,
+        dag_frame_nodes,
+        dag_frame_cursors,
+        verified_suppliers_out
+    )
+}
