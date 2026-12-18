@@ -2438,6 +2438,221 @@ machine count_true_loop(
     }
 }
 
+machine empty_fact_transport_result(
+) -> FactTransportResult {
+    FactTransportResult {
+        has_selected_value_ranges: false,
+        register_range_count: 0u64,
+        block_offset_count: 0u64,
+        block_entry_count: 0u64,
+        single_def_count: 0u64,
+        tainted_count: 0u64,
+        canonical_count: 0u64,
+        pre_trap_count: 0u64
+    }
+}
+
+machine clear_bool_prefix_loop(
+    buf: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine clear_u64_prefix_loop(
+    buf: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_prefix_loop(buf, len, idx + 1u64)
+        }
+    }
+}
+
+public machine project_function_selection_transport_into(
+    vregs: @[VirtualRegisterSpec],
+    blocks: @[SelectedBlockSpec],
+    insts: @[SelectedInstSpec],
+    operands: @[SelectedOperandSpec],
+    prov_vals: @[u64],
+    succs: @[SelectedSuccessorSpec],
+    bindings: @[EdgeBindingSpec],
+    selected_entry_block: u64,
+    source_entry_block: u64,
+    source_edges: @[SourceEdgeSpec],
+    def_ranges: @[DefValueRange],
+    block_refinements: @[SourceBlockRefinement],
+    normalize_entry_integers: bool,
+    seeded_canonical: @[bool],
+    disqualified_blocks: @[u64],
+    disqualified_len: u64,
+    reg_ranges_out: @mutable [RegisterRangeEntry],
+    block_offsets_out: @mutable [u64],
+    block_entries_out: @mutable [RegisterRangeEntry],
+    summaries_scratch: @mutable [RegisterDefSummary],
+    pre_trap_scratch: @mutable [bool],
+    unnormalized_scratch: @mutable [bool],
+    canonical_scratch: @mutable [bool],
+    param_offsets_scratch: @mutable [u64],
+    param_cursors_scratch: @mutable [u64],
+    param_args_scratch: @mutable [u64],
+    pred_offsets_scratch: @mutable [u64],
+    pred_cursors_scratch: @mutable [u64],
+    pred_edges_scratch: @mutable [SelectedIncomingEdge],
+    single_defs_scratch: @mutable [SingleDefReg]
+) -> FactTransportResult {
+    let reg_count: u64 = vregs.length;
+    let block_count: u64 = blocks.length;
+    match reg_count > 1000000000u64 || block_count > 1000000000u64 || reg_count > seeded_canonical.length || reg_count > summaries_scratch.length
+            || reg_count > pre_trap_scratch.length || reg_count > unnormalized_scratch.length || reg_count > canonical_scratch.length || reg_count >= param_offsets_scratch.length
+            || reg_count > param_cursors_scratch.length || reg_count > single_defs_scratch.length || block_count >= pred_offsets_scratch.length
+            || block_count > pred_cursors_scratch.length {
+        true -> empty_fact_transport_result(),
+        false -> {
+            // 1) Collect definition summaries & pre-trap-check flags.
+            clear_bool_prefix_loop(pre_trap_scratch, reg_count, 0u64);
+            init_entry_summaries_loop(vregs, summaries_scratch, 0u64);
+            scan_blocks_summaries_loop(vregs, blocks, insts, operands, prov_vals, succs, bindings, 0u64, summaries_scratch, pre_trap_scratch);
+
+            // 2) Compute transitive unnormalized entry taint.
+            clear_bool_prefix_loop(unnormalized_scratch, reg_count, 0u64);
+            compute_unnormalized_entry_taint(vregs, blocks, insts, operands, succs, bindings, normalize_entry_integers, unnormalized_scratch);
+
+            // 3) Build BlockParameterIncomingCsr and propagate canonical registers.
+            copy_seeded_canonical_loop(seeded_canonical, @pre_trap_scratch[..], canonical_scratch, 0u64, reg_count);
+            clear_u64_prefix_loop(param_offsets_scratch, reg_count + 1u64, 0u64);
+            count_param_incoming_blocks_loop(blocks, succs, bindings, 0u64, reg_count, param_offsets_scratch);
+            let total_param_args: u64 = prefix_sum_offsets_loop(param_offsets_scratch, 1u64, reg_count + 1u64, 0u64);
+            match total_param_args > param_args_scratch.length {
+                true -> empty_fact_transport_result(),
+                false -> {
+                    copy_cursors_loop(@param_offsets_scratch[..], param_cursors_scratch, 0u64, reg_count);
+                    scatter_param_incoming_blocks_loop(blocks, succs, bindings, 0u64, reg_count, param_cursors_scratch, param_args_scratch);
+                    canonical_fixpoint_loop(
+                        blocks,
+                        insts,
+                        operands,
+                        vregs,
+                        @summaries_scratch[..],
+                        @pre_trap_scratch[..],
+                        @param_offsets_scratch[..],
+                        @param_args_scratch[..],
+                        canonical_scratch,
+                        reg_count
+                    );
+
+                    // 4) Collect single-definition registers & register_ranges.
+                    mutable single_def_len: u64 = 0u64;
+                    mutable reg_range_len: u64 = 0u64;
+                    collect_register_ranges_loop(
+                        vregs,
+                        @summaries_scratch[..],
+                        @canonical_scratch[..],
+                        @pre_trap_scratch[..],
+                        @unnormalized_scratch[..],
+                        normalize_entry_integers,
+                        def_ranges,
+                        0u64,
+                        single_defs_scratch,
+                        @mutable single_def_len,
+                        reg_ranges_out,
+                        @mutable reg_range_len
+                    );
+
+                    // 5) Build SelectedPredecessorsCsr and project verified per-block refinements.
+                    mutable block_entry_len: u64 = 0u64;
+                    mutable block_offset_len: u64 = 0u64;
+                    mutable pred_overflowed: bool = false;
+                    match block_refinements.length > 0u64 && single_def_len > 0u64 && single_def_len <= single_defs_scratch.length && reg_range_len <= reg_ranges_out.length
+                            && block_count < block_offsets_out.length {
+                        true -> {
+                            clear_u64_prefix_loop(pred_offsets_scratch, block_count + 1u64, 0u64);
+                            count_pred_blocks_loop(blocks, succs, 0u64, block_count, pred_offsets_scratch);
+                            let total_pred_edges: u64 = prefix_sum_offsets_loop(pred_offsets_scratch, 1u64, block_count + 1u64, 0u64);
+                            match total_pred_edges > pred_edges_scratch.length {
+                                true -> {
+                                    pred_overflowed = true;
+                                },
+                                false -> {
+                                    copy_cursors_loop(@pred_offsets_scratch[..], pred_cursors_scratch, 0u64, block_count);
+                                    scatter_pred_blocks_loop(blocks, succs, 0u64, block_count, pred_cursors_scratch, pred_edges_scratch);
+                                    block_entry_len = project_blocks_refinements_loop(
+                                        blocks,
+                                        selected_entry_block,
+                                        source_entry_block,
+                                        disqualified_blocks,
+                                        disqualified_len,
+                                        source_edges,
+                                        @pred_offsets_scratch[..],
+                                        @pred_edges_scratch[..],
+                                        block_refinements,
+                                        @single_defs_scratch[..],
+                                        single_def_len,
+                                        vregs,
+                                        reg_ranges_out,
+                                        reg_range_len,
+                                        0u64,
+                                        0u64,
+                                        block_offsets_out,
+                                        block_entries_out
+                                    );
+                                    match block_entry_len > 0u64 {
+                                        true -> {
+                                            block_offset_len = block_count + 1u64;
+                                        },
+                                        false -> {
+                                            block_offset_len = 0u64;
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+
+                    match pred_overflowed {
+                        true -> empty_fact_transport_result(),
+                        false -> {
+                            let tainted_cnt: u64 = count_true_loop(@unnormalized_scratch[..], 0u64, reg_count, 0u64);
+                            let canonical_cnt: u64 = count_true_loop(@canonical_scratch[..], 0u64, reg_count, 0u64);
+                            let pre_trap_cnt: u64 = count_true_loop(@pre_trap_scratch[..], 0u64, reg_count, 0u64);
+                            FactTransportResult {
+                                has_selected_value_ranges: reg_range_len > 0u64 || block_entry_len > 0u64,
+                                register_range_count: reg_range_len,
+                                block_offset_count: block_offset_len,
+                                block_entry_count: block_entry_len,
+                                single_def_count: single_def_len,
+                                tainted_count: tainted_cnt,
+                                canonical_count: canonical_cnt,
+                                pre_trap_count: pre_trap_cnt
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Legacy 128-reg / 64-block / 256-edge facade delegating to
+// `project_function_selection_transport_into`.
 public machine project_function_selection_transport(
     vregs: @[VirtualRegisterSpec],
     blocks: @[SelectedBlockSpec],
@@ -2459,132 +2674,47 @@ public machine project_function_selection_transport(
     block_offsets_out: @mutable [u64],
     block_entries_out: @mutable [RegisterRangeEntry]
 ) -> FactTransportResult {
-    let reg_count: u64 = vregs.length;
-    let block_count: u64 = blocks.length;
-    match reg_count > 128u64 || block_count > 64u64 || reg_count > seeded_canonical.length {
-        true ->
-            FactTransportResult {
-                has_selected_value_ranges: false,
-                register_range_count: 0u64,
-                block_offset_count: 0u64,
-                block_entry_count: 0u64,
-                single_def_count: 0u64,
-                tainted_count: 0u64,
-                canonical_count: 0u64,
-                pre_trap_count: 0u64
-            },
-        false -> {
-            mutable summaries: [RegisterDefSummary; 128];
-            mutable pre_trap: [bool; 128];
-            mutable unnormalized: [bool; 128];
-            mutable canonical: [bool; 128];
-            mutable param_offsets: [u64; 129];
-            mutable param_cursors: [u64; 128];
-            mutable param_args: [u64; 256];
-            mutable pred_offsets: [u64; 65];
-            mutable pred_cursors: [u64; 64];
-            mutable pred_edges: [SelectedIncomingEdge; 256];
-            mutable single_defs: [SingleDefReg; 128];
-
-            // 1) Collect definition summaries & pre-trap-check flags.
-            init_entry_summaries_loop(vregs, @mutable summaries[..], 0u64);
-            scan_blocks_summaries_loop(vregs, blocks, insts, operands, prov_vals, succs, bindings, 0u64, @mutable summaries[..], @mutable pre_trap[..]);
-
-            // 2) Compute transitive unnormalized entry taint.
-            compute_unnormalized_entry_taint(vregs, blocks, insts, operands, succs, bindings, normalize_entry_integers, @mutable unnormalized[..]);
-
-            // 3) Build BlockParameterIncomingCsr and propagate canonical registers.
-            copy_seeded_canonical_loop(seeded_canonical, @pre_trap[..], @mutable canonical[..], 0u64, reg_count);
-            count_param_incoming_blocks_loop(blocks, succs, bindings, 0u64, reg_count, @mutable param_offsets[..]);
-            _ = prefix_sum_offsets_loop(@mutable param_offsets[..], 1u64, reg_count + 1u64, 0u64);
-            copy_cursors_loop(@param_offsets[..], @mutable param_cursors[..], 0u64, reg_count);
-            scatter_param_incoming_blocks_loop(blocks, succs, bindings, 0u64, reg_count, @mutable param_cursors[..], @mutable param_args[..]);
-            canonical_fixpoint_loop(
-                blocks,
-                insts,
-                operands,
-                vregs,
-                @summaries[..],
-                @pre_trap[..],
-                @param_offsets[..],
-                @param_args[..],
-                @mutable canonical[..],
-                reg_count
-            );
-
-            // 4) Collect single-definition registers & register_ranges.
-            mutable single_def_len: u64 = 0u64;
-            mutable reg_range_len: u64 = 0u64;
-            collect_register_ranges_loop(
-                vregs,
-                @summaries[..],
-                @canonical[..],
-                @pre_trap[..],
-                @unnormalized[..],
-                normalize_entry_integers,
-                def_ranges,
-                0u64,
-                @mutable single_defs[..],
-                @mutable single_def_len,
-                reg_ranges_out,
-                @mutable reg_range_len
-            );
-
-            // 5) Build SelectedPredecessorsCsr and project verified per-block refinements.
-            mutable block_entry_len: u64 = 0u64;
-            mutable block_offset_len: u64 = 0u64;
-            match block_refinements.length > 0u64 && single_def_len > 0u64 && single_def_len <= single_defs.length && reg_range_len <= reg_ranges_out.length
-                    && block_count < block_offsets_out.length {
-                true -> {
-                    count_pred_blocks_loop(blocks, succs, 0u64, block_count, @mutable pred_offsets[..]);
-                    _ = prefix_sum_offsets_loop(@mutable pred_offsets[..], 1u64, block_count + 1u64, 0u64);
-                    copy_cursors_loop(@pred_offsets[..], @mutable pred_cursors[..], 0u64, block_count);
-                    scatter_pred_blocks_loop(blocks, succs, 0u64, block_count, @mutable pred_cursors[..], @mutable pred_edges[..]);
-                    block_entry_len = project_blocks_refinements_loop(
-                        blocks,
-                        selected_entry_block,
-                        source_entry_block,
-                        disqualified_blocks,
-                        disqualified_len,
-                        source_edges,
-                        @pred_offsets[..],
-                        @pred_edges[..],
-                        block_refinements,
-                        @single_defs[..],
-                        single_def_len,
-                        vregs,
-                        reg_ranges_out,
-                        reg_range_len,
-                        0u64,
-                        0u64,
-                        block_offsets_out,
-                        block_entries_out
-                    );
-                    match block_entry_len > 0u64 {
-                        true -> {
-                            block_offset_len = block_count + 1u64;
-                        },
-                        false -> {
-                            block_offset_len = 0u64;
-                        }
-                    };
-                },
-                false -> {}
-            };
-
-            let tainted_cnt: u64 = count_true_loop(@unnormalized[..], 0u64, reg_count, 0u64);
-            let canonical_cnt: u64 = count_true_loop(@canonical[..], 0u64, reg_count, 0u64);
-            let pre_trap_cnt: u64 = count_true_loop(@pre_trap[..], 0u64, reg_count, 0u64);
-            FactTransportResult {
-                has_selected_value_ranges: reg_range_len > 0u64 || block_entry_len > 0u64,
-                register_range_count: reg_range_len,
-                block_offset_count: block_offset_len,
-                block_entry_count: block_entry_len,
-                single_def_count: single_def_len,
-                tainted_count: tainted_cnt,
-                canonical_count: canonical_cnt,
-                pre_trap_count: pre_trap_cnt
-            }
-        }
-    }
+    mutable summaries: [RegisterDefSummary; 128];
+    mutable pre_trap: [bool; 128];
+    mutable unnormalized: [bool; 128];
+    mutable canonical: [bool; 128];
+    mutable param_offsets: [u64; 129];
+    mutable param_cursors: [u64; 128];
+    mutable param_args: [u64; 256];
+    mutable pred_offsets: [u64; 65];
+    mutable pred_cursors: [u64; 64];
+    mutable pred_edges: [SelectedIncomingEdge; 256];
+    mutable single_defs: [SingleDefReg; 128];
+    project_function_selection_transport_into(
+        vregs,
+        blocks,
+        insts,
+        operands,
+        prov_vals,
+        succs,
+        bindings,
+        selected_entry_block,
+        source_entry_block,
+        source_edges,
+        def_ranges,
+        block_refinements,
+        normalize_entry_integers,
+        seeded_canonical,
+        disqualified_blocks,
+        disqualified_len,
+        reg_ranges_out,
+        block_offsets_out,
+        block_entries_out,
+        @mutable summaries[..],
+        @mutable pre_trap[..],
+        @mutable unnormalized[..],
+        @mutable canonical[..],
+        @mutable param_offsets[..],
+        @mutable param_cursors[..],
+        @mutable param_args[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_edges[..],
+        @mutable single_defs[..]
+    )
 }

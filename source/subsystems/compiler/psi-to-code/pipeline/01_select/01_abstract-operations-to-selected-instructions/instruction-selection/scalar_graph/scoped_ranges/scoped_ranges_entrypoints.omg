@@ -24,3 +24,102 @@ public machine range_intersect(
 ) -> |sr|::OptionalInterval {
     |sr|::range_intersect(first, second)
 }
+
+public machine compute_cfg_rpo_and_loop_headers(
+    succ_spans: @[|sr|::CfgSuccSpan],
+    succ_pool: @[u32],
+    entry_block_index: u32,
+    visit_state: @mutable [u8],
+    stack_nodes: @mutable [u32],
+    stack_cursors: @mutable [u32],
+    rpo_out: @mutable [u32],
+    reachable_out: @mutable [bool],
+    is_loop_header_out: @mutable [bool]
+) -> u64
+    requires succ_spans.length <= 1073741823u64
+    requires succ_pool.length <= 1073741823u64
+    requires visit_state.length == succ_spans.length
+    requires stack_nodes.length == succ_spans.length
+    requires stack_cursors.length == succ_spans.length
+    requires rpo_out.length == succ_spans.length
+    requires reachable_out.length == succ_spans.length
+    requires is_loop_header_out.length == succ_spans.length
+{
+    |sr|::compute_cfg_rpo_and_loop_headers(
+        succ_spans,
+        succ_pool,
+        entry_block_index,
+        visit_state,
+        stack_nodes,
+        stack_cursors,
+        rpo_out,
+        reachable_out,
+        is_loop_header_out
+    )
+}
+
+public machine project_function_selection_transport_into(
+    vregs: @[|ft|::VirtualRegisterSpec],
+    blocks: @[|ft|::SelectedBlockSpec],
+    insts: @[|ft|::SelectedInstSpec],
+    operands: @[|ft|::SelectedOperandSpec],
+    prov_vals: @[u64],
+    succs: @[|ft|::SelectedSuccessorSpec],
+    bindings: @[|ft|::EdgeBindingSpec],
+    selected_entry_block: u64,
+    source_entry_block: u64,
+    source_edges: @[|ft|::SourceEdgeSpec],
+    def_ranges: @[|ft|::DefValueRange],
+    block_refinements: @[|ft|::SourceBlockRefinement],
+    normalize_entry_integers: bool,
+    seeded_canonical: @[bool],
+    disqualified_blocks: @[u64],
+    disqualified_len: u64,
+    reg_ranges_out: @mutable [|ft|::RegisterRangeEntry],
+    block_offsets_out: @mutable [u64],
+    block_entries_out: @mutable [|ft|::RegisterRangeEntry],
+    summaries_scratch: @mutable [|ft|::RegisterDefSummary],
+    pre_trap_scratch: @mutable [bool],
+    unnormalized_scratch: @mutable [bool],
+    canonical_scratch: @mutable [bool],
+    param_offsets_scratch: @mutable [u64],
+    param_cursors_scratch: @mutable [u64],
+    param_args_scratch: @mutable [u64],
+    pred_offsets_scratch: @mutable [u64],
+    pred_cursors_scratch: @mutable [u64],
+    pred_edges_scratch: @mutable [|ft|::SelectedIncomingEdge],
+    single_defs_scratch: @mutable [|ft|::SingleDefReg]
+) -> |ft|::FactTransportResult {
+    |ft|::project_function_selection_transport_into(
+        vregs,
+        blocks,
+        insts,
+        operands,
+        prov_vals,
+        succs,
+        bindings,
+        selected_entry_block,
+        source_entry_block,
+        source_edges,
+        def_ranges,
+        block_refinements,
+        normalize_entry_integers,
+        seeded_canonical,
+        disqualified_blocks,
+        disqualified_len,
+        reg_ranges_out,
+        block_offsets_out,
+        block_entries_out,
+        summaries_scratch,
+        pre_trap_scratch,
+        unnormalized_scratch,
+        canonical_scratch,
+        param_offsets_scratch,
+        param_cursors_scratch,
+        param_args_scratch,
+        pred_offsets_scratch,
+        pred_cursors_scratch,
+        pred_edges_scratch,
+        single_defs_scratch
+    )
+}

@@ -1116,3 +1116,299 @@ public machine test_scoped_ranges_entrypoints()
     let c: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 30i64, max_value: 40i64 };
     require_true(!|srep|::range_intersect(a, c).present);
 }
+
+machine init_300_cfg_chain_loop(
+    spans: @mutable [|sr|::CfgSuccSpan],
+    pool: @mutable [u32],
+    idx: u64
+)
+    requires spans.length == 300u64 && pool.length == 300u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            spans[idx] = |sr|::CfgSuccSpan { start_index: idx as u32, edge_count: 1u32 };
+            pool[idx] = match idx < 299u64 {
+                true -> (idx + 1u64) as u32,
+                false -> 1u32
+            };
+            init_300_cfg_chain_loop(spans, pool, idx + 1u64)
+        }
+    }
+}
+
+machine init_160_vregs_loop(
+    vregs: @mutable [|ft|::VirtualRegisterSpec],
+    def_ranges: @mutable [|ft|::DefValueRange],
+    seeded: @mutable [bool],
+    idx: u64
+)
+    requires vregs.length == 160u64 && def_ranges.length == 160u64 && seeded.length == 160u64 && idx <= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx < 160u64 {
+        false -> {},
+        true -> {
+            vregs[idx] = |ft|::VirtualRegisterSpec {
+                id: idx,
+                origin_kind: |ft|::VRegOriginKind::EntryParameter,
+                source_value: idx,
+                origin_instruction: 0u64,
+                origin_block: 0u64,
+                has_entry_fixed_view: true,
+                reg_class: 0u64,
+                scalar_kind: |ft|::ScalarTypeKind::Integer,
+                int_bits: 64u64,
+                int_signed: true
+            };
+            def_ranges[idx] = |ft|::DefValueRange {
+                value_id: idx,
+                range: |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 }
+            };
+            seeded[idx] = true;
+            init_160_vregs_loop(vregs, def_ranges, seeded, idx + 1u64)
+        }
+    }
+}
+
+machine init_80_blocks_chain_loop(
+    blocks: @mutable [|ft|::SelectedBlockSpec],
+    succs: @mutable [|ft|::SelectedSuccessorSpec],
+    source_edges: @mutable [|ft|::SourceEdgeSpec],
+    idx: u64
+)
+    requires
+    blocks.length == 80u64 && succs.length == 79u64 && source_edges.length == 79u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let has_next: bool = idx < 79u64;
+            match has_next {
+                true -> {
+                    succs[idx] = |ft|::SelectedSuccessorSpec {
+                        target_block: idx + 1u64,
+                        has_psi_edge: true,
+                        psi_edge: idx + 1u64,
+                        role: |ft|::SelectedSuccessorRole::Semantic,
+                        source_target: idx + 1u64,
+                        bind_start: 0u64,
+                        bind_len: 0u64
+                    };
+                    source_edges[idx] = |ft|::SourceEdgeSpec { from_block: idx, edge_id: idx + 1u64, to_block: idx + 1u64 };
+                },
+                false -> {}
+            };
+            blocks[idx] = |ft|::SelectedBlockSpec {
+                id: idx,
+                origin_kind: |ft|::SelectedBlockOriginKind::Source,
+                origin_source_block: idx,
+                origin_edge_id: 0u64,
+                inst_start: 0u64,
+                inst_len: 0u64,
+                terminator_inst_idx: 0u64,
+                succ_start: match has_next {
+                    true -> idx,
+                    false -> 0u64
+                },
+                succ_len: match has_next {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            };
+            init_80_blocks_chain_loop(blocks, succs, source_edges, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_cfg_rpo_and_fact_transport_into()
+    satisfies ScopedRangesTests::run
+    crashes? Trap
+{
+    // 1. compute_cfg_rpo_and_loop_headers on 300 blocks (> legacy 256).
+    mutable spans300: [|sr|::CfgSuccSpan; 300];
+    mutable pool300: [u32; 300];
+    init_300_cfg_chain_loop(@mutable spans300[..], @mutable pool300[..], 0u64);
+    mutable visit300: [u8; 300];
+    mutable stack_nodes300: [u32; 300];
+    mutable stack_cursors300: [u32; 300];
+    mutable rpo300: [u32; 300];
+    mutable reach300: [bool; 300];
+    mutable loop_hdr300: [bool; 300];
+    let rpo_len: u64 = |srep|::compute_cfg_rpo_and_loop_headers(
+        @spans300[..],
+        @pool300[..],
+        0u32,
+        @mutable visit300[..],
+        @mutable stack_nodes300[..],
+        @mutable stack_cursors300[..],
+        @mutable rpo300[..],
+        @mutable reach300[..],
+        @mutable loop_hdr300[..]
+    );
+    require_true(rpo_len == 300u64 && rpo300[0u64] == 0u32 && rpo300[299u64] == 299u32 && reach300[299u64] && loop_hdr300[1u64] && !loop_hdr300[0u64]);
+
+    // 2. project_function_selection_transport_into on 160 vregs (> 128) and 80 blocks (> 64).
+    mutable vregs160: [|ft|::VirtualRegisterSpec; 160];
+    mutable def_ranges160: [|ft|::DefValueRange; 160];
+    mutable seeded160: [bool; 160];
+    init_160_vregs_loop(@mutable vregs160[..], @mutable def_ranges160[..], @mutable seeded160[..], 0u64);
+
+    mutable blocks80: [|ft|::SelectedBlockSpec; 80];
+    mutable succs79: [|ft|::SelectedSuccessorSpec; 79];
+    mutable src_edges79: [|ft|::SourceEdgeSpec; 79];
+    init_80_blocks_chain_loop(@mutable blocks80[..], @mutable succs79[..], @mutable src_edges79[..], 0u64);
+
+    let insts: [|ft|::SelectedInstSpec; 1] = [|ft|::SelectedInstSpec { id: 1u64, kind: |ft|::SelectedInstKind::Other, ext_signed: false, ext_bits: 0u64, op_start: 0u64, op_len: 0u64, prov_val_start: 0u64, prov_val_len: 0u64 }];
+    let empty_ops: [|ft|::SelectedOperandSpec; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_binds: [|ft|::EdgeBindingSpec; 0] = [];
+    let refs1: [|ft|::SourceBlockRefinement; 1] = [|ft|::SourceBlockRefinement { source_block_id: 79u64, value_id: 159u64, range: |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 } }];
+
+    mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 160];
+    mutable block_offsets_out: [u64; 81];
+    mutable block_entries_out: [|ft|::RegisterRangeEntry; 4];
+
+    mutable summaries160: [|ft|::RegisterDefSummary; 160];
+    mutable pre_trap160: [bool; 160];
+    mutable unnormalized160: [bool; 160];
+    mutable canonical160: [bool; 160];
+    mutable param_offsets161: [u64; 161];
+    mutable param_cursors160: [u64; 160];
+    mutable param_args4: [u64; 4];
+    mutable pred_offsets81: [u64; 81];
+    mutable pred_cursors80: [u64; 80];
+    mutable pred_edges79: [|ft|::SelectedIncomingEdge; 79];
+    mutable single_defs160: [|ft|::SingleDefReg; 160];
+
+    let ok_res: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+        @vregs160[..],
+        @blocks80[..],
+        @insts[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @succs79[..],
+        @empty_binds[..],
+        0u64,
+        0u64,
+        @src_edges79[..],
+        @def_ranges160[..],
+        @refs1[..],
+        false,
+        @seeded160[..],
+        @empty_u64[..],
+        0u64,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..],
+        @mutable summaries160[..],
+        @mutable pre_trap160[..],
+        @mutable unnormalized160[..],
+        @mutable canonical160[..],
+        @mutable param_offsets161[..],
+        @mutable param_cursors160[..],
+        @mutable param_args4[..],
+        @mutable pred_offsets81[..],
+        @mutable pred_cursors80[..],
+        @mutable pred_edges79[..],
+        @mutable single_defs160[..]
+    );
+    require_true(ok_res.has_selected_value_ranges && ok_res.register_range_count == 160u64 && ok_res.single_def_count == 160u64 && ok_res.block_offset_count == 81u64
+        && ok_res.block_entry_count == 1u64 && block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 20i64);
+
+    // Negative twin 1: undersized summaries scratch (128 < 160) fails closed.
+    let short_sum: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+        @vregs160[..],
+        @blocks80[..],
+        @insts[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @succs79[..],
+        @empty_binds[..],
+        0u64,
+        0u64,
+        @src_edges79[..],
+        @def_ranges160[..],
+        @refs1[..],
+        false,
+        @seeded160[..],
+        @empty_u64[..],
+        0u64,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..],
+        @mutable summaries160[0u64..128u64],
+        @mutable pre_trap160[..],
+        @mutable unnormalized160[..],
+        @mutable canonical160[..],
+        @mutable param_offsets161[..],
+        @mutable param_cursors160[..],
+        @mutable param_args4[..],
+        @mutable pred_offsets81[..],
+        @mutable pred_cursors80[..],
+        @mutable pred_edges79[..],
+        @mutable single_defs160[..]
+    );
+    require_true(!short_sum.has_selected_value_ranges && short_sum.register_range_count == 0u64);
+
+    // Negative twin 2: undersized pred_edges scratch (64 < 79) fails closed.
+    let short_pred: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+        @vregs160[..],
+        @blocks80[..],
+        @insts[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @succs79[..],
+        @empty_binds[..],
+        0u64,
+        0u64,
+        @src_edges79[..],
+        @def_ranges160[..],
+        @refs1[..],
+        false,
+        @seeded160[..],
+        @empty_u64[..],
+        0u64,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..],
+        @mutable summaries160[..],
+        @mutable pre_trap160[..],
+        @mutable unnormalized160[..],
+        @mutable canonical160[..],
+        @mutable param_offsets161[..],
+        @mutable param_cursors160[..],
+        @mutable param_args4[..],
+        @mutable pred_offsets81[..],
+        @mutable pred_cursors80[..],
+        @mutable pred_edges79[0u64..64u64],
+        @mutable single_defs160[..]
+    );
+    require_true(!short_pred.has_selected_value_ranges && short_pred.block_entry_count == 0u64);
+
+    // Negative twin 3: legacy 128-reg/64-block facade fails closed on 160-reg/80-block input.
+    let legacy_res: |ft|::FactTransportResult = |ft|::project_function_selection_transport(
+        @vregs160[..],
+        @blocks80[..],
+        @insts[..],
+        @empty_ops[..],
+        @empty_u64[..],
+        @succs79[..],
+        @empty_binds[..],
+        0u64,
+        0u64,
+        @src_edges79[..],
+        @def_ranges160[..],
+        @refs1[..],
+        false,
+        @seeded160[..],
+        @empty_u64[..],
+        0u64,
+        @mutable reg_ranges_out[..],
+        @mutable block_offsets_out[..],
+        @mutable block_entries_out[..]
+    );
+    require_true(!legacy_res.has_selected_value_ranges && legacy_res.register_range_count == 0u64);
+}
