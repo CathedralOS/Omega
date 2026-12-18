@@ -8,6 +8,14 @@ use instruction_roster.omg as ir;
 use invariants.omg as inv;
 use physical_facts.omg as pf;
 use physical_stack_demand.omg as psd;
+use {bound_framed_machine}/entries.omg as bound_entries;
+use {home_assignment}/exact_home_solver.omg as home_solver;
+use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
+use {native03_call_plans}/internal_calls.omg;
+use {native_stage03_frame_layout}/callee_save_storage.omg;
+use {native_stage03_frame_layout}/frame_layout.omg;
+use {native_stage03_frame_protocol}/frame_protocol.omg;
+use {preservation_compute}/preservation_compute.omg as preservation;
 
 // 1. allocate_bound_frame.omg
 public machine s03_canonical_target_frame_contract(
@@ -15,6 +23,94 @@ public machine s03_canonical_target_frame_contract(
     frame_abi: u8
 ) -> |abf|::TargetContractOutcome {
     |abf|::canonical_target_frame_contract(target_architecture, frame_abi)
+}
+
+public machine s03_allocate_and_bind_function_into(
+    request: |abf|::Stage03AllocationRequest,
+    solver_problem: @|home_solver|::SolverProblem,
+    solver_view_to_physical_view: @[u16],
+    domain_register_classes: @[u16],
+    view_footprint_masks: @[u64],
+    live_ranges: @[|inv|::LiveRangeRow],
+    interferences: @[|inv|::InterferenceEdge],
+    instructions: @[|preservation|::InstructionRow],
+    operands: @[|preservation|::OperandRow],
+    implicit_units: @[u16],
+    physical_views: @[|preservation|::PhysicalViewRow],
+    view_write_units: @[u16],
+    callee_saved_units: @[u16],
+    storage_groups: @[|callee_save_storage|::StorageGroupSpec],
+    storage_group_units: @[u16],
+    protocol_views: @[|frame_protocol|::RegisterViewInfo],
+    machine_index_rows: @[|internal_calls|::MachineIndexRow],
+    descriptor_scalar_args: @[u64],
+    descriptor_block_instructions: @[|call_plan_guard|::DescriptorBlockInst],
+    descriptor_vregs: @[|call_plan_guard|::DescriptorVreg],
+    outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+    local_slots: @[|frame_layout|::LocalSlotIn],
+    stable_loans: @[u64],
+    transformations: @[u8],
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    solver: @mutable |home_solver|::ExactSolverWorkspace,
+    invariant_homes: @mutable [|inv|::HomeAssignmentRow],
+    invariant_assigned_slots: @mutable [|inv|::AssignedSlot],
+    preservation_homes: @mutable [|preservation|::HomeRow],
+    preservation_home_scratch: @mutable [|preservation|::HomeRow],
+    preservation_high_units: @mutable [u16],
+    preservation_witnesses: @mutable [|preservation|::WitnessRow],
+    modified_callee_units: @mutable [u16],
+    assigned_physical_views: @mutable [u16],
+    callee_save_storage_slots: @mutable [|callee_save_storage|::CalleeSaveSlotOut],
+    callee_save_frame_slots: @mutable [|frame_layout|::CalleeSaveFrameSlot],
+    placed_local_slots: @mutable [|frame_layout|::PlacedLocalSlot],
+    unwind_restore_rows: @mutable [|frame_protocol|::UnwindRestoreRow],
+    planned_protocol_functions: @mutable [|frame_protocol|::PlannedFrameFunction],
+    planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
+    manifest_overflow_scratch: @mutable [u16]
+) -> |abf|::Stage03AllocatedBoundFunction {
+    |abf|::allocate_and_bind_function_into(
+        request,
+        solver_problem,
+        solver_view_to_physical_view,
+        domain_register_classes,
+        view_footprint_masks,
+        live_ranges,
+        interferences,
+        instructions,
+        operands,
+        implicit_units,
+        physical_views,
+        view_write_units,
+        callee_saved_units,
+        storage_groups,
+        storage_group_units,
+        protocol_views,
+        machine_index_rows,
+        descriptor_scalar_args,
+        descriptor_block_instructions,
+        descriptor_vregs,
+        outgoing_args,
+        local_slots,
+        stable_loans,
+        transformations,
+        fixed_activations,
+        solver,
+        invariant_homes,
+        invariant_assigned_slots,
+        preservation_homes,
+        preservation_home_scratch,
+        preservation_high_units,
+        preservation_witnesses,
+        modified_callee_units,
+        assigned_physical_views,
+        callee_save_storage_slots,
+        callee_save_frame_slots,
+        placed_local_slots,
+        unwind_restore_rows,
+        planned_protocol_functions,
+        planned_frame_slots,
+        manifest_overflow_scratch
+    )
 }
 
 // 2. allocate_registers.omg
