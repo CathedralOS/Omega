@@ -625,3 +625,228 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
     );
     require_true(!missing_static);
 }
+
+public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
+    satisfies Stage05LoweringComponentsTests::run
+    crashes? Trap
+{
+    // 1,100-node call graph (> legacy 1,024-node cap):
+    // 0 -> 1 -> ... -> 1097 -> 1098 <-> 1099 (1,100 nodes, 1,100 edges; 1,098 singletons + 1 2-node cycle).
+    mutable call_offsets: [u32; 1101];
+    mutable call_callees: [u32; 1100];
+    init_1100_graph(@mutable call_offsets[..], @mutable call_callees[..], 0u64);
+    call_offsets[1100u64] = 1100u32;
+
+    mutable caller_offsets: [u32; 1101];
+    mutable callers: [|gr|::ReverseCallSite; 1100];
+    mutable machine_components: [u32; 1100];
+    mutable components: [|gr|::ComponentMeta; 1100];
+    mutable members: [u32; 1100];
+    mutable visited: [bool; 1100];
+    mutable finished: [u32; 1100];
+    mutable dfs_stack: [|gr|::DfsFrame; 1100];
+    mutable work_stack: [u32; 1100];
+    mutable scratch_slots: [u32; 1100];
+
+    let summary: |gr|::DiscoverySummary = |comp_ep|::components_discover_components(
+        1100u64,
+        1100u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @mutable caller_offsets[..],
+        @mutable callers[..],
+        @mutable machine_components[..],
+        @mutable components[..],
+        @mutable members[..],
+        @mutable visited[..],
+        @mutable finished[..],
+        @mutable dfs_stack[..],
+        @mutable work_stack[..],
+        @mutable scratch_slots[..]
+    );
+    require_true(summary.ok && summary.component_count == 1099u32);
+    let cyc_comp: u64 = machine_components[1098u64] as u64;
+    let head_comp: u64 = machine_components[0u64] as u64;
+    require_true(cyc_comp < 1099u64 && head_comp < 1099u64 && (machine_components[1099u64] as u64) == cyc_comp);
+    require_true(components[cyc_comp].cyclic && components[cyc_comp].member_len == 2u32);
+    require_true(!components[head_comp].cyclic && components[head_comp].member_len == 1u32);
+
+    // Ranking with no witnesses marks the 2-node cycle unranked and propagates backward to node 0.
+    mutable witnessed: [bool; 1100];
+    clear_bools_1100(@mutable witnessed[..], 0u64);
+    |comp_ep|::components_rank_components(
+        1100u64,
+        1100u64,
+        1099u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @witnessed[..],
+        @mutable components[..]
+    );
+    require_true(components[cyc_comp].unranked && components[cyc_comp].reaches_unranked_cycle);
+    require_true(!components[head_comp].unranked && components[head_comp].reaches_unranked_cycle);
+    let witness_member: u32 = |comp_ep|::components_unranked_cycle_member(
+        1100u64,
+        1100u64,
+        1099u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @components[..],
+        0u64
+    );
+    require_true(witness_member == 1098u32);
+
+    // Witnessing both cycle members clears unranked status and returns INVALID_COMPONENT.
+    witnessed[1098u64] = true;
+    witnessed[1099u64] = true;
+    |comp_ep|::components_rank_components(
+        1100u64,
+        1100u64,
+        1099u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @witnessed[..],
+        @mutable components[..]
+    );
+    require_true(!components[cyc_comp].unranked && !components[head_comp].reaches_unranked_cycle);
+    let no_unranked: u32 = |comp_ep|::components_unranked_cycle_member(
+        1100u64,
+        1100u64,
+        1099u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @components[..],
+        0u64
+    );
+    require_true(no_unranked == |gr|::INVALID_COMPONENT);
+
+    // Cycle-invariant const verification over the 1,100-node graph's {1098, 1099} cycle (slots 70 <-> 80).
+    mutable site_arg_offsets: [u32; 1101];
+    mutable site_args: [|ci|::CallSiteArg; 162];
+    mutable static_slot_offsets: [u32; 1101];
+    mutable static_slot_pool: [u32; 2];
+    mutable selected: [u32; 1100];
+    mutable worklist: [|ci|::PendingSlot; 1100];
+    init_1100_const_csr(@mutable site_arg_offsets[..], @mutable site_args[..], @mutable static_slot_offsets[..], 0u64);
+    site_arg_offsets[1098u64] = 0u32;
+    site_arg_offsets[1099u64] = 81u32;
+    site_arg_offsets[1100u64] = 162u32;
+    site_args[80u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 70u32, type_matches: true };
+    site_args[151u64] = |ci|::CallSiteArg { is_slot: true, source_slot: 80u32, type_matches: true };
+    static_slot_offsets[1099u64] = 1u32;
+    static_slot_offsets[1100u64] = 2u32;
+    static_slot_pool[0u64] = 70u32;
+    static_slot_pool[1u64] = 80u32;
+
+    let cyc_start: u64 = components[cyc_comp].member_start as u64;
+    let cyc_len: u64 = components[cyc_comp].member_len as u64;
+    require_true(cyc_start <= 1100u64 && cyc_len == 2u64 && cyc_start + cyc_len <= members.length);
+    let const_ok: bool = |comp_ep|::components_verify_cycle_invariant_const_csr(
+        1100u64,
+        1100u64,
+        1098u64,
+        70u32,
+        cyc_start,
+        cyc_len,
+        @members[..],
+        @machine_components[..],
+        @caller_offsets[..],
+        @callers[..],
+        @site_arg_offsets[..],
+        @site_args[..],
+        @static_slot_offsets[..],
+        @static_slot_pool[..],
+        @mutable selected[..],
+        @mutable worklist[..]
+    );
+    require_true(const_ok && selected[1098u64] == 70u32 && selected[1099u64] == 80u32);
+
+    // Negative twin: build_reverse_csr fails closed on out-of-bounds callee in 1,100-node graph.
+    call_callees[1099u64] = 1100u32;
+    let bad_rev: bool = |comp_ep|::components_build_reverse_csr(
+        1100u64,
+        1100u64,
+        @call_offsets[..],
+        @call_callees[..],
+        @mutable caller_offsets[..],
+        @mutable scratch_slots[..],
+        @mutable callers[..]
+    );
+    require_true(!bad_rev);
+
+    machine init_1100_graph(
+        offsets_out: @mutable [u32],
+        callees_out: @mutable [u32],
+        idx: u64
+    )
+        requires offsets_out.length == 1101u64
+        requires callees_out.length == 1100u64
+        requires idx <= 1100u64
+        terminates by 1100u64 - idx
+    {
+        transition idx == 1100u64 {
+            true -> {},
+            false -> {
+                offsets_out[idx] = idx as u32;
+                callees_out[idx] = match idx < 1099u64 {
+                    true -> (idx + 1u64) as u32,
+                    false -> 1098u32
+                };
+                init_1100_graph(offsets_out, callees_out, idx + 1u64)
+            }
+        }
+    }
+
+    machine clear_bools_1100(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires buf.length == 1100u64
+        requires idx <= 1100u64
+        terminates by 1100u64 - idx
+    {
+        transition idx == 1100u64 {
+            true -> {},
+            false -> {
+                buf[idx] = false;
+                clear_bools_1100(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine init_1100_const_csr(
+        site_offs: @mutable [u32],
+        s_args: @mutable [|ci|::CallSiteArg],
+        stat_offs: @mutable [u32],
+        idx: u64
+    )
+        requires site_offs.length == 1101u64
+        requires s_args.length == 162u64
+        requires stat_offs.length == 1101u64
+        requires idx <= 1101u64
+        terminates by 1101u64 - idx
+    {
+        transition idx == 1101u64 {
+            true -> {},
+            false -> {
+                site_offs[idx] = 0u32;
+                stat_offs[idx] = 0u32;
+                match idx < 162u64 {
+                    true -> {
+                        s_args[idx] = |ci|::empty_call_site_arg();
+                    },
+                    false -> {}
+                };
+                init_1100_const_csr(site_offs, s_args, stat_offs, idx + 1u64)
+            }
+        }
+    }
+}
