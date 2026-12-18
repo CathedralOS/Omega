@@ -1,3 +1,4 @@
+use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
@@ -2814,23 +2815,13 @@ machine read_boolean_guard(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor
 ) -> BooleanGuard {
-    let missing: BooleanGuard = BooleanGuard { .. };
     transition {
-        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 4) -> missing,
-        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> missing,
+        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, |proposition|::EQUAL) -> BooleanGuard { .. },
         _ -> {
-            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            transition {
-                !id.ok || id.value == 0 || !byte_is(bytes, pos, |places|::SCALAR_BOOLEAN) -> missing,
-                !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 2) -> missing,
-                _ -> {
-                    let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-                    match literal.ok && literal.value <= 1 {
-                        true -> BooleanGuard { value: id.value, expected: literal.value == 1 },
-                        false -> missing
-                    }
-                }
-            }
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let test: |proposition|::BooleanTest = |proposition|::read_boolean_test(bytes, @mutable reader);
+            pos.offset = reader.offset;
+            BooleanGuard { value: test.value, expected: test.expected }
         }
     }
 }
@@ -3244,6 +3235,10 @@ public data ResultBound [copy] {
 }
 
 machine normal_clauses(
+    locals: @|local_records|::Locals,
+    table: @ScalarBlocks,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable ScalarBodyResult
@@ -3254,6 +3249,11 @@ machine normal_clauses(
     transition {
         !clauses.ok -> false,
         clauses.value == 0 -> true,
+        body.record_result.storage != 0 -> {
+            body.result_bound = ResultBound { present: true, count: clauses.value as u64, .. };
+            let start: u64 = pos.offset;
+            !body.record_result.reference && case_returns(bytes, pos, locals, table, params, ops, body, start, 0, false)
+        },
         result.id == 0 || !full.valid -> false,
         _ -> {
             body.result_bound = ResultBound { present: true, count: clauses.value as u64, range: full };
@@ -3297,6 +3297,53 @@ machine normal_clauses(
     }
 }
 
+// A constructor and its guard belong to a particular return. Check the
+// contract before releasing the local places, independently of callee ranges.
+machine case_returns(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
+    table: @ScalarBlocks,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    body: @ScalarBodyResult,
+    start: u64,
+    slot: u64,
+    witnessed: bool
+) -> bool
+    requires slot <= body.block_count
+    terminates by body.block_count - slot
+{
+    transition {
+        slot == body.block_count -> witnessed,
+        body.first_block >= table.rows.length || slot >= table.rows.length - body.first_block -> false,
+        _ -> {
+            let row: ScalarBlock = table.rows[body.first_block + slot];
+            transition row.exit {
+                ScalarExit::ReturnStructural { source,.. } -> {
+                    let branch: BooleanGuard = branch_fact(table, body, ops, row.id, body.block_count, BooleanGuard { .. });
+                    let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+                    let parameter: u64 = match is_boolean(parameter_type(params, body.parameter_count, fact.value)) {
+                        true -> fact.value,
+                        false -> 0u64
+                    };
+                    let edge: |guarantees|::Witness = |guarantees|::Witness {
+                        source: source,
+                        parameter: parameter,
+                        expected: fact.expected
+                    };
+                    pos.offset = start;
+                    transition |guarantees|::proves(bytes, pos, locals, edge, body.result_bound.count) {
+                        false -> false,
+                        true -> case_returns(bytes, pos, locals, table, params, ops, body, start, slot + 1, true)
+                    }
+                },
+                _ -> case_returns(bytes, pos, locals, table, params, ops, body, start, slot + 1, witnessed)
+            }
+        }
+    }
+}
+
 // A result binder is separate from the SSA value returned on each edge.
 // Every normal return must witness the entire declared range.
 public machine proves_normal_bound(
@@ -3309,6 +3356,8 @@ public machine proves_normal_bound(
 ) -> bool {
     transition {
         !body.result_bound.present -> true,
+        // Structural guarantees were discharged with the local place table.
+        body.record_result.storage != 0 -> body.ok && body.result_bound.count != 0,
         body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
         body.result.id != body.parameter_count +| 1 || body.parameter_count > params.length || body.operation_count > ops.length -> false,
         parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
@@ -3432,7 +3481,7 @@ machine contract_tail(
                     let published_mask: u8 = read_crash_routes_mask(bytes, pos);
                     body.crash_mask = published_mask;
                     published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 5) && requirements(bytes, pos, params, body)
-                        && count_is(bytes, pos, 0) && normal_clauses(bytes, pos, body) && count_is(bytes, pos, 0)
+                        && count_is(bytes, pos, 0)
                 }
             }
         }
@@ -5384,6 +5433,7 @@ public machine read_with_records(
             body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length || body.parameter_count > parameters.length -> body,
+        !normal_clauses(@locals, table, parameters, operations, bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) -> body,
         locals.count != 0 && !define_array_parameters(table, @body, @locals, @mutable arrays, locals.count) -> body,
         locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,

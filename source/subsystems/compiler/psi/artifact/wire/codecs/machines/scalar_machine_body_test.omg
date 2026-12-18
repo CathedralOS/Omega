@@ -1,3 +1,4 @@
+use codecs/machines/structural_guarantees.omg as guarantees;
 use codecs/machines/structural_cases.omg as cases;
 use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -3605,5 +3606,65 @@ public machine test_native_service_reach_matches_both_contract_lists()
             |body|::ContractSpans { services: services, .. }
         );
         result.ok && result.next_offset == 486
+    }
+}
+
+// Rust export of CaseFactory.produce in transparent_generic_aliases/
+// qualified_cases/target_body. The two implications share a Boolean
+// parameter but require different result constructors.
+public machine test_rust_case_guarantee_follows_each_return()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable raw: [u8; 137];
+    require_true(|bytes|::write_bytes(
+        @mutable raw[..],
+        0,
+        "\x01\0\0\0\0\0\0\0\x09\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x08\0\0\0\0\x01\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable raw[..],
+        63,
+        "\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\x01\0\0\0\x02\x01\x02\x08\x03\0\0\0\x04\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x08\x05\0\0\0\x06\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable raw[..], 124, "\x07\x02\0\0\0\x02\0\0\0\x07\0\0\0").ok);
+
+    mutable locals: |homes|::Locals;
+    locals.count = 3;
+    locals.result_place = 1;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 1, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 2, bit: 2, .. };
+    locals.slots[1] = |homes|::Place { case_count: 2, selected_case: 1, .. };
+    locals.slots[2] = |homes|::Place { case_count: 2, selected_case: 2, .. };
+    let yes: |guarantees|::Witness = |guarantees|::Witness { source: 2, parameter: 1, expected: true };
+    let no: |guarantees|::Witness = |guarantees|::Witness { source: 3, parameter: 1, expected: false };
+    require_true(check(@raw[..], @locals, yes));
+    require_true(check(@raw[..], @locals, no));
+    require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 3, parameter: 1, expected: true }));
+    require_true(!check(@raw[..], @locals, |guarantees|::Witness { source: 2,.. }));
+    require_true(!check(@raw[..136], @locals, yes));
+    raw[107] = 1;
+    require_true(check(@raw[..], @locals, yes) && !check(@raw[..], @locals, no));
+    // An invalid case or subject is malformed even on a vacuous branch.
+    raw[107] = 3;
+    require_true(!check(@raw[..], @locals, yes));
+    raw[107] = 2;
+    raw[95] = 2;
+    require_true(!check(@raw[..], @locals, yes));
+    raw[95] = 1;
+    raw[133] = 6;
+    require_true(!check(@raw[..], @locals, yes));
+    raw[133] = 7;
+    raw[0] = 2;
+    require_true(!check(@raw[..], @locals, yes));
+
+    machine check(
+        bytes: @[u8],
+        locals: @|homes|::Locals,
+        edge: |guarantees|::Witness
+    ) -> bool {
+        mutable pos: |cursor|::Cursor;
+        |guarantees|::proves(bytes, @mutable pos, locals, edge, 1) && pos.offset == bytes.length
     }
 }

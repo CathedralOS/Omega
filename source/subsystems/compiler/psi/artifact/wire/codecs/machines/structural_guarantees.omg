@@ -1,0 +1,152 @@
+// Fold the canonical proposition stack for one normal edge. The term
+// decoder owns row references and arities. Each live handle has one
+// truth value, derived only from the branch and the returned constructor.
+use codecs/layout/native_record_places.omg as homes;
+use codecs/proofs/proposition_table.omg as proposition;
+use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use {wire}/cursor.omg;
+
+public data Witness [copy] {
+    source: u64;
+    parameter: u64;
+    expected: bool;
+}
+
+public machine proves(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|homes|::Locals,
+    edge: Witness,
+    count: u64
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable values: [bool; 256];
+    transition {
+        edge.source == 0 || edge.source > locals.slots.length || locals.result_place == 0 -> false,
+        locals.slots[edge.source - 1].selected_case == 0 || count == 0 -> false,
+        !clauses(bytes, @mutable reader, locals, edge, @mutable values[..], count, count) -> false,
+        _ -> {
+            pos.offset = reader.offset;
+            true
+        }
+    }
+
+    machine clauses(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        locals: @|homes|::Locals,
+        edge: Witness,
+        values: @mutable [bool],
+        total: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(reader, bytes, 1);
+                mutable stack: |terms|::TermTableStack = begin.stack;
+                transition {
+                    id.status != |err|::CODEC_OK || id.value != (total -| remaining) +| 1 || begin.status != |err|::CODEC_OK -> false,
+                    !rows(bytes, reader, locals, edge, values, @mutable stack, begin.stack.row_count) -> false,
+                    _ -> clauses(bytes, reader, locals, edge, values, total, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine rows(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @|homes|::Locals,
+    edge: Witness,
+    values: @mutable [bool],
+    stack: @mutable |terms|::TermTableStack,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    let start: u64 = reader.offset;
+    let live: u64 = stack.len;
+    mutable operands: |proposition|::Operands;
+    transition {
+        remaining == 0 -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK && values.length != 0 && values[0],
+        start >= bytes.length || live > values.length -> false,
+        |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
+        _ -> {
+            let base: u64 = stack.len;
+            let tag: u8 = bytes[start];
+            let valid: bool = reduce(bytes, start, tag, operands, locals, edge, values, base, live);
+            transition valid && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
+                false -> false,
+                true -> rows(bytes, reader, locals, edge, values, stack, remaining - 1)
+            }
+        }
+    }
+}
+
+machine reduce(
+    bytes: @[u8],
+    start: u64,
+    tag: u8,
+    operands: |proposition|::Operands,
+    locals: @|homes|::Locals,
+    edge: Witness,
+    values: @mutable [bool],
+    base: u64,
+    live: u64
+) -> bool
+    requires start < bytes.length && live <= values.length
+{
+    transition {
+        base > live || base >= values.length -> false,
+        tag == |proposition|::TRUTH || tag == |proposition|::FALSEHOOD -> {
+            values[base] = tag == |proposition|::TRUTH;
+            true
+        },
+        tag == |proposition|::IMPLICATION && live - base == 2 -> {
+            values[base] = !values[base] || values[base + 1];
+            true
+        },
+        tag == |proposition|::CONJUNCTION || tag == |proposition|::DISJUNCTION -> {
+            let all: bool = tag == |proposition|::CONJUNCTION;
+            let value: bool = combine(@values[base..live], all);
+            values[base] = value;
+            true
+        },
+        tag == |proposition|::CASE_MEMBERSHIP && edge.source != 0 && edge.source <= locals.slots.length -> {
+            let home: |homes|::Place = locals.slots[edge.source - 1];
+            mutable subject: |wire|::WireReader = |wire|::WireReader { offset: start + 1 };
+            let root: u64 = |wire|::read_id(@mutable subject, bytes).value;
+            let depth: u32 = |wire|::read_u32(@mutable subject, bytes).value;
+            let key: u64 = |wire|::read_id(@mutable subject, bytes).value;
+            values[base] = home.selected_case == key;
+            depth == 0 && |homes|::local_id(locals, root) == locals.result_place && |homes|::case_fields(locals, home, key, home.case_count).bit != 0
+        },
+        tag == |proposition|::EQUAL && edge.parameter != 0 -> {
+            mutable left: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
+            let test: |proposition|::BooleanTest = |proposition|::read_boolean_test(bytes, @mutable left);
+            values[base] = edge.expected == test.expected;
+            test.value == edge.parameter
+        },
+        _ -> false
+    }
+}
+
+machine combine(
+    values: @[bool],
+    all: bool
+) -> bool
+    terminates by values.length
+{
+    transition {
+        values.length == 0 -> all,
+        values[0] != all -> !all,
+        _ -> combine(@values[1..], all)
+    }
+}
