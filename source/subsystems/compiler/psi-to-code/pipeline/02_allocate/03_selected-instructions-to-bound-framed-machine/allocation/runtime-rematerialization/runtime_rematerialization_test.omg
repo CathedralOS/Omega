@@ -9,6 +9,14 @@ public trait Stage03RuntimeRematerializationTests {
         crashes? Trap;
 }
 
+public data Stage03RuntimeRematerializationTestFn = machine() crashes? Trap;
+
+public machine run_runtime_rematerialization_test<const Test: Stage03RuntimeRematerializationTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

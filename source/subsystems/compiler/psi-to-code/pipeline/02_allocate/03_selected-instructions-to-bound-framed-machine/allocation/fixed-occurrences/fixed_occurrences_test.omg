@@ -9,6 +9,14 @@ public trait FixedOccurrencesTests {
         crashes? Trap;
 }
 
+public data FixedOccurrencesTestFn = machine() crashes? Trap;
+
+public machine run_fixed_occurrences_test<const Test: FixedOccurrencesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

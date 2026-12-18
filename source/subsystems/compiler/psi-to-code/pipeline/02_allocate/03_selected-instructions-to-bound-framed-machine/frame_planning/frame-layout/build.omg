@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_stage03_frame_layout" };
-    _ = builder.tests.group::<|test_mod|::FrameLayoutTests::run>();
+    _ = builder.tests.group::<|test_mod|::FrameLayoutTests::run, |test_mod|::run_frame_layout_test>();
 }

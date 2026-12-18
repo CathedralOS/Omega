@@ -5,6 +5,14 @@ public trait ColdCallSplitTests {
         crashes? Trap;
 }
 
+public data ColdCallSplitTestFn = machine() crashes? Trap;
+
+public machine run_cold_call_split_test<const Test: ColdCallSplitTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

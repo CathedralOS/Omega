@@ -9,6 +9,14 @@ public trait FrameProtocolTests {
         crashes? Trap;
 }
 
+public data FrameProtocolTestFn = machine() crashes? Trap;
+
+public machine run_frame_protocol_test<const Test: FrameProtocolTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine expect(
     cond: bool
 )

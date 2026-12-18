@@ -6,5 +6,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native03_call_plans" };
-    _ = builder.tests.group::<|test_mod|::CallPlansTests::run>();
+    _ = builder.tests.group::<|test_mod|::CallPlansTests::run, |test_mod|::run_call_plans_test>();
 }

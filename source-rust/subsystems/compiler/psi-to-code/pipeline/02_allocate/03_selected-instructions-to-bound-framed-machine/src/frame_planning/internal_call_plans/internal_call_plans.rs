@@ -445,9 +445,7 @@ fn parameter_location(
     parameter: &target_vocabulary::TargetStructuralParameter,
 ) -> Result<StructuralSourceLocation, Error> {
     let declared = contract
-        .structural_types
-        .iter()
-        .find(|declaration| declaration.id == parameter.structural_type)
+        .structural_type(parameter.structural_type)
         .ok_or(Error::Mismatch(
             "structural parameter has no declared carrier",
         ))?;

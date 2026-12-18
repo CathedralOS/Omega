@@ -185,10 +185,9 @@ fn structural_result_capture(
                 return None;
             }
             let candidate = block
-                .instructions
-                .iter()
-                .take(call_position)
-                .find(|candidate| candidate.id == prepared)?;
+                .instruction_index(prepared)
+                .filter(|&index| index < call_position)
+                .map(|index| &block.instructions[index])?;
             match (candidate.kind, candidate.operands.as_slice()) {
                 (Kind::CopyI64, [input, output])
                     if output.virtual_register == register

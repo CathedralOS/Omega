@@ -14,6 +14,14 @@ public trait CallPlansTests {
         crashes? Trap;
 }
 
+public data CallPlansTestFn = machine() crashes? Trap;
+
+public machine run_call_plans_test<const Test: CallPlansTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

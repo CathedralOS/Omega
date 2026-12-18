@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "fixed_view_copy_recovery" };
-    _ = builder.tests.group::<|test|::FixedViewCopyRecoveryTests::run>();
+    _ = builder.tests.group::<|test|::FixedViewCopyRecoveryTests::run, |test|::run_fixed_view_copy_recovery_test>();
 }
