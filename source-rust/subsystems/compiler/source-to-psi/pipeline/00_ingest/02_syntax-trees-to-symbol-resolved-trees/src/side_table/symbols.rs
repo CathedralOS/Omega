@@ -1777,12 +1777,12 @@ impl SideTableSymbolIndex {
             span,
             existing_symbol: None,
             related_symbol,
-            type_lookup: self
-                .enclosing_declaration(scope)
-                .map(|declaration| TypeLookup {
+            type_lookup: self.enclosing_declaration(scope).map(|declaration| {
+                TypeLookup::Reference {
                     reference,
                     declaration,
-                }),
+                }
+            }),
         });
     }
 
