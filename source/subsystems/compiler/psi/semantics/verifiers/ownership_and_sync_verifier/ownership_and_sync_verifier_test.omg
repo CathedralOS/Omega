@@ -1078,17 +1078,64 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
 {
     init_valid_bundle(bundle);
     require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == 0u8);
-    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_affine_ownership_and_cleanup(@bundle.affine)) == 0u8);
-    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_lock_order_deadlock_freedom(@bundle.lock_order)) == 0u8);
-    require_true(|refusals|::pillar_refusal_code(|ep|::verifier_verify_sync_suspension_and_borrows(
+    require_true(|ep|::verifier_pillar_refusal_code(|ep|::verifier_verify_affine_ownership_and_cleanup(@bundle.affine)) == 0u8);
+    require_true(|ep|::verifier_pillar_refusal_code(|ep|::verifier_verify_lock_order_deadlock_freedom(@bundle.lock_order)) == 0u8);
+    require_true(|ep|::verifier_pillar_refusal_code(|ep|::verifier_verify_sync_suspension_and_borrows(
         @bundle.sync_and_borrows,
         @mutable bundle.returned_sources,
         @bundle.returned_catalog
     )) == 0u8);
+    require_true(|ep|::verifier_refusal_code(|refusals|::SemanticVerifyRefusal::SharedMutationConflict { mutation_kind: 1u8, carrier_status: 0u8 }) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+
+    // Exercise lock analyzer & preemption scalar verifier through facade.
+    let analyzer_cfg: |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig = |lock_order_verifier|::LockAnalyzerAndPreemptionScalarConfig {
+        contract_terminates: bundle.lock_order.contract_terminates,
+        has_control_cycle: bundle.lock_order.has_control_cycle,
+        callee_may_diverge: bundle.lock_order.callee_may_diverge,
+        has_unknown_call: bundle.lock_order.has_unknown_call,
+        has_nonformal_wait: bundle.lock_order.has_nonformal_wait,
+        write_initial_guaranteed: bundle.lock_order.write_initial_guaranteed,
+        write_block_must_execute: bundle.lock_order.write_block_must_execute,
+        write_preceded_by_later_rpo_wait: bundle.lock_order.write_preceded_by_later_rpo_wait,
+        require_guaranteed_signal_write: bundle.lock_order.require_guaranteed_signal_write,
+        cleanup_prior_any_may_fail: bundle.lock_order.cleanup_prior_any_may_fail,
+        cleanup_declared_may_crash: bundle.lock_order.cleanup_declared_may_crash,
+        cleanup_has_binding: bundle.lock_order.cleanup_has_binding,
+        cleanup_matches_guard: bundle.lock_order.cleanup_matches_guard,
+        cleanup_has_destructor_summary: bundle.lock_order.cleanup_has_destructor_summary,
+        cleanup_destructor_may_fail: bundle.lock_order.cleanup_destructor_may_fail,
+        cleanup_destructor_enables_interrupts: bundle.lock_order.cleanup_destructor_enables_interrupts,
+        cleanup_destructor_has_lock_or_worker: bundle.lock_order.cleanup_destructor_has_lock_or_worker,
+        cleanup_destructor_prepares_workers: bundle.lock_order.cleanup_destructor_prepares_workers,
+        cleanup_has_held_locks: bundle.lock_order.cleanup_has_held_locks,
+        cycle_wait_arg_present: bundle.lock_order.cycle_wait_arg_present,
+        cycle_wait_targets_resolved: bundle.lock_order.cycle_wait_targets_resolved,
+        cycle_wait_resource_kind: bundle.lock_order.cycle_wait_resource_kind,
+        cycle_wait_all_observed_backed: bundle.lock_order.cycle_wait_all_observed_backed,
+        worker_serial: bundle.lock_order.worker_serial,
+        worker_summarized: bundle.lock_order.worker_summarized,
+        worker_has_unresolved_binding: bundle.lock_order.worker_has_unresolved_binding,
+        worker_has_cycle_wait_formals: bundle.lock_order.worker_has_cycle_wait_formals,
+        worker_has_self_loop: bundle.lock_order.worker_has_self_loop,
+        worker_holds_on_return: bundle.lock_order.worker_holds_on_return,
+        worker_has_nonformal_or_unknown: bundle.lock_order.worker_has_nonformal_or_unknown,
+        worker_nested_count_after_push: bundle.lock_order.worker_nested_count_after_push,
+        worker_nested_has_local_arg: bundle.lock_order.worker_nested_has_local_arg,
+        preemption_has_unresolved_binding: bundle.lock_order.preemption_has_unresolved_binding,
+        preemption_work_held_conflicts_handler_acquire: bundle.lock_order.preemption_work_held_conflicts_handler_acquire,
+        preemption_cross_context_blocking_write: bundle.lock_order.preemption_cross_context_blocking_write,
+        preemption_has_handlers: bundle.lock_order.preemption_has_handlers,
+        preemption_work_unknown_while_holding: bundle.lock_order.preemption_work_unknown_while_holding
+    };
+    require_true(|ep|::verifier_pillar_refusal_code(|ep|::verifier_verify_lock_analyzer_and_preemption(@analyzer_cfg)) == 0u8);
 
     // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+
+    // Module bundle initializer through facade produces an admitted bundle.
+    |ep|::verifier_init_module_ownership_and_sync_bundle(0u64, 1u64, true, bundle);
+    require_true(|ep|::verifier_semantic_refusal_code(|ep|::verifier_verify_ownership_lock_order_and_sync(bundle)) == 0u8);
 }
 
 machine init_linear_csr_graph(
@@ -1248,7 +1295,7 @@ machine test_stage1_kernel_slices()
         protocol_participant_count: 6u64
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_sync_kernel_slices(
         @cfg,
         @conflict_offsets[..],
         @conflict_nodes[..],
@@ -1273,7 +1320,7 @@ machine test_stage1_kernel_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized color scratch fails closed with REFUSAL_SYNC_KERNEL_FAILED.
-    let small_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+    let small_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_sync_kernel_slices(
         @cfg,
         @conflict_offsets[..],
         @conflict_nodes[..],
@@ -1299,7 +1346,7 @@ machine test_stage1_kernel_slices()
 
     // Negative twin: lock-order cycle 69 -> 0 above 64 nodes fails closed.
     kernel_edges[69u64] = |sync_kernel|::LockEdge { before: 69u64, after: 0u64 };
-    let cyc_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_sync_kernel_slices(
+    let cyc_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_sync_kernel_slices(
         @cfg,
         @conflict_offsets[..],
         @conflict_nodes[..],
@@ -1480,7 +1527,7 @@ machine test_stage2_3_wait_boundary_slices()
         sync_admission_granted: false
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_wait_discharge_and_boundaries_slices(
         @cfg,
         @initial_writes[..],
         @wait_participants[..],
@@ -1496,7 +1543,7 @@ machine test_stage2_3_wait_boundary_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized unblocked_participants scratch fails closed.
-    let small_unblocked: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+    let small_unblocked: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_wait_discharge_and_boundaries_slices(
         @cfg,
         @initial_writes[..],
         @wait_participants[..],
@@ -1513,7 +1560,7 @@ machine test_stage2_3_wait_boundary_slices()
 
     // Negative twin: atomic type in 5th parameter (index 4, beyond legacy 3-param cap) is caught.
     param_pool[4u64] = 2u64;
-    let atomic_p4: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_wait_discharge_and_boundaries_slices(
+    let atomic_p4: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_wait_discharge_and_boundaries_slices(
         @cfg,
         @initial_writes[..],
         @wait_participants[..],
@@ -1611,7 +1658,7 @@ machine test_stage4_5_async_forwarding_slices()
         }
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_async_and_forwarding_slices(
         @cfg,
         @path_segs[..],
         @blocks[..],
@@ -1622,7 +1669,7 @@ machine test_stage4_5_async_forwarding_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized reach scratch fails closed.
-    let small_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+    let small_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_async_and_forwarding_slices(
         @cfg,
         @path_segs[..],
         @blocks[..],
@@ -1634,7 +1681,7 @@ machine test_stage4_5_async_forwarding_slices()
 
     // Negative twin: cycle on block 35 prevents entry-must reachability at block 39.
     blocks[35u64].in_cycle = true;
-    let cyc_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_async_and_forwarding_slices(
+    let cyc_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_async_and_forwarding_slices(
         @cfg,
         @path_segs[..],
         @blocks[..],
@@ -1713,7 +1760,7 @@ machine test_stage6_7_suspension_slices()
         frontier_loans_materialized_for_suspension: true
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
         @arg_path[..],
         @births[..],
@@ -1729,7 +1776,7 @@ machine test_stage6_7_suspension_slices()
 
     // Negative twin: undersized materialized_loans scratch (8 < 18) must fail closed
     // instead of silently treating loan_count == 0 as vacuously backed.
-    let small_loans: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+    let small_loans: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
         @arg_path[..],
         @births[..],
@@ -1745,7 +1792,7 @@ machine test_stage6_7_suspension_slices()
 
     // Negative twin: unmaterialized frontier at op 6 (> legacy 4-op cap) fails closed.
     cfg.frontier_loans_materialized_for_suspension = false;
-    let unsafe_frontier: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_suspension_loans_and_frontier_slices(
+    let unsafe_frontier: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_suspension_loans_and_frontier_slices(
         @cfg,
         @arg_path[..],
         @births[..],
@@ -2033,7 +2080,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
         allow_inline_shared_mutation: false
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
         @cfg,
         @homes[..],
         @segments[..],
@@ -2049,7 +2096,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized shared_mut_marks scratch fails closed to MUT_UNBOUNDED -> REFUSAL_SHARED_MUTATION_CONFLICT.
-    let small_marks: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+    let small_marks: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
         @cfg,
         @homes[..],
         @segments[..],
@@ -2066,7 +2113,7 @@ machine test_stage8_10_borrows_shared_mut_slices(
 
     // Negative twin: invalid inline carrier at index 5 (beyond legacy 4-field cap) is caught.
     ic_fields[5u64].payload_tag = 32u64;
-    let bad_ic: |refusals|::PillarVerifyOutcome = |sync_and_borrows_verifier|::verify_native_borrows_escape_and_shared_mutation_slices(
+    let bad_ic: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
         @cfg,
         @homes[..],
         @segments[..],
@@ -2263,7 +2310,7 @@ machine test_lock_stage1_resources_slices()
         require_resources_disjoint: true
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_resources_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_resources_slices(
         @cfg,
         @base_path[..],
         @suffix_path[..],
@@ -2274,7 +2321,7 @@ machine test_lock_stage1_resources_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized extended_buf (8 < 12) fails closed.
-    let small_buf: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_resources_slices(
+    let small_buf: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_resources_slices(
         @cfg,
         @base_path[..],
         @suffix_path[..],
@@ -2333,7 +2380,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
         owned_root_type: 1u64
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_acquisition_and_transfer_slices(
         @cfg,
         @events[..],
         @init_stores[..],
@@ -2354,7 +2401,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized worker cursors (8 < 10) fails closed.
-    let small_cursors: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+    let small_cursors: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_acquisition_and_transfer_slices(
         @cfg,
         @events[..],
         @init_stores[..],
@@ -2375,7 +2422,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
     require_true(|refusals|::pillar_refusal_code(small_cursors) == |refusals|::REFUSAL_LOCK_ACQUISITION_PROTOCOL);
 
     // Negative twin: undersized owned_seen scratch (16 < 36) fails closed.
-    let small_seen: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+    let small_seen: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_acquisition_and_transfer_slices(
         @cfg,
         @events[..],
         @init_stores[..],
@@ -2396,7 +2443,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
     require_true(|refusals|::pillar_refusal_code(small_seen) == |refusals|::REFUSAL_LOCK_TRANSFER_OWNERSHIP);
 
     // Negative twin: undersized merged_held_locks output (8 < 12) fails closed.
-    let small_merge: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+    let small_merge: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_acquisition_and_transfer_slices(
         @cfg,
         @events[..],
         @init_stores[..],
@@ -2418,7 +2465,7 @@ machine test_lock_stage2_3_acquisition_transfer_slices()
 
     // Negative twin: non-owned leaf at depth 35 (beyond 32-type bitmask cap) is caught.
     owned_types[35u64].shape = |lock_order_transfer|::SHAPE_BORROW_OR_OPAQUE;
-    let bad_leaf: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_lock_acquisition_and_transfer_slices(
+    let bad_leaf: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_lock_acquisition_and_transfer_slices(
         @cfg,
         @events[..],
         @init_stores[..],
@@ -2454,7 +2501,7 @@ machine test_lock_stage8_orchestration_slices(
         worker_gate_state: bundle.lock_order.worker_gate_state
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_global_lock_order_slices(
         @cfg,
         @edges[0u64..16u64],
         @mutable reached[..],
@@ -2464,7 +2511,7 @@ machine test_lock_stage8_orchestration_slices(
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized reached scratch (8 < 16) fails closed.
-    let small_reached: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+    let small_reached: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_global_lock_order_slices(
         @cfg,
         @edges[0u64..16u64],
         @mutable reached[0u64..8u64],
@@ -2488,7 +2535,7 @@ machine test_lock_stage8_orchestration_slices(
         machine_id: 2u64,
         operation_id: 99u64
     };
-    let cyc_res: |refusals|::PillarVerifyOutcome = |lock_order_verifier|::verify_global_lock_order_slices(
+    let cyc_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_global_lock_order_slices(
         @cfg,
         @edges[..],
         @mutable reached[..],
@@ -2724,7 +2771,7 @@ machine test_affine_stage1_2_fences_perms_slices(
         boundary_contract: bundle.affine.boundary_contract
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_fences_and_permissions_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_fences_and_permissions_slices(
         @cfg,
         @perm_types[..],
         @perm_children[..],
@@ -2735,7 +2782,7 @@ machine test_affine_stage1_2_fences_perms_slices(
 
     // Negative twin: non-copyable child 68 under copyable parent 69 (beyond 64-type cap) fails closed.
     perm_types[68u64].is_copyable = false;
-    let bad_perm: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_fences_and_permissions_slices(
+    let bad_perm: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_fences_and_permissions_slices(
         @cfg,
         @perm_types[..],
         @perm_children[..],
@@ -2835,7 +2882,7 @@ machine test_affine_stage3_5_moves_access_slices(
         successor_projection_accessible: bundle.affine.successor_projection_accessible
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_moves_and_access_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_moves_and_access_slices(
         @cfg,
         @dom[..],
         @op_events[..],
@@ -2845,7 +2892,7 @@ machine test_affine_stage3_5_moves_access_slices(
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized dom_matrix (16 < 36) fails closed.
-    let small_dom: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_moves_and_access_slices(
+    let small_dom: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_moves_and_access_slices(
         @cfg,
         @dom[0u64..16u64],
         @op_events[..],
@@ -2888,7 +2935,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
         shape_shared_byte_slots: false
     };
 
-    let ok_res: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+    let ok_res: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_partial_and_shapes_slices(
         @cfg,
         @partial_segs[..],
         @partial_slices[..],
@@ -2908,7 +2955,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
     require_true(|refusals|::pillar_refusal_code(ok_res) == 0u8);
 
     // Negative twin: undersized shape_state scratch (16 < 36) fails closed.
-    let small_shape: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+    let small_shape: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_partial_and_shapes_slices(
         @cfg,
         @partial_segs[..],
         @partial_slices[..],
@@ -2928,7 +2975,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
     require_true(|refusals|::pillar_refusal_code(small_shape) == |refusals|::REFUSAL_OWNED_SHAPE_TRANSFER);
 
     // Negative twin: undersized supplied_closure scratch (8 < 20) fails closed.
-    let small_closure: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+    let small_closure: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_partial_and_shapes_slices(
         @cfg,
         @partial_segs[..],
         @partial_slices[..],
@@ -2949,7 +2996,7 @@ machine test_affine_stage6_7_partial_shapes_slices()
 
     // Negative twin: borrowing opaque leaf at depth 35 (> 16/32 cap) is caught.
     shape_types[35u64].shape = |shape_transfers|::SHAPE_BORROWING_OPAQUE;
-    let bad_leaf: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_partial_and_shapes_slices(
+    let bad_leaf: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_partial_and_shapes_slices(
         @cfg,
         @partial_segs[..],
         @partial_slices[..],
@@ -3026,7 +3073,7 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
     mutable catalog_seen: [u8; 4];
     let claim_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 8u64 };
 
-    let claims_ok: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+    let claims_ok: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_claim_catalog_slices(
         @claim_cfg,
         @pool[..],
         @mutable spans[..],
@@ -3038,7 +3085,7 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
 
     // Negative twin: claim_path_limit = 4 refuses 6 paths fail-closed.
     let small_limit_cfg: |affine_verifier|::AffineClaimCatalogScalarConfig = |affine_verifier|::AffineClaimCatalogScalarConfig { claim_path_limit: 4u64 };
-    let claims_over: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+    let claims_over: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_claim_catalog_slices(
         @small_limit_cfg,
         @pool[..],
         @mutable spans[..],
@@ -3050,7 +3097,7 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
 
     // Negative twin: prefix-overlapping 5-segment ancestor path is rejected.
     spans[5u64].len = 5u64;
-    let claims_overlap: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_claim_catalog_slices(
+    let claims_overlap: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_claim_catalog_slices(
         @claim_cfg,
         @pool[..],
         @mutable spans[..],
@@ -3075,12 +3122,12 @@ machine test_affine_stage8_10_claims_and_schedule_slices(
         transfer_spec: bundle.affine.transfer_spec
     };
 
-    let sched_ok: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
+    let sched_ok: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
     require_true(|refusals|::pillar_refusal_code(sched_ok) == 0u8);
 
     // Negative twin: mismatch at action index 19 (beyond legacy 16-action cap) is caught.
     actions[19u64].place = 99u64;
-    let sched_bad: |refusals|::PillarVerifyOutcome = |affine_verifier|::verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
+    let sched_bad: |refusals|::PillarVerifyOutcome = |ep|::verifier_verify_affine_cleanup_and_schedule_slices(@sched_cfg, @actions[..], @expected[..]);
     require_true(|refusals|::pillar_refusal_code(sched_bad) == |refusals|::REFUSAL_AFFINE_CLEANUP_SCHEDULE);
 }
 
