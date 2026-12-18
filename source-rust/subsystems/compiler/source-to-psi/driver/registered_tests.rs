@@ -895,6 +895,7 @@ pub fn compile_adapted_cohort(
                 files,
                 &extra_root_symbols,
                 &provider_conformance_symbols,
+                &[],
                 target,
             )
             .map_err(|refusal| {
@@ -975,6 +976,7 @@ pub fn compile_adapted_cohort(
                             .map(move |member| {
                                 prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
                                     method_name: method.method_name.as_str(),
+                                    requirement_owner: method.requirement_owner.as_str(),
                                     requirement_name: method.requirement_name.as_str(),
                                     candidate_machine: member.machine_id,
                                     boundary_id: member.boundary_id.or(boundary),
@@ -1001,6 +1003,8 @@ pub fn compile_adapted_cohort(
                     conformance_symbol_id: sel.conformance_symbol_id,
                     package: sel.package,
                     custody: sel.custody,
+                    calling_policy: None,
+                    selected: true,
                     methods: methods.as_slice(),
                 }
             })

@@ -112,7 +112,6 @@ pub(crate) struct SpecializedBoundaryMethod {
     pub const_overrides: Vec<(usize, u64)>,
 }
 
-/// Synthetic specialization arguments for a generic Build-selected provider conformance member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BoundaryCallSiteScope {
     Unspecialized,
@@ -137,11 +136,14 @@ impl BoundaryCallSiteScope {
     }
 }
 
+/// Synthetic specialization arguments for a generic Build-selected provider conformance member
+/// or a generic `CallingPolicy` conformance `plan` machine.
 #[derive(Debug, Clone)]
 pub(crate) struct SyntheticConformanceSpec {
     pub type_args: Vec<u32>,
     pub const_overrides: Vec<(usize, u64)>,
-    pub boundary_id: BoundaryMachineId,
+    pub boundary_id: Option<BoundaryMachineId>,
+    pub calling_policy_owner_trait: Option<u32>,
 }
 
 impl MachineSource {
@@ -1076,6 +1078,23 @@ impl<'a> SideTableContext<'a> {
         method: &str,
     ) -> Option<super::BoundaryRequirement> {
         let owner = self.conformance_owner(conformance)?;
+        let mut visited = Vec::new();
+        let mut found = None;
+        self.find_boundary_requirement_in_trait(owner, method, &mut visited, &mut found)?;
+        found
+    }
+
+    fn find_boundary_requirement_in_trait(
+        &self,
+        owner: SymbolId,
+        method: &str,
+        visited: &mut Vec<SymbolId>,
+        found: &mut Option<super::BoundaryRequirement>,
+    ) -> Option<()> {
+        if visited.contains(&owner) {
+            return Some(());
+        }
+        visited.push(owner);
         let item = self.item_for_symbol(owner.raw())?;
         let Item::Trait(definition) = self.syntax.items.item(item) else {
             return None;
@@ -1083,25 +1102,46 @@ impl<'a> SideTableContext<'a> {
         if !definition.is_boundary {
             return None;
         }
-        let mut signatures = self
+        for &handle in self.syntax.items.state_signatures(definition.machines) {
+            if self
+                .syntax
+                .items
+                .state_signature(handle)
+                .name
+                .as_str(self.syntax)
+                == method
+            {
+                let candidate = super::BoundaryRequirement {
+                    owner,
+                    signature: handle,
+                };
+                match found {
+                    None => *found = Some(candidate),
+                    Some(existing) if *existing == candidate => {}
+                    Some(_) => return None,
+                }
+            }
+        }
+        for &parent in self
             .syntax
-            .items
-            .state_signatures(definition.machines)
-            .iter()
-            .copied()
-            .filter(|&handle| {
-                self.syntax
-                    .items
-                    .state_signature(handle)
-                    .name
-                    .as_str(self.syntax)
-                    == method
-            });
-        let signature = signatures.next()?;
-        signatures
-            .next()
-            .is_none()
-            .then_some(super::BoundaryRequirement { owner, signature })
+            .type_references
+            .type_reference_handles(definition.parents)
+        {
+            let Some(parent_symbol) = self.resolved.type_symbol(self.dense_index, parent) else {
+                continue;
+            };
+            let Some(parent_item) = self.item_for_symbol(parent_symbol.raw()) else {
+                continue;
+            };
+            let Item::Trait(parent_def) = self.syntax.items.item(parent_item) else {
+                continue;
+            };
+            if !parent_def.is_boundary || parent_def.name.as_str(self.syntax) == "Calling" {
+                continue;
+            }
+            self.find_boundary_requirement_in_trait(parent_symbol, method, visited, found)?;
+        }
+        Some(())
     }
 
     pub(super) fn boundary_service(&self, reference: TypeReferenceHandle) -> Option<SymbolId> {

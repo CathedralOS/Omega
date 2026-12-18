@@ -1318,7 +1318,9 @@ fn compile_product_for_extent_target(
         }
     }
 
-    use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
+    use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+        DeclaredBoundaryMethod, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
+    };
     struct PreparedSideTableProviderSelection {
         target_name: String,
         schema_name: String,
@@ -1327,6 +1329,7 @@ fn compile_product_for_extent_target(
         conformance_symbol_id: u32,
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
         custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+        selected: bool,
         methods: Vec<DeclaredBoundaryMethod>,
     }
 
@@ -1341,6 +1344,7 @@ fn compile_product_for_extent_target(
     fallback_targets.dedup();
 
     let mut provider_conformance_symbols: Vec<(u32, bool)> = Vec::new();
+    let mut calling_policy_specs: Vec<SideTableCallingPolicySpec> = Vec::new();
     let mut prepared_provider_selections: Vec<PreparedSideTableProviderSelection> = Vec::new();
     for selection in prepared_product
         .providers
@@ -1407,11 +1411,31 @@ fn compile_product_for_extent_target(
             Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
             None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
         };
-        let methods =
-            DeclaredBoundaryMethod::for_trait(&typed.ast, selection.subject.symbol, trait_def)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            selection.subject.symbol,
+            trait_def,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
         if methods.is_empty() {
             continue;
+        }
+        if let Some(policy_spec) = calling_policy_spec_for_trait(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            selection.subject.symbol.raw(),
+            trait_def,
+        )
+        .map_err(|reason| {
+            vec![Diagnostic::error(reason).with_source_span(trait_def.name.source_span())]
+        })? && !calling_policy_specs
+            .iter()
+            .any(|existing| existing.owner_trait_symbol == policy_spec.owner_trait_symbol)
+        {
+            calling_policy_specs.push(policy_spec);
         }
         let target_names: Vec<&str> = match selection.target {
             Some(target) => vec![target.canonical_name()],
@@ -1419,7 +1443,8 @@ fn compile_product_for_extent_target(
         };
         for target_name in target_names {
             if prepared_provider_selections.iter().any(|row| {
-                row.target_name == target_name
+                row.selected
+                    && row.target_name == target_name
                     && row.trait_symbol_id == selection.subject.symbol.raw()
             }) {
                 continue;
@@ -1432,9 +1457,99 @@ fn compile_product_for_extent_target(
                 conformance_symbol_id: conf_sym,
                 package,
                 custody,
+                selected: true,
                 methods: methods.clone(),
             });
         }
+    }
+
+    // Unselected monomorphic boundary-trait conformances in user product sources
+    // must still be statically checked against their requirement contracts in Stage 06.
+    for &handle in typed.ast.root_item_handles() {
+        let syntax_trees::item::Item::Conformance(conformance) = typed.ast.root_item(handle) else {
+            continue;
+        };
+        if !conformance.type_parameters.is_empty() {
+            continue;
+        }
+        let source_id = conformance.trait_name.source_span().source_id;
+        let is_user_product = source.parsed.files.get(source_id).is_some_and(|file| {
+            file.origin == source_admission::SourceOrigin::User
+                && file.dependency_scope == source_provenance::DependencyScope::Product
+        });
+        if !is_user_product {
+            continue;
+        }
+        let Some(conf_sym) = typed.resolved.item_symbol(&typed.dense_index, handle) else {
+            continue;
+        };
+        if provider_conformance_symbols
+            .iter()
+            .any(|&(symbol, _)| symbol == conf_sym.raw())
+        {
+            continue;
+        }
+        let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
+            continue;
+        };
+        let Some(trait_def) = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .find_map(|&item_handle| {
+                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
+                    return None;
+                }
+                match typed.ast.root_item(item_handle) {
+                    syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                        Some(trait_def)
+                    }
+                    _ => None,
+                }
+            })
+        else {
+            continue;
+        };
+        let methods = DeclaredBoundaryMethod::for_trait_with_parents(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            trait_sym,
+            trait_def,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        if methods.is_empty() {
+            continue;
+        }
+        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
+        let provider_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(&typed.ast))
+            .unwrap_or(conformance.trait_name.as_str(&typed.ast))
+            .to_owned();
+        let package = source
+            .parsed
+            .files
+            .get(source_id)
+            .and_then(|file| file.package_identity)
+            .or(source.product.subject);
+        let custody = match package {
+            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
+            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+        };
+        provider_conformance_symbols.push((conf_sym.raw(), true));
+        prepared_provider_selections.push(PreparedSideTableProviderSelection {
+            target_name: String::new(),
+            schema_name,
+            trait_symbol_id: trait_sym.raw(),
+            provider_name,
+            conformance_symbol_id: conf_sym.raw(),
+            package,
+            custody,
+            selected: false,
+            methods,
+        });
     }
 
     // The full Build roster has been admitted. Keep the same target set for
@@ -1505,6 +1620,7 @@ fn compile_product_for_extent_target(
                 &source.parsed.files,
                 &extra_root_symbols,
                 &provider_conformance_symbols,
+                &calling_policy_specs,
                 target,
             )
             .map_err(|refusal| {
@@ -1582,10 +1698,10 @@ fn compile_product_for_extent_target(
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
     // Standalone inspection, entry policies and exports share the same
     // callable headers. Resolve each declaration in its own source before
-    // using the entry contract as fallback for an unowned declaration.
-    let fallback = entry_contract_inputs.first().map_or(
+    // falling back to the product's own custody for root user declarations.
+    let fallback = source.product.subject.map_or(
         semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-        |entry| entry.custody,
+        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package,
     );
     prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
         &mut elaboration,
@@ -1630,6 +1746,7 @@ fn compile_product_for_extent_target(
                             .map(move |member| {
                                 prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
                                     method_name: method.method_name.as_str(),
+                                    requirement_owner: method.requirement_owner.as_str(),
                                     requirement_name: method.requirement_name.as_str(),
                                     candidate_machine: member.machine_id,
                                     boundary_id: member.boundary_id.or(boundary),
@@ -1648,6 +1765,10 @@ fn compile_product_for_extent_target(
             .zip(method_inputs.iter())
             .filter(|(_, methods)| !methods.is_empty())
             .map(|(sel, methods)| {
+                let calling_policy = sel
+                    .selected
+                    .then(|| extra_root_machines.policy_machine_for_trait(sel.trait_symbol_id))
+                    .flatten();
                 prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput {
                     target_name: sel.target_name.as_str(),
                     schema_name: sel.schema_name.as_str(),
@@ -1656,6 +1777,8 @@ fn compile_product_for_extent_target(
                     conformance_symbol_id: sel.conformance_symbol_id,
                     package: sel.package,
                     custody: sel.custody,
+                    calling_policy,
+                    selected: sel.selected,
                     methods: methods.as_slice(),
                 }
             })
@@ -1686,15 +1809,40 @@ fn compile_product_for_extent_target(
         .filter(|service| service.policy.is_some())
     {
         let owner = service.service.name();
-        selection_declarations.push(
-            semantic_vocabulary::source_selections::SelectionDeclaration {
-                identity: owner.to_owned(),
-                callable_identity: None,
-                name: owner.to_owned(),
-                custody: service.custody,
-                purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
-            },
-        );
+        if !selection_declarations
+            .iter()
+            .any(|row| row.identity == owner)
+        {
+            selection_declarations.push(
+                semantic_vocabulary::source_selections::SelectionDeclaration {
+                    identity: owner.to_owned(),
+                    callable_identity: None,
+                    name: owner.to_owned(),
+                    custody: service.custody,
+                    purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
+                },
+            );
+        }
+    }
+    for sel in &prepared_provider_selections {
+        if sel.selected
+            && extra_root_machines
+                .policy_machine_for_trait(sel.trait_symbol_id)
+                .is_some()
+            && !selection_declarations
+                .iter()
+                .any(|row| row.identity == sel.schema_name)
+        {
+            selection_declarations.push(
+                semantic_vocabulary::source_selections::SelectionDeclaration {
+                    identity: sel.schema_name.clone(),
+                    callable_identity: None,
+                    name: sel.schema_name.clone(),
+                    custody: sel.custody,
+                    purpose: semantic_vocabulary::source_selections::SelectionPurpose::Product,
+                },
+            );
+        }
     }
     let authored_grants: Vec<_> = prepared_product
         .policy

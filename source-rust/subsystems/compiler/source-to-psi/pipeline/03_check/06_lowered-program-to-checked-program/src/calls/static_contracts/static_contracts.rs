@@ -1330,10 +1330,21 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
                         }
                         CallableRefinementGoalKind::Crash { .. } => "crash guarantee",
                     };
-                    refused.detail = format!(
-                        "cannot prove the {bound} of `{}`: {}",
-                        names.machine, refused.detail
-                    );
+                    if matches!(goal.kind, CallableRefinementGoalKind::Input)
+                        && let Some((_, method)) = names.machine.rsplit_once("::")
+                        && let Some(clause) = names.requires.get(position)
+                    {
+                        let rendered = names.authored(clause);
+                        refused.detail = format!(
+                            "cannot prove the {bound} of `{method}`: cannot prove that requirement `{method}` implies `{rendered}` required by implementation `{}` ({})",
+                            names.machine, refused.detail
+                        );
+                    } else {
+                        refused.detail = format!(
+                            "cannot prove the {bound} of `{}`: {}",
+                            names.machine, refused.detail
+                        );
+                    }
                     refused.source_span = names.declared;
                 }
                 refused

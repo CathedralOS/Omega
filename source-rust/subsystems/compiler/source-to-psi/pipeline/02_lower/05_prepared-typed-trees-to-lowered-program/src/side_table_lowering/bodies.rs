@@ -741,7 +741,22 @@ fn lower_single_machine(
     })?;
 
     scratch.reset_for_machine(signature);
-    scratch.names.machine = machine_decl.name.as_str(context.syntax).to_owned();
+    scratch.names.machine = match plan.source {
+        super::context::MachineSource::ConformanceMember {
+            conformance_item, ..
+        } => match context.syntax.items.item(conformance_item) {
+            syntax_trees::item::Item::Conformance(conf) => match &conf.alias {
+                Some(alias) => format!(
+                    "{}::{}",
+                    alias.as_str(context.syntax),
+                    machine_decl.name.as_str(context.syntax)
+                ),
+                None => machine_decl.name.as_str(context.syntax).to_owned(),
+            },
+            _ => machine_decl.name.as_str(context.syntax).to_owned(),
+        },
+        _ => machine_decl.name.as_str(context.syntax).to_owned(),
+    };
     scratch.names.declared = Some(machine_decl.name.source_span());
     let (requires_texts, ensures_texts) = context.take_machine_contract_texts(plan.machine_id);
     scratch.names.requires = requires_texts;
