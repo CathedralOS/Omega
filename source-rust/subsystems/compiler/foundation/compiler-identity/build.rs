@@ -1,6 +1,7 @@
 // Build script that hashes active Rust sources, embedded Omega sources, and Cargo toolchain settings into `$OUT_DIR/compiler-identity.bin`.
 
 mod cargo_outputs;
+mod watched_roots;
 
 use cargo_outputs::CargoOutputs;
 use std::borrow::Cow;
@@ -9,6 +10,7 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use watched_roots::{WATCHED_DIRECTORIES, WATCHED_FILES};
 use wire::digest_encoder::DomainDigestEncoder;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -30,21 +32,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::env::var_os("CARGO_TARGET_DIR").map(|directory| root.join(directory)),
         std::env::var_os("TARGET").as_deref(),
     );
-    let mut paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
-        .map(|file| root.join(file))
-        .to_vec();
+    let mut paths = WATCHED_FILES.map(|file| root.join(file)).to_vec();
     // Cargo watches a directory recursively. Listing every descendant again
     // makes both Cargo and mbx walk overlapping trees. Keep the sorted file
     // list for the digest separate from the roots that trigger collection.
     for file in &paths {
         println!("cargo:rerun-if-changed={}", file.display());
     }
-    let rust = root.join("source-rust");
+    let rust = root.join(WATCHED_DIRECTORIES[0]);
     println!("cargo:rerun-if-changed={}", rust.display());
     collect_inputs(&rust, &cargo_outputs, InputTree::Rust, &mut paths)?;
     // The library loader keys the selected library separately. These bytes
     // also include declarations embedded directly into the Rust executable.
-    for directory in [root.join("source/library"), root.join(".cargo")] {
+    for relative_directory in &WATCHED_DIRECTORIES[1..] {
+        let directory = root.join(relative_directory);
         if directory.is_dir() {
             println!("cargo:rerun-if-changed={}", directory.display());
             collect_inputs(&directory, &cargo_outputs, InputTree::Other, &mut paths)?;
