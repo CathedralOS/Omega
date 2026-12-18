@@ -342,29 +342,34 @@ public machine dense_contains(
 // first index `p` in `0..limit` where `dense_base + slot_count > target_dense_index`.
 machine partition_page_ranges(
     page_ranges: @[PageDenseRange],
-    low: u64,
-    high: u64,
-    target_dense_index: u64,
-    fuel: u64
+    low_index: u64,
+    remaining_span: u64,
+    target_dense_index: u64
 ) -> u64
-    requires low <= high && high <= page_ranges.length
-    terminates by fuel
+    requires low_index <= page_ranges.length && remaining_span <= page_ranges.length - low_index
+    terminates by remaining_span
     reaches none
 {
-    match low >= high || fuel == 0u64 {
-        true -> low,
+    match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let span: u64 = high - low;
-            let half: u64 = span / 2u64;
-            match half < span {
-                false -> low,
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < page_ranges.length - low_index {
+                false -> low_index,
                 true -> {
-                    let mid: u64 = low + half;
+                    let mid: u64 = low_index + half_span;
                     let range: PageDenseRange = page_ranges[mid];
                     let range_end: u64 = (range.dense_base as u64) + (range.slot_count as u64);
                     match range_end <= target_dense_index {
-                        true -> partition_page_ranges(page_ranges, mid + 1u64, high, target_dense_index, fuel - 1u64),
-                        false -> partition_page_ranges(page_ranges, low, mid, target_dense_index, fuel - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= page_ranges.length && next_span <= page_ranges.length - next_low && next_span < remaining_span {
+                                true -> partition_page_ranges(page_ranges, next_low, next_span, target_dense_index),
+                                false -> low_index
+                            }
+                        },
+                        false -> partition_page_ranges(page_ranges, low_index, half_span, target_dense_index)
                     }
                 }
             }
@@ -388,7 +393,7 @@ public machine dense_handle_at(
     match target_dense_index >= header.total_count || limit == 0u64 {
         true -> OptPageHandle { has: false, handle: |rel|::PageHandle { .. } },
         false -> {
-            let page_offset: u64 = partition_page_ranges(page_ranges, 0u64, limit, target_dense_index, limit);
+            let page_offset: u64 = partition_page_ranges(page_ranges, 0u64, limit, target_dense_index);
             match page_offset >= limit {
                 true -> OptPageHandle { has: false, handle: |rel|::PageHandle { .. } },
                 false -> {

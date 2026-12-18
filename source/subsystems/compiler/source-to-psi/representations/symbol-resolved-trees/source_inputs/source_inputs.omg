@@ -276,27 +276,35 @@ machine lower_bound_identity_step(
     entries: @[ToolchainIdentityRow],
     limit: u64,
     target_source: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires limit <= entries.length
-    requires lo <= hi
-    requires hi <= limit
+    requires low_index <= limit
+    requires remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining
+    terminates by remaining_span
 {
-    match remaining == 0u64 || lo >= hi {
-        true -> lo,
+    match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
-                false -> lo,
-                true ->
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < limit - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
                     match entries[mid].source_id < target_source {
-                        true -> lower_bound_identity_step(entries, limit, target_source, mid + 1u64, hi, remaining - 1u64),
-                        false -> lower_bound_identity_step(entries, limit, target_source, lo, mid, remaining - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= limit && next_span <= limit - next_low && next_span < remaining_span {
+                                true -> lower_bound_identity_step(entries, limit, target_source, next_low, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_identity_step(entries, limit, target_source, low_index, half_span)
                     }
+                }
             }
         }
     }
@@ -343,7 +351,7 @@ public machine insert_selected_toolchain_identity(
             len + 1u64
         },
         false -> {
-            let pos: u64 = lower_bound_identity_step(entries, len, row.source_id, 0u64, len, len);
+            let pos: u64 = lower_bound_identity_step(entries, len, row.source_id, 0u64, len);
             match pos < len && entries[pos].source_id == row.source_id {
                 true -> {
                     entries[pos] = row;
@@ -773,27 +781,35 @@ machine lower_bound_u64_step(
     values: @[u64],
     limit: u64,
     target: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
     requires limit <= values.length
-    requires lo <= hi
-    requires hi <= limit
+    requires low_index <= limit
+    requires remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining
+    terminates by remaining_span
 {
-    match remaining == 0u64 || lo >= hi {
-        true -> lo,
+    match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi {
-                false -> lo,
-                true ->
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < limit - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
                     match values[mid] < target {
-                        true -> lower_bound_u64_step(values, limit, target, mid + 1u64, hi, remaining - 1u64),
-                        false -> lower_bound_u64_step(values, limit, target, lo, mid, remaining - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            match next_low <= limit && next_span <= limit - next_low && next_span < remaining_span {
+                                true -> lower_bound_u64_step(values, limit, target, next_low, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound_u64_step(values, limit, target, low_index, half_span)
                     }
+                }
             }
         }
     }
@@ -836,7 +852,7 @@ public machine insert_selected_id_sorted(
             len + 1u64
         },
         false -> {
-            let pos: u64 = lower_bound_u64_step(@ids[..], len, id, 0u64, len, len);
+            let pos: u64 = lower_bound_u64_step(@ids[..], len, id, 0u64, len);
             match pos < len && ids[pos] == id {
                 true -> len,
                 false -> {
