@@ -53,7 +53,11 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
         }
         MultiplyThenAdd => ((24, 28), (28, 28)),
         FusedMultiplyAdd => ((21, 25), (25, 25)),
-        IsNan | IsInfinite | IsFinite | IsNormal | IsSubnormal => ((149, 150), (150, 150)),
+        IsNan => ((18, 20), (20, 20)),
+        IsInfinite => ((19, 22), (26, 26)),
+        IsFinite => ((19, 22), (25, 26)),
+        IsNormal => ((25, 30), (28, 30)),
+        IsSubnormal => ((18, 21), (21, 21)),
         Classify => ((186, 187), (187, 187)),
         Compare(_) => ((22, 25), (25, 25)),
         DirectedBinary { .. } => ((47, 50), (50, 50)),

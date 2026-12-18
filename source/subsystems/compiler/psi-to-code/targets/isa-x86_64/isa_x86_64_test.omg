@@ -988,7 +988,54 @@ public machine test_scalar_calls_and_ieee_float_arithmetic(
     let cls64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_CLASSIFY, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.scan_buf[..]);
     assert_true(cls64.ok && cls64.next_len == 187u64);
     let isnan32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_IS_NAN, 0u8, 7u8, 0u8, 0u8, 0u8, @mutable bufs.scan_buf[..]);
-    assert_true(isnan32.ok && isnan32.next_len == 149u64);
+    assert_true(isnan32.ok && isnan32.next_len == 18u64 && bufs.scan_buf[8u64] == 3u8);
+    let isnan64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_IS_NAN, 0u8, 12u8, 0u8, 0u8, 13u8, @mutable bufs.scan_buf[..]);
+    assert_true(isnan64.ok && isnan64.next_len == 20u64 && bufs.scan_buf[9u64] == 3u8);
+    let isfin32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_IS_FINITE, 0u8, 0u8, 0u8, 0u8, 6u8, @mutable bufs.scan_buf[..]);
+    assert_true(isfin32.ok && isfin32.next_len == 19u64 && bufs.scan_buf[11u64] == 64u8 && bufs.scan_buf[13u64] == 146u8);
+    let isfin64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_IS_FINITE, 0u8, 12u8, 0u8, 0u8, 13u8, @mutable bufs.scan_buf[..]);
+    assert_true(isfin64.ok && isfin64.next_len == 26u64 && bufs.scan_buf[18u64] == 65u8 && bufs.scan_buf[20u64] == 149u8);
+    let isnor32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_IS_NORMAL, 0u8, 0u8, 0u8, 0u8, 1u8, @mutable bufs.scan_buf[..]);
+    assert_true(isnor32.ok && isnor32.next_len == 25u64);
+    let isnor64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_IS_NORMAL, 0u8, 12u8, 0u8, 0u8, 13u8, @mutable bufs.scan_buf[..]);
+    assert_true(isnor64.ok && isnor64.next_len == 30u64);
+    let isinf32: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(true, |ifac|::IFA_IS_INF, 0u8, 0u8, 0u8, 0u8, 1u8, @mutable bufs.scan_buf[..]);
+    assert_true(isinf32.ok && isinf32.next_len == 19u64 && bufs.scan_buf[13u64] == 148u8);
+    let isinf64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(false, |ifac|::IFA_IS_INF, 0u8, 12u8, 0u8, 0u8, 13u8, @mutable bufs.scan_buf[..]);
+    assert_true(isinf64.ok && isinf64.next_len == 26u64 && bufs.scan_buf[7u64] == 73u8 && bufs.scan_buf[9u64] == 205u8 && bufs.scan_buf[10u64] == 53u8);
+    let issub32_lo: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        true,
+        |ifac|::IFA_IS_SUBNORMAL,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        6u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(issub32_lo.ok && issub32_lo.next_len == 18u64 && bufs.scan_buf[5u64] == 116u8 && bufs.scan_buf[6u64] == 11u8);
+    let issub32_hi: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        true,
+        |ifac|::IFA_IS_SUBNORMAL,
+        0u8,
+        12u8,
+        0u8,
+        0u8,
+        13u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(issub32_hi.ok && issub32_hi.next_len == 21u64 && bufs.scan_buf[7u64] == 116u8 && bufs.scan_buf[8u64] == 12u8);
+    let issub64: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(
+        false,
+        |ifac|::IFA_IS_SUBNORMAL,
+        0u8,
+        12u8,
+        0u8,
+        0u8,
+        13u8,
+        @mutable bufs.scan_buf[..]
+    );
+    assert_true(issub64.ok && issub64.next_len == 21u64 && bufs.scan_buf[7u64] == 116u8 && bufs.scan_buf[8u64] == 12u8);
 
     // FromInteger (I8, U32, I64, U64) & TruncateToInteger (saturating I8/I64/U64 & trapping I32/U64).
     let fi_i8: |sfe|::AppendResult = |ifac|::encode_ieee_float_arithmetic(

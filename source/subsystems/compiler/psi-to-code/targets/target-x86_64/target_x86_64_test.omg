@@ -183,6 +183,21 @@ public machine test_abi_hosted_kernel_thunks_frames_and_msr(
         |fs|::TRUNC_DOMAIN_TRAPPING
     );
     assert_true(tr_u64.minimum_bytes == 238u16 && tr_u64.maximum_bytes == 238u16);
+    let p_nan32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NAN, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    let p_nan64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NAN, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    let p_inf32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_INFINITE, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    let p_inf64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_INFINITE, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    let p_fin32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_FINITE, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    let p_fin64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_FINITE, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    let p_nor32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NORMAL, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    let p_nor64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_NORMAL, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    let p_sub32: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_SUBNORMAL, |fs|::FLOAT_FMT_BINARY32, 0u8, 0u8);
+    let p_sub64: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(|fs|::FLOAT_OP_IS_SUBNORMAL, |fs|::FLOAT_FMT_BINARY64, 0u8, 0u8);
+    assert_true(p_nan32.minimum_bytes == 18u16 && p_nan32.maximum_bytes == 20u16 && p_nan64.minimum_bytes == 20u16 && p_nan64.maximum_bytes == 20u16);
+    assert_true(p_inf32.minimum_bytes == 19u16 && p_inf32.maximum_bytes == 22u16 && p_inf64.minimum_bytes == 26u16 && p_inf64.maximum_bytes == 26u16);
+    assert_true(p_fin32.minimum_bytes == 19u16 && p_fin32.maximum_bytes == 22u16 && p_fin64.minimum_bytes == 25u16 && p_fin64.maximum_bytes == 26u16);
+    assert_true(p_nor32.minimum_bytes == 25u16 && p_nor32.maximum_bytes == 30u16 && p_nor64.minimum_bytes == 28u16 && p_nor64.maximum_bytes == 30u16);
+    assert_true(p_sub32.minimum_bytes == 18u16 && p_sub32.maximum_bytes == 21u16 && p_sub64.minimum_bytes == 21u16 && p_sub64.maximum_bytes == 21u16);
 
     // Write-line layout bounds and decode check (empty literal "\n").
     let wlay: |wl|::WriteLineLayout = |wl|::layout(0u64);
