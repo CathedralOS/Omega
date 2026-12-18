@@ -612,9 +612,9 @@ machine tarjan_roots_loop(
                     tarjan_stack[0u64] = start as u32;
                     on_stack[start] = true;
                     call_stack[0u64] = TarjanFrame { node: start as u32, edge_scan: 0u64 };
-                    let dfs_budget: u64 = match edges.length <= 1048576u64 {
-                        true -> edges.length + 256u64,
-                        _ -> 1048832u64
+                    let dfs_budget: u64 = match edges.length <= 1048576u64 && node_count <= 1048576u64 {
+                        true -> edges.length + 2u64 * node_count + 2u64,
+                        _ -> 3145730u64
                     };
                     let next_out: u64 = tarjan_dfs_loop(
                         node_count,
@@ -737,45 +737,52 @@ machine call_edges_in_bounds(
     }
 }
 
-public machine compute_call_graph_order(
+// Unbounded caller-owned scratch entrypoint for IPRA Tarjan call-graph ordering
+// and eligibility classification (lifting the legacy 128-function stack cap).
+public machine compute_call_graph_order_into(
     node_count: u64,
     edges: @[CallEdge],
     functions: @[FunctionCallFacts],
-    out: @mutable [CallGraphOrderEntry]
+    out: @mutable [CallGraphOrderEntry],
+    has_self_loop_scratch: @mutable [bool],
+    has_direct_caller_scratch: @mutable [bool],
+    indices_scratch: @mutable [u32],
+    lowlink_scratch: @mutable [u32],
+    on_stack_scratch: @mutable [bool],
+    tarjan_stack_scratch: @mutable [u32],
+    call_stack_scratch: @mutable [TarjanFrame],
+    scc_buf_scratch: @mutable [u32]
 ) -> u64
-    requires node_count <= 128u64 && node_count <= functions.length
     ensures result <= out.length
 {
-    match out.length < node_count || edges.length > 1048576u64 || !call_edges_in_bounds(node_count, edges, 0u64) {
+    match node_count > 1048576u64 || node_count > functions.length || out.length < node_count || edges.length > 1048576u64 || has_self_loop_scratch.length < node_count
+            || has_direct_caller_scratch.length < node_count || indices_scratch.length < node_count || lowlink_scratch.length < node_count || on_stack_scratch.length < node_count
+            || tarjan_stack_scratch.length < node_count || call_stack_scratch.length < node_count || scc_buf_scratch.length < node_count || !call_edges_in_bounds(
+            node_count,
+            edges,
+            0u64
+        ) {
         true -> 0u64,
         false -> {
-            mutable has_self_loop: [bool; 128];
-            mutable has_direct_caller: [bool; 128];
-            mutable indices: [u32; 128];
-            mutable lowlink: [u32; 128];
-            mutable on_stack: [bool; 128];
-            mutable tarjan_stack: [u32; 128];
-            mutable call_stack: [TarjanFrame; 128];
-            mutable scc_buf: [u32; 128];
             mutable next_index: u32 = 0u32;
-            init_bool_false(@mutable has_self_loop[..], node_count, 0u64);
-            init_bool_false(@mutable has_direct_caller[..], node_count, 0u64);
-            init_bool_false(@mutable on_stack[..], node_count, 0u64);
-            init_u32_unvisited(@mutable indices[..], node_count, 0u64);
-            mark_graph_flags_loop(node_count, edges, 0u64, @mutable has_self_loop[..], @mutable has_direct_caller[..]);
+            init_bool_false(has_self_loop_scratch, node_count, 0u64);
+            init_bool_false(has_direct_caller_scratch, node_count, 0u64);
+            init_bool_false(on_stack_scratch, node_count, 0u64);
+            init_u32_unvisited(indices_scratch, node_count, 0u64);
+            mark_graph_flags_loop(node_count, edges, 0u64, has_self_loop_scratch, has_direct_caller_scratch);
             let emitted: u64 = tarjan_roots_loop(
                 node_count,
                 0u64,
                 edges,
                 functions,
-                @has_self_loop[..],
-                @has_direct_caller[..],
-                @mutable indices[..],
-                @mutable lowlink[..],
-                @mutable on_stack[..],
-                @mutable tarjan_stack[..],
-                @mutable call_stack[..],
-                @mutable scc_buf[..],
+                @has_self_loop_scratch[..],
+                @has_direct_caller_scratch[..],
+                indices_scratch,
+                lowlink_scratch,
+                on_stack_scratch,
+                tarjan_stack_scratch,
+                call_stack_scratch,
+                scc_buf_scratch,
                 out,
                 0u64,
                 @mutable next_index
@@ -786,6 +793,40 @@ public machine compute_call_graph_order(
             }
         }
     }
+}
+
+// Legacy 128-function facade delegating to `compute_call_graph_order_into`.
+public machine compute_call_graph_order(
+    node_count: u64,
+    edges: @[CallEdge],
+    functions: @[FunctionCallFacts],
+    out: @mutable [CallGraphOrderEntry]
+) -> u64
+    requires node_count <= 128u64 && node_count <= functions.length
+    ensures result <= out.length
+{
+    mutable has_self_loop: [bool; 128];
+    mutable has_direct_caller: [bool; 128];
+    mutable indices: [u32; 128];
+    mutable lowlink: [u32; 128];
+    mutable on_stack: [bool; 128];
+    mutable tarjan_stack: [u32; 128];
+    mutable call_stack: [TarjanFrame; 128];
+    mutable scc_buf: [u32; 128];
+    compute_call_graph_order_into(
+        node_count,
+        edges,
+        functions,
+        out,
+        @mutable has_self_loop[..],
+        @mutable has_direct_caller[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable call_stack[..],
+        @mutable scc_buf[..]
+    )
 }
 
 // =========================================================================

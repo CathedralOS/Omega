@@ -506,3 +506,109 @@ public machine test_ipra_fail_closed_truncation_and_csr_oob()
     require_ok(r2 == |ipra|::CSR_BUILD_FAILED);
     require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 0u64);
 }
+
+machine init_160_ipra_graph_loop(
+    functions: @mutable [|ipra|::FunctionCallFacts],
+    edges: @mutable [|ipra|::CallEdge],
+    idx: u64
+)
+    requires functions.length == 160u64 && edges.length == 159u64 && idx <= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx < 160u64 {
+        false -> {},
+        true -> {
+            // 0 -> 1 -> ... -> 157 (leaf at 157), plus mutual cycle 158 <-> 159.
+            functions[idx] = |ipra|::FunctionCallFacts {
+                is_hw_entry: false,
+                has_any_call: idx != 157u64,
+                virtual_register_count: 8u64
+            };
+            match idx < 157u64 {
+                true -> {
+                    edges[idx] = |ipra|::CallEdge {
+                        caller: idx as u32,
+                        callee: (idx + 1u64) as u32,
+                        is_tail: false
+                    };
+                },
+                false -> {}
+            };
+            init_160_ipra_graph_loop(functions, edges, idx + 1u64)
+        }
+    }
+}
+
+public machine test_compute_call_graph_order_into_exceeding_128_functions()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    mutable functions160: [|ipra|::FunctionCallFacts; 160];
+    mutable edges159: [|ipra|::CallEdge; 159];
+    init_160_ipra_graph_loop(@mutable functions160[..], @mutable edges159[..], 0u64);
+    edges159[157u64] = |ipra|::CallEdge { caller: 158u32, callee: 159u32, is_tail: false };
+    edges159[158u64] = |ipra|::CallEdge { caller: 159u32, callee: 158u32, is_tail: false };
+
+    mutable out160: [|ipra|::CallGraphOrderEntry; 160];
+    mutable has_self_loop160: [bool; 160];
+    mutable has_direct_caller160: [bool; 160];
+    mutable indices160: [u32; 160];
+    mutable lowlink160: [u32; 160];
+    mutable on_stack160: [bool; 160];
+    mutable tarjan_stack160: [u32; 160];
+    mutable call_stack160: [|ipra|::TarjanFrame; 160];
+    mutable scc_buf160: [u32; 160];
+
+    let n: u64 = |ipra|::compute_call_graph_order_into(
+        160u64,
+        @edges159[..],
+        @functions160[..],
+        @mutable out160[..],
+        @mutable has_self_loop160[..],
+        @mutable has_direct_caller160[..],
+        @mutable indices160[..],
+        @mutable lowlink160[..],
+        @mutable on_stack160[..],
+        @mutable tarjan_stack160[..],
+        @mutable call_stack160[..],
+        @mutable scc_buf160[..]
+    );
+    require_ok(n == 160u64);
+    // Callees precede callers: leaf 157 emitted first (eligible + preserve_arg_regs), root 0 at slot 157.
+    require_ok(out160[0u64].index == 157u32 && out160[0u64].ipra_eligible && out160[0u64].preserve_arg_regs);
+    require_ok(out160[157u64].index == 0u32 && out160[157u64].ipra_eligible && !out160[157u64].preserve_arg_regs);
+    // Mutual cycle 158 <-> 159 emitted last and ineligible for IPRA.
+    require_ok(!out160[158u64].ipra_eligible && !out160[159u64].ipra_eligible);
+
+    // Negative twins: undersized scratch slices fail closed with 0.
+    let short_idx: u64 = |ipra|::compute_call_graph_order_into(
+        160u64,
+        @edges159[..],
+        @functions160[..],
+        @mutable out160[..],
+        @mutable has_self_loop160[..],
+        @mutable has_direct_caller160[..],
+        @mutable indices160[0u64..128u64],
+        @mutable lowlink160[..],
+        @mutable on_stack160[..],
+        @mutable tarjan_stack160[..],
+        @mutable call_stack160[..],
+        @mutable scc_buf160[..]
+    );
+    require_ok(short_idx == 0u64);
+    let short_stack: u64 = |ipra|::compute_call_graph_order_into(
+        160u64,
+        @edges159[..],
+        @functions160[..],
+        @mutable out160[..],
+        @mutable has_self_loop160[..],
+        @mutable has_direct_caller160[..],
+        @mutable indices160[..],
+        @mutable lowlink160[..],
+        @mutable on_stack160[..],
+        @mutable tarjan_stack160[..],
+        @mutable call_stack160[0u64..128u64],
+        @mutable scc_buf160[..]
+    );
+    require_ok(short_stack == 0u64);
+}
