@@ -83,7 +83,8 @@ where
     F: FnMut(&mut TokenScratch) -> Result<Option<TokenStream<'source>>, E>,
 {
     syntax_trees.reserve_for_source_bytes(shared_source.len());
-    let mut roots = ParsedRootItems::default();
+    let mut roots = ParsedRootItems::for_source_bytes(shared_source.len());
+    let source_owner = syntax_trees.text.retain(Arc::clone(&shared_source));
     let mut packed_instruction = None;
 
     while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
@@ -92,12 +93,7 @@ where
                 toolchain,
                 ..FileContext::default()
             };
-            let mut input = Input::with_shared_source(
-                source_id,
-                &chunk,
-                Some(Arc::clone(&shared_source)),
-                syntax_trees,
-            );
+            let mut input = Input::with_source_owner(source_id, &chunk, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
             if result.is_ok() {
@@ -200,7 +196,7 @@ fn parse_input_items<'tokens, 'source>(
     file: &'tokens FileContext<'tokens, 'source>,
     source_text: &str,
 ) -> Result<ParsedRootItems, ParseError> {
-    let mut roots = ParsedRootItems::default();
+    let mut roots = ParsedRootItems::for_source_bytes(source_text.len());
     parse_chunk_items(syntax_trees, input, file, &mut roots)?;
     finalize_file_imports(syntax_trees, &mut roots, file, source_text)?;
     Ok(roots)

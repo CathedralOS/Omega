@@ -141,7 +141,7 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
         starts.push(0);
         return Ok(SimdCompactOffsets { source, starts });
     }
-    let capacity = source.len().saturating_mul(2).saturating_div(5).max(16) + 16;
+    let capacity = crate::token_capacity(source.len()) + 16;
     starts.reserve(capacity);
 
     let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {

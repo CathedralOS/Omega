@@ -26,7 +26,7 @@ impl TypeReferenceTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        self.type_references.reserve(source_bytes / 80);
+        self.type_references.reserve(source_bytes / 60);
         self.type_reference_handles.reserve(source_bytes / 160);
     }
 

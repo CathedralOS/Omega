@@ -126,7 +126,9 @@ impl SyntaxTrees {
     /// Pre-size hot syntax node arenas for `source_bytes` of Omega source so
     /// fresh parse pages avoid repeated early `Vec` growth reallocations.
     pub fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        self.roots.items.reserve(source_bytes / 512);
+        self.roots
+            .items
+            .reserve(ParsedRootItems::estimated_count(source_bytes));
         self.tables.reserve_for_source_bytes(source_bytes);
     }
 

@@ -136,9 +136,8 @@ impl<'source> PullTokenCursor<'source> {
         }
     }
 
-    /// Target minimum tokens per declaration batch so the working token window stays L1-hot
-    /// (~2–4 KiB) while amortizing per-chunk parser setup across small declarations.
-    pub const TARGET_BATCH_TOKENS: usize = 256;
+    /// About 10 KiB of compact tokens amortizes parser setup across declarations.
+    pub const TARGET_BATCH_TOKENS: usize = 2048;
 
     /// Streams the next top-level declaration batch directly from source bytes into a small
     /// reused `TokenScratch`, stopping at a top-level declaration boundary once at least
@@ -186,12 +185,10 @@ impl<'source> PullTokenCursor<'source> {
             return Ok(None);
         }
 
-        let initial_capacity = min_tokens.max(256).min(
-            self.source
-                .len()
-                .saturating_sub(self.scanner.offset)
-                .max(16),
-        );
+        // A batch can run past its target to finish the current declaration.
+        // Budget one more small declaration without reserving a whole large file.
+        let remaining = bytes.len() - self.scanner.offset;
+        let initial_capacity = crate::token_capacity(remaining).min(min_tokens.saturating_add(256));
         let mut tokens = TokenStream::with_scratch(self.source, initial_capacity, scratch);
         let mut brace_depth = 0usize;
         let mut paren_depth = 0usize;
@@ -451,5 +448,10 @@ mod tests {
         let err = lex_units_compact_parallel_reusing(&with_errors, 4, &mut scratch)
             .expect_err("expected lex error");
         assert_eq!(err.0, 1, "must report lowest failing source index");
+        assert_eq!(scratch.len(), with_errors.len());
+        let recovered = lex_units_compact_parallel_reusing(&sources, 4, &mut scratch).unwrap();
+        for (stream, source) in recovered.iter().zip(sources) {
+            assert_eq!(stream.source_text(), source);
+        }
     }
 }

@@ -12,6 +12,21 @@ pub struct ParsedRootItems {
     pub import_range: Range<usize>,
 }
 
+impl ParsedRootItems {
+    // The densest tenth of source/ files over 512 bytes start around
+    // one root per 186 bytes. Denser inputs grow normally.
+    pub(crate) fn estimated_count(source_bytes: usize) -> usize {
+        source_bytes.div_ceil(180)
+    }
+
+    pub fn for_source_bytes(source_bytes: usize) -> Self {
+        Self {
+            items: Vec::with_capacity(Self::estimated_count(source_bytes)),
+            import_range: 0..0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedSource {
     pub source_id: SourceId,

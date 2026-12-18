@@ -71,6 +71,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     ) -> Self {
         let retained = shared_source.unwrap_or_else(|| stream.shared_source());
         let source_owner = syntax_trees.text.retain(retained);
+        Self::with_source_owner(source_id, stream, source_owner)
+    }
+
+    pub(crate) fn with_source_owner(
+        source_id: SourceId,
+        stream: &'tokens TokenStream<'source>,
+        source_owner: Handle<syntax_trees::RetainedSource>,
+    ) -> Self {
         let end = stream.len() as u32;
         let start = skip_trivia_compact(stream.kinds_raw(), 0, end);
         Self {
