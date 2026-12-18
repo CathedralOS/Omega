@@ -105,7 +105,7 @@ use {package_manager_review_candidate}/candidate.omg as pm_w_cand;
 use {package_manager_review_compare}/compare.omg as pm_w_cmp;
 use {package_review_decision}/decision.omg as pm_w_dec;
 use {framing_and_permission_acceptance}/permission_acceptance_and_locators.omg as pm_w_perm;
-use {review_evidence}/evidence_entrypoints.omg as pm_w_ev;
+use {review_evidence}/evidence.omg as pm_w_ev;
 use {text_recovery_and_external_validation}/external_lifetime_partition.omg as pm_w_elp;
 use {package_manager_review_inspect}/inspect.omg as pm_w_insp;
 use {source_acquisition_selection}/acquisition_entrypoints.omg as pm_w_acq;

@@ -2,18 +2,18 @@
 // recovery decoders, structural/contract validation, and record projections.
 
 use recovery/recovery_reader_and_intrinsics.omg as reader;
-use encoding/encode_callable_and_calling.omg as enc;
-use encoding/encode_public_providers_and_values.omg as epv;
+use encoding/callables/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_public_providers_and_values.omg as epv;
 use recovery/recovery_calling_and_clauses.omg as rcc;
 use recovery/recovery_policy_components.omg as rpc;
-use encoding/record_contracts_and_expressions.omg as rce;
-use encoding/record_policy_records_and_signatures.omg as rps;
-use encoding/framing_and_operator_policy.omg as fop;
-use encoding/calling_and_representation.omg as car;
-use encoding/policy_rows.omg as pr;
+use encoding/policy/record_contracts_and_expressions.omg as rce;
+use encoding/policy/record_policy_records_and_signatures.omg as rps;
+use encoding/policy/framing_and_operator_policy.omg as fop;
+use encoding/callables/calling_and_representation.omg as car;
+use encoding/policy/policy_rows.omg as pr;
 use validation/permission_acceptance.omg as pa;
 use validation/public_and_callable_validation.omg as pcv;
-use evidence_entrypoints.omg as ee;
+use evidence.omg as ee;
 
 public trait EvidenceExtraTests {
     machine run()

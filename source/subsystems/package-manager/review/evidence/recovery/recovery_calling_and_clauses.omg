@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/recovery/policy/{calling/*,clauses/*}` 1:1.
 
 use recovery/recovery_reader_and_intrinsics.omg as reader;
-use encoding/encode_callable_and_calling.omg as enc;
-use encoding/encode_public_providers_and_values.omg as epv;
+use encoding/callables/encode_callable_and_calling.omg as enc;
+use encoding/callables/encode_public_providers_and_values.omg as epv;
 
 // Opaque movement role and path element tags (`calling/calling_application/opaque.rs`).
 public const MOVEMENT_ROLE_PARAMETER: u8 = 0u8;
