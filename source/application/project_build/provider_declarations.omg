@@ -5,6 +5,7 @@ use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_entry}/activation/returned_providers.omg as providers;
 use {build_entry}/product/provider_declarations.omg as declarations;
+use {build_entry}/product/local_product.omg as local;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -13,15 +14,17 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 public machine bind(
     build: @|sources|::Workspace,
     roots: @|parser|::ParsedRootItems,
-    policy: @|providers|::Targeted,
+    planning: @|local|::Planning,
     pages: @|sources|::Workspace,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
+    let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     transition {
         count == 0 -> true,
+        pages.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
         pages.entry_binding.headers_only || pages.entry_binding.module_scope != |symbols|::ROOT_SYMBOL || resolved.active_module != |symbols|::ROOT_SYMBOL ->
             false,

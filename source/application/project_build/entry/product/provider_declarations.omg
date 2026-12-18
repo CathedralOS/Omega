@@ -9,11 +9,36 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 use {source_admission}/custody.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {stage01_data_and_domain_declarations}/imports.omg as syntax;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as rel;
+
+// Local lookup joins each selected page to the Product entry. Anchor
+// that entry to the validated root so a consistent foreign set of pages
+// cannot supply the Application. Standalone Builds use their own custody.
+public machine owns_entry(
+    plan: @|planner|::ValidatedBuildPlan,
+    build: @|custody|::SourceFile,
+    entry: @|custody|::SourceFile
+) -> bool {
+    let registered: bool = plan.dependency_count != 0;
+    let root: |provenance|::PackageKeyIdentity = match registered {
+        true -> |provenance|::PackageKeyIdentity { digest: plan.root_package_digest.bytes },
+        false -> build.package_identity
+    };
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> false,
+        entry.source_id.index != 0 || entry.origin != |custody|::SOURCE_ORIGIN_USER || entry.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || entry.resolution_stratum != |custody|::STRATUM_BASE ->
+            false,
+        build.has_package_identity && !|provenance|::package_key_eq(build.package_identity, root) -> false,
+        registered || build.has_package_identity ->
+            entry.has_package_identity && |provenance|::package_key_is_valid(root) && |provenance|::package_key_eq(entry.package_identity, root),
+        _ -> !entry.has_package_identity && !|provenance|::package_key_is_valid(entry.package_identity) && !|provenance|::package_key_is_valid(root)
+    }
+}
 
 public data Page [copy] {
     case Refused;

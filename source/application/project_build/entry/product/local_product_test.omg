@@ -11,6 +11,7 @@ use {build_evaluation_activation}/project_and_providers.omg as role;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use product/local_product.omg as local;
+use product/provider_declarations.omg as declarations;
 use product/imported_member_test.omg as fixture;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -204,6 +205,22 @@ machine check_provider_package(
     |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsPackages);
     |fixture|::check(|packages|::finish_application(@mutable graph, "/project", host, @work, @mutable plan) in |packages|::Status::Closed);
     |fixture|::check(graph.pending_providers == 1 && !graph.requires_admission);
+    mutable build: |custody|::SourceFile;
+    mutable entry: |custody|::SourceFile;
+    entry.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    |fixture|::check(!|declarations|::owns_entry(@plan, @build, @entry));
+    entry.has_package_identity = true;
+    entry.package_identity.digest = graph.root.bytes;
+    |fixture|::check(|declarations|::owns_entry(@plan, @build, @entry));
+    let foreign: u64 = match |provenance|::package_key_eq(entry.package_identity, |provenance|::PackageKeyIdentity { digest: graph.packages[0].bytes }) {
+        true -> 1,
+        false -> 0
+    };
+    |fixture|::check(graph.count == 2 && foreign < graph.packages.length);
+    entry.package_identity.digest = graph.packages[foreign].bytes;
+    build.has_package_identity = true;
+    build.package_identity = entry.package_identity;
+    |fixture|::check(!|declarations|::owns_entry(@plan, @build, @entry));
     |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
     |fixture|::check(|local|::after_packages(@graph, host, policy, |targets|::PROFILE_LINUX_X64) in |local|::PlanResult::Refused);
     let row: |providers|::Selection = policy.requests.rows[0];

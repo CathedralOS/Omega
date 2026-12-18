@@ -3277,6 +3277,10 @@ public machine prepare_application(
                     let used: u64 = product.files.used;
                     transition {
                         !ready -> false,
+                        execution.dependencies.host.roots.provider_count != 0 || product.planning.providers.requests.count != 0 || product.checked.lowered.boundary_provider_selection_count != 0 -> {
+                            product.machine_id = 0;
+                            fail_child(command, root_display, "Build inputs still require Product provider admission")
+                        },
                         child.library_count != 0 && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
@@ -3343,7 +3347,7 @@ machine prepare_bound_member(
                             match loaded in SourceCheck::Pending && !|providers|::bind(
                                     inputs,
                                     roots,
-                                    @product.planning.providers,
+                                    @product.planning,
                                     pages,
                                     @product.checked.resolved,
                                     @product.checked.typed,
@@ -3399,6 +3403,9 @@ machine finish_application(
             // Stage 06 must see the provider edges before checking the
             // caller. Target supply is still required before publication.
             let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+            // This verdict depends on target-specific edges. A subsequent
+            // target without a selection must check its own program.
+            product.checked.verdict.admitted = false;
             product.machine_id = 0;
             match prepared {
                 |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
