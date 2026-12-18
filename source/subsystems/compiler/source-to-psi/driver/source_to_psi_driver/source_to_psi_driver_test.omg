@@ -1679,4 +1679,11 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     require_ok(!judge_reject.frozen_plan.prepare_provider_choices);
     require_ok(judge_reject.witness_decision.action == |judge_lowered|::WITNESS_ACTION_PROPAGATE_REJECTION);
     require_ok(judge_reject.closure_instruction_delta == 0u64);
+
+    let step_ok: u64 = |driver|::admit_product_lowering_step(false, false, false, |compile_product|::PROVIDER_WORK_COMPLETE, false);
+    require_ok(|driver|::product_lowering_step_complete(step_ok));
+    let step_err: u64 = |driver|::admit_product_lowering_step(true, false, false, |compile_product|::PROVIDER_WORK_COMPLETE, false);
+    require_ok(!|driver|::product_lowering_step_complete(step_err));
+    require_ok(|driver|::admit_product_dependency_action(0u64, false, 0u64) == |compile_product|::DEPENDENCY_USE_ACTION_SKIP);
+    require_ok(|driver|::admit_product_dependency_action(1u64, false, 0u64) == |compile_product|::DEPENDENCY_USE_ACTION_CHECK_DEFAULT);
 }

@@ -2079,3 +2079,33 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     require_true(malformed_compile.plan_status == |manifest_planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
     require_true(malformed_compile.diagnostic.message_code == |facade|::COMPILER_ERROR_BUILD_PLAN_FAILED);
 }
+
+public machine test_live_cli_facade_stage_target_and_driver_wiring()
+    satisfies CompilerFacadeTests::run
+    crashes? Trap
+{
+    // 1. Live stage selection routes through target admission and manifest planner.
+    let roots: |manifest_planner|::EntryDeclarations = |manifest_planner|::EntryDeclarations {
+        free_build_machine_count: 0u64,
+        free_main_machine_count: 1u64,
+        ..
+    };
+    let request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
+    let valid_stage: |manifest_planner|::SelectedStage = |facade|::select_target_stage(roots, "main.omg", |backend_target_profile|::PROFILE_LINUX_X64, request);
+    require_true(valid_stage.status == |manifest_planner|::PLAN_OK);
+    require_true(valid_stage.selected_target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
+
+    // Negative twin: invalid target profile fails closed before manifest planning.
+    let invalid_stage: |manifest_planner|::SelectedStage = |facade|::select_target_stage(roots, "main.omg", 0u8, request);
+    require_true(invalid_stage.status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
+
+    // 2. Saved Psi target and producer authorization twins.
+    require_true(|facade|::admit_saved_psi_target(|backend_target_profile|::PROFILE_WINDOWS_X64, true));
+    require_true(|facade|::admit_saved_psi_target(|backend_target_profile|::PROFILE_WASM32_WASI_P2, true));
+    require_true(!|facade|::admit_saved_psi_target(|backend_target_profile|::PROFILE_WINDOWS_X64, false));
+    require_true(!|facade|::admit_saved_psi_target(0u8, true));
+
+    // 3. Publication target admission twins.
+    require_true(|facade|::admit_checked_publication_target(|backend_target_profile|::PROFILE_LINUX_X64));
+    require_true(!|facade|::admit_checked_publication_target(0u8));
+}

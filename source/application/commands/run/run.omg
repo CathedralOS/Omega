@@ -44,6 +44,7 @@ use project_build/source_diagnostics.omg as diagnostics;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use project_build/project_build.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_facade}/compiler.omg as facade;
 use read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_source}/source.omg as src;
@@ -555,7 +556,7 @@ machine compile_and_run(
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.run_tests = tests;
             request.check_only = tests;
-            let plan: |planner|::SelectedStage = |planner|::select_stage(scratch.roots, logical_path, |targets|::profile_target_name(target), request);
+            let plan: |planner|::SelectedStage = |facade|::select_target_stage(scratch.roots, logical_path, target, request);
             let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
             transition {
                 plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
@@ -671,13 +672,17 @@ machine compile_and_run(
                     }
                 },
                 _ -> {
-                    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
-                        "main",
-                        target,
-                        @scratch.frontend_workspace,
-                        @mutable scratch.publication_workspace,
-                        @mutable scratch.execution.artifact_bytes[..]
-                    );
+                    let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
+                        false -> |frontend|::ApplicationPublication { ok: false, .. },
+                        true ->
+                            |frontend|::publish_checked_application(
+                                "main",
+                                target,
+                                @scratch.frontend_workspace,
+                                @mutable scratch.publication_workspace,
+                                @mutable scratch.execution.artifact_bytes[..]
+                            )
+                    };
                     blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
                 }
             }
@@ -706,14 +711,18 @@ machine run_cli_entry(
         slot.visible_param_count != 1 || slot.visible_param_roles[0] != |targets|::ROOT_ROLE_PROCESS_ARGUMENTS ->
             source_failure("invalid Linux CLI entry argument"),
         _ -> {
-            let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_cli_application(
-                |bound|::name(@scratch.bound),
-                scratch.bound.machine_id,
-                target,
-                @scratch.bound.checked,
-                @mutable scratch.publication_workspace,
-                @mutable scratch.execution.artifact_bytes[..]
-            );
+            let published: |frontend|::ApplicationPublication = match |facade|::admit_checked_publication_target(target) {
+                false -> |frontend|::ApplicationPublication { ok: false, .. },
+                true ->
+                    |frontend|::publish_checked_cli_application(
+                        |bound|::name(@scratch.bound),
+                        scratch.bound.machine_id,
+                        target,
+                        @scratch.bound.checked,
+                        @mutable scratch.publication_workspace,
+                        @mutable scratch.execution.artifact_bytes[..]
+                    )
+            };
             transition {
                 !published.ok || published.written == 0 || published.written > scratch.execution.artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
                     source_failure("could not compile the selected CLI entry to checked Psi"),
