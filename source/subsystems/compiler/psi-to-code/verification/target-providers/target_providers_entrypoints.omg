@@ -27,3 +27,53 @@ public machine target_providers_tp_ok(
 ) -> |tp|::TargetProviderAdmitResult {
     |tp|::tp_ok(admitted_installations, folded_dependency_count)
 }
+
+public machine target_providers_validate_selected_synchronous_composition_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    rows: @[|si|::PlanRowSpec],
+    checked_row_facts: @[|si|::RowFactsSlice],
+    checked_targets: @[|si|::SynchronousBoundaryTarget],
+    checked_entries: @[|si|::SynchronousEntryIdentity],
+    plan_edge_starts_scratch: @mutable [u64],
+    plan_edge_lens_scratch: @mutable [u64],
+    plan_edges_scratch: @mutable [u64],
+    plan_row_node_starts_scratch: @mutable [u64],
+    plan_row_node_lens_scratch: @mutable [u64],
+    row_edges_scratch: @mutable [|si|::RowEdge],
+    authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
+    authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    color_scratch: @mutable [u8],
+    dfs_nodes_scratch: @mutable [u64],
+    dfs_edge_pos_scratch: @mutable [u64],
+    visited_scratch: @mutable [u8],
+    stack_scratch: @mutable [u64]
+) -> |si|::SyncValidationResult {
+    |si|::validate_selected_synchronous_composition_slices(
+        plans,
+        receivers,
+        methods,
+        invocations,
+        rows,
+        checked_row_facts,
+        checked_targets,
+        checked_entries,
+        plan_edge_starts_scratch,
+        plan_edge_lens_scratch,
+        plan_edges_scratch,
+        plan_row_node_starts_scratch,
+        plan_row_node_lens_scratch,
+        row_edges_scratch,
+        authored_targets_scratch,
+        authored_entries_scratch,
+        row_nodes_scratch,
+        color_scratch,
+        dfs_nodes_scratch,
+        dfs_edge_pos_scratch,
+        visited_scratch,
+        stack_scratch
+    )
+}
