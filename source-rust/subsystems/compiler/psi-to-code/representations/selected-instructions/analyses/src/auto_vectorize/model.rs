@@ -327,6 +327,9 @@ impl VectorizableLoop {
     // A store or accumulator consumes its inputs after the full DAG.
     // The same lifetimes price unrolling and protect destructive SSE operands.
     pub(super) fn last_uses(&self) -> Vec<usize> {
+        if self.dag.is_empty() {
+            return Vec::new();
+        }
         let mut last_use = vec![0; self.dag.len()];
         for (position, node) in self.dag.iter().enumerate() {
             match *node {
@@ -343,11 +346,14 @@ impl VectorizableLoop {
                 VecDagNode::Broadcast(_) | VecDagNode::Load { .. } => {}
             }
         }
-        last_use[self.root] = self.dag.len();
+        if let Some(slot) = last_use.get_mut(self.root) {
+            *slot = self.dag.len();
+        }
         if let LoopOutput::Reduce(sum) = self.output
             && let Some(multiplier) = sum.multiplier
+            && let Some(slot) = last_use.get_mut(multiplier)
         {
-            last_use[multiplier] = self.dag.len();
+            *slot = self.dag.len();
         }
         last_use
     }
@@ -403,4 +409,140 @@ pub enum LoopPass {
 pub enum VectorizationError {
     MissingConstraint(RegisterConstraintKey),
     MalformedLoop,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn domain_binary_op_and_base_pointer_helpers_match_contract() {
+        assert_eq!(ElementDomain::Int { elem_size: 1 }.vector_lanes(), 16);
+        assert_eq!(ElementDomain::Int { elem_size: 2 }.index_shift(), 1);
+        assert_eq!(ElementDomain::Float32.elem_size(), 4);
+        assert_eq!(ElementDomain::Float32.vector_lanes(), 4);
+        assert_eq!(ElementDomain::Float32.index_shift(), 2);
+
+        assert_eq!(
+            VectorBinaryOp::integer(SelectedInstructionKind::WrappingAddI64, 1),
+            Some(VectorBinaryOp::AddU8x16)
+        );
+        assert_eq!(
+            VectorBinaryOp::integer(SelectedInstructionKind::WrappingMultiplyI64, 1),
+            None
+        );
+        assert_eq!(
+            VectorBinaryOp::integer(SelectedInstructionKind::WrappingMultiplyI64, 2),
+            Some(VectorBinaryOp::MulI16x8)
+        );
+        assert_eq!(
+            VectorBinaryOp::integer(SelectedInstructionKind::BitwiseXorI64, 2),
+            Some(VectorBinaryOp::BitXorU8x16)
+        );
+        assert_eq!(
+            VectorBinaryOp::integer(SelectedInstructionKind::BitwiseXorI64, 4),
+            Some(VectorBinaryOp::BitXorU32x4)
+        );
+
+        let direct = BasePointerSource::Direct {
+            ptr_vreg: VirtualRegisterId(3),
+        };
+        assert_eq!(direct.indexed_field(0), Some(direct));
+        assert_eq!(direct.indexed_field(-4), None);
+        let field = direct.indexed_field(16).expect("non-negative displacement");
+        assert_eq!(field.root_vreg(), VirtualRegisterId(3));
+        assert_eq!(field.sib_displacement(), 16);
+        assert_eq!(field.indexed_field(4), None);
+
+        let max_sib = BasePointerSource::Field {
+            root: VirtualRegisterId(3),
+            byte_offset: i32::MAX as u32 - 3 * 32,
+        };
+        assert_eq!(max_sib.sib_displacement(), i32::MAX - 3 * 32);
+        let too_large = BasePointerSource::Field {
+            root: VirtualRegisterId(3),
+            byte_offset: i32::MAX as u32 - 3 * 32 + 1,
+        };
+        assert_eq!(too_large.sib_displacement(), 0);
+
+        assert_eq!(
+            LoopIsa::for_target(
+                Some(target::TargetProfile::MacosArm64),
+                target::X86FeatureSet::EMPTY
+            ),
+            LoopIsa::Neon
+        );
+        assert!(matches!(
+            LoopIsa::for_target(
+                Some(target::TargetProfile::LinuxX64),
+                target::X86FeatureSet::EMPTY
+            ),
+            LoopIsa::X86(_)
+        ));
+        assert_eq!(
+            LoopIsa::for_target(None, target::X86FeatureSet::EMPTY),
+            LoopIsa::Unavailable
+        );
+    }
+
+    #[test]
+    fn can_repeat_stores_and_last_uses_track_places_and_reduction_multipliers() {
+        let src_place = PlaceId::new(1).unwrap();
+        let dst_place = PlaceId::new(2).unwrap();
+        let direct = BasePointerSource::Direct {
+            ptr_vreg: VirtualRegisterId(1),
+        };
+        let store_loop = VectorizableLoop {
+            header_block: SelectedBlockId(0),
+            latch: SelectedBlockId(1),
+            header_src_block: semantic_vocabulary::BlockId::new(1).unwrap(),
+            owner_op: OperationId::new(1).unwrap(),
+            iv: VirtualRegisterId(0),
+            limit: LoopLimit::Constant(16),
+            domain: ElementDomain::Int { elem_size: 4 },
+            output: LoopOutput::Store {
+                base: direct,
+                place: dst_place,
+                instruction: SelectedInstructionId(3),
+            },
+            dag: vec![
+                VecDagNode::Load {
+                    lane_bytes: 4,
+                    base: direct,
+                    place: src_place,
+                    instruction: SelectedInstructionId(0),
+                },
+                VecDagNode::Broadcast(UniformScalar::Literal(5)),
+                VecDagNode::Binary {
+                    op: VectorBinaryOp::AddU32x4,
+                    lhs: 0,
+                    rhs: 1,
+                },
+            ],
+            root: 2,
+            narrow: None,
+            widening: false,
+        };
+        assert!(store_loop.can_repeat_stores());
+        assert_eq!(store_loop.last_uses(), vec![2, 2, 3]);
+
+        let mut self_read_loop = store_loop;
+        self_read_loop.dag[0] = VecDagNode::Load {
+            lane_bytes: 4,
+            base: direct,
+            place: dst_place,
+            instruction: SelectedInstructionId(0),
+        };
+        assert!(!self_read_loop.can_repeat_stores());
+
+        let mut reduce_loop = self_read_loop;
+        reduce_loop.output = LoopOutput::Reduce(reduction::Reduction {
+            reloads: 0,
+            accumulator: VirtualRegisterId(9),
+            normalize: SelectedInstructionKind::CopyI64,
+            multiplier: Some(1),
+        });
+        assert!(!reduce_loop.can_repeat_stores());
+        assert_eq!(reduce_loop.last_uses(), vec![2, 3, 3]);
+    }
 }

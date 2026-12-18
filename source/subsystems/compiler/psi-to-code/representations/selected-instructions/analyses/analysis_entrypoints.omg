@@ -22,6 +22,7 @@ use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
 use auto_vectorize_abs_diff.omg as ava;
 use auto_vectorize_unroll_cost.omg as avu;
+use auto_vectorize_model.omg as avmod;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -450,4 +451,52 @@ public machine an_x86_select_width_plan(
     spec: @|avu|::X86PlanInput
 ) -> u8 {
     |avu|::x86_select_width_plan(spec)
+}
+
+public machine an_vector_binary_op_integer(
+    scalar_kind: u8,
+    lane_bytes: u8
+) -> u8 {
+    |avmod|::vector_binary_op_integer(scalar_kind, lane_bytes)
+}
+
+public machine an_base_ptr_indexed_field(
+    base: |avmod|::BasePointerSourceSpec,
+    displacement: i32
+) -> |avmod|::IndexedFieldResult {
+    |avmod|::base_ptr_indexed_field(base, displacement)
+}
+
+public machine an_base_ptr_sib_displacement(
+    base: |avmod|::BasePointerSourceSpec
+) -> i32 {
+    |avmod|::base_ptr_sib_displacement(base)
+}
+
+public machine an_vectorizable_loop_can_repeat_stores(
+    output: |avmod|::LoopOutputSpec,
+    dag: @[|avmod|::VecDagNodeSpec],
+    dag_len: u64
+) -> bool
+    requires dag_len <= dag.length
+{
+    |avmod|::vectorizable_loop_can_repeat_stores(output, dag, dag_len)
+}
+
+public machine an_vectorizable_loop_last_uses_into(
+    dag: @[|avmod|::VecDagNodeSpec],
+    dag_len: u64,
+    root: u64,
+    output: |avmod|::LoopOutputSpec,
+    out: @mutable [u64]
+) -> u64
+    requires dag_len <= dag.length && dag_len <= out.length
+{
+    |avmod|::vectorizable_loop_last_uses_into(dag, dag_len, root, output, out)
+}
+
+public machine an_loop_isa_for_target(
+    target_profile: u8
+) -> u8 {
+    |avmod|::loop_isa_for_target(target_profile)
 }

@@ -11,6 +11,7 @@ use auto_vectorize_memory_index.omg as avm;
 use auto_vectorize_reduction.omg as avr;
 use auto_vectorize_abs_diff.omg as ava;
 use auto_vectorize_unroll_cost.omg as avu;
+use auto_vectorize_model.omg as avmod;
 use analysis_entrypoints.omg as ae;
 
 public data DataflowTestBufs {
@@ -2416,4 +2417,122 @@ public machine test_auto_vectorize_unroll_cost_and_x86_plan(
         has_sse_128_reduce_keys: true
     };
     require_true(|ae|::an_x86_select_width_plan(@x86_no_sse41) == |avu|::X86_PLAN_REJECT);
+}
+
+public machine test_auto_vectorize_model_ops_bases_and_last_uses(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    // 1. ElementDomain helpers.
+    let u8_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 };
+    let i16_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 2u8 };
+    let f32_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_FLOAT32, elem_size: 0u8 };
+    require_true(|avmod|::element_domain_vector_lanes(u8_dom) == 16u64 && |avmod|::element_domain_index_shift(u8_dom) == 0u8);
+    require_true(|avmod|::element_domain_vector_lanes(i16_dom) == 8u64 && |avmod|::element_domain_index_shift(i16_dom) == 1u8);
+    require_true(|avmod|::element_domain_elem_size(f32_dom) == 4u8 && |avmod|::element_domain_vector_lanes(f32_dom) == 4u64 && |avmod|::element_domain_index_shift(f32_dom) == 2u8);
+
+    // 2. VectorBinaryOp::integer mapping via facade entrypoint.
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_WRAPPING_ADD, 1u8) == |avmod|::VEC_BINOP_ADD_U8X16);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_EXACT_MUL, 1u8) == |avmod|::VEC_BINOP_NONE);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_WRAPPING_MUL, 2u8) == |avmod|::VEC_BINOP_MUL_I16X8);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_BITWISE_XOR, 2u8) == |avmod|::VEC_BINOP_BITXOR_U8X16);
+    require_true(|ae|::an_vector_binary_op_integer(|avmod|::SCALAR_KIND_BITWISE_XOR, 4u8) == |avmod|::VEC_BINOP_BITXOR_U32X4);
+
+    // 3. BasePointerSource indexed_field and sib_displacement.
+    let direct: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: 0u32,
+        kind: |avmod|::BASE_PTR_DIRECT
+    };
+    let same: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, 0i32);
+    require_true(same.valid && same.base.kind == |avmod|::BASE_PTR_DIRECT);
+    let neg: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, -4i32);
+    require_true(!neg.valid);
+    let field_res: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(direct, 16i32);
+    require_true(field_res.valid && field_res.base.kind == |avmod|::BASE_PTR_FIELD && field_res.base.byte_offset == 16u32);
+    require_true(|avmod|::base_ptr_root_vreg(field_res.base) == 3u32);
+    require_true(|ae|::an_base_ptr_sib_displacement(field_res.base) == 16i32);
+    let nested: |avmod|::IndexedFieldResult = |ae|::an_base_ptr_indexed_field(field_res.base, 4i32);
+    require_true(!nested.valid);
+    let max_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET,
+        kind: |avmod|::BASE_PTR_FIELD
+    };
+    let over_sib: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
+        root_vreg: 3u32,
+        byte_offset: |avmod|::MAX_SIB_BASE_OFFSET + 1u32,
+        kind: |avmod|::BASE_PTR_FIELD
+    };
+    require_true(|ae|::an_base_ptr_sib_displacement(max_sib) == 2147483551i32);
+    require_true(|ae|::an_base_ptr_sib_displacement(over_sib) == 0i32);
+    require_true(|avmod|::narrow_store_is_byte(|avmod|::NARROW_CONV_SAT_U8));
+    require_true(!|avmod|::narrow_store_is_byte(|avmod|::NARROW_CONV_SAT_I16));
+
+    // 4. LoopIsa::for_target.
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_MACOS_ARM64) == |avmod|::LOOP_ISA_NEON);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_LINUX_X64) == |avmod|::LOOP_ISA_X86);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_LINUX_RISCV64) == |avmod|::LOOP_ISA_UNAVAILABLE);
+    require_true(|ae|::an_loop_isa_for_target(|avmod|::TARGET_PROFILE_NONE) == |avmod|::LOOP_ISA_UNAVAILABLE);
+
+    // 5. can_repeat_stores and last_uses on store vs self-read vs reduction with multiplier.
+    mutable dag: [|avmod|::VecDagNodeSpec; 3] = [
+        |avmod|::VecDagNodeSpec {
+            place_id: 1u32,
+            lhs: 0u64,
+            rhs: 0u64,
+            kind: |avmod|::DAG_NODE_LOAD,
+            operand_count: 0u8
+        },
+        |avmod|::VecDagNodeSpec {
+            place_id: 0u32,
+            lhs: 0u64,
+            rhs: 0u64,
+            kind: |avmod|::DAG_NODE_BROADCAST,
+            operand_count: 0u8
+        },
+        |avmod|::VecDagNodeSpec {
+            place_id: 0u32,
+            lhs: 0u64,
+            rhs: 1u64,
+            kind: |avmod|::DAG_NODE_BINARY,
+            operand_count: 2u8
+        }
+    ];
+    let store_out: |avmod|::LoopOutputSpec = |avmod|::LoopOutputSpec {
+        store_place: 2u32,
+        multiplier: 0u64,
+        kind: |avmod|::LOOP_OUTPUT_STORE,
+        has_multiplier: false
+    };
+    require_true(|ae|::an_vectorizable_loop_can_repeat_stores(store_out, @dag[..], 3u64));
+    mutable last_uses: [u64; 3] = [0u64, 0u64, 0u64];
+    let len1: u64 = |ae|::an_vectorizable_loop_last_uses_into(@dag[..], 3u64, 2u64, store_out, @mutable last_uses[..]);
+    require_true(len1 == 3u64 && last_uses[0u64] == 2u64 && last_uses[1u64] == 2u64 && last_uses[2u64] == 3u64);
+
+    // Reading the written store place forbids repeat stores.
+    dag[0u64] = |avmod|::VecDagNodeSpec {
+        place_id: 2u32,
+        lhs: 0u64,
+        rhs: 0u64,
+        kind: |avmod|::DAG_NODE_LOAD,
+        operand_count: 0u8
+    };
+    require_true(!|ae|::an_vectorizable_loop_can_repeat_stores(store_out, @dag[..], 3u64));
+
+    // Reduction with multiplier extends multiplier's last_use to dag_len.
+    let red_out: |avmod|::LoopOutputSpec = |avmod|::LoopOutputSpec {
+        store_place: 0u32,
+        multiplier: 1u64,
+        kind: |avmod|::LOOP_OUTPUT_REDUCE,
+        has_multiplier: true
+    };
+    require_true(!|ae|::an_vectorizable_loop_can_repeat_stores(red_out, @dag[..], 3u64));
+    let len2: u64 = |ae|::an_vectorizable_loop_last_uses_into(@dag[..], 3u64, 2u64, red_out, @mutable last_uses[..]);
+    require_true(len2 == 3u64 && last_uses[0u64] == 2u64 && last_uses[1u64] == 3u64 && last_uses[2u64] == 3u64);
+
+    bufs.tr_early[0u64] = 0u32;
+    require_true(bufs.tr_early[0u64] == 0u32);
 }
