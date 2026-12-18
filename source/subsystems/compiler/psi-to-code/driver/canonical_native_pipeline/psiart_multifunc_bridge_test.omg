@@ -18,6 +18,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
+use canonical_native_pipeline_test.omg as fixtures;
 use dense_values.omg as dense;
 use psiart_to_canonical_native.omg as psiart_bridge;
 
@@ -2554,7 +2555,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     // 1. Linux x86-64 ELF64: Stage 02 evaluates
     //    `-1i64 < 0i64` as signed-true and folds the fused branch to `SEL_TERM_JUMP` (3) -> block 2
     //    (unsigned `<` would have folded false to block 3).
-    let elf_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let elf_x64: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
@@ -2569,7 +2570,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
 
     // 2. macOS ARM64 signed Mach-O: signed i64 compare also folds signed-true to block 2.
-    let mac_arm64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let mac_arm64: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.bridge_workspace,
@@ -3032,7 +3033,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     require_ok(bufs.publish_scratch.obligation_owners[0] == 1);
 
     // 1. Linux x86-64 ELF64: 7 original ops + 4 phi copies = 11 abstract ops; block 2 uses signed TERM_COND_I64_LT (5).
-    let elf_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let elf_x64: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
@@ -3045,7 +3046,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
 
     // 2. Windows x86-64 PE64.
-    let win_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let win_x64: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.bridge_workspace,
@@ -3057,7 +3058,7 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 
     // 3. macOS ARM64 signed Mach-O.
-    let mac_arm64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let mac_arm64: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
         @mutable bufs.bridge_workspace,
@@ -3469,7 +3470,7 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     );
     require_ok(pub_ok.ok && pub_ok.written > 0u64 && pub_ok.written <= 16384u64);
 
-    let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let x64_res: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
@@ -3489,7 +3490,7 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
         }
     };
 
-    let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+    let arm_res: |driver|::CanonicalNativeResult = |fixtures|::compile_optimized_artifact(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         @mutable bufs.bridge_workspace,

@@ -6,6 +6,7 @@
 // (`{image_macho}`) executable image with zero heap allocations.
 
 use x86_flags.omg;
+use {backend_image_emission}/image_emission.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
@@ -116,8 +117,6 @@ const MAX_CALL_PATCHES: u64 = |bound_ir|::MAX_BOUND_FUNCTIONS;
 const PATCH_X86_REL32: u8 = 1u8;
 const PATCH_ARM64_B26: u8 = 2u8;
 const PATCH_ARM64_BCOND19: u8 = 3u8;
-const PATCH_X86_CALL_REL32: u8 = 4u8;
-const PATCH_ARM64_BL26: u8 = 5u8;
 const PATCH_ARM64_CBZ19: u8 = 6u8;
 const PATCH_ARM64_CBNZ19: u8 = 7u8;
 const PATCH_ARM64_TB14: u8 = 8u8;
@@ -169,7 +168,6 @@ public data EmitScratch {
     function_offsets: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
     call_patch_offsets: [u64; MAX_CALL_PATCHES];
     call_target_machines: [u64; MAX_CALL_PATCHES];
-    call_patch_kinds: [u8; MAX_CALL_PATCHES];
     call_patch_count: u64;
 }
 
@@ -361,14 +359,6 @@ machine branch_fits(
     }
 }
 
-machine call_fits(
-    kind: u8,
-    site: u64,
-    target: u64
-) -> bool {
-    kind == PATCH_X86_CALL_REL32 || (kind == PATCH_ARM64_BL26 && arm_displacement_fits(site, target, 134217728))
-}
-
 machine apply_branch_patches(
     text_store: @mutable [u8],
     workspace: @mutable EmitScratch,
@@ -461,15 +451,13 @@ machine apply_branch_patches(
 machine record_call_patch(
     workspace: @mutable EmitScratch,
     text_offset: u64,
-    target_machine_id: u64,
-    patch_kind: u8
+    target_machine_id: u64
 ) -> bool {
     let slot: u64 = workspace.call_patch_count;
     transition slot < MAX_CALL_PATCHES {
         true -> {
             workspace.call_patch_offsets[slot] = text_offset;
             workspace.call_target_machines[slot] = target_machine_id;
-            workspace.call_patch_kinds[slot] = patch_kind;
             workspace.call_patch_count = slot + 1u64;
             true
         },
@@ -508,60 +496,36 @@ machine find_function_text_offset(
 
 machine apply_call_patches(
     text_store: @mutable [u8],
-    workspace: @mutable EmitScratch,
-    fn_count: u64
+    workspace: @EmitScratch,
+    function_count: u64,
+    architecture: u8
 ) -> bool
-    requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires function_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
 {
-    let pcount: u64 = match workspace.call_patch_count <= MAX_CALL_PATCHES {
-        true -> workspace.call_patch_count,
-        false -> MAX_CALL_PATCHES
-    };
-    patch_loop(text_store, workspace, 0u64, pcount, fn_count)
+    let count: u64 = workspace.call_patch_count;
+    transition count <= MAX_CALL_PATCHES {
+        true -> patch_loop(text_store, workspace, function_count, architecture, 0, count),
+        false -> false
+    }
 
     machine patch_loop(
-        text_store: @mutable [u8],
-        ws: @mutable EmitScratch,
-        idx: u64,
-        limit: u64,
-        fcount: u64
+        text: @mutable [u8],
+        scratch: @EmitScratch,
+        functions: u64,
+        target_architecture: u8,
+        index: u64,
+        limit: u64
     ) -> bool
-        requires idx <= limit && limit <= MAX_CALL_PATCHES && fcount <= |bound_ir|::MAX_BOUND_FUNCTIONS
-        terminates by limit - idx
+        requires index <= limit && limit <= MAX_CALL_PATCHES && functions <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        terminates by limit - index
     {
-        transition idx < limit {
+        transition index < limit {
             false -> true,
             true -> {
-                let patch_off: u64 = ws.call_patch_offsets[idx];
-                let target_machine: u64 = ws.call_target_machines[idx];
-                let kind: u8 = ws.call_patch_kinds[idx];
-                let target_off: u64 = find_function_text_offset(ws, fcount, target_machine);
-                transition target_off >= text_store.length || text_store.length < 4 || patch_off > text_store.length - 4 || !call_fits(
-                        kind,
-                        patch_off,
-                        target_off
-                    ) {
-                    true -> false,
-                    false -> {
-                        let word: u32 = match kind == PATCH_X86_CALL_REL32 {
-                            true -> {
-                                let next_ip: u64 = patch_off + 4u64;
-                                ((target_off -% next_ip) & 4294967295u64) as u32
-                            },
-                            false -> {
-                                let delta_words: u32 = match target_off >= patch_off {
-                                    true -> (((target_off - patch_off) >> 2u64) & 67108863u64) as u32,
-                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 67108863u64) as u32)) & 67108863u32
-                                };
-                                ARM64_OPC_BL | delta_words
-                            }
-                        };
-                        text_store[patch_off] = (word & 255u32) as u8;
-                        text_store[patch_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
-                        text_store[patch_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
-                        text_store[patch_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
-                        patch_loop(text_store, ws, idx + 1u64, limit, fcount)
-                    }
+                let callee: u64 = find_function_text_offset(scratch, functions, scratch.call_target_machines[index]);
+                transition |image_emission|::resolve_direct_call(target_architecture, text, scratch.call_patch_offsets[index], callee) {
+                    false -> false,
+                    true -> patch_loop(text, scratch, functions, target_architecture, index + 1, limit)
                 }
             }
         }
@@ -4205,7 +4169,7 @@ machine encode_x86_64_instruction(
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> INVALID_OFFSET,
                 _ -> emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
             };
-            let recorded: bool = after_call <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_X86_CALL_REL32);
+            let recorded: bool = after_call <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id);
             transition !recorded {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_CODE_ENCODING,
@@ -5930,7 +5894,7 @@ machine encode_aarch64_instruction(
         op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
             let patch_off: u64 = cursor.text_len;
             let after_bl: u64 = append_u32_le_text(ARM64_OPC_BL, cursor.text_len, text_store);
-            let recorded: bool = after_bl <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_ARM64_BL26);
+            let recorded: bool = after_bl <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id);
             transition !recorded {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_CODE_ENCODING,
@@ -7174,7 +7138,12 @@ machine emit_hosted_image(
                                     failed_emit(EMIT_BATCH_PENDING, first, selected_profile)
                                 },
                                 false -> {
-                                    let calls_ok: bool = apply_call_patches(@mutable text_store[..after_fns.text_len], workspace, total);
+                                    let calls_ok: bool = apply_call_patches(
+                                        @mutable text_store[..after_fns.text_len],
+                                        workspace,
+                                        total,
+                                        native_target.architecture
+                                    );
                                     let entry_offset: u64 = find_function_text_offset(workspace, total, bound.entry_machine_id);
                                     transition !calls_ok || entry_offset >= after_fns.text_len {
                                         true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),

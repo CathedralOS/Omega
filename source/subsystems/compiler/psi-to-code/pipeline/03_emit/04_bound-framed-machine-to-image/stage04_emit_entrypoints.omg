@@ -65,6 +65,7 @@ public const STAGE04_VERIFY_ERR_EMIT_FAILED: u64 = 1u64;
 public const STAGE04_VERIFY_ERR_BINARY_REJECTED: u64 = 2u64;
 public const STAGE04_VERIFY_ERR_ARCH_MISMATCH: u64 = 3u64;
 public const STAGE04_VERIFY_ERR_SIZE_MISMATCH: u64 = 4u64;
+public const STAGE04_VERIFY_ERR_TEXT_MISMATCH: u64 = 5u64;
 
 public data Stage04VerifiedImage [copy] {
     status: u64;
@@ -180,41 +181,31 @@ public machine stage04_emit_and_verify_native_image(
                 verified: empty_verified_image_result(|img_verify|::VERIFY_ERR_TRUNCATED_HEADER)
             },
         false -> {
-            let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_binary_image(@image_output[0u64..emitted.image_byte_length]);
-            match verified.error != |img_verify|::VERIFY_OK {
-                true ->
-                    Stage04VerifiedImage {
-                        status: STAGE04_VERIFY_ERR_BINARY_REJECTED,
-                        sub_status: verified.error as u64,
-                        emitted: emitted,
-                        verified: verified
-                    },
-                false ->
-                    match verified.architecture != emitted.architecture {
-                        true ->
-                            Stage04VerifiedImage {
-                                status: STAGE04_VERIFY_ERR_ARCH_MISMATCH,
-                                sub_status: verified.architecture as u64,
-                                emitted: emitted,
-                                verified: verified
-                            },
-                        false ->
-                            match verified.image_byte_count != emitted.image_byte_length {
-                                true ->
-                                    Stage04VerifiedImage {
-                                        status: STAGE04_VERIFY_ERR_SIZE_MISMATCH,
-                                        sub_status: verified.image_byte_count,
-                                        emitted: emitted,
-                                        verified: verified
-                                    },
-                                false -> Stage04VerifiedImage {
-                                        status: STAGE04_VERIFY_OK,
-                                        sub_status: 0u64,
-                                        emitted: emitted,
-                                        verified: verified
-                                    }
-                            }
-                    }
+            let verified: |img_verify|::VerifiedImageResult = |img_verify|::verify_native_executable(
+                @image_output[0u64..emitted.image_byte_length],
+                selected_profile,
+                emitted.object_format,
+                emitted.architecture,
+                emitted.entry_address
+            );
+            let status: u64 = match {
+                verified.format != |img_verify|::VERIFIED_FORMAT_NONE && verified.architecture != emitted.architecture -> STAGE04_VERIFY_ERR_ARCH_MISMATCH,
+                verified.error != |img_verify|::VERIFY_OK -> STAGE04_VERIFY_ERR_BINARY_REJECTED,
+                verified.image_byte_count != emitted.image_byte_length -> STAGE04_VERIFY_ERR_SIZE_MISMATCH,
+                !|img_verify|::verify_published_text(@image_output[..emitted.image_byte_length], emitted.text_file_offset, emitted.text_byte_length, @workspace.text_bytes[..]) ->
+                    STAGE04_VERIFY_ERR_TEXT_MISMATCH,
+                _ -> STAGE04_VERIFY_OK
+            };
+            let detail: u64 = match {
+                status == STAGE04_VERIFY_ERR_ARCH_MISMATCH -> verified.architecture as u64,
+                status == STAGE04_VERIFY_ERR_SIZE_MISMATCH -> verified.image_byte_count,
+                _ -> verified.error as u64
+            };
+            Stage04VerifiedImage {
+                status: status,
+                sub_status: detail,
+                emitted: emitted,
+                verified: verified
             }
         }
     }

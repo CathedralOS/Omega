@@ -1089,15 +1089,39 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
+    compile_with_selections(artifact_bytes, load_limits, selected_profile, |selections|::opt_selections_empty(), workspace, image_output)
+}
+
+public machine compile_with_selections(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    optimizations: |selections|::OptimizationSelections,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
     mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
-    compile_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, @mutable ids[..], @mutable scratch)
+    inspect_and_emit(artifact_bytes, load_limits, selected_profile, optimizations, workspace, image_output, @mutable ids[..], @mutable scratch)
 }
 
 public machine compile_with_inspection(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |driver|::CanonicalNativeResult {
+    inspect_and_emit(artifact_bytes, load_limits, selected_profile, |selections|::opt_selections_empty(), workspace, image_output, ids, scratch)
+}
+
+machine inspect_and_emit(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    optimizations: |selections|::OptimizationSelections,
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
@@ -1121,6 +1145,7 @@ public machine compile_with_inspection(
                 |scalar_inspection|::InspectionStatus::Program ->
                     emit_program(
                         selected_profile,
+                        optimizations,
                         @mutable scratch.summary,
                         @mutable workspace.parameters[..],
                         @mutable workspace.operations[..],
@@ -1155,6 +1180,7 @@ public machine compile_program(
 ) -> |driver|::CanonicalNativeResult {
     emit_program(
         selected_profile,
+        |selections|::opt_selections_empty(),
         program,
         parameters,
         operations,
@@ -1169,6 +1195,7 @@ public machine compile_program(
 // Both machine models consume the same dense IDs, edge pairs and call spans.
 machine emit_program(
     selected_profile: u8,
+    optimizations: |selections|::OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
@@ -1180,7 +1207,7 @@ machine emit_program(
     let lowered: BlockTranslationStatus = lower_input(selected_profile, program, parameters, operations, arguments, input_program);
     transition lowered.ok {
         false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
-        true -> |driver|::run_canonical_native_pipeline(input_program, selected_profile, |selections|::opt_selections_empty(), pipeline_workspace, image_output)
+        true -> |driver|::run_canonical_native_pipeline(input_program, selected_profile, optimizations, pipeline_workspace, image_output)
     }
 }
 

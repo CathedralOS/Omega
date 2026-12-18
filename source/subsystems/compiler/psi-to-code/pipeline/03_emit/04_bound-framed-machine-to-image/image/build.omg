@@ -7,6 +7,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_image" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/layout/text_placement_validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));
     _ = builder.tests.group::<|itest|::ImageTests::run, |itest|::with_image_bufs>();

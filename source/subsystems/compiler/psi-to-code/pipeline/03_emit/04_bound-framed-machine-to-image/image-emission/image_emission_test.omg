@@ -5,6 +5,7 @@ use final_image_targets.omg as fit;
 use terminal_image_validation.omg as tiv;
 use unwind_check.omg as uw;
 use image_emission.omg as ie;
+use {backend_target}/target_profile.omg;
 use image_emission_entrypoints.omg as ieep;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
 use {image_emission_completion_receipts}/completion_receipts.omg as ie_cr;
@@ -2148,4 +2149,23 @@ public machine test_image_emission_entrypoints_facade(
         @mutable seen[..]
     );
     require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
+}
+
+public machine test_direct_call_relocation(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap
+{
+    mutable x86: [u8; 6] = [0xe8, 0, 0, 0, 0, 0xc3];
+    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 0, 5));
+    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 6));
+    require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
+    require_ok(x86[1] == 0xfb && x86[4] == 0xff);
+    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
+    mutable arm: [u8; 8] = [0, 0, 0, 0x94, 0, 0, 0, 0];
+    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 3));
+    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 4, 0));
+    require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
+    require_ok(arm[0] == 1 && arm[3] == 0x94);
 }

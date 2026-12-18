@@ -6,6 +6,8 @@ use {backend_runtime_abi}/borrowed_storage.omg as ptn_sub_03;
 use {backend_x86_64_encoding}/crypto.omg as ptn_sub_04;
 use {backend_x86_64_encoding}/packed_types.omg as ptn_x86_pt;
 use {psi_to_native_verification}/psi_to_native_verification.omg as ptn_sub_05;
+use {psi_to_native_verification}/psi_to_native_verification_entrypoints.omg as verification;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as ptn_a64_io;
 use {backend_isa_aarch64}/memory/byte_loops_and_ieee_float.omg as ptn_sub_06;
 use {backend_isa_x86_64}/encoding/branch_forms_encoding.omg as ptn_sub_07;
@@ -297,4 +299,27 @@ public machine backend_aarch64_floating_control_slots_valid(
     restore: @[u8]
 ) -> bool {
     |ptn_sub_23|::floating_control_slots(save, restore).some
+}
+
+// Explicit publication check for hosted register targets. The output buffer
+// may have spare capacity beyond the image written by the canonical driver.
+public machine verify_native_executable(
+    emission: |canonical_native|::CanonicalNativeResult,
+    patched_text: @[u8],
+    image_output: @[u8]
+) -> bool {
+    match !emission.admitted || emission.status_code != |canonical_native|::EMIT_OK || emission.image_byte_length > image_output.length {
+        true -> false,
+        false ->
+            |verification|::verify_published_executable(
+                @image_output[..emission.image_byte_length],
+                emission.target_profile,
+                emission.object_format,
+                emission.architecture,
+                emission.entry_address,
+                emission.text_file_offset,
+                emission.text_byte_length,
+                patched_text
+            )
+    }
 }

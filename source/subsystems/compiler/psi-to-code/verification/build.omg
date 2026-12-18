@@ -5,6 +5,16 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_to_native_verification" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../pipeline/03_emit/04_bound-framed-machine-to-image/image" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission/selected_control_and_spills" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission/selected_expressions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/cohorts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/same-stack" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/callback_entries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/fixed_activations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/static_interrupts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/task_activations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "behavior-exclusions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "component-description" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission" }));

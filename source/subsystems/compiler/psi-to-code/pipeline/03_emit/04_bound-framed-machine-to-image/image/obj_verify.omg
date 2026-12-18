@@ -11,6 +11,7 @@
 // - Mach-O `LC_CODE_SIGNATURE` embedded superblob magic (`0xFADE_0CC0`)
 
 use {backend_target}/target_profile.omg as tp;
+use {text_placement_validation}/text_placement_validation.omg as placement;
 use {wire}/codec_bytes.omg as cb;
 
 public const VERIFIED_FORMAT_NONE: u8 = 0u8;
@@ -1567,4 +1568,54 @@ public machine verify_macho64_image(
             }
         }
     }
+}
+
+// After relocation the writer may pad the image but must preserve every text byte.
+public machine verify_published_text(
+    bytes: @[u8],
+    text_offset: u64,
+    text_length: u64,
+    patched_text: @[u8]
+) -> bool {
+    mutable no_patches: [|placement|::PatchSpan; 0] = [];
+    match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
+        true ->
+            |placement|::validate_unchanged_bytes(@patched_text[..text_length], @bytes[text_offset..text_offset + text_length], @mutable no_patches[..], 0) == |placement|::TPV_OK,
+        false -> false
+    }
+}
+
+// Caller supplies the exact image extent. Entry addresses follow the container
+// convention (ELF virtual address, PE RVA or Mach-O LC_MAIN file offset).
+public machine verify_native_executable(
+    bytes: @[u8],
+    profile: u8,
+    object_format: u8,
+    architecture: u8,
+    entry_address: u64
+) -> VerifiedImageResult {
+    mutable checked: VerifiedImageResult = verify_binary_image(bytes);
+    let family: u8 = |tp|::profile_platform_family(profile);
+    let expected: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    let format_matches: bool = match family {
+        |tp|::FAMILY_LINUX -> checked.format == VERIFIED_FORMAT_ELF64,
+        |tp|::FAMILY_MACOS -> checked.format == VERIFIED_FORMAT_MACHO64,
+        |tp|::FAMILY_WINDOWS -> checked.format == VERIFIED_FORMAT_PE64,
+        |tp|::FAMILY_UEFI -> checked.format == VERIFIED_FORMAT_PE64,
+        _ -> false
+    };
+    match {
+        checked.error != VERIFY_OK -> {},
+        !format_matches || expected.object_format != object_format -> {
+            checked.error = VERIFY_ERR_INVALID_HEADER_LAYOUT;
+        },
+        expected.architecture != architecture || checked.architecture != architecture -> {
+            checked.error = VERIFY_ERR_UNSUPPORTED_MACHINE;
+        },
+        checked.entry_point == 0 || checked.entry_point != entry_address -> {
+            checked.error = VERIFY_ERR_INVALID_ENTRY_POINT;
+        },
+        _ -> {}
+    };
+    checked
 }

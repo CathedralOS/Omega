@@ -2,6 +2,91 @@
 // checks/* verifiers through one package boundary.
 
 use psi_to_native_verification.omg as ver;
+use {native_image}/obj_verify.omg;
+use {installation_admission}/selected.omg;
+use {installation_admission_selected_control_and_spills}/selected_control_and_spills.omg as control;
+use {installation_admission_selected_expressions}/selected_expressions.omg as expressions;
+use {native_provider_admission}/task_stack_and_entries.omg as entries;
+use {provider_admission_callback_entries}/callback_entries.omg as callbacks;
+use {provider_admission_fixed_activations}/fixed_activations.omg as fixed;
+use {provider_admission_static_interrupts}/static_interrupts.omg as interrupts;
+use {provider_admission_task_activations}/task_activations.omg as tasks;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as contribution;
+use {provider_cohorts}/cohorts.omg;
+use {wire}/hashes/digest_encoder.omg;
+
+// Installation and provider evidence is available only at these boundaries.
+public machine verify_selected_installation(
+    blocks: @[|control|::SelectedBlockInput],
+    block_count: u64,
+    entry_block: u64,
+    positions: @[|control|::InstrPos],
+    position_count: u64,
+    last_stores: @[u64],
+    reload_block: u64,
+    stores: @[|control|::BlockStore],
+    store_count: u64,
+    load_position: u64,
+    operands: @[|expressions|::InstrOperand],
+    operand_count: u64,
+    operand_index: u64,
+    arena: @|expressions|::ExprArena,
+    left: u64,
+    right: u64
+) -> |selected|::SelectedSpillExpressionOutcome {
+    |selected|::verify_selected_control_spill_and_expression_equivalence(
+        blocks,
+        block_count,
+        entry_block,
+        positions,
+        position_count,
+        last_stores,
+        reload_block,
+        stores,
+        store_count,
+        load_position,
+        operands,
+        operand_count,
+        operand_index,
+        arena,
+        left,
+        right
+    )
+}
+
+public machine verify_provider_entries(
+    request: |entries|::EntryAdmissionRequest,
+    context: @|callbacks|::AdmissionContext,
+    proposals: @[|callbacks|::ProjectedCallbackArgument],
+    activations: @|fixed|::SettleInput,
+    interrupt_input: @|interrupts|::AdmitInput,
+    task_input: @|tasks|::ValidateActivationsInput
+) -> |entries|::EntryAdmissionVerdict
+    requires proposals.length <= |callbacks|::MAX_OCCURRENCES
+{
+    |entries|::admit_entries_and_activations(request, context, proposals, proposals.length, activations, interrupt_input, task_input)
+}
+
+public machine verify_provider_stack(
+    encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    candidate: @|contribution|::SameStackContributionAdmissionCandidate,
+    report_identity: u64,
+    commitment: @[u8; 32],
+    requirement_identity: u32,
+    admitted: @mutable |contribution|::AdmittedSameStackContribution
+) -> u8 {
+    |entries|::admit_provider_same_stack_contribution(encoder, candidate, report_identity, commitment, requirement_identity, admitted)
+}
+
+public machine verify_installed_interrupt(
+    current_psi: [u8; 32],
+    scope: |cohorts|::AdmittedInstalledInterruptScopeView,
+    entry: |cohorts|::AdmittedInstalledInterruptEntryView,
+    current_entries: @[|cohorts|::AdmittedInstalledInterruptEntryView],
+    current_scopes: @[|cohorts|::AdmittedInstalledInterruptScopeView]
+) -> u8 {
+    |entries|::verify_cohort_entry_execution_current(current_psi, scope, entry, current_entries, current_scopes)
+}
 
 public machine verify_published_objects_keyed_homes_roster(
     homes: @[u32],
@@ -27,4 +112,23 @@ public machine verify_provider_correspondence_nominees(
     matches: @[bool]
 ) -> u8 {
     |ver|::verify_provider_correspondence_nominees(nominees, matches)
+}
+
+public machine verify_published_executable(
+    bytes: @[u8],
+    profile: u8,
+    object_format: u8,
+    architecture: u8,
+    entry_address: u64,
+    text_offset: u64,
+    text_length: u64,
+    patched_text: @[u8]
+) -> bool {
+    let checked: |obj_verify|::VerifiedImageResult = |obj_verify|::verify_native_executable(bytes, profile, object_format, architecture, entry_address);
+    checked.error == |obj_verify|::VERIFY_OK && checked.image_byte_count == bytes.length && |obj_verify|::verify_published_text(
+        bytes,
+        text_offset,
+        text_length,
+        patched_text
+    )
 }

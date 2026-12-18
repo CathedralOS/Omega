@@ -5,6 +5,7 @@
 // originals uniqueness, provider port custody, provider replay stack checks,
 // and component product/receipt validation across all 9 modular sub-packages.
 
+use {backend_target}/target_profile.omg;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
 use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as emit_id;
 use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
@@ -319,4 +320,21 @@ public machine na_validate_unique_root_descriptors(
     rows: @[|na_rl|::RootDescriptorKey]
 ) -> bool {
     |na_rl|::validate_unique_root_descriptors(rows)
+}
+
+// The relocation field follows the opcode on x86 and includes it on Arm.
+public machine resolved_direct_call_matches(
+    text: @[u8],
+    field: u64,
+    callee: u64,
+    architecture: u8
+) -> bool {
+    match {
+        text.length < 4 || field > text.length - 4 || callee >= text.length -> false,
+        architecture == |target_profile|::ARCH_AARCH64 ->
+            |op_app|::validate_resolved_call_destination(|op_app|::ARCH_AARCH64, field, @text[field..field + 4], callee),
+        architecture == |target_profile|::ARCH_X86_64 && field > 0 ->
+            |op_app|::validate_resolved_call_destination(|op_app|::ARCH_X86_64, field - 1, @text[field - 1..field + 4], callee),
+        _ -> false
+    }
 }

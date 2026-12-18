@@ -548,6 +548,37 @@ public machine test_wired_stage04_emit_and_verify_all_formats(
     require_ok(elf_chk.verified.architecture == |target_profile_mod|::ARCH_X86_64);
     require_ok(elf_chk.verified.image_byte_count == elf_chk.emitted.image_byte_length);
 
+    let elf_length: u64 = elf_chk.emitted.image_byte_length;
+    match elf_length <= bufs.image_output.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bytes: @[u8] = @bufs.image_output[..elf_length];
+            require_ok(|img_verify|::verify_native_executable(
+                bytes,
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                elf_chk.emitted.object_format,
+                elf_chk.emitted.architecture,
+                elf_chk.emitted.entry_address
+            ).error == |img_verify|::VERIFY_ERR_INVALID_HEADER_LAYOUT);
+            require_ok(|img_verify|::verify_native_executable(
+                bytes,
+                |target_profile_mod|::PROFILE_LINUX_ARM64,
+                elf_chk.emitted.object_format,
+                elf_chk.emitted.architecture,
+                elf_chk.emitted.entry_address
+            ).error == |img_verify|::VERIFY_ERR_UNSUPPORTED_MACHINE);
+            require_ok(|img_verify|::verify_native_executable(
+                bytes,
+                elf_chk.emitted.target_profile,
+                elf_chk.emitted.object_format,
+                elf_chk.emitted.architecture,
+                0
+            ).error == |img_verify|::VERIFY_ERR_INVALID_ENTRY_POINT);
+        }
+    };
+
     // 3. PE32+ (Windows x86-64): emit + in-place obj_verify
     let pe_chk: |s04_ep|::Stage04VerifiedImage = |s04_ep|::stage04_emit_and_verify_native_image(
         @bufs.bound,
