@@ -112,6 +112,91 @@ fn a_leading_crash_does_not_set_the_match_result_type() {
 }
 
 #[test]
+fn arithmetic_match_lands_anonymous_arms_in_either_order() {
+    for arms in [
+        "true -> 15.0, false -> dt * 60.0",
+        "false -> dt * 60.0, true -> 15.0",
+    ] {
+        let source = format!(
+            "machine advance(frames: f32, dt: f32) -> f32 {{
+                frames + match dt > 0.25 {{ {arms} }}
+            }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+        // The guard, the constant arm, and the scaling factor all land in f32.
+        assert_eq!(
+            typed
+                .typed
+                .coercions
+                .iter()
+                .filter(|entry| entry.kind == CoercionKind::UntypedFloatMaterialize
+                    && entry.source_type == TypeId::UNTYPED_FLOAT
+                    && entry.target_type == TypeId::F32)
+                .count(),
+            3
+        );
+    }
+}
+
+#[test]
+fn deferred_match_arms_keep_numeric_and_uninhabited_fallbacks() {
+    let source = "
+        data Never requires false {}
+        machine abort_now() -> Never { abort_now() }
+        machine increment(value: u32) -> u32 {
+            value + match value { 0 -> abort_now(), 1 -> 2, _ -> value }
+        }
+        machine choose(flag: bool, value: f32) -> f32 {
+            value + match flag { true -> 1.0, false -> 2.0 }
+        }
+        machine stop(flag: bool) {
+            match flag { true -> abort_now(), false -> abort_now() };
+        }";
+    let typed = parse_resolve_and_type(source);
+    assert!(typed.is_ok(), "{:?}", typed.typing_diagnostics());
+    assert!(typed.typed.coercions.iter().any(
+        |entry| entry.kind == CoercionKind::NeverToExpected && entry.target_type == TypeId::U32
+    ));
+}
+
+#[test]
+fn incompatible_match_arms_report_the_offending_expression() {
+    for (arms, offending, expected, found) in [
+        (
+            "true -> 1.5, false -> count",
+            "1.5",
+            TypeId::U32,
+            TypeId::UNTYPED_FLOAT,
+        ),
+        (
+            "true -> small, false -> large",
+            "large",
+            TypeId::F32,
+            TypeId::F64,
+        ),
+    ] {
+        let source = format!(
+            "machine run(flag: bool, count: u32, small: f32, large: f64) {{
+                match flag {{ {arms} }};
+            }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(
+            typed.refusals().iter().any(|refusal| {
+                let span = refusal.span.span;
+                refusal.kind == TypeRefusalKind::TypeMismatch
+                    && refusal.expected_type == Some(expected)
+                    && refusal.found_type == Some(found)
+                    && &source[span.start..span.end] == offending
+            }),
+            "{:?}",
+            typed.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
 fn operation_field_origins_disambiguate_inherited_signatures() {
     let source = "
         trait Left { machine read() -> bool reaches none; }
