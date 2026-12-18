@@ -894,3 +894,235 @@ public machine test_wired_all_synchronization_adapter_entrypoints()
     let pred: |pr|::ValuePredicate = |entry|::sync_adapter_pred_eq(42u64);
     require_true(pred.kind == |pr|::PRED_EQ && pred.value == 42u64);
 }
+
+machine init_masked_chain(
+    reachable: @mutable [bool],
+    edges: @mutable [|mc|::MaskedCfgEdge],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64 && count <= 1000u64 && count <= reachable.length && count <= edges.length && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            reachable[idx] = true;
+            match idx + 1u64 < count {
+                true -> {
+                    edges[idx] = |mc|::MaskedCfgEdge {
+                        from: idx,
+                        to: idx + 1u64,
+                        must_unmask: false,
+                        consumed_wake_edge: false
+                    };
+                },
+                false -> {
+                    // Back-edge that unmasks interrupts does not form a masked cycle.
+                    edges[idx] = |mc|::MaskedCfgEdge {
+                        from: idx,
+                        to: 0u64,
+                        must_unmask: true,
+                        consumed_wake_edge: false
+                    };
+                }
+            };
+            init_masked_chain(reachable, edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_lock_chain(
+    conflict_offsets: @mutable [u64],
+    edges: @mutable [|kr|::LockEdge],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64 && count <= 1000u64 && count + 1u64 <= conflict_offsets.length && count <= edges.length && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {
+            conflict_offsets[count] = 0u64;
+        },
+        false -> {
+            conflict_offsets[idx] = 0u64;
+            match idx + 1u64 < count {
+                true -> {
+                    edges[idx] = |kr|::LockEdge { before: idx, after: idx + 1u64 };
+                },
+                false -> {}
+            };
+            init_lock_chain(conflict_offsets, edges, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_wait_chain(
+    flags: @mutable [|kr|::ParticipantFlags],
+    exact_resources: @mutable [bool],
+    part_writes: @mutable [|kr|::WriteItem],
+    waits: @mutable [|kr|::WaitItem],
+    count: u64,
+    idx: u64
+)
+    requires count >= 1u64
+        && count <= 1000u64
+        && count <= flags.length
+        && count <= exact_resources.length
+        && count <= part_writes.length
+        && count <= waits.length
+        && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            flags[idx] = |kr|::ParticipantFlags {
+                may_diverge: false,
+                may_crash: false,
+                has_unknown_call: false
+            };
+            exact_resources[idx] = true;
+            part_writes[idx] = |kr|::WriteItem {
+                participant: idx,
+                resource: idx,
+                effect: |pr|::eff_store(1u64)
+            };
+            match idx > 0u64 {
+                true -> {
+                    waits[idx - 1u64] = |kr|::WaitItem {
+                        participant: idx,
+                        resource: idx - 1u64,
+                        predicate: |pr|::pred_eq(1u64)
+                    };
+                },
+                false -> {}
+            };
+            init_wait_chain(flags, exact_resources, part_writes, waits, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_masked_cycles_and_kernel_above_64()
+    satisfies SynchronizationTests::run
+    crashes? Trap
+{
+    // 1. 80-block masked subgraph (> 64 MAX_BLOCKS cap): acyclic when back-edge unmasks,
+    // cyclic once back-edge stays masked, fail-closed on undersized scratch.
+    mutable reachable: [bool; 80];
+    mutable cfg_edges: [|mc|::MaskedCfgEdge; 80];
+    mutable succ_offsets: [u64; 81];
+    mutable succ_targets: [u64; 80];
+    mutable color: [u8; 80];
+    mutable stack_node: [u64; 80];
+    mutable stack_cursor: [u64; 80];
+    init_masked_chain(@mutable reachable[..], @mutable cfg_edges[..], 80u64, 0u64);
+    require_true(|entry|::sync_adapter_masked_subgraph_is_acyclic_with_scratch(
+        80u64,
+        @reachable[..],
+        @cfg_edges[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+    cfg_edges[79u64].must_unmask = false;
+    require_true(!|entry|::sync_adapter_masked_subgraph_is_acyclic_with_scratch(
+        80u64,
+        @reachable[..],
+        @cfg_edges[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+    cfg_edges[79u64].must_unmask = true;
+    require_true(!|entry|::sync_adapter_masked_subgraph_is_acyclic_with_scratch(
+        80u64,
+        @reachable[..],
+        @cfg_edges[..],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[0u64..40u64],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..]
+    ));
+
+    // 2. 80-node CSR lock-order graph (> 64 cap): acyclic chain, cycle at node 79->0,
+    // and direct self-conflict deadlock via asymmetric conflict row.
+    mutable conflict_offsets: [u64; 81];
+    let empty_conflicts: [u64; 0] = [];
+    mutable lock_edges: [|kr|::LockEdge; 80];
+    mutable active_scratch: [bool; 80];
+    init_lock_chain(@mutable conflict_offsets[..], @mutable lock_edges[..], 80u64, 0u64);
+    require_true(|entry|::sync_adapter_check_lock_order_acyclic_csr_with_scratch(
+        80u64,
+        @conflict_offsets[..],
+        @empty_conflicts[..],
+        @lock_edges[0u64..79u64],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..],
+        @mutable active_scratch[..]
+    ) == |kr|::RES_OK);
+    lock_edges[79u64] = |kr|::LockEdge { before: 79u64, after: 0u64 };
+    require_true(|entry|::sync_adapter_check_lock_order_acyclic_csr_with_scratch(
+        80u64,
+        @conflict_offsets[..],
+        @empty_conflicts[..],
+        @lock_edges[0u64..80u64],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..],
+        @mutable active_scratch[..]
+    ) == |kr|::RES_LOCK_ORDER_CYCLE);
+    lock_edges[79u64] = |kr|::LockEdge { before: 70u64, after: 70u64 };
+    require_true(|entry|::sync_adapter_check_lock_order_acyclic_csr_with_scratch(
+        80u64,
+        @conflict_offsets[..],
+        @empty_conflicts[..],
+        @lock_edges[0u64..80u64],
+        @mutable succ_offsets[..],
+        @mutable succ_targets[..],
+        @mutable color[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..],
+        @mutable active_scratch[..]
+    ) == |kr|::RES_DEADLOCK);
+
+    // 3. 72-participant / 72-resource wait-discharge chain (> 64 participant & resource caps).
+    mutable pflags: [|kr|::ParticipantFlags; 72];
+    mutable exact_res: [bool; 72];
+    mutable pwrites: [|kr|::WriteItem; 72];
+    mutable pwaits: [|kr|::WaitItem; 72];
+    let no_init: [|kr|::WriteItem; 0] = [];
+    mutable unblocked: [bool; 72];
+    init_wait_chain(@mutable pflags[..], @mutable exact_res[..], @mutable pwrites[..], @mutable pwaits[..], 72u64, 0u64);
+    require_true(|entry|::sync_adapter_check_wait_discharge_with_scratch(
+        72u64,
+        @pflags[..],
+        @exact_res[..],
+        @no_init[..],
+        @pwrites[..],
+        @pwaits[0u64..71u64],
+        @mutable unblocked[..]
+    ) == |kr|::RES_OK);
+    // Negative twin: marking resource 70 non-exact breaks chain discharge -> RES_UNPROVED.
+    exact_res[70u64] = false;
+    require_true(|entry|::sync_adapter_check_wait_discharge_with_scratch(
+        72u64,
+        @pflags[..],
+        @exact_res[..],
+        @no_init[..],
+        @pwrites[..],
+        @pwaits[0u64..71u64],
+        @mutable unblocked[..]
+    ) == |kr|::RES_UNPROVED);
+}
