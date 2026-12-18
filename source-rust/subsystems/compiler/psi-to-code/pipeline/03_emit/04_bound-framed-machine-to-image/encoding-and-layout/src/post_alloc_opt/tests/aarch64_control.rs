@@ -651,3 +651,86 @@ fn register_test_latch_can_follow_multiple_body_blocks() {
     assert_eq!(latch.when_taken_block, SelectedBlockId(1));
     assert_eq!(latch.when_fallthrough_block, SelectedBlockId(3));
 }
+
+#[test]
+fn register_folds_preserve_rows_and_relocate_fused_branches() {
+    // MUL x3,x1,x2 / MOV x3,x3 / ADD x3,x3,x4 -> MADD x3,x1,x2,x4.
+    // An isolated self-copy in the fallthrough block disappears too.
+    let fragment = placed(&[
+        (&[0x9b02_7c23, 0xaa03_03e3, 0x8b04_0063], FusedCbnz(2)),
+        (&[0xaa05_03e5], Return),
+        (&[], Return),
+    ]);
+    let rows = &fragment.blocks[0].instructions;
+    assert_eq!(rows.len(), 4);
+    assert!(rows[0].bytes.is_empty() && rows[1].bytes.is_empty());
+    assert_eq!(rows[2].offset, 0);
+    assert_eq!(rows[3].offset, 4);
+    assert_eq!(conditional(&fragment, 0).byte_displacement, 8);
+    assert_eq!(
+        fragment.bytes,
+        [0x9b02_1023u32, 0xb500_0045, 0xd65f_03c0, 0xd65f_03c0]
+            .map(u32::to_le_bytes)
+            .concat()
+    );
+}
+
+#[test]
+fn placed_arithmetic_folds_only_exact_register_forms() {
+    for (producer, consumer, expected) in [
+        (0x9b02_7c23, 0xcb03_0083, 0x9b02_9023u32), // msub x3,x1,x2,x4
+        (0x1b02_7c23, 0x0b03_0083, 0x1b02_1023),    // madd w3,w1,w2,w4
+        (0xd37d_f023, 0x8b04_0063, 0x8b01_0c83),    // add x3,x4,x1,lsl #3
+        (0x9345_fc23, 0xcb03_0083, 0xcb81_1483),    // sub x3,x4,x1,asr #5
+        (0x5307_7c23, 0x4a03_0083, 0x4a41_1c83),    // eor w3,w4,w1,lsr #7
+    ] {
+        let fragment = placed(&[(&[producer, consumer], Return)]);
+        assert_eq!(
+            fragment.bytes,
+            [expected, 0xd65f_03c0].map(u32::to_le_bytes).concat()
+        );
+    }
+    for words in [
+        [0x9b02_7c23, 0xcb04_0063], // product minus addend
+        [0x9b02_7c23, 0x8b03_0063], // both operands read product
+        [0x9b02_7c23, 0x8b04_0065], // product survives
+        [0x9b02_7c23, 0xab04_0063], // flags
+        [0x9b02_7c23, 0x0b04_0063], // mixed widths
+        [0x9b02_1023, 0x8b04_0063], // existing accumulator
+        [0xd37d_f023, 0x8b04_0463], // already shifted
+        [0xd37d_ec23, 0x8b04_0063], // bitfield insert into zeros
+        [0x5327_7c23, 0x4a03_0083], // reserved W shift
+        [0x2a03_03e3, 0xaa04_03e3], // zero extension, real move
+    ] {
+        let fragment = placed(&[(&words, Return)]);
+        assert_eq!(fragment.bytes[..8], words.map(u32::to_le_bytes).concat());
+    }
+}
+
+#[test]
+fn word_pairs_respect_register_banks_and_scaled_writeback() {
+    for (first, second, pair, post) in [
+        (0xb940_0061, 0xb940_0462, 0x2940_0861u32, 0x28c1_0861u32),
+        (0xbd00_0462, 0xbd00_0061, 0x2d00_0861, 0x2c81_0861),
+    ] {
+        let fragment = placed(&[(&[first, second], Return)]);
+        assert_eq!(
+            fragment.bytes,
+            [pair, 0xd65f_03c0].map(u32::to_le_bytes).concat()
+        );
+        let fragment = placed(&[(&[first, second, add_imm(3, 3, 8)], Return)]);
+        assert_eq!(
+            fragment.bytes,
+            [post, 0xd65f_03c0].map(u32::to_le_bytes).concat()
+        );
+    }
+    for words in [
+        [0xb940_0063, 0xb940_0462], // first W load overwrites X base
+        [0xb940_0061, 0xb940_0461], // same destination
+        [0xb940_0061, 0xbd40_0462], // different register banks
+        [0xb941_0061, 0xb941_0462], // scaled offset +64
+    ] {
+        let fragment = placed(&[(&words, Return)]);
+        assert_eq!(fragment.bytes[..8], words.map(u32::to_le_bytes).concat());
+    }
+}

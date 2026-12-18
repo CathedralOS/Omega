@@ -5919,3 +5919,45 @@ fn packed_neon_scratch_regs_never_clobber_live_v31_inputs() {
     let w0 = u32::from_le_bytes(enc.bytes()[0..4].try_into().unwrap());
     assert_eq!(w0, 0x4ea0_1c00 | (29 << 16) | (29 << 5) | 28);
 }
+
+#[test]
+fn zero_branches_validate_signed_word_limits_and_every_encoded_bit() {
+    let physical = phys();
+    let source = v(physical, "x5");
+    let form = Aarch64ConditionalBranchForm::CanonicalWordV1;
+    for (family, opcode) in [
+        (Fam::BranchIfZeroI64, 0xb400_0005),
+        (Fam::BranchIfNonZeroI64, 0xb500_0005),
+    ] {
+        let alternative = key(family);
+        let encode = |distance| {
+            encode_aarch64_selected_branch_if_zero_form(
+                physical,
+                alternative,
+                family,
+                form,
+                source,
+                distance,
+            )
+        };
+        for (distance, bits) in [(-1_048_576, 0x0080_0000), (1_048_572, 0x007f_ffe0)] {
+            let branch = encode(distance).unwrap();
+            assert_eq!(branch.bytes(), le(&[opcode | bits]));
+            reject_every_bit_flip(branch.bytes(), "zero branch", |bytes| {
+                validate_aarch64_selected_branch_if_zero_form(
+                    physical,
+                    alternative,
+                    family,
+                    form,
+                    source,
+                    distance,
+                    bytes,
+                )
+                .is_err()
+            });
+        }
+        for distance in [-1_048_580, -2, 1_048_576] {
+            assert!(encode(distance).is_err());
+        }
+    }
+}
