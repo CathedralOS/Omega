@@ -32,6 +32,17 @@ public machine check_pending_imports_have_declarations(
     |imports|::check_pending_imports_have_declarations(declaration_counts)
 }
 
+public machine require_deferred_build_imports_into(
+    sorted_links: @[|imports|::DeclarationImportLink],
+    required_declarations: @[|imports|::DeclarationSpanKey],
+    out_import_indices: @mutable [u64]
+) -> |imports|::MissingImportOutcome
+    reaches none
+    ensures result.count <= out_import_indices.length
+{
+    |imports|::require_deferred_build_imports_into(sorted_links, required_declarations, out_import_indices)
+}
+
 public machine require_deferred_build_imports(
     sorted_links: @[|imports|::DeclarationImportLink],
     required_declarations: @[|imports|::DeclarationSpanKey],

@@ -243,3 +243,102 @@ public machine test_require_deferred_build_imports_into_exceed_legacy_16_cap()
         }
     }
 }
+
+public machine test_require_deferred_build_imports_heapsort_and_tight_buffer_compaction()
+    satisfies CompilerDriverBuildImportsAndSourceActivationTests::run
+    crashes? Trap
+{
+    // 128 sorted declaration-import links mapping 64 spans (each linked twice) to 64 unique imports
+    // in reverse order, exercising full in-place heapsort + dedup and tight-buffer compaction.
+    mutable rev_links: [|imports|::DeclarationImportLink; 128];
+    mutable req_decls: [|imports|::DeclarationSpanKey; 128];
+    mutable asc_links: [|imports|::DeclarationImportLink; 64];
+    mutable asc_decls: [|imports|::DeclarationSpanKey; 64];
+    fill_reverse_inputs(@mutable rev_links[..], @mutable req_decls[..], 0u64);
+    fill_ascending_inputs(@mutable asc_links[..], @mutable asc_decls[..], 0u64);
+
+    // 1. Generous 128-slot buffer collects unsorted stream and compacts via final heapsort + dedup.
+    mutable wide_out: [u64; 128];
+    let wide_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable wide_out[..]);
+    require_true(wide_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && wide_outcome.count == 64u64);
+    verify_range_u64(@wide_out[..], 64u64, 0u64);
+
+    // 2. Tight 64-slot buffer triggers on-demand compaction + binary-search dedup at 100% capacity.
+    mutable tight_out: [u64; 64];
+    let tight_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable tight_out[..]);
+    require_true(tight_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && tight_outcome.count == 64u64);
+    verify_range_u64(@tight_out[..], 64u64, 0u64);
+
+    // 3. Strictly-ascending input hits O(N) zero-sort fast path.
+    mutable asc_out: [u64; 64];
+    let asc_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@asc_links[..], @asc_decls[..], @mutable asc_out[..]);
+    require_true(asc_outcome.status == |imports|::IMPORT_STATUS_MISSING_IMPORT && asc_outcome.count == 64u64);
+    verify_range_u64(@asc_out[..], 64u64, 0u64);
+
+    // 4. Negative twin: undersized 63-slot buffer fails closed after compacting duplicates.
+    mutable short_out: [u64; 63];
+    let short_outcome: |imports|::MissingImportOutcome = |ep|::require_deferred_build_imports_into(@rev_links[..], @req_decls[..], @mutable short_out[..]);
+    require_true(short_outcome.status == |imports|::IMPORT_STATUS_CAPACITY_EXCEEDED && short_outcome.count == 63u64);
+
+    machine fill_reverse_inputs(
+        links: @mutable [|imports|::DeclarationImportLink],
+        decls: @mutable [|imports|::DeclarationSpanKey],
+        idx: u64
+    )
+        reaches none
+        requires links.length == 128u64 && decls.length == 128u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        match idx == 64u64 {
+            true -> {},
+            false -> {
+                let k1: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 2u64, span_start: idx, span_end: idx + 1u64 };
+                let k2: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 3u64, span_start: idx, span_end: idx + 1u64 };
+                let imp: u64 = 63u64 - idx;
+                links[idx] = |imports|::DeclarationImportLink { span_key: k1, import_index: imp };
+                links[idx + 64u64] = |imports|::DeclarationImportLink { span_key: k2, import_index: imp };
+                decls[idx] = k1;
+                decls[idx + 64u64] = k2;
+                fill_reverse_inputs(links, decls, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_ascending_inputs(
+        links: @mutable [|imports|::DeclarationImportLink],
+        decls: @mutable [|imports|::DeclarationSpanKey],
+        idx: u64
+    )
+        reaches none
+        requires links.length == 64u64 && decls.length == 64u64 && idx <= 64u64
+        terminates by 64u64 - idx
+    {
+        match idx == 64u64 {
+            true -> {},
+            false -> {
+                let k: |imports|::DeclarationSpanKey = |imports|::DeclarationSpanKey { source_id: 4u64, span_start: idx, span_end: idx + 1u64 };
+                links[idx] = |imports|::DeclarationImportLink { span_key: k, import_index: idx };
+                decls[idx] = k;
+                fill_ascending_inputs(links, decls, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_range_u64(
+        values: @[u64],
+        count: u64,
+        idx: u64
+    )
+        crashes? Trap
+        requires count <= values.length && idx <= count
+        terminates by count - idx
+    {
+        match idx == count {
+            true -> {},
+            false -> {
+                require_true(values[idx] == idx);
+                verify_range_u64(values, count, idx + 1u64)
+            }
+        }
+    }
+}

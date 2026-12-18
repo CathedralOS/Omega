@@ -128,74 +128,258 @@ public data MissingImportOutcome [copy] {
     count: u64;
 }
 
-data InsertImportOutcome [copy] {
-    overflowed: bool;
+data StreamCollectState [copy] {
+    status: u8;
     count: u64;
+    strictly_sorted: bool;
 }
 
-machine insert_sorted_unique_import(
-    items: @mutable [u64],
-    current_count: u64,
+machine lower_bound_u64(
+    items: @[u64],
+    lo: u64,
+    span: u64,
     value: u64
-) -> InsertImportOutcome
+) -> u64
     reaches none
-    requires current_count <= items.length
-    ensures result.count <= items.length
+    requires lo <= items.length && span <= items.length - lo
+    ensures result <= items.length
+    terminates by span
 {
-    let insert_pos: u64 = find_pos(@items[..], current_count, 0u64, value);
-    match insert_pos < current_count && items[insert_pos] == value {
-        true -> InsertImportOutcome { overflowed: false, count: current_count },
-        false ->
-            match current_count >= items.length {
-                true -> InsertImportOutcome { overflowed: true, count: current_count },
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < items.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match items[mid] < value {
+                        true -> lower_bound_u64(items, mid + 1u64, span_m1 - half, value),
+                        false -> lower_bound_u64(items, lo, half, value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_u64(
+    items: @mutable [u64],
+    write_index: u64,
+    stop_index: u64
+)
+    reaches none
+    requires write_index < items.length
+    requires stop_index <= write_index
+    terminates by write_index - stop_index
+{
+    match write_index == stop_index {
+        true -> {},
+        false -> {
+            let prev_index: u64 = write_index - 1u64;
+            items[write_index] = items[prev_index];
+            shift_right_u64(items, prev_index, stop_index)
+        }
+    }
+}
+
+machine sift_down_u64(
+    items: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    steps_left: u64
+)
+    reaches none
+    requires heap_len <= items.length && root < heap_len
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root + root + 1u64;
+            transition left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_child: u64 = match right < heap_len {
+                        true ->
+                            match items[left] < items[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match items[root] < items[best_child] {
+                        true -> {
+                            let tmp: u64 = items[root];
+                            items[root] = items[best_child];
+                            items[best_child] = tmp;
+                            sift_down_u64(items, best_child, heap_len, steps_left - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_u64(
+    items: @mutable [u64],
+    next_root_plus_one: u64,
+    heap_len: u64
+)
+    reaches none
+    requires heap_len <= items.length && next_root_plus_one <= heap_len
+    terminates by next_root_plus_one
+{
+    transition next_root_plus_one == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root_plus_one - 1u64;
+            sift_down_u64(items, root, heap_len, 64u64);
+            build_heap_u64(items, root, heap_len)
+        }
+    }
+}
+
+machine extract_heap_u64(
+    items: @mutable [u64],
+    end_index: u64
+)
+    reaches none
+    requires end_index <= items.length
+    terminates by end_index
+{
+    transition end_index <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end_index - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            sift_down_u64(items, 0u64, last, 64u64);
+            extract_heap_u64(items, last)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    items: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    reaches none
+    requires count <= items.length && read_idx <= count && write_idx <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: u64 = items[read_idx];
+            match write_idx > 0u64 && items[write_idx - 1u64] == cur {
+                true -> dedup_sorted_u64(items, count, read_idx + 1u64, write_idx),
                 false -> {
-                    shift_right(items, current_count, insert_pos);
-                    items[insert_pos] = value;
-                    InsertImportOutcome { overflowed: false, count: current_count + 1u64 }
+                    items[write_idx] = cur;
+                    dedup_sorted_u64(items, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }
+        }
     }
+}
 
-    machine find_pos(
-        items: @[u64],
-        count: u64,
-        scan_index: u64,
-        value: u64
-    ) -> u64
-        reaches none
-        requires count <= items.length
-        requires scan_index <= count
-        ensures result <= count
-        terminates by count - scan_index
-    {
-        match scan_index == count {
-            true -> count,
-            false ->
-                match items[scan_index] >= value {
-                    true -> scan_index,
-                    false -> find_pos(items, count, scan_index + 1u64, value)
+machine sort_and_dedup_u64(
+    items: @mutable [u64],
+    count: u64
+) -> u64
+    reaches none
+    requires count <= items.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            build_heap_u64(items, count / 2u64, count);
+            extract_heap_u64(items, count);
+            dedup_sorted_u64(items, count, 0u64, 0u64)
+        }
+    }
+}
+
+machine record_import_index(
+    out_import_indices: @mutable [u64],
+    count: u64,
+    strictly_sorted: bool,
+    value: u64
+) -> StreamCollectState
+    reaches none
+    requires count <= out_import_indices.length
+    ensures result.count <= out_import_indices.length
+{
+    match count > 0u64 && out_import_indices[count - 1u64] == value {
+        true -> StreamCollectState {
+                status: IMPORT_STATUS_OK,
+                count: count,
+                strictly_sorted: strictly_sorted
+            },
+        false ->
+            match count < out_import_indices.length {
+                true -> {
+                    let next_sorted: bool = strictly_sorted && (count == 0u64 || out_import_indices[count - 1u64] < value);
+                    out_import_indices[count] = value;
+                    StreamCollectState {
+                        status: IMPORT_STATUS_OK,
+                        count: count + 1u64,
+                        strictly_sorted: next_sorted
+                    }
+                },
+                false -> {
+                    let compacted: u64 = match strictly_sorted {
+                        true -> count,
+                        false -> sort_and_dedup_u64(out_import_indices, count)
+                    };
+                    let slot: u64 = lower_bound_u64(@out_import_indices[0u64..compacted], 0u64, compacted, value);
+                    match slot < compacted && out_import_indices[slot] == value {
+                        true -> StreamCollectState {
+                                status: IMPORT_STATUS_OK,
+                                count: compacted,
+                                strictly_sorted: true
+                            },
+                        false ->
+                            match compacted >= out_import_indices.length {
+                                true -> StreamCollectState {
+                                        status: IMPORT_STATUS_CAPACITY_EXCEEDED,
+                                        count: compacted,
+                                        strictly_sorted: true
+                                    },
+                                false ->
+                                    match compacted <= out_import_indices.length / 2u64 {
+                                        true -> {
+                                            let next_sorted: bool = compacted == 0u64 || out_import_indices[compacted - 1u64] < value;
+                                            out_import_indices[compacted] = value;
+                                            StreamCollectState {
+                                                status: IMPORT_STATUS_OK,
+                                                count: compacted + 1u64,
+                                                strictly_sorted: next_sorted
+                                            }
+                                        },
+                                        false -> {
+                                            shift_right_u64(out_import_indices, compacted, slot);
+                                            out_import_indices[slot] = value;
+                                            StreamCollectState {
+                                                status: IMPORT_STATUS_OK,
+                                                count: compacted + 1u64,
+                                                strictly_sorted: true
+                                            }
+                                        }
+                                    }
+                            }
+                    }
                 }
-        }
-    }
-
-    machine shift_right(
-        items: @mutable [u64],
-        write_index: u64,
-        stop_index: u64
-    )
-        reaches none
-        requires write_index < items.length
-        requires stop_index <= write_index
-        terminates by write_index - stop_index
-    {
-        match write_index == stop_index {
-            true -> {},
-            false -> {
-                let prev_index: u64 = write_index - 1u64;
-                items[write_index] = items[prev_index];
-                shift_right(items, prev_index, stop_index)
             }
-        }
     }
 }
 
@@ -210,17 +394,19 @@ public machine require_deferred_build_imports_into(
     match sorted_links.length == 0u64 {
         true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: 0u64 },
         false -> {
-            let walk_outcome: MissingImportOutcome = walk_declarations(sorted_links, required_declarations, 0u64, out_import_indices, 0u64);
-            match walk_outcome.status != IMPORT_STATUS_OK {
-                true -> walk_outcome,
-                false ->
-                    match walk_outcome.count > 0u64 {
-                        true -> MissingImportOutcome {
-                                status: IMPORT_STATUS_MISSING_IMPORT,
-                                count: walk_outcome.count
-                            },
+            let walk_state: StreamCollectState = walk_declarations(sorted_links, required_declarations, 0u64, out_import_indices, 0u64, true);
+            match walk_state.status != IMPORT_STATUS_OK {
+                true -> MissingImportOutcome { status: walk_state.status, count: walk_state.count },
+                false -> {
+                    let final_count: u64 = match walk_state.strictly_sorted {
+                        true -> walk_state.count,
+                        false -> sort_and_dedup_u64(out_import_indices, walk_state.count)
+                    };
+                    match final_count > 0u64 {
+                        true -> MissingImportOutcome { status: IMPORT_STATUS_MISSING_IMPORT, count: final_count },
                         false -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: 0u64 }
                     }
+                }
             }
         }
     }
@@ -230,8 +416,9 @@ public machine require_deferred_build_imports_into(
         target_key: DeclarationSpanKey,
         link_index: u64,
         out_import_indices: @mutable [u64],
-        count: u64
-    ) -> MissingImportOutcome
+        count: u64,
+        strictly_sorted: bool
+    ) -> StreamCollectState
         reaches none
         requires link_index <= sorted_links.length
         requires count <= out_import_indices.length
@@ -239,16 +426,24 @@ public machine require_deferred_build_imports_into(
         terminates by sorted_links.length - link_index
     {
         match link_index == sorted_links.length {
-            true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
+            true -> StreamCollectState {
+                    status: IMPORT_STATUS_OK,
+                    count: count,
+                    strictly_sorted: strictly_sorted
+                },
             false -> {
                 let link: DeclarationImportLink = sorted_links[link_index];
                 match !span_key_equal(link.span_key, target_key) {
-                    true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
+                    true -> StreamCollectState {
+                            status: IMPORT_STATUS_OK,
+                            count: count,
+                            strictly_sorted: strictly_sorted
+                        },
                     false -> {
-                        let inserted: InsertImportOutcome = insert_sorted_unique_import(out_import_indices, count, link.import_index);
-                        match inserted.overflowed {
-                            true -> MissingImportOutcome { status: IMPORT_STATUS_CAPACITY_EXCEEDED, count: count },
-                            false -> scan_bucket(sorted_links, target_key, link_index + 1u64, out_import_indices, inserted.count)
+                        let next_state: StreamCollectState = record_import_index(out_import_indices, count, strictly_sorted, link.import_index);
+                        match next_state.status != IMPORT_STATUS_OK {
+                            true -> next_state,
+                            false -> scan_bucket(sorted_links, target_key, link_index + 1u64, out_import_indices, next_state.count, next_state.strictly_sorted)
                         }
                     }
                 }
@@ -261,8 +456,9 @@ public machine require_deferred_build_imports_into(
         required_declarations: @[DeclarationSpanKey],
         declaration_index: u64,
         out_import_indices: @mutable [u64],
-        count: u64
-    ) -> MissingImportOutcome
+        count: u64,
+        strictly_sorted: bool
+    ) -> StreamCollectState
         reaches none
         requires declaration_index <= required_declarations.length
         requires count <= out_import_indices.length
@@ -270,14 +466,26 @@ public machine require_deferred_build_imports_into(
         terminates by required_declarations.length - declaration_index
     {
         match declaration_index == required_declarations.length {
-            true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: count },
+            true -> StreamCollectState {
+                    status: IMPORT_STATUS_OK,
+                    count: count,
+                    strictly_sorted: strictly_sorted
+                },
             false -> {
                 let span_key: DeclarationSpanKey = required_declarations[declaration_index];
                 let start_index: u64 = lower_bound_link(sorted_links, span_key);
-                let bucket_outcome: MissingImportOutcome = scan_bucket(sorted_links, span_key, start_index, out_import_indices, count);
-                match bucket_outcome.status != IMPORT_STATUS_OK {
-                    true -> bucket_outcome,
-                    false -> walk_declarations(sorted_links, required_declarations, declaration_index + 1u64, out_import_indices, bucket_outcome.count)
+                let bucket_state: StreamCollectState = scan_bucket(sorted_links, span_key, start_index, out_import_indices, count, strictly_sorted);
+                match bucket_state.status != IMPORT_STATUS_OK {
+                    true -> bucket_state,
+                    false ->
+                        walk_declarations(
+                            sorted_links,
+                            required_declarations,
+                            declaration_index + 1u64,
+                            out_import_indices,
+                            bucket_state.count,
+                            bucket_state.strictly_sorted
+                        )
                 }
             }
         }
