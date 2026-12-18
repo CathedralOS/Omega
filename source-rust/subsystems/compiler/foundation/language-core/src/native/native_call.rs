@@ -105,7 +105,7 @@ impl MachineRegister {
         }
     }
 
-    pub fn architecture(self) -> Architecture {
+    pub const fn architecture(self) -> Architecture {
         match self {
             Self::X86Rax
             | Self::X86Rcx
@@ -209,4 +209,33 @@ pub fn target_platform(name: &str) -> Option<(Architecture, ObjectFormat)> {
         "wasm64_wasi" | "wasm64_freestanding" => (Wasm64, WasmModule),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Architecture, MachineRegister, NativeCallingConvention, ObjectFormat, target_platform,
+    };
+
+    #[test]
+    fn riscv64_target_platform_abi_and_register_encoding_match_contract() {
+        assert_eq!(
+            target_platform("linux_riscv64"),
+            Some((Architecture::Riscv64, ObjectFormat::Elf))
+        );
+        let abi = NativeCallingConvention::for_target(Architecture::Riscv64, ObjectFormat::Elf);
+        assert_eq!(abi, NativeCallingConvention::RiscvLp64d);
+        assert_eq!(
+            abi.integer_result_registers(),
+            &[MachineRegister::RiscvX(10), MachineRegister::RiscvX(11)]
+        );
+        let a0 = MachineRegister::RiscvX(10);
+        let fa0 = MachineRegister::RiscvF(10);
+        assert_eq!(a0.wire_class_index(), (6, 10));
+        assert_eq!(fa0.wire_class_index(), (7, 10));
+        assert_eq!(a0.codec_index(), 170);
+        assert_eq!(fa0.codec_index(), 202);
+        assert_eq!(a0.architecture(), Architecture::Riscv64);
+        assert_eq!(fa0.architecture(), Architecture::Riscv64);
+    }
 }

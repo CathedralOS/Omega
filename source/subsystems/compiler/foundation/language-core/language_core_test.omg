@@ -465,18 +465,33 @@ public machine test_native_arch_and_scratch_registers()
     let t_mac_arm: |na|::TargetPlatformResult = |na|::target_platform("macos_arm64");
     let t_win_x64: |na|::TargetPlatformResult = |na|::target_platform("windows_x86_64");
     let t_lin_x64: |na|::TargetPlatformResult = |na|::target_platform("linux_x86_64");
+    let t_lin_rv64: |na|::TargetPlatformResult = |na|::target_platform("linux_riscv64");
     let t_wasm_p2: |na|::TargetPlatformResult = |na|::target_platform("wasm32_wasi_p2");
     let t_bad: |na|::TargetPlatformResult = |na|::target_platform("plan9_mips");
 
     let abi_mac: u8 = |na|::calling_convention_for_target(t_mac_arm.architecture, t_mac_arm.object_format);
     let abi_win: u8 = |na|::calling_convention_for_target(t_win_x64.architecture, t_win_x64.object_format);
     let abi_lin: u8 = |na|::calling_convention_for_target(t_lin_x64.architecture, t_lin_x64.object_format);
+    let abi_rv: u8 = |na|::calling_convention_for_target(t_lin_rv64.architecture, t_lin_rv64.object_format);
+    let abi_rv_bad: u8 = |na|::calling_convention_for_target(|na|::ARCH_RISCV64, |na|::OBJ_MACHO);
     let abi_p2: u8 = |na|::calling_convention_for_target(t_wasm_p2.architecture, t_wasm_p2.object_format);
 
     let r_rax: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
     let r_xmm3: |na|::MachineRegister = |na|::reg_x86_xmm(3u8);
     let r_x1: |na|::MachineRegister = |na|::reg_aarch64_x(1u8);
     let r_v7: |na|::MachineRegister = |na|::reg_aarch64_v(7u8);
+    let r_rv_a0: |na|::MachineRegister = |na|::reg_riscv_x(10u8);
+    let r_rv_fa0: |na|::MachineRegister = |na|::reg_riscv_f(10u8);
+
+    let rv_ok: bool = t_lin_rv64.found && t_lin_rv64.architecture == |na|::ARCH_RISCV64 && t_lin_rv64.object_format == |na|::OBJ_ELF && abi_rv == |na|::ABI_RISCV_LP64D
+        && abi_rv_bad == |na|::ABI_INVALID && |na|::reg_codec_index(r_rv_a0) == 170u8 && |na|::reg_codec_index(r_rv_fa0) == 202u8 && |na|::reg_architecture(r_rv_a0) == |na|::ARCH_RISCV64
+        && |na|::reg_architecture(r_rv_fa0) == |na|::ARCH_RISCV64 && |na|::abi_integer_result_register_count(abi_rv) == 2u64 && |na|::abi_integer_result_register_at(
+        abi_rv,
+        0u64
+    ).wire_class == |na|::REG_CLASS_RISCV_X && |na|::abi_integer_result_register_at(abi_rv, 0u64).index == 10u8 && |na|::abi_integer_result_register_at(
+        abi_rv,
+        1u64
+    ).index == 11u8;
 
     let arch_ok: bool = t_mac_arm.found && abi_mac == |na|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |na|::ABI_MICROSOFT_X64 && t_lin_x64.found
         && abi_lin == |na|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |na|::ABI_WASM_CANONICAL && !t_bad.found && |na|::reg_codec_index(r_rax) == 0u8
@@ -500,7 +515,7 @@ public machine test_native_arch_and_scratch_registers()
         && |sr|::is_unmodeled_aarch64_scratch_view("x30") && |sr|::is_unmodeled_aarch64_scratch_view("wsp") && |sr|::is_unmodeled_aarch64_scratch_view("w29")
         && !|sr|::is_unmodeled_aarch64_scratch_view("x32") && !|sr|::is_unmodeled_aarch64_scratch_view("w0");
 
-    require_true(arch_ok && sr_ok);
+    require_true(arch_ok && rv_ok && sr_ok);
 
     machine walk_scratch(
         slot_index: u64
