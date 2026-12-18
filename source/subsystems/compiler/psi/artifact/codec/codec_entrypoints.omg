@@ -2,16 +2,23 @@
 // `source/subsystems/compiler/psi/artifact/codec`.
 
 use envelope.omg as env;
+use inspection/module_inspection.omg as mi;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as suffix;
 use publication/canonical_publish.omg as publish;
 use publication/calling_policy_requests.omg as policies;
+use publication/closed_module.omg as cm;
+use publication/entry_receipt.omg as er;
 use publication/program_interfaces.omg as interfaces;
 use publication/provider_selections.omg as providers;
 use {compiler_foundation}/semantic-records/source/identity.omg as abi_identity;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
+use {psi_publication_records}/published_entry.omg as publication;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
@@ -174,4 +181,89 @@ public machine write_program_interfaces_slice(
     machines: u64
 ) -> |bytes|::WriteResult {
     |interfaces|::write_slice(output, offset, text, schemas, schema_keys, entries, providers, provider_keys, surface_names, surface_indices, machines)
+}
+
+public machine valid_policy_slice(
+    schemas: @[|interfaces|::ServiceSchema],
+    entries: @[|interfaces|::EntryContract],
+    signatures: @[u64],
+    pool_size: u64,
+    index: u64
+) -> bool {
+    |interfaces|::valid_policy_slice(schemas, entries, signatures, pool_size, index)
+}
+
+public machine validate_programs_slice(
+    entries: @[|interfaces|::EntryContract],
+    limit: u64
+) -> bool {
+    |interfaces|::validate_programs_slice(entries, limit)
+}
+
+public machine policy_entry_slice(
+    entries: @[|interfaces|::EntryContract],
+    machine_id: u64
+) -> u64 {
+    |interfaces|::policy_entry_slice(entries, machine_id)
+}
+
+public machine policy_member_slice(
+    entries: @[|interfaces|::EntryContract],
+    id: u64
+) -> bool {
+    |interfaces|::policy_member_slice(entries, id)
+}
+
+public machine insert_schema_key_slice(
+    rows: @mutable [|interfaces|::SchemaKey],
+    index: u64,
+    key: |interfaces|::SchemaKey
+) -> bool {
+    |interfaces|::insert_schema_key_slice(rows, index, key)
+}
+
+// 7. inspection/module_inspection.omg
+public machine validate_declaration_references_with_scratch(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    visits: @mutable [|foundation|::ServiceVisit]
+) -> bool {
+    |mi|::validate_declaration_references_with_scratch(semantic, identities, counts, tables, visits)
+}
+
+public machine validate_attached_publication_with_scratch(
+    metadata: @|publication|::PublishedEntryMetadata,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    entry_scratch: @mutable [u32],
+    calling_scratch: @mutable [u32],
+    known_scratch: @mutable [u64]
+) -> bool {
+    |mi|::validate_attached_publication_with_scratch(metadata, counts, tables, entry_scratch, calling_scratch, known_scratch)
+}
+
+// 8. publication/closed_module.omg & publication/entry_receipt.omg
+public machine review_policy_bodies_into(
+    machines: @[|cm|::PolicyMachineRow],
+    ops: @[|cm|::PolicyOpRow],
+    roots: @[u64],
+    seen: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool {
+    |cm|::review_policy_bodies_into(machines, ops, roots, seen, worklist)
+}
+
+public machine attach_application_roots_into(
+    custody: @|er|::TerminalApplicationCustody,
+    view: @|cm|::ClosedTerminalModuleMeta,
+    artifact_ok: bool,
+    artifact_error: u8,
+    artifact_meta: @|cm|::ClosedTerminalModuleMeta,
+    callback_roots: @[|er|::TerminalAdmissionRoot],
+    out_roots: @mutable [|er|::TerminalAdmissionRoot],
+    out_summary: @mutable |er|::AttachedApplicationRootsSummary
+) -> u8 {
+    |er|::attach_application_roots_into(custody, view, artifact_ok, artifact_error, artifact_meta, callback_roots, out_roots, out_summary)
 }

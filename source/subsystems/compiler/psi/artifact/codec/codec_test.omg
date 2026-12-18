@@ -519,13 +519,13 @@ public machine test_build_wait_direct_graph_and_published_policy_review(
     let bad_roots: [u64; 1] = [30u64];
     mutable seen: [bool; 4];
     mutable wl: [u64; 4];
-    let good_policy_ok: bool = |cm|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @good_roots[..], @mutable seen[..], @mutable wl[..]);
+    let good_policy_ok: bool = |codec_ep|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @good_roots[..], @mutable seen[..], @mutable wl[..]);
     require_ok(good_policy_ok);
     require_ok(|cm|::admits_published_policy(@local_port, true, 10u64, @good_roots[..], true, good_policy_ok));
     // Undeclared helper 20, received module, or policy reaching prohibited op 30 fail closed.
     require_ok(!|cm|::admits_published_policy(@local_port, true, 20u64, @good_roots[..], true, good_policy_ok));
     require_ok(!|cm|::admits_published_policy(@recv_inv, true, 10u64, @good_roots[..], true, good_policy_ok));
-    require_ok(!|cm|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @bad_roots[..], @mutable seen[..], @mutable wl[..]));
+    require_ok(!|codec_ep|::review_policy_bodies_into(@policy_machines[..], @policy_ops[..], @bad_roots[..], @mutable seen[..], @mutable wl[..]));
 }
 
 public machine test_entry_receipt_and_application_custody(
@@ -741,7 +741,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
     require_ok(legacy_status == |er|::ENTRY_ERR_ROOT_CAPACITY && bufs.attached.root_count == 0u64);
 
     // Negative twins: undersized slice (71 slots for 72 roots) and zero-length slice fail closed.
-    let undersized_status: u8 = |er|::attach_application_roots_into(
+    let undersized_status: u8 = |codec_ep|::attach_application_roots_into(
         @custody_with_adapter,
         @portable_meta,
         true,
@@ -753,7 +753,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
     );
     require_ok(undersized_status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.root_count == 0u64);
 
-    let zero_slice_status: u8 = |er|::attach_application_roots_into(
+    let zero_slice_status: u8 = |codec_ep|::attach_application_roots_into(
         @custody_with_adapter,
         @portable_meta,
         true,
@@ -766,7 +766,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
     require_ok(zero_slice_status == |er|::ENTRY_ERR_ROOT_CAPACITY && summary.root_count == 0u64);
 
     // Positive run: receipt-only custody (has_composition = false) succeeds even with zero-length root slice.
-    let receipt_only_status: u8 = |er|::attach_application_roots_into(
+    let receipt_only_status: u8 = |codec_ep|::attach_application_roots_into(
         @custody_receipt_only,
         @portable_meta,
         true,
@@ -779,7 +779,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
     require_ok(receipt_only_status == |er|::ENTRY_OK && summary.root_count == 0u64 && summary.entry_receipt.present);
 
     // Positive run: 72 roots attach cleanly beyond the legacy 64-root ceiling.
-    let status: u8 = |er|::attach_application_roots_into(
+    let status: u8 = |codec_ep|::attach_application_roots_into(
         @custody_with_adapter,
         @portable_meta,
         true,
@@ -11054,7 +11054,7 @@ public machine test_program_interfaces_unbounded_slices(
     fill_140_schemas(@mutable schemas[..], @mutable schema_keys[..], surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, tc_custody, 0u64);
 
     // Negative twin 1: duplicate schema key rejected past index 128.
-    require_ok(!|interfaces|::insert_schema_key_slice(@mutable schema_keys[..], 139u64, |interfaces|::SchemaKey { declaration: 1u32, application: 1u32 }));
+    require_ok(!|codec_ep|::insert_schema_key_slice(@mutable schema_keys[..], 139u64, |interfaces|::SchemaKey { declaration: 1u32, application: 1u32 }));
 
     mutable entries: [|interfaces|::EntryContract; 80];
     mutable sigs: [u64; 160];
@@ -11062,12 +11062,12 @@ public machine test_program_interfaces_unbounded_slices(
     fill_80_entries(@mutable entries[..], @mutable sigs[..], src_digest, 0u64);
 
     // Exercise unbounded policy helpers past index 64 (at index 79).
-    require_ok(|interfaces|::valid_policy_slice(@schemas[..], @entries[..], @sigs[..], pool.length, 79u64));
-    require_ok(|interfaces|::validate_programs_slice(@entries[..], 400u64));
-    require_ok(|interfaces|::policy_entry_slice(@entries[..], entries[79u64].policy.selected) == 79u64);
-    require_ok(|interfaces|::policy_entry_slice(@entries[..], 9999u64) == 80u64);
-    require_ok(|interfaces|::policy_member_slice(@entries[..], entries[79u64].policy.end));
-    require_ok(!|interfaces|::policy_member_slice(@entries[..], 9999u64));
+    require_ok(|codec_ep|::valid_policy_slice(@schemas[..], @entries[..], @sigs[..], pool.length, 79u64));
+    require_ok(|codec_ep|::validate_programs_slice(@entries[..], 400u64));
+    require_ok(|codec_ep|::policy_entry_slice(@entries[..], entries[79u64].policy.selected) == 79u64);
+    require_ok(|codec_ep|::policy_entry_slice(@entries[..], 9999u64) == 80u64);
+    require_ok(|codec_ep|::policy_member_slice(@entries[..], entries[79u64].policy.end));
+    require_ok(!|codec_ep|::policy_member_slice(@entries[..], 9999u64));
 
     let empty_providers: [|providers|::Selection; 0] = [];
     let empty_pkeys: [|ssw|::ProviderSelectionCore; 0] = [];
@@ -11228,7 +11228,7 @@ public machine test_program_interfaces_unbounded_slices(
                     surface: surface_span,
                     custody: custody
                 };
-                require_ok(|interfaces|::insert_schema_key_slice(
+                require_ok(|codec_ep|::insert_schema_key_slice(
                     out_keys,
                     idx,
                     |interfaces|::SchemaKey {
