@@ -1,0 +1,435 @@
+//! A word emitted most-significant byte first is one byte reversal and one
+//! unaligned store on hosted AArch64. Match after address folding, when the
+//! first byte may use [base,index] and its siblings [base+index,offset].
+//!
+//! Each original write keeps its sequence or backing-span access and accepted
+//! bounds fact. Only the physical instruction changes. No gaps, speculative bytes,
+//! intervening observations or changes to control flow are allowed.
+
+use super::*;
+use selected_instructions::compaction::OriginInstructionIndex;
+use selected_instructions::{
+    SelectedInstructionKind as Kind, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+};
+
+// One extraction, descriptor read, index adjustment and store per byte.
+const WINDOW: usize = 32;
+
+fn byte_store(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Store { byte_size: 1, .. }
+            | Kind::StoreIndexed {
+                byte_size: 1,
+                byte_offset: 0,
+                scale: 1
+            }
+    )
+}
+
+fn definition(
+    rows: &[SelectedInstruction],
+    register: VirtualRegisterId,
+) -> Option<&SelectedInstruction> {
+    rows.iter().rev().take(WINDOW).find(|row| {
+        row.operands
+            .iter()
+            .any(|operand| operand.access.writes() && operand.virtual_register == register)
+    })
+}
+
+fn extraction(
+    rows: &[SelectedInstruction],
+    register: VirtualRegisterId,
+) -> Option<(VirtualRegisterId, u8)> {
+    let row = definition(rows, register)?;
+    let [input, _] = row.operands.as_slice() else {
+        return None;
+    };
+    #[allow(clippy::wildcard_enum_match_arm)] // A byte store discards all bits above bit seven.
+    let shift = match row.kind {
+        Kind::ExtractBitsU64 { shift, width: 8 } | Kind::ShiftRightU64Immediate { shift } => shift,
+        Kind::ZeroExtendU8
+        | Kind::BitwiseAndI64Mask { width: 8 }
+        | Kind::BitwiseAndI64Immediate { mask: 255 } => 0,
+        _ => return None,
+    };
+    Some((input.virtual_register, shift))
+}
+
+fn immediate_offset(
+    rows: &[SelectedInstruction],
+    index: VirtualRegisterId,
+    original: VirtualRegisterId,
+    offset: u32,
+) -> bool {
+    let Some(row) = definition(rows, index) else {
+        return false;
+    };
+    if !matches!(row.operands.as_slice(), [source, _] if source.virtual_register == original) {
+        return false;
+    }
+    #[allow(clippy::wildcard_enum_match_arm)]
+    // Only additions of a known byte displacement qualify.
+    match row.kind {
+        Kind::WrappingAddI64Immediate { offset: delta } => u32::try_from(delta) == Ok(offset),
+        Kind::ExactAddI64Immediate { immediate, .. } => {
+            integer_value_to_u64(immediate) == Some(u64::from(offset))
+        }
+        Kind::AddressOffset { byte_offset } => byte_offset == offset,
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Destination {
+    base: VirtualRegisterId,
+    index: Option<VirtualRegisterId>,
+    offset: u32,
+}
+
+impl Destination {
+    fn of(store: &SelectedInstruction) -> Option<(Self, VirtualRegisterId)> {
+        let (base, index, offset, value) = match (store.kind, store.operands.as_slice()) {
+            (
+                Kind::Store {
+                    byte_size: 1,
+                    byte_offset,
+                },
+                [base, value],
+            ) => (base, None, byte_offset, value),
+            (
+                Kind::StoreIndexed {
+                    byte_size: 1,
+                    byte_offset: 0,
+                    scale: 1,
+                },
+                [base, index, value],
+            ) => (base, Some(index.virtual_register), 0, value),
+            _ => return None,
+        };
+        Some((
+            Self {
+                base: base.virtual_register,
+                index,
+                offset,
+            },
+            value.virtual_register,
+        ))
+    }
+
+    fn matches_lane(
+        self,
+        rows: &[SelectedInstruction],
+        other: Self,
+        lane: u32,
+        descriptor: Option<Kind>,
+        after_first_store: usize,
+    ) -> bool {
+        let Some(index) = self.index else {
+            return other.index.is_none()
+                && self.base == other.base
+                && self.offset.checked_add(lane) == Some(other.offset);
+        };
+        if let Some(other_index) = other.index {
+            let same_base = self.base == other.base
+                || descriptor.is_some_and(|load| {
+                    // Only this suffix has been checked for intervening slot writes.
+                    definition(&rows[after_first_store..], other.base)
+                        .is_some_and(|row| row.kind == load)
+                });
+            return same_base && immediate_offset(rows, other_index, index, lane);
+        }
+        other.offset == lane
+            && definition(rows, other.base).is_some_and(|row| {
+                matches!(row.kind, Kind::WrappingAddI64 | Kind::ByteViewAddress)
+                    && matches!(row.operands.as_slice(), [left, right, _]
+                    if (left.virtual_register, right.virtual_register) == (self.base, index)
+                        || (right.virtual_register, left.virtual_register) == (self.base, index))
+            })
+    }
+}
+
+struct WordStore {
+    word: VirtualRegisterId,
+    width: u8,
+    stores: [usize; 8],
+}
+
+struct Facts<'input> {
+    accesses: Vec<&'input SelectedMemoryAccess>,
+    origins: OriginInstructionIndex,
+    multiple_definitions: VregSet,
+}
+
+#[derive(PartialEq, Eq)]
+struct WriteTarget {
+    place: semantic_vocabulary::PlaceId,
+    byte_count: u32,
+    inline_site: Option<(
+        semantic_vocabulary::MachineId,
+        semantic_vocabulary::OperationId,
+    )>,
+}
+
+impl Facts<'_> {
+    fn write(&self, store: &SelectedInstruction) -> Option<WriteTarget> {
+        let start = self
+            .accesses
+            .partition_point(|access| access.instruction < store.id);
+        let access = self.accesses.get(start)?;
+        let SelectedMemoryAccessOrigin::Operation(operation) = access.origin else {
+            return None;
+        };
+        // A borrowed subview records its backing root and dynamic extent.
+        // The selected store supplies the physical width in both forms.
+        // Each store can measure length afresh. Preserve each length and fact
+        // independently and establish adjacency from the actual addresses.
+        (access.instruction == store.id
+            && self
+                .accesses
+                .get(start + 1)
+                .is_none_or(|next| next.instruction != store.id)
+            && access.byte_offset == 0
+            && matches!(
+                (access.role, access.byte_count),
+                (SelectedMemoryAccessRole::WriteByteSequence { .. }, 1)
+                    | (SelectedMemoryAccessRole::WriteByteSpan { .. }, 0)
+            )
+            && store.provenance.operations.contains(&operation)
+            && !self.origins.has_any(store.id))
+        .then_some(WriteTarget {
+            place: access.place,
+            byte_count: access.byte_count,
+            inline_site: store
+                .provenance
+                .inlined_machine()
+                .map(|machine| (machine, operation)),
+        })
+    }
+
+    fn match_word(&self, rows: &[SelectedInstruction], start: usize) -> Option<WordStore> {
+        let first = &rows[start];
+        let (destination, high_byte) = Destination::of(first)?;
+        let (word, shift) = extraction(&rows[..start], high_byte)?;
+        let width = match shift {
+            56 => 8,
+            24 => 4,
+            _ => return None,
+        };
+        // All extractions can precede the first store. The original word must
+        // still denote their input when the reversal replaces that store.
+        if self.multiple_definitions.contains(&word)
+            || !destination.offset.is_multiple_of(u32::from(width))
+        {
+            return None;
+        }
+        let target = self.write(first)?;
+        // A byte write through a block's view mutates its backing, never the
+        // compiler-private slot holding that view's pointer and length.
+        let descriptor = definition(&rows[start.saturating_sub(1)..start], destination.base)
+            .map(|row| row.kind)
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    Kind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(
+                            LocalStorageSlotId::StructuralBlockParameter { .. }
+                        ),
+                        byte_offset: 0,
+                    }
+                )
+            });
+        let mut stores = [start; 8];
+        let mut lane = 0u8;
+        for (position, row) in rows.iter().enumerate().skip(start).take(WINDOW) {
+            if !row.provenance.edges.is_empty()
+                || !row.implicit_defs.is_empty()
+                // A frame load reads SP. It stays in place until ordinary
+                // dead-code elimination proves its loaded pointer unused.
+                || (!row.implicit_uses.is_empty() && Some(row.kind) != descriptor)
+                || !row.clobbers.is_empty()
+                || row.operands.iter().any(|operand| {
+                    operand.fixed_view.is_some()
+                        || operand.tied_to.is_some()
+                        || self
+                            .multiple_definitions
+                            .contains(&operand.virtual_register)
+                })
+            {
+                return None;
+            }
+            if !byte_store(row.kind) {
+                if !matches!(
+                    row.kind,
+                    Kind::ExtractBitsU64 { .. }
+                        | Kind::ShiftRightU64Immediate { .. }
+                        | Kind::ZeroExtendU8
+                        | Kind::BitwiseAndI64Mask { .. }
+                        | Kind::BitwiseAndI64Immediate { .. }
+                        | Kind::ExactAddI64Immediate { .. }
+                        | Kind::WrappingAddI64Immediate { .. }
+                        | Kind::AddressOffset { .. }
+                ) && Some(row.kind) != descriptor
+                {
+                    return None;
+                }
+                continue;
+            }
+            let (address, byte) = Destination::of(row)?;
+            let expected_shift = shift - lane * 8;
+            if self.write(row)? != target
+                || (lane != 0
+                    && !destination.matches_lane(
+                        &rows[..position],
+                        address,
+                        u32::from(lane),
+                        descriptor,
+                        start + 1,
+                    ))
+                || (!(expected_shift == 0 && byte == word)
+                    && extraction(&rows[..position], byte) != Some((word, expected_shift)))
+            {
+                return None;
+            }
+            stores[usize::from(lane)] = position;
+            lane += 1;
+            if lane == width {
+                return Some(WordStore {
+                    word,
+                    width,
+                    stores,
+                });
+            }
+        }
+        None
+    }
+}
+
+pub(super) fn fuse(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> bool {
+    if environment.target().architecture != target::Architecture::Aarch64
+        || !target::NativeTarget::hosted_targets().contains(&environment.target())
+        || !function.normalized_foreign_calls.is_empty()
+        || !function.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .filter(|row| byte_store(row.kind))
+                .nth(3)
+                .is_some()
+        })
+    {
+        return false;
+    }
+    let Some(reverse) = environment.constraint(keys.copy_i64) else {
+        return false;
+    };
+    let mut accesses: Vec<_> = function.memory_accesses.iter().collect();
+    if !accesses.is_sorted_by_key(|access| access.instruction) {
+        accesses.sort_unstable_by_key(|access| access.instruction);
+    }
+    let facts = Facts {
+        accesses,
+        origins: OriginInstructionIndex::from_function(function),
+        multiple_definitions: collect_multi_def_vregs(function),
+    };
+    let (_, settled) = cleanup::collect_settled_blocks(function);
+    let mut plans = Vec::new();
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        if settled.contains(block.id.0) {
+            continue;
+        }
+        let mut start = 0;
+        while start < block.instructions.len() {
+            if byte_store(block.instructions[start].kind)
+                && let Some(plan) = facts.match_word(&block.instructions, start)
+            {
+                start = plan.stores[usize::from(plan.width) - 1] + 1;
+                plans.push((block_index, plan));
+            } else {
+                start += 1;
+            }
+        }
+    }
+    if plans.is_empty() {
+        return false;
+    }
+    let mut remap = selected_instructions::scratch::StampMap::new();
+    for (block_index, plan) in plans {
+        let stores = &plan.stores[..usize::from(plan.width)];
+        let first = stores[0];
+        let last = stores[stores.len() - 1];
+        let Ok(register) = u32::try_from(function.virtual_registers.len()) else {
+            continue;
+        };
+        let Ok(integer) = IntegerType::new(IntegerSign::Unsigned, u16::from(plan.width) * 8) else {
+            continue;
+        };
+        let result = VirtualRegisterId(register);
+        let mut store = function.blocks[block_index].instructions[first].clone();
+        let reverse_id = store.id;
+        let (Kind::Store { byte_size, .. } | Kind::StoreIndexed { byte_size, .. }) =
+            &mut store.kind
+        else {
+            continue;
+        };
+        let Some(payload) = store.operands.last_mut() else {
+            continue;
+        };
+        *byte_size = plan.width;
+        payload.virtual_register = result;
+        function.virtual_registers.push(VirtualRegister {
+            id: result,
+            scalar_type: ScalarType::Integer(integer),
+            class: reverse.operands[1].class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: reverse_id,
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+        let rows = &mut function.blocks[block_index].instructions;
+        store.id = rows[last].id;
+        store.provenance = std::mem::take(&mut rows[last].provenance);
+        for &index in stores[..stores.len() - 1].iter().rev() {
+            remap.insert(rows[index].id.0, store.id);
+            cleanup::merge_provenance_into(
+                &mut store.provenance,
+                std::mem::take(&mut rows[index].provenance),
+            );
+        }
+        rows[first] = SelectedInstruction {
+            id: reverse_id,
+            kind: if plan.width == 8 {
+                Kind::SwapBytesU64
+            } else {
+                Kind::SwapBytesU32
+            },
+            constraint: keys.copy_i64,
+            operands: make_operands(reverse, &[plan.word, result]),
+            implicit_uses: reverse.implicit_uses.clone(),
+            implicit_defs: reverse.implicit_defs.clone(),
+            clobbers: reverse.clobbers.clone(),
+            provenance: Default::default(),
+        };
+        rows[last] = store;
+    }
+    for access in &mut function.memory_accesses {
+        if let Some(&store) = remap.get(access.instruction.0) {
+            access.instruction = store;
+        }
+    }
+    for block in &mut function.blocks {
+        block
+            .instructions
+            .retain(|row| !byte_store(row.kind) || !remap.contains_key(row.id.0));
+    }
+    run_baseline_dce(function);
+    reconcile_memory_accesses_with(function, |_| None, |_| false);
+    true
+}
