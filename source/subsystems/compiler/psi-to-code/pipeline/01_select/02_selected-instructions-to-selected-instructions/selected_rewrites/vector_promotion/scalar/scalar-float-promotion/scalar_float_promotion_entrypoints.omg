@@ -16,3 +16,16 @@ public machine scalar_float_promotion_is_supported_binary(
 ) -> bool {
     |sfp|::is_supported_binary(op)
 }
+
+public machine scalar_float_promotion_compute_rpo_into(
+    blocks: @[|sfp|::CfgBlockEdges],
+    block_count: u64,
+    entry_idx: u64,
+    out_rpo: @mutable [u32],
+    visited_scratch: @mutable [bool],
+    stack_node_scratch: @mutable [u64],
+    stack_expanded_scratch: @mutable [bool],
+    post_order_scratch: @mutable [u32]
+) -> u64 {
+    |sfp|::compute_rpo_into(blocks, block_count, entry_idx, out_rpo, visited_scratch, stack_node_scratch, stack_expanded_scratch, post_order_scratch)
+}
