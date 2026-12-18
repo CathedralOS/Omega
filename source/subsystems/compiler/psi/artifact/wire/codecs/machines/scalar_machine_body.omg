@@ -2,8 +2,7 @@ use codecs/machines/record_results.omg as returns;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use codecs/machines/scalar_policies.omg as policies;
 use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
-use codecs/machines/integer_predicates.omg as predicates;
-use codecs/machines/record_requirements.omg as record_rules;
+use codecs/machines/record_constructors.omg as constructors;
 use codecs/machines/structural_guarantees.omg as guarantees;
 use foundation_validation/foundation_validation.omg as foundation;
 use codecs/layout/record_write_frames.omg as frames;
@@ -297,6 +296,7 @@ public data ScalarOperation [copy] {
     // Derived only after checking operand visibility. Never read from the wire.
     result_interval: |ranges|::ScalarInterval;
     returned: |returns|::Span;
+    constructor: |constructors|::Obligation;
     runtime_index: RuntimeIndex;
     id: u64;
     result: ScalarValue;
@@ -380,6 +380,7 @@ public data FieldLayout [copy] {
     // Materialize at construction so the frame dominates every indexed load.
     array_storage: [bool; |sets|::CAPACITY];
     fields: [ScalarType; 64];
+    field_ids: [u64; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
     element_sources: [u16; 64];
@@ -415,6 +416,17 @@ machine field_layout(
             match index < locals.total && index < out.fields.length && index < locals.scalars.length {
                 true -> {
                     out.fields[index] = admitted_type(locals.scalars[index]);
+                    let slot: u64 = |local_records|::member_start(locals, index);
+                    match slot < locals.member_count && slot < locals.members.length && index < out.field_ids.length {
+                        true -> {
+                            let member: |local_records|::Member = locals.members[slot];
+                            out.field_ids[index] = match member.first == index && member.width == 1 && member.storage == 0 {
+                                true -> member.id,
+                                false -> 0
+                            };
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -1450,6 +1462,7 @@ machine read_operations(
                         (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
+                        !|constructors|::retain(locals, @mutable op) -> false,
                         !admit_operation(body, op, arguments.length, boundary) -> false,
                         _ -> {
                             rows[op_index] = op;
@@ -1486,6 +1499,7 @@ machine admit_operation(
                 },
                 false -> {}
             };
+            body.has_data_obligations = body.has_data_obligations || op.constructor.clauses.end != 0;
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_installed_call = body.has_installed_call || boundary;
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
@@ -3367,7 +3381,7 @@ machine normal_clauses(
     table: @mutable ScalarBlocks,
     arguments: @[u64],
     params: @[ScalarValue],
-    ops: @[ScalarOperation],
+    ops: @mutable [ScalarOperation],
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     body: @mutable ScalarBodyResult
@@ -3380,6 +3394,7 @@ machine normal_clauses(
         body.record_result.reference -> false,
         body.record_result.storage != 0 -> {
             let start: u64 = pos.offset;
+            local_ranges(bytes, body, table, arguments, params, ops, 0);
             structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, 0, false)
         },
         !body.declared_must_crash && (result.id == 0 || !full.valid) -> false,
@@ -5639,9 +5654,10 @@ public machine read_for_target(
         ContractSpans { .. }
     );
     // Standalone clients do not link callee contracts.
-    body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0;
+    body.ok = body.ok && body.requirements.count == 0 && body.first_call_obligation == 0 && !body.has_data_obligations;
     match body.ok && body.result_bound.present && body.parameter_count <= parameters.length && body.operation_count <= operations.length {
         true -> {
+            local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], 0);
             body.ok = proves_normal_bound(bytes, @body, table, parameters, operations, arguments);
         },
         false -> {}
@@ -5695,7 +5711,6 @@ public machine read_with_records(
         result_bound: ResultBound { .. },
         ..
     };
-    mutable data_obligations: bool;
     mutable bindings: |policies|::Bindings;
     mutable tails: TailSites;
     mutable arrays: ArrayDefinitions;
@@ -5723,15 +5738,12 @@ public machine read_with_records(
         !|policies|::resolve(bytes, identities, qualifications, machine_id, @mutable bindings) -> body,
         !check_values(@mutable bindings, bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) || !|policies|::complete(@bindings) ->
             body,
-        (locals.has_requirements || body.result_bound.present) && !local_ranges(@mutable data_obligations, bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
-            body,
-        !normal_clauses(@locals, table, arguments, @parameters[..body.parameter_count], @operations[..body.operation_count], bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) ->
+        !normal_clauses(@locals, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) ->
             body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
-            body.has_data_obligations = data_obligations;
             body.layout.array_storage = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
@@ -6225,114 +6237,27 @@ public machine result_interval(
     }
 }
 
-// Compute facts available without trusting any callee. Each constructor
-// must satisfy its declaration before an alias can acquire those facts.
+// Standalone scalar proofs and structural return checks use only local
+// facts. The graph checks each constructor after linking its producers.
 machine local_ranges(
-    checked: @mutable bool,
     bytes: @[u8],
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
     arguments: @[u64],
     params: @[ScalarValue],
     ops: @mutable [ScalarOperation],
-    locals: @|local_records|::Locals,
     index: u64
-) -> bool
+)
     requires index <= ops.length
     terminates by ops.length - index
 {
     transition index < ops.length {
-        false -> true,
+        false -> {},
         true -> {
             let op: ScalarOperation = ops[index];
             let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], op);
             ops[index].result_interval = value;
-            transition {
-                (case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(checked, bytes, body, table, arguments, params, @ops[..index], locals, op) ->
-                    false,
-                _ -> local_ranges(checked, bytes, body, table, arguments, params, ops, locals, index + 1)
-            }
-        }
-    }
-}
-
-machine proves_record(
-    checked: @mutable bool,
-    bytes: @[u8],
-    body: @ScalarBodyResult,
-    table: @ScalarBlocks,
-    arguments: @[u64],
-    params: @[ScalarValue],
-    prior: @[ScalarOperation],
-    locals: @|local_records|::Locals,
-    op: ScalarOperation
-) -> bool {
-    mutable fields: [|predicates|::Field; 64];
-    transition {
-        op.left == 0 || op.left > locals.slots.length -> false,
-        _ -> {
-            let home: |local_records|::Place = locals.slots[op.left - 1];
-            let span: |local_records|::Requirements = home.requirements;
-            let selected: u64 = match case_constructor(op.kind) {
-                true -> op.right,
-                false -> 0
-            };
-            let count: u64 = match selected != 0 {
-                true -> op.argument_count,
-                false -> home.count
-            };
-            transition {
-                span.end == 0 -> true,
-                (home.case_count != 0) != (selected != 0) -> false,
-                span.start >= span.end || span.end > bytes.length || count > fields.length -> false,
-                !bind(bytes, body, table, arguments, params, prior, locals, op, home, @mutable fields[..count], 0) -> false,
-                !|record_rules|::proves(@bytes[span.start..span.end], selected, @fields[..count]) -> false,
-                _ -> {
-                    // Rust installs DataDomain obligations per constructor.
-                    // Only an actual, checked clause can account for an owner.
-                    $checked = true;
-                    true
-                }
-            }
-        }
-    }
-
-    machine bind(
-        bytes: @[u8],
-        body: @ScalarBodyResult,
-        table: @ScalarBlocks,
-        arguments: @[u64],
-        params: @[ScalarValue],
-        prior: @[ScalarOperation],
-        locals: @|local_records|::Locals,
-        op: ScalarOperation,
-        home: |local_records|::Place,
-        fields: @mutable [|predicates|::Field],
-        index: u64
-    ) -> bool
-        requires index <= fields.length
-        terminates by fields.length - index
-    {
-        let position: u64 = match case_constructor(op.kind) {
-            true -> op.constant_high +| index,
-            false -> index
-        };
-        let slot: u64 = |local_records|::member_start(locals, home.first +| position);
-        let arg: u64 = op.argument_start +| index;
-        transition {
-            index == fields.length -> true,
-            position >= home.count || slot >= locals.members.length || slot >= locals.member_count -> false,
-            locals.members[slot].storage != 0 || locals.members[slot].width != 1 -> false,
-            op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && (arg >= arguments.length || index >= op.argument_count) -> false,
-            _ -> {
-                let ty: ScalarType = local_field_type(@body.layout, op.left, position);
-                let value: |ranges|::ScalarInterval = match op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && arg < arguments.length {
-                    true -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
-                    false -> literal_range(0, ty)
-                };
-                fields[index] = |predicates|::Field { id: locals.members[slot].id, value: value };
-                bind(bytes, body, table, arguments, params, prior, locals, op, home, fields, index + 1)
-            }
+            local_ranges(bytes, body, table, arguments, params, ops, index + 1)
         }
     }
 }

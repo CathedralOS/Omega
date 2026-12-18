@@ -1,3 +1,4 @@
+use codecs/machines/record_constructors.omg as constructors;
 use codecs/machines/closed_callbacks.omg as callbacks;
 use {psi_callable_encoding}/machine_declarations.omg as decl;
 use codecs/machines/scalar_policies.omg as policies;
@@ -3981,6 +3982,59 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     bound[27] = 2;
     bound[14] = 2;
     require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
+}
+
+// The checked record clause is field 2 <= 60. A call result supplies
+// the initializer only after its own contract has been linked.
+public machine test_constructor_checks_the_linked_argument_interval()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable bound: [u8; 63];
+    require_true(|bytes|::write_bytes(
+        @mutable bound[..],
+        0,
+        "\x01\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x01\x20\0\x01\0\0\0\x03\x01\x20\0\x01\x3c\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::signed_type(32);
+    mutable caller: |body|::ScalarBodyResult;
+    caller.layout.fields[3] = word;
+    caller.layout.field_ids[3] = 2;
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        first: 3,
+        count: 1,
+        requirements: |homes|::Requirements { start: 0, end: bound.length },
+        ..
+    };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 1,
+        argument_count: 1,
+        ..
+    };
+    require_true(|constructors|::retain(@locals, @mutable op));
+    require_true(op.constructor.count == 1 && op.constructor.first == 3);
+    let args: [u64; 1] = [7];
+    mutable params: [|body|::ScalarValue; 1];
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    mutable prior: [|body|::ScalarOperation; 1];
+    prior[0] = |body|::ScalarOperation {
+        kind: |body|::SCALAR_CALL,
+        result: |body|::ScalarValue { id: 7, scalar_type: word },
+        ..
+    };
+    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    prior[0].result_interval = |ranges|::full_range(word);
+    prior[0].result_interval.hi = 60;
+    require_true(|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    prior[0].result_interval.hi = 61;
+    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
+    prior[0].result_interval.hi = 60;
+    caller.layout.field_ids[3] = 1;
+    require_true(!|constructors|::proves(@bound[..], @caller, @table, @args[..], @params[..0], @prior[..], op));
 }
 
 // Rust integer_multiple_remainder/parameter, semantic bytes 86323..86403.

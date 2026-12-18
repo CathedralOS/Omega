@@ -84,16 +84,16 @@ machine bind(
     terminates by fields.length - index
 {
     let home: |homes|::Place = locals.slots[source - 1];
-    let slot: u64 = |homes|::member_start(locals, home.first +| index);
+    let slot: u64 = home.first +| index;
     transition {
         index == fields.length -> true,
-        home.count != fields.length || home.case_count != 0 || slot >= locals.member_count || slot >= locals.members.length -> false,
-        locals.members[slot].storage != 0 || locals.members[slot].width != 1 -> false,
+        home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_ids.length -> false,
+        body.layout.field_ids[slot] == 0 -> false,
         _ -> {
             let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
             let term: |conditions|::Term = |sources|::source(table, body, arguments, prior, source, index, block);
             let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, body, arguments, params, prior);
-            fields[index] = |predicates|::Field { id: locals.members[slot].id, value: value };
+            fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
             transition value.valid && |scalar|::same_type(ty, value.ty) {
                 true -> bind(locals, table, params, prior, arguments, body, fields, block, source, index + 1),
                 false -> false

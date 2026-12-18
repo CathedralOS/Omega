@@ -306,7 +306,6 @@ public data Member [copy] {
 }
 
 public data Locals {
-    has_requirements: bool;
     arrivals: [BlockRoot; 512];
     arrival_count: u64;
     // Mutable loans have both permissions. Shared and write-only loans have one.
@@ -395,7 +394,6 @@ public machine declarations(
     locals.parameter_fields = 0;
     locals.wire_base = first;
     locals.result_place = 0;
-    locals.has_requirements = false;
     locals.open_reference = 0;
     locals.return_sources = |sets|::PlaceSet { .. };
     locals.forwards_result = false;
@@ -811,7 +809,6 @@ machine read_storage(
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
             place.requirements = requirements(@row);
-            locals.has_requirements = locals.has_requirements || row.header.shape.declares_requires;
             place.first_case = locals.case_count;
             place.case_count = row.case_count;
             transition {
@@ -916,7 +913,6 @@ machine read_slots(
             let input: @[u8] = @bytes[..row.payload_end];
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
             let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
-            locals.has_requirements = locals.has_requirements || h.shape.declares_requires;
             n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(
                 bytes,
                 records,

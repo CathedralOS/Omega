@@ -1,0 +1,104 @@
+// A construction owns its data-domain clauses and an ordered span of
+// declared scalar leaves. Keep the declaration identities at decode time.
+// The values of those leaves are known only after linking earlier calls.
+use codecs/layout/native_record_places.omg as homes;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/integer_predicates.omg as predicates;
+use codecs/machines/record_requirements.omg as rules;
+use codecs/machines/operand_ranges.omg;
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/structural/structural_operation_encode.omg as structural;
+
+public data Obligation [copy] {
+    clauses: |homes|::Requirements;
+    first: u64;
+    count: u64;
+}
+
+public machine retain(
+    locals: @|homes|::Locals,
+    op: @mutable |scalar|::ScalarOperation
+) -> bool {
+    let tagged: bool = |scalar|::case_constructor(op.kind);
+    transition {
+        !tagged && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+        op.left == 0 || op.left > locals.slots.length -> false,
+        _ -> {
+            let home: |homes|::Place = locals.slots[op.left - 1];
+            let offset: u64 = match tagged {
+                true -> op.constant_high,
+                false -> 0
+            };
+            let count: u64 = match tagged {
+                true -> op.argument_count,
+                false -> home.count
+            };
+            let first: u64 = home.first +| offset;
+            transition {
+                home.requirements.end == 0 -> true,
+                (home.case_count != 0) != tagged || (tagged && op.right == 0) -> false,
+                offset > home.count || count > home.count - offset -> false,
+                _ -> {
+                    op.constructor = Obligation { clauses: home.requirements, first: first, count: count };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine proves(
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    op: |scalar|::ScalarOperation
+) -> bool {
+    let check: Obligation = op.constructor;
+    let span: |homes|::Requirements = check.clauses;
+    let selected: u64 = match |scalar|::case_constructor(op.kind) {
+        true -> op.right,
+        false -> 0
+    };
+    mutable fields: [|predicates|::Field; 64];
+    transition {
+        span.end == 0 -> true,
+        span.start >= span.end || span.end > bytes.length || check.count > fields.length -> false,
+        !bind(body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
+        _ -> |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
+    }
+
+    machine bind(
+        body: @|scalar|::ScalarBodyResult,
+        table: @|scalar|::ScalarBlocks,
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        op: |scalar|::ScalarOperation,
+        fields: @mutable [|predicates|::Field],
+        index: u64
+    ) -> bool
+        requires index <= fields.length
+        terminates by fields.length - index
+    {
+        let slot: u64 = op.constructor.first +| index;
+        let arg: u64 = op.argument_start +| index;
+        let zero: bool = op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+        transition {
+            index == fields.length -> true,
+            slot >= body.layout.field_ids.length || slot >= body.layout.fields.length || body.layout.field_ids[slot] == 0 -> false,
+            !zero && (arg >= arguments.length || index >= op.argument_count) -> false,
+            _ -> {
+                let ty: |scalar|::ScalarType = body.layout.fields[slot];
+                let value: |ranges|::ScalarInterval = match !zero && arg < arguments.length {
+                    true -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
+                    false -> |scalar|::literal_range(0, ty)
+                };
+                fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
+                bind(body, table, arguments, params, prior, op, fields, index + 1)
+            }
+        }
+    }
+}
