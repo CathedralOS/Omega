@@ -1,0 +1,152 @@
+// Package facade wiring all sibling `representations/lowered-program` modules
+// (`lowered_program_ir.omg` and `lowered_program_subpackages.omg`).
+use lowered_program_ir.omg as ir;
+use lowered_program_subpackages.omg as sub;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
+use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
+use control_flow/edges.omg as lp_edges;
+use proofs/knowledge.omg as lp_know;
+use proofs/propositions.omg as lp_prop;
+use values/bindings.omg as lp_bind;
+use values/machine_values.omg as lp_mv;
+use values/names.omg as lp_names;
+use values/values.omg as lp_val;
+
+// lowered_program_ir.omg
+
+public machine needs_exact_arithmetic_proof(
+    instruction: |ir|::LoweredInst
+) -> bool {
+    |ir|::needs_exact_arithmetic_proof(instruction)
+}
+
+public machine field_range_holds(
+    bound: |ir|::FieldBound,
+    low: i128,
+    high: i128
+) -> bool {
+    |ir|::field_range_holds(bound, low, high)
+}
+
+public machine is_ok(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::is_ok(program)
+}
+
+public machine init_lowered_program(
+    program: @mutable |ir|::LoweredProgram
+) {
+    |ir|::init_lowered_program(program);
+}
+
+public machine comparison_index_ready(
+    program: @|ir|::LoweredProgram
+) -> bool {
+    |ir|::comparison_index_ready(program)
+}
+
+public machine crash_route_index_ready(
+    program: @|ir|::LoweredProgram,
+    require_unconditional: bool
+) -> bool {
+    |ir|::crash_route_index_ready(program, require_unconditional)
+}
+
+// lowered_program_subpackages.omg
+
+public machine lp_call_closure_is_analyzable(
+    has_callbacks: bool,
+    has_interrupts: bool,
+    has_task_activations: bool
+) -> bool {
+    |sub|::lp_call_closure_is_analyzable(has_callbacks, has_interrupts, has_task_activations)
+}
+
+public machine lp_lookup_width_type(
+    identity: u64,
+    catalog_ids: @[u64],
+    referent_ids: @[u64]
+) -> |lp_wi|::CatalogLookup {
+    |sub|::lp_lookup_width_type(identity, catalog_ids, referent_ids)
+}
+
+public machine lp_classify_formal_scalar(
+    scalar: bool,
+    erased: bool,
+    has_borrow: bool,
+    borrowed_width: u64
+) -> |lp_cm|::FormalShape {
+    |sub|::lp_classify_formal_scalar(scalar, erased, has_borrow, borrowed_width)
+}
+
+public machine lp_edge_row_init(
+    row: @mutable |lp_edges|::EdgeRow,
+    source: u64,
+    destination: |lp_edges|::Destination
+) {
+    |sub|::lp_edge_row_init(row, source, destination);
+}
+
+public machine lp_unproved_cause_is_incomplete(
+    cause: u8
+) -> bool {
+    |sub|::lp_unproved_cause_is_incomplete(cause)
+}
+
+public machine lp_knowledge_init(
+    mk: @mutable |lp_know|::MachineKnowledge
+)
+    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64
+{
+    |sub|::lp_knowledge_init(mk);
+}
+
+public machine lp_obligation_kind_is_conserved(
+    kind: u8
+) -> bool {
+    |sub|::lp_obligation_kind_is_conserved(kind)
+}
+
+public machine lp_prop_span_empty(
+) -> |lp_prop|::PropSpan {
+    |sub|::lp_prop_span_empty()
+}
+
+public machine lp_prop_arena_hash_u64(
+    v: u64
+) -> u64 {
+    |sub|::lp_prop_arena_hash_u64(v)
+}
+
+public machine lp_place_segment_cmp(
+    a: |lp_bind|::PlaceSegment,
+    b: |lp_bind|::PlaceSegment
+) -> u8 {
+    |sub|::lp_place_segment_cmp(a, b)
+}
+
+public machine lp_machine_value_is_storage_observation(
+    row: |lp_mv|::ValueRow
+) -> bool {
+    |sub|::lp_machine_value_is_storage_observation(row)
+}
+
+public machine lp_names_init(
+    names: @mutable |lp_names|::MachineNames
+) {
+    |sub|::lp_names_init(names);
+}
+
+public machine lp_names_intern_text(
+    names: @mutable |lp_names|::MachineNames,
+    value: @[u8]
+) -> |lp_names|::NameSpan {
+    |sub|::lp_names_intern_text(names, value)
+}
+
+public machine lp_value_origin_is_storage_observation(
+    origin: |lp_val|::ValueOrigin
+) -> bool {
+    |sub|::lp_value_origin_is_storage_observation(origin)
+}

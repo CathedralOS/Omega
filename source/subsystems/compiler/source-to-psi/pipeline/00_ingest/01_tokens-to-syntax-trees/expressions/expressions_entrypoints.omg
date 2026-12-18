@@ -1,0 +1,93 @@
+// Package facade wiring all sibling Stage 01 `expressions` modules (`context.omg`, `parse.omg`).
+use context.omg as ctx;
+use parse.omg as prs;
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+// context.omg
+
+public machine ctx_allows_struct_literal(
+    ctx_val: u8
+) -> bool {
+    |ctx|::ctx_allows_struct_literal(ctx_val)
+}
+
+public machine ctx_allows_membership(
+    ctx_val: u8
+) -> bool {
+    |ctx|::ctx_allows_membership(ctx_val)
+}
+
+public machine ctx_allows_type_expression(
+    ctx_val: u8
+) -> bool {
+    |ctx|::ctx_allows_type_expression(ctx_val)
+}
+
+public machine ctx_boolean(
+    ctx_val: u8
+) -> u8 {
+    |ctx|::ctx_boolean(ctx_val)
+}
+
+public machine ctx_allows_logical_subject(
+    ctx_val: u8
+) -> bool {
+    |ctx|::ctx_allows_logical_subject(ctx_val)
+}
+
+public machine ctx_value(
+    ctx_val: u8
+) -> u8 {
+    |ctx|::ctx_value(ctx_val)
+}
+
+public machine ctx_grouped(
+    ctx_val: u8
+) -> u8 {
+    |ctx|::ctx_grouped(ctx_val)
+}
+
+// parse.omg
+
+public machine type_message(
+    issue: |prs|::TypeIssue
+) -> @[u8] {
+    |prs|::type_message(issue)
+}
+
+public machine error_message(
+    issue: |prs|::ExpressionError
+) -> @[u8] {
+    |prs|::error_message(issue)
+}
+
+public machine advance(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable |prs|::ExpressionStack,
+    step: |prs|::Step
+) -> |prs|::Step {
+    |prs|::advance(source, stream, generation, table, types, stack, step)
+}
+
+public machine push_value(
+    lists: @mutable |prs|::ExpressionLists,
+    pending: @mutable [|rel|::PageHandle],
+    value: |rel|::PageHandle
+) -> bool {
+    |prs|::push_value(lists, pending, value)
+}
+
+public machine starts_positional_arm(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    |prs|::starts_positional_arm(stream, cursor)
+}

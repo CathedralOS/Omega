@@ -1,3 +1,5 @@
+use lowered_program_entrypoints.omg as ep;
+use lowered_program_ir.omg as lpir;
 use lowered_program_subpackages.omg as sub;
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as lp_cm;
 use {lowered_program_width_inventory}/width_inventory.omg as lp_wi;
@@ -137,4 +139,20 @@ public machine test_wired_all_lowered_program_modules()
     // 10. values/values.omg
     let vo: |lp_val|::ValueOrigin = |lp_val|::ValueOrigin { kind: 0u8, .. };
     assert_true(!|sub|::lp_value_origin_is_storage_observation(vo));
+}
+
+public machine test_wired_all_lowered_program_entrypoints()
+    satisfies LoweredProgramSubpackagesTests::run
+    crashes? Trap
+{
+    // lowered_program_ir.omg through facade
+    let exact_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 0u64, .. };
+    let wrapped_add: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_ADD, imm_u64: 1u64, .. };
+    assert_true(|ep|::needs_exact_arithmetic_proof(exact_add));
+    assert_true(!|ep|::needs_exact_arithmetic_proof(wrapped_add));
+
+    // lowered_program_subpackages.omg through facade
+    assert_true(|ep|::lp_call_closure_is_analyzable(false, false, false));
+    assert_true(!|ep|::lp_call_closure_is_analyzable(true, false, false));
+    assert_true(|ep|::lp_prop_arena_hash_u64(42u64) != 0u64);
 }

@@ -1,0 +1,123 @@
+// Package facade wiring all sibling `psi/verify` modules (`verify.omg`, `aspects.omg`, `refusals.omg`).
+use aspects.omg as asp;
+use refusals.omg as ref;
+use verify.omg as ver;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_publication_records}/checked_program_entry.omg;
+use {psi_publication_records}/published_entry.omg;
+use {psi_proof_evidence}/proof_evidence.omg;
+
+// refusals.omg
+
+public machine refusal_code(
+    reason: |ref|::VerifyRefusal
+) -> u8 {
+    |ref|::refusal_code(reason)
+}
+
+// verify.omg
+
+public machine target_entry(
+    target: @[u8]
+) -> |ver|::EntryRequirement {
+    |ver|::target_entry(target)
+}
+
+public machine default_host_verify_policy(
+) -> |ver|::PsiVerifyPolicy {
+    |ver|::default_host_verify_policy()
+}
+
+public machine default_contained_verify_policy(
+) -> |ver|::PsiVerifyPolicy {
+    |ver|::default_contained_verify_policy()
+}
+
+public machine inspect_artifact_manifest(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    workspace: @mutable |ver|::PsiVerifyWorkspace
+) -> |ver|::ManifestInspection {
+    |ver|::inspect_artifact_manifest(artifact_bytes, limits, workspace)
+}
+
+public machine verify_psiart_v4_module(
+    artifact_bytes: @[u8],
+    policy: @|ver|::PsiVerifyPolicy,
+    workspace: @mutable |ver|::PsiVerifyWorkspace
+) -> |ref|::ArtifactVerifyOutcome {
+    |ver|::verify_psiart_v4_module(artifact_bytes, policy, workspace)
+}
+
+public machine verify_machine_control_graph(
+    sorted_block_ids: @[u64],
+    entry_block_id: u64,
+    successor_masks: @[u64],
+    block_count: u64,
+    machine_id: u64
+) -> |ref|::AspectVerifyOutcome
+    requires block_count <= 64u64
+    requires block_count <= sorted_block_ids.length
+    requires block_count <= successor_masks.length
+{
+    |ver|::verify_machine_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count, machine_id)
+}
+
+// aspects.omg
+
+public machine verify_proof_evidence_bundle(
+    proof_envelope: |proof_evidence|::ProofEvidenceEnvelope,
+    declaration_count: u64,
+    declaration_id: u32,
+    scalar_param_count: u64,
+    type_params: @[u32],
+    body_kind: u8,
+    body_type_slot: u32,
+    proof_nodes: @[|proof_evidence|::ProofNode],
+    proof_children: @[u64],
+    expected_root_node: u64
+) -> |ref|::AspectVerifyOutcome
+    requires scalar_param_count <= 1000000u64
+    requires type_params.length <= 1000000u64
+{
+    |asp|::verify_proof_evidence_bundle(
+        proof_envelope,
+        declaration_count,
+        declaration_id,
+        scalar_param_count,
+        type_params,
+        body_kind,
+        body_type_slot,
+        proof_nodes,
+        proof_children,
+        expected_root_node
+    )
+}
+
+public machine verify_publication_records_aspect(
+    source_signature_identity: [u8; 32],
+    source_machine_name: @[u8],
+    entry_declaration: u32,
+    program_fingerprint: [u8; 32],
+    terminal_entry: u64,
+    receipt_out: @mutable |checked_program_entry|::CheckedProgramEntryTerminalReceipt,
+    metadata: @|published_entry|::PublishedEntryMetadata,
+    expected_entry_declarations: @[u32],
+    expected_calling_declarations: @[u32],
+    known_machines: @[u64],
+    attributed_machine: u64
+) -> |ref|::AspectVerifyOutcome {
+    |asp|::verify_publication_records_aspect(
+        source_signature_identity,
+        source_machine_name,
+        entry_declaration,
+        program_fingerprint,
+        terminal_entry,
+        receipt_out,
+        metadata,
+        expected_entry_declarations,
+        expected_calling_declarations,
+        known_machines,
+        attributed_machine
+    )
+}
