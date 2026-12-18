@@ -1441,6 +1441,235 @@ public machine insert_sorted_edge(
     }
 }
 
+machine sift_down_digests(
+    items: @mutable [|dep_graph|::PackageKeyDigest],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= items.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match |dep_graph|::digest_cmp(@items[left], @items[right]) < 0i8 {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match |dep_graph|::digest_cmp(@items[root], @items[best_child]) < 0i8 {
+                                true -> {
+                                    let saved: |dep_graph|::PackageKeyDigest = items[root];
+                                    items[root] = items[best_child];
+                                    items[best_child] = saved;
+                                    sift_down_digests(items, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_digest_heap(
+    items: @mutable [|dep_graph|::PackageKeyDigest],
+    count: u64,
+    remaining: u64
+)
+    requires count <= items.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_digests(items, count, node_index, 64u64);
+            build_digest_heap(items, count, node_index)
+        }
+    }
+}
+
+machine drain_digest_heap(
+    items: @mutable [|dep_graph|::PackageKeyDigest],
+    heap_len: u64
+)
+    requires heap_len <= items.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_item: |dep_graph|::PackageKeyDigest = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = max_item;
+            sift_down_digests(items, last_index, 0u64, 64u64);
+            drain_digest_heap(items, last_index)
+        }
+    }
+}
+
+machine dedup_sorted_digests(
+    items: @mutable [|dep_graph|::PackageKeyDigest],
+    count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires count <= items.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition read_index < count {
+        false -> write_count,
+        true -> {
+            let candidate: |dep_graph|::PackageKeyDigest = items[read_index];
+            match |dep_graph|::digest_eq(@items[write_count - 1u64], @candidate) {
+                true -> dedup_sorted_digests(items, count, read_index + 1u64, write_count),
+                false -> {
+                    items[write_count] = candidate;
+                    dedup_sorted_digests(items, count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_dedup_digests_heapsort(
+    items: @mutable [|dep_graph|::PackageKeyDigest],
+    count: u64
+) -> u64
+    requires count <= items.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            build_digest_heap(items, count, count / 2u64);
+            drain_digest_heap(items, count);
+            dedup_sorted_digests(items, count, 1u64, 1u64)
+        }
+    }
+}
+
+machine sift_down_edges(
+    items: @mutable [|dep_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= items.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match edge_less_than(pool, items[left], items[right]) {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match edge_less_than(pool, items[root], items[best_child]) {
+                                true -> {
+                                    let saved: |dep_graph|::PackageDependencyEdge = items[root];
+                                    items[root] = items[best_child];
+                                    items[best_child] = saved;
+                                    sift_down_edges(items, pool, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_edge_heap(
+    items: @mutable [|dep_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    count: u64,
+    remaining: u64
+)
+    requires count <= items.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_edges(items, pool, count, node_index, 64u64);
+            build_edge_heap(items, pool, count, node_index)
+        }
+    }
+}
+
+machine drain_edge_heap(
+    items: @mutable [|dep_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    heap_len: u64
+)
+    requires heap_len <= items.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_item: |dep_graph|::PackageDependencyEdge = items[0u64];
+            items[0u64] = items[last_index];
+            items[last_index] = max_item;
+            sift_down_edges(items, pool, last_index, 0u64, 64u64);
+            drain_edge_heap(items, pool, last_index)
+        }
+    }
+}
+
+machine sort_edges_heapsort(
+    items: @mutable [|dep_graph|::PackageDependencyEdge],
+    pool: @[u8],
+    count: u64
+)
+    requires count <= items.length
+{
+    match count <= 1u64 {
+        true -> {},
+        false -> {
+            build_edge_heap(items, pool, count, count / 2u64);
+            drain_edge_heap(items, pool, count);
+        }
+    }
+}
+
 machine validate_plan_closure(
     plan: @ValidatedBuildPlan
 ) -> u8 {
@@ -1451,16 +1680,10 @@ machine validate_plan_closure(
     transition dep_count > MAX_MANIFEST_DEPS || plan.normalized_pool_len > MAX_MANIFEST_TEXT_BYTES {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         false -> {
-            let pkg_count: u64 = collect_sorted_packages(@plan.resolved_dependencies[..], dep_count, @mutable sorted_packages[..], 1u64, 0u64);
-            let edge_count: u64 = collect_sorted_edges(
-                plan.root_package_digest,
-                @plan.resolved_dependencies[..],
-                @plan.normalized_pool[0u64..plan.normalized_pool_len],
-                dep_count,
-                @mutable sorted_edges[..],
-                0u64,
-                0u64
-            );
+            let raw_pkg_count: u64 = collect_raw_packages(@plan.resolved_dependencies[..], dep_count, @mutable sorted_packages[..], 1u64, 0u64);
+            let pkg_count: u64 = sort_dedup_digests_heapsort(@mutable sorted_packages[..], raw_pkg_count);
+            let edge_count: u64 = collect_raw_edges(plan.root_package_digest, @plan.resolved_dependencies[..], dep_count, @mutable sorted_edges[..], 0u64, 0u64);
+            sort_edges_heapsort(@mutable sorted_edges[..], @plan.normalized_pool[0u64..plan.normalized_pool_len], edge_count);
             mutable offsets: [u64; MAX_DIRECT_OFFSETS];
             mutable targets: [u64; MAX_MANIFEST_DEPS];
             mutable inbound: [u64; MAX_DIRECT_PACKAGES];
@@ -1487,7 +1710,7 @@ machine validate_plan_closure(
         }
     }
 
-    machine collect_sorted_packages(
+    machine collect_raw_packages(
         deps: @[ResolvedDependencyPlan],
         limit: u64,
         out_packages: @mutable [|dep_graph|::PackageKeyDigest],
@@ -1505,19 +1728,18 @@ machine validate_plan_closure(
                 let row: ResolvedDependencyPlan = deps[dep_index];
                 transition row.purpose == |build_decls|::PURPOSE_PRODUCT && pkg_count < MAX_DIRECT_PACKAGES {
                     true -> {
-                        let next_count: u64 = insert_sorted_digest(out_packages, pkg_count, row.package_digest);
-                        collect_sorted_packages(deps, limit, out_packages, next_count, dep_index + 1u64)
+                        out_packages[pkg_count] = row.package_digest;
+                        collect_raw_packages(deps, limit, out_packages, pkg_count + 1u64, dep_index + 1u64)
                     },
-                    false -> collect_sorted_packages(deps, limit, out_packages, pkg_count, dep_index + 1u64)
+                    false -> collect_raw_packages(deps, limit, out_packages, pkg_count, dep_index + 1u64)
                 }
             }
         }
     }
 
-    machine collect_sorted_edges(
+    machine collect_raw_edges(
         root_digest: |dep_graph|::PackageKeyDigest,
         deps: @[ResolvedDependencyPlan],
-        pool: @[u8],
         limit: u64,
         out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
         edge_count: u64,
@@ -1534,17 +1756,136 @@ machine validate_plan_closure(
                 let row: ResolvedDependencyPlan = deps[dep_index];
                 transition row.purpose == |build_decls|::PURPOSE_PRODUCT && edge_count < MAX_MANIFEST_DEPS {
                     true -> {
-                        let edge: |dep_graph|::PackageDependencyEdge = |dep_graph|::PackageDependencyEdge {
+                        out_edges[edge_count] = |dep_graph|::PackageDependencyEdge {
                             requester: root_digest,
                             target: row.package_digest,
                             purpose: |dep_graph|::PURPOSE_PRODUCT,
                             alias_offset: row.alias.offset,
                             alias_len: row.alias.length
                         };
-                        let next_count: u64 = insert_sorted_edge(out_edges, pool, edge_count, edge);
-                        collect_sorted_edges(root_digest, deps, pool, limit, out_edges, next_count, dep_index + 1u64)
+                        collect_raw_edges(root_digest, deps, limit, out_edges, edge_count + 1u64, dep_index + 1u64)
                     },
-                    false -> collect_sorted_edges(root_digest, deps, pool, limit, out_edges, edge_count, dep_index + 1u64)
+                    false -> collect_raw_edges(root_digest, deps, limit, out_edges, edge_count, dep_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Unbounded caller-owned slice multi-package graph validation (lifts
+// `MAX_GRAPH_PACKAGES` and `MAX_GRAPH_EDGES` using O(N log N) heapsort
+// canonicalization and `validate_canonical_closure`).
+public machine plan_package_graph_slices(
+    root_role: u8,
+    package_digests: @[|dep_graph|::PackageKeyDigest],
+    root_package_index: u64,
+    graph_edges: @[GraphEdgeInput],
+    alias_pool: @[u8],
+    sorted_packages: @mutable [|dep_graph|::PackageKeyDigest],
+    sorted_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+    offsets: @mutable [u64],
+    targets: @mutable [u64],
+    inbound: @mutable [u64],
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> GraphPlanOutcome {
+    let pkg_len: u64 = package_digests.length;
+    let edge_len: u64 = graph_edges.length;
+    let scratch_ok: bool = pkg_len > 0u64 && root_package_index < pkg_len && sorted_packages.length >= pkg_len && sorted_edges.length >= edge_len
+        && offsets.length > pkg_len && targets.length >= edge_len && inbound.length >= pkg_len && visited.length >= pkg_len && stack.length >= pkg_len;
+    transition !scratch_ok {
+        true ->
+            GraphPlanOutcome {
+                status: PLAN_ERR_CAPACITY_EXCEEDED,
+                closure_code: |dep_graph|::CLOSURE_ERR_SCRATCH_TOO_SMALL,
+                package_count: pkg_len,
+                edge_count: edge_len
+            },
+        false -> {
+            copy_packages_loop(package_digests, sorted_packages, 0u64);
+            let sorted_pkg_count: u64 = sort_dedup_digests_heapsort(sorted_packages, pkg_len);
+            let edges_ok: bool = build_edges_loop(package_digests, graph_edges, sorted_edges, 0u64);
+            transition !edges_ok {
+                true ->
+                    GraphPlanOutcome {
+                        status: PLAN_ERR_CLOSURE_INVALID,
+                        closure_code: |dep_graph|::CLOSURE_ERR_OPEN_EDGE,
+                        package_count: sorted_pkg_count,
+                        edge_count: 0u64
+                    },
+                false -> {
+                    sort_edges_heapsort(sorted_edges, alias_pool, edge_len);
+                    let closure_code: u8 = |dep_graph|::validate_canonical_closure(
+                        @package_digests[root_package_index],
+                        root_role,
+                        @sorted_packages[0u64..sorted_pkg_count],
+                        @sorted_edges[0u64..edge_len],
+                        alias_pool,
+                        offsets,
+                        targets,
+                        inbound,
+                        visited,
+                        stack
+                    );
+                    let status: u8 = match closure_code {
+                        |dep_graph|::CLOSURE_OK -> PLAN_OK,
+                        |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
+                        |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
+                        _ -> PLAN_ERR_CLOSURE_INVALID
+                    };
+                    GraphPlanOutcome {
+                        status: status,
+                        closure_code: closure_code,
+                        package_count: sorted_pkg_count,
+                        edge_count: edge_len
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_packages_loop(
+        input: @[|dep_graph|::PackageKeyDigest],
+        out_packages: @mutable [|dep_graph|::PackageKeyDigest],
+        scan_index: u64
+    )
+        requires input.length <= out_packages.length && scan_index <= input.length
+        terminates by input.length - scan_index
+    {
+        transition scan_index < input.length {
+            false -> {},
+            true -> {
+                out_packages[scan_index] = input[scan_index];
+                copy_packages_loop(input, out_packages, scan_index + 1u64)
+            }
+        }
+    }
+
+    machine build_edges_loop(
+        pkgs: @[|dep_graph|::PackageKeyDigest],
+        edges: @[GraphEdgeInput],
+        out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
+        scan_index: u64
+    ) -> bool
+        requires edges.length <= out_edges.length && scan_index <= edges.length
+        terminates by edges.length - scan_index
+    {
+        transition scan_index < edges.length {
+            false -> true,
+            true -> {
+                let raw_edge: GraphEdgeInput = edges[scan_index];
+                transition raw_edge.requester_index < pkgs.length && raw_edge.target_index < pkgs.length {
+                    false -> false,
+                    true -> {
+                        out_edges[scan_index] = |dep_graph|::PackageDependencyEdge {
+                            requester: pkgs[raw_edge.requester_index],
+                            target: pkgs[raw_edge.target_index],
+                            purpose: |dep_graph|::PURPOSE_PRODUCT,
+                            alias_offset: raw_edge.alias_offset,
+                            alias_len: raw_edge.alias_length
+                        };
+                        build_edges_loop(pkgs, edges, out_edges, scan_index + 1u64)
+                    }
                 }
             }
         }
@@ -1570,103 +1911,26 @@ public machine plan_package_graph(
             },
         false -> {
             mutable sorted_packages: [|dep_graph|::PackageKeyDigest; MAX_GRAPH_PACKAGES];
-            let sorted_pkg_count: u64 = sort_packages(package_digests, @mutable sorted_packages[..], 0u64, 0u64);
             mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; MAX_GRAPH_EDGES];
-            let edges_ok: u64 = sort_edges(package_digests, graph_edges, alias_pool, @mutable sorted_edges[..], 0u64, 0u64);
-            transition edges_ok > graph_edges.length {
-                true ->
-                    GraphPlanOutcome {
-                        status: PLAN_ERR_CLOSURE_INVALID,
-                        closure_code: |dep_graph|::CLOSURE_ERR_OPEN_EDGE,
-                        package_count: sorted_pkg_count,
-                        edge_count: 0u64
-                    },
-                false -> {
-                    mutable offsets: [u64; MAX_GRAPH_PACKAGES + 1u64];
-                    mutable targets: [u64; MAX_GRAPH_EDGES];
-                    mutable inbound: [u64; MAX_GRAPH_PACKAGES];
-                    mutable visited: [bool; MAX_GRAPH_PACKAGES];
-                    mutable stack: [u64; MAX_GRAPH_PACKAGES];
-                    let closure_code: u8 = |dep_graph|::validate_canonical_closure(
-                        @package_digests[root_package_index],
-                        root_role,
-                        @sorted_packages[0u64..sorted_pkg_count],
-                        @sorted_edges[0u64..edges_ok],
-                        alias_pool,
-                        @mutable offsets[..],
-                        @mutable targets[..],
-                        @mutable inbound[..],
-                        @mutable visited[..],
-                        @mutable stack[..]
-                    );
-                    let status: u8 = match closure_code {
-                        |dep_graph|::CLOSURE_OK -> PLAN_OK,
-                        |dep_graph|::CLOSURE_ERR_CYCLE -> PLAN_ERR_DEPENDENCY_CYCLE,
-                        |dep_graph|::CLOSURE_ERR_WORKSPACE_ROOT -> PLAN_ERR_WORKSPACE_NO_PRODUCT,
-                        _ -> PLAN_ERR_CLOSURE_INVALID
-                    };
-                    GraphPlanOutcome {
-                        status: status,
-                        closure_code: closure_code,
-                        package_count: sorted_pkg_count,
-                        edge_count: edges_ok
-                    }
-                }
-            }
-        }
-    }
-
-    machine sort_packages(
-        input: @[|dep_graph|::PackageKeyDigest],
-        out_packages: @mutable [|dep_graph|::PackageKeyDigest],
-        count: u64,
-        scan_index: u64
-    ) -> u64
-        requires input.length <= MAX_GRAPH_PACKAGES && out_packages.length == MAX_GRAPH_PACKAGES
-        requires scan_index <= input.length && count <= scan_index
-        ensures result <= MAX_GRAPH_PACKAGES
-        terminates by input.length - scan_index
-    {
-        transition scan_index < input.length {
-            false -> count,
-            true -> {
-                let next_count: u64 = insert_sorted_digest(out_packages, count, input[scan_index]);
-                sort_packages(input, out_packages, next_count, scan_index + 1u64)
-            }
-        }
-    }
-
-    machine sort_edges(
-        pkgs: @[|dep_graph|::PackageKeyDigest],
-        edges: @[GraphEdgeInput],
-        pool: @[u8],
-        out_edges: @mutable [|dep_graph|::PackageDependencyEdge],
-        count: u64,
-        scan_index: u64
-    ) -> u64
-        requires edges.length <= MAX_GRAPH_EDGES && out_edges.length == MAX_GRAPH_EDGES
-        requires scan_index <= edges.length && count <= scan_index
-        terminates by edges.length - scan_index
-    {
-        transition scan_index < edges.length {
-            false -> count,
-            true -> {
-                let raw_edge: GraphEdgeInput = edges[scan_index];
-                transition raw_edge.requester_index < pkgs.length && raw_edge.target_index < pkgs.length && count < MAX_GRAPH_EDGES {
-                    false -> edges.length + 1u64,
-                    true -> {
-                        let edge: |dep_graph|::PackageDependencyEdge = |dep_graph|::PackageDependencyEdge {
-                            requester: pkgs[raw_edge.requester_index],
-                            target: pkgs[raw_edge.target_index],
-                            purpose: |dep_graph|::PURPOSE_PRODUCT,
-                            alias_offset: raw_edge.alias_offset,
-                            alias_len: raw_edge.alias_length
-                        };
-                        let next_count: u64 = insert_sorted_edge(out_edges, pool, count, edge);
-                        sort_edges(pkgs, edges, pool, out_edges, next_count, scan_index + 1u64)
-                    }
-                }
-            }
+            mutable offsets: [u64; MAX_GRAPH_PACKAGES + 1u64];
+            mutable targets: [u64; MAX_GRAPH_EDGES];
+            mutable inbound: [u64; MAX_GRAPH_PACKAGES];
+            mutable visited: [bool; MAX_GRAPH_PACKAGES];
+            mutable stack: [u64; MAX_GRAPH_PACKAGES];
+            plan_package_graph_slices(
+                root_role,
+                package_digests,
+                root_package_index,
+                graph_edges,
+                alias_pool,
+                @mutable sorted_packages[..],
+                @mutable sorted_edges[..],
+                @mutable offsets[..],
+                @mutable targets[..],
+                @mutable inbound[..],
+                @mutable visited[..],
+                @mutable stack[..]
+            )
         }
     }
 }

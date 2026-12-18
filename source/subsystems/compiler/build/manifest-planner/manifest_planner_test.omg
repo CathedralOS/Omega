@@ -841,3 +841,108 @@ public machine test_graph_across_manifest_capacity_boundaries()
         }
     }
 }
+
+public machine test_plan_package_graph_slices_above_257_packages()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    // 264 packages (> MAX_GRAPH_PACKAGES = 257) and 263 reverse-ordered edges (> MAX_GRAPH_EDGES = 256).
+    mutable packages: [|dep_graph|::PackageKeyDigest; 264];
+    mutable edges: [|planner|::GraphEdgeInput; 263];
+    fill_reverse(@mutable packages[..], @mutable edges[..], 0u64);
+
+    mutable sorted_packages: [|dep_graph|::PackageKeyDigest; 264];
+    mutable sorted_edges: [|dep_graph|::PackageDependencyEdge; 263];
+    mutable offsets: [u64; 265];
+    mutable targets: [u64; 263];
+    mutable inbound: [u64; 264];
+    mutable visited: [bool; 264];
+    mutable stack: [u64; 264];
+
+    // Legacy fixed-cap plan_package_graph refuses 264 packages with CAPACITY_EXCEEDED.
+    let capped: |planner|::GraphPlanOutcome = |planner|::plan_package_graph(|build_decls|::BUILD_DECL_APPLICATION, @packages[..], 0u64, @edges[..], "child");
+    require_true(capped.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    // Unbounded plan_package_graph_slices validates the 264-package reverse-ordered chain cleanly.
+    let chain: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
+        |build_decls|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @edges[..],
+        "child",
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(chain.status == |planner|::PLAN_OK && chain.package_count == 264u64 && chain.edge_count == 263u64);
+
+    // Undersized offsets slice fails closed with PLAN_ERR_CAPACITY_EXCEEDED.
+    let short_offsets: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
+        |build_decls|::BUILD_DECL_APPLICATION,
+        @packages[..],
+        0u64,
+        @edges[..],
+        "child",
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..264u64],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(short_offsets.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    // Closing the tail back to root detects the 264-node cycle cleanly.
+    edges[0u64].target_index = 0u64;
+    let cycle: |planner|::GraphPlanOutcome = |planner|::plan_package_graph_slices(
+        |build_decls|::BUILD_DECL_APPLICATION,
+        @packages[..263u64],
+        0u64,
+        @edges[..],
+        "child",
+        @mutable sorted_packages[..],
+        @mutable sorted_edges[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(cycle.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
+
+    machine fill_reverse(
+        packages: @mutable [|dep_graph|::PackageKeyDigest],
+        edges: @mutable [|planner|::GraphEdgeInput],
+        index: u64
+    )
+        requires packages.length == 264u64 && edges.length == 263u64 && index <= 264u64
+        terminates by 264u64 - index
+    {
+        transition index < 264u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 264u64 - index;
+                packages[index].bytes[0u64] = (rev / 256u64) as u8;
+                packages[index].bytes[1u64] = (rev % 256u64) as u8;
+                match index < 263u64 {
+                    true -> {
+                        let edge_slot: u64 = 262u64 - index;
+                        edges[edge_slot] = |planner|::GraphEdgeInput {
+                            requester_index: index,
+                            target_index: index + 1u64,
+                            alias_offset: 0u64,
+                            alias_length: 5u64
+                        };
+                    },
+                    false -> {}
+                };
+                fill_reverse(packages, edges, index + 1u64)
+            }
+        }
+    }
+}
