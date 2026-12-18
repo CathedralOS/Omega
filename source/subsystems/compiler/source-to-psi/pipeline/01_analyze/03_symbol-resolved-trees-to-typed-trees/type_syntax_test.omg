@@ -3509,3 +3509,442 @@ public machine test_quotient_lift_and_define_call_typing_twins()
     // Negative twin: missing static representative operation falls back to Unit rather than u64.
     require_ok(typed.expr_types[2] == |tside|::TYPE_UNIT);
 }
+
+machine build_right_deep_add_chain_step(
+    nodes: @mutable [|exprs|::ExpressionNode],
+    idx: u64,
+    leaf_count: u64
+)
+    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count, nodes.length >= 1200u64
+    terminates by leaf_count - idx
+{
+    transition idx == 0u64 {
+        true -> {
+            nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            build_right_deep_add_chain_step(nodes, 1u64, leaf_count)
+        },
+        false -> {
+            // Each step adds a literal at slot (2*idx - 1) and a Binary Add at slot (2*idx)
+            // whose left child is the previous root (2*idx - 2) and right child is the literal.
+            // Wait: to force stack depth == leaf_count, make left = literal and right = deeper subtree!
+            // `sum` pushes `left` at `count - 1` and `right` at `count`, popping `right` first;
+            // `visit` pushes `right` at `top - 1` and `left` at `top`, popping `left` first!
+            // So building a left-deep chain tests `sum` (which pops right=leaf? No, `sum` pops `pending[count-1]` = right!).
+            // If `left` is the deeper subtree and `right` is the leaf, `sum` pops `right` (leaf) immediately (depth stays 2),
+            // whereas if `right` is the deeper subtree and `left` is the leaf, `sum` pops `right` (binary) and keeps `left` on stack!
+            let prev_root: u64 = idx + idx - 2u64;
+            let lit_slot: u64 = idx + idx - 1u64;
+            let bin_slot: u64 = idx + idx;
+            nodes[lit_slot] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression {
+                    left: make_handle(lit_slot),
+                    right: make_handle(prev_root),
+                    operator: |exprs|::BinaryOperator::Add,
+                    policy: |numeric|::ARITH_EXACT,
+                    ..
+                }
+            };
+            transition idx + 1u64 < leaf_count {
+                true -> build_right_deep_add_chain_step(nodes, idx + 1u64, leaf_count),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine build_left_deep_add_chain_step(
+    nodes: @mutable [|exprs|::ExpressionNode],
+    idx: u64,
+    leaf_count: u64
+)
+    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count, nodes.length >= 1200u64
+    terminates by leaf_count - idx
+{
+    transition idx == 0u64 {
+        true -> {
+            nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            build_left_deep_add_chain_step(nodes, 1u64, leaf_count)
+        },
+        false -> {
+            let prev_root: u64 = idx + idx - 2u64;
+            let lit_slot: u64 = idx + idx - 1u64;
+            let bin_slot: u64 = idx + idx;
+            nodes[lit_slot] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. };
+            nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression {
+                    left: make_handle(prev_root),
+                    right: make_handle(lit_slot),
+                    operator: |exprs|::BinaryOperator::Add,
+                    policy: |numeric|::ARITH_EXACT,
+                    ..
+                }
+            };
+            transition idx + 1u64 < leaf_count {
+                true -> build_left_deep_add_chain_step(nodes, idx + 1u64, leaf_count),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine test_closed_extent_into_exceeds_legacy_64_stack_and_fails_closed()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let leaf_count: u64 = 70u64;
+    build_right_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0u64, leaf_count);
+    tables.expressions.count = 139u64;
+    let root: |rel|::PageHandle = make_handle(138u64);
+
+    // Positive twin: caller-owned 96-slot workstack sums all 70 right-deep leaves (> legacy 64 cap).
+    mutable wide_pending: [|rel|::PageHandle; 96];
+    let ok_extent: |tside|::IndexValue = |entry|::closed_extent_into(@tables.expressions, root, @mutable wide_pending[..]);
+    require_ok(
+        match ok_extent {
+            |tside|::IndexValue::Literal { value } -> value == 70u64,
+            _ -> false
+        }
+    );
+
+    // Negative twins: legacy 64-slot wrapper, undersized 32-slot scratch, and empty scratch fail closed.
+    require_ok(|type_declarations|::closed_extent(@tables.expressions, root) in |tside|::IndexValue::Unknown);
+    mutable tiny_pending: [|rel|::PageHandle; 32];
+    require_ok(|entry|::closed_extent_into(@tables.expressions, root, @mutable tiny_pending[..]) in |tside|::IndexValue::Unknown);
+    mutable empty_pending: [|rel|::PageHandle; 0];
+    require_ok(|entry|::closed_extent_into(@tables.expressions, root, @mutable empty_pending[..]) in |tside|::IndexValue::Unknown);
+}
+
+machine wrap_array_type_n(
+    pool: @mutable |tside|::TypePool,
+    inner: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> inner,
+        false -> {
+            let next_ty: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_ARRAY, inner, 1u32, 0u32);
+            wrap_array_type_n(pool, next_ty, remaining - 1u64)
+        }
+    }
+}
+
+public machine test_compute_type_storage_usage_into_exceeds_8_wrappers_and_fails_closed()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "InlineLeaf");
+    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, data_name, true, 0u32, 0u64, 10u64);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(data_sym > 0u32 && (data_sym as u64) <= typed.sym_storage_usage.length);
+    match data_sym > 0u32 && (data_sym as u64) <= typed.sym_storage_usage.length {
+        true -> {
+            typed.sym_storage_usage[(data_sym - 1u32) as u64] = |pkg_fields|::STORAGE_INLINE;
+        },
+        false -> {}
+    };
+    let leaf_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, data_sym, 0u32, 0u32);
+    let nested_12: u32 = wrap_array_type_n(@mutable typed.pool, leaf_ty, 12u64);
+
+    // Positive twin: 16-byte wrapper scratch peels all 12 array wrappers and preserves STORAGE_INLINE.
+    mutable wide_wrappers: [u8; 16];
+    let ok_storage: u8 = |entry|::compute_type_storage_usage_into(@typed, nested_12, 16u64, @mutable wide_wrappers[..]);
+    require_ok(ok_storage == |pkg_fields|::STORAGE_INLINE);
+
+    // Negative twins: legacy 8-wrapper wrapper, undersized 8-byte scratch, and depth_limit=8 fail closed to STORAGE_INVALID.
+    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, nested_12, 16u64) == |pkg_fields|::STORAGE_INVALID);
+    mutable short_wrappers: [u8; 8];
+    require_ok(|entry|::compute_type_storage_usage_into(@typed, nested_12, 16u64, @mutable short_wrappers[..]) == |pkg_fields|::STORAGE_INVALID);
+    require_ok(|entry|::compute_type_storage_usage_into(@typed, nested_12, 8u64, @mutable wide_wrappers[..]) == |pkg_fields|::STORAGE_INVALID);
+}
+
+machine init_witness_bindings_step(
+    buf: @mutable [|pkg_esc|::WitnessBinding],
+    idx: u64,
+    base_arena: u32
+)
+    requires idx <= buf.length, base_arena <= 1000000u32, buf.length <= 1000u64
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = |pkg_esc|::WitnessBinding {
+                symbol: |pkg_esc|::SymbolKey {
+                    valid: true,
+                    arena_index: base_arena + (idx as u32),
+                    generation: 1u32
+                },
+                stale: false
+            };
+            init_witness_bindings_step(buf, idx + 1u64, base_arena)
+        }
+    }
+}
+
+public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fails_closed()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable left_b: [|pkg_esc|::WitnessBinding; 40];
+    mutable right_b: [|pkg_esc|::WitnessBinding; 40];
+    init_witness_bindings_step(@mutable left_b[..], 0u64, 1u32);
+    init_witness_bindings_step(@mutable right_b[..], 0u64, 41u32);
+    let empty_openings: [|pkg_esc|::StateOpeningRow; 0] = [];
+    let witness_80: |pkg_esc|::SymbolKey = |pkg_esc|::SymbolKey { valid: true, arena_index: 80u32, generation: 1u32 };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable merged_96: [|pkg_esc|::WitnessBinding; 96];
+
+    // Positive twin: 80 merged bindings (> legacy 64 cap) succeed when fresh and reject when invalidated.
+    require_ok(|entry|::validate_witness_bindings_and_escapes_into(
+        @left_b[..],
+        @right_b[..],
+        false,
+        witness_80,
+        @empty_openings[..],
+        witness_80,
+        0u64,
+        4u64,
+        @mutable merged_96[..],
+        @mutable typed
+    ));
+    require_ok(|tside|::is_ok(@typed));
+
+    require_ok(!|entry|::validate_witness_bindings_and_escapes_into(
+        @left_b[..],
+        @right_b[..],
+        true,
+        witness_80,
+        @empty_openings[..],
+        witness_80,
+        0u64,
+        4u64,
+        @mutable merged_96[..],
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
+
+    // Negative twin: undersized 64-slot buffer (and legacy wrapper) fail closed with TYPE_REFUSAL_PACKAGE_ESCAPE.
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable merged_64: [|pkg_esc|::WitnessBinding; 64];
+    require_ok(!|entry|::validate_witness_bindings_and_escapes_into(
+        @left_b[..],
+        @right_b[..],
+        false,
+        witness_80,
+        @empty_openings[..],
+        witness_80,
+        0u64,
+        4u64,
+        @mutable merged_64[..],
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
+}
+
+public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail_closed()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // `visit` pops `pending[top - 1]` = left child first, so a left-deep chain of 520 leaves
+    // keeps all 520 right leaves live on `pending` (depth 520 > legacy 512 cap).
+    let leaf_count: u64 = 520u64;
+    build_left_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0u64, leaf_count);
+    tables.expressions.count = 1039u64;
+    let root: |rel|::PageHandle = make_handle(1038u64);
+
+    mutable wide_pending: [u32; 540];
+    require_ok(|entry|::literals_into(@tables, root, @mutable wide_pending[..]));
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let math_int: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32);
+    let bin: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        left: make_handle(0u64),
+        right: root,
+        operator: |exprs|::BinaryOperator::Add,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    require_ok(|entry|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable wide_pending[..]) == math_int);
+
+    // Negative twins: undersized 512-slot scratch and empty scratch fail closed.
+    mutable legacy_pending: [u32; 512];
+    require_ok(!|entry|::literals_into(@tables, root, @mutable legacy_pending[..]));
+    require_ok(|entry|::contract_operands_into(@tables, @typed, bin, math_int, |tside|::TYPE_U64, @mutable legacy_pending[..]) == 0u32);
+    mutable empty_pending: [u32; 0];
+    require_ok(!|entry|::literals_into(@tables, root, @mutable empty_pending[..]));
+}
+
+machine fill_bool_slice_true(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = true;
+            fill_bool_slice_true(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_account_record_casts_into_dirty_scratch_and_fail_closed()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "DomA DomB";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let owner_name: u32 = |rside|::intern_name(@mutable resolved.names, "Rec");
+    let owner_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, owner_name, true, 0u32, 0u64, 3u64);
+    let dom_a_name: u32 = |rside|::intern_name(@mutable resolved.names, "DomA");
+    let dom_a_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, dom_a_name, true, 0u32, 0u64, 4u64);
+    let dom_b_name: u32 = |rside|::intern_name(@mutable resolved.names, "DomB");
+    let dom_b_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, dom_b_name, true, 0u32, 5u64, 9u64);
+
+    resolved.domains[0] = |rside|::MembershipDomain {
+        symbol: dom_a_sym,
+        leaf_name: dom_a_name,
+        owner_name: owner_name,
+        ..
+    };
+    resolved.domains[1] = |rside|::MembershipDomain {
+        symbol: dom_b_sym,
+        leaf_name: dom_b_name,
+        owner_name: owner_name,
+        ..
+    };
+    resolved.domain_count = 2u64;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let carrier: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner_sym, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, owner_sym, carrier);
+    |type_declarations|::set_sym_type(@mutable typed, dom_a_sym, carrier);
+    |type_declarations|::set_sym_type(@mutable typed, dom_b_sym, carrier);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Names[0] = "DomA" (0..4), Names[1] = "DomB" (5..9)
+    tables.type_references.names[0] = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 }, .. },
+        ..
+    };
+    tables.type_references.names[1] = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 5u64, end: 9u64 }, .. },
+        ..
+    };
+    tables.type_references.used = 2u64;
+
+    let cons_a: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { path: make_span(0u64, 1u64), .. },
+        ..
+    };
+    let cons_b: |types|::DomainConstraint = |types|::DomainConstraint {
+        name: |types|::StaticName { path: make_span(1u64, 1u64), .. },
+        ..
+    };
+    tables.type_references.constraints[0] = cons_a;
+    tables.type_references.constraints[1] = cons_b;
+    tables.type_references.constraint_count = 2u64;
+
+    // TypeRef[0] = Unit placeholder; TypeRef[1] = Constrained { constraints: [0..2] }
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Unit;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained { constraints: make_span(0u64, 2u64), .. };
+    tables.type_references.count = 2u64;
+
+    // Expr[0] = base StructLiteral, Expr[1] = first Cast (+DomA), Expr[2] = outer Cast (+DomB)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::StructLiteral { .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0u64),
+            target_type: make_handle(0u64),
+            semantic_domain: cons_a,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true,.. }),
+            ..
+        }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(1u64),
+            target_type: make_handle(0u64),
+            semantic_domain: cons_b,
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: false,.. }),
+            ..
+        }
+    };
+    tables.expressions.count = 3u64;
+    typed.expr_types[0] = carrier;
+    resolved.expr_syms[0] = owner_sym;
+
+    // Positive twin: pre-dirtied `seen` and `result` slices are zeroed on entry and publish both domains.
+    mutable sites_ok: [|cast_acct|::CastSite; 4];
+    mutable seen_dirty: [bool; 128];
+    mutable result_dirty: [bool; 128];
+    fill_bool_slice_true(@mutable seen_dirty[..], 0u64);
+    fill_bool_slice_true(@mutable result_dirty[..], 0u64);
+    require_ok(|entry|::account_record_casts_into(
+        source,
+        @tables,
+        @resolved,
+        make_handle(1u64),
+        carrier,
+        make_handle(2u64),
+        make_handle(0u64),
+        @mutable sites_ok[..],
+        @mutable seen_dirty[..],
+        @mutable result_dirty[..],
+        @mutable typed
+    ));
+    require_ok(typed.membership_domains[1] == dom_a_sym);
+    require_ok(typed.membership_domains[2] == dom_b_sym);
+    require_ok(typed.expr_types[2] == carrier);
+
+    // Negative twins: undersized `sites` (1 < 2) and undersized `seen`/`result` fail closed.
+    mutable sites_small: [|cast_acct|::CastSite; 1];
+    require_ok(!|entry|::account_record_casts_into(
+        source,
+        @tables,
+        @resolved,
+        make_handle(1u64),
+        carrier,
+        make_handle(2u64),
+        make_handle(0u64),
+        @mutable sites_small[..],
+        @mutable seen_dirty[..],
+        @mutable result_dirty[..],
+        @mutable typed
+    ));
+    mutable seen_small: [bool; 1];
+    mutable result_small: [bool; 1];
+    require_ok(!|entry|::account_record_casts_into(
+        source,
+        @tables,
+        @resolved,
+        make_handle(1u64),
+        carrier,
+        make_handle(2u64),
+        make_handle(0u64),
+        @mutable sites_ok[..],
+        @mutable seen_small[..],
+        @mutable result_small[..],
+        @mutable typed
+    ));
+}

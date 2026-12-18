@@ -170,11 +170,26 @@ public machine contract_operands(
     left: u32,
     right: u32
 ) -> u32 {
+    mutable pending: [u32; 512];
+    contract_operands_into(tables, typed, expression, left, right, @mutable pending[..])
+}
+
+// Caller-owned workstack variant of `contract_operands`, lifting the 512-entry
+// literal-tree stack cap while failing closed on undersized scratch.
+public machine contract_operands_into(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|side|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: u32,
+    right: u32,
+    pending: @mutable [u32]
+) -> u32 {
     transition {
-        expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0,
-        |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals(tables, expression.right)) -> left,
-        |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals(tables, expression.left) -> right,
-        _ -> 0
+        expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0u32,
+        |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals_into(tables, expression.right, pending)) ->
+            left,
+        |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals_into(tables, expression.left, pending) -> right,
+        _ -> 0u32
     }
 }
 
@@ -186,13 +201,20 @@ public machine integer_arithmetic(
 
 // A literal calculation on the other side need not contain an embed.
 // Check its operators as well, before accepting its anonymous result.
-machine literals(
+// Caller-owned workstack variant lifting the 512-entry stack cap while failing
+// closed when `pending` is empty or overflows.
+public machine literals_into(
     tables: @|trees|::SyntaxTreeTables,
-    handle: |spans|::PageHandle
+    handle: |spans|::PageHandle,
+    pending: @mutable [u32]
 ) -> bool {
-    mutable pending: [u32; 512];
-    pending[0] = handle.arena_index;
-    visit(@tables.expressions, @mutable pending[..], 1, tables.expressions.count)
+    transition pending.length == 0u64 {
+        true -> false,
+        false -> {
+            pending[0] = handle.arena_index;
+            visit(@tables.expressions, pending, 1u64, tables.expressions.count)
+        }
+    }
 
     machine visit(
         table: @|exprs|::ExpressionTable,
@@ -203,28 +225,28 @@ machine literals(
         terminates by fuel
     {
         transition {
-            top == 0 -> true,
-            top > pending.length || fuel == 0 -> false,
+            top == 0u64 -> true,
+            top > pending.length || fuel == 0u64 -> false,
             _ -> {
-                let id: u64 = pending[top - 1] as u64;
-                transition id > 0 && id <= table.count && id <= table.nodes.length {
+                let id: u64 = pending[top - 1u64] as u64;
+                transition id > 0u64 && id <= table.count && id <= table.nodes.length {
                     false -> false,
                     true -> {
-                        let node: |exprs|::ExpressionNode = table.nodes[id - 1];
+                        let node: |exprs|::ExpressionNode = table.nodes[id - 1u64];
                         transition node {
                             |exprs|::ExpressionNode::Integer { value,.. } -> {
                                 transition value.has_landing {
                                     true -> false,
-                                    false -> visit(table, pending, top - 1, fuel - 1)
+                                    false -> visit(table, pending, top - 1u64, fuel - 1u64)
                                 }
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
                                 transition top < pending.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
                                     false -> false,
                                     true -> {
-                                        pending[top - 1] = expression.right.arena_index;
+                                        pending[top - 1u64] = expression.right.arena_index;
                                         pending[top] = expression.left.arena_index;
-                                        visit(table, pending, top + 1, fuel - 1)
+                                        visit(table, pending, top + 1u64, fuel - 1u64)
                                     }
                                 }
                             },
