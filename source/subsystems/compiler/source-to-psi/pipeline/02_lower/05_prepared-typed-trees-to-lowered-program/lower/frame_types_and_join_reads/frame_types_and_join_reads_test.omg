@@ -373,3 +373,127 @@ public machine test_frame_types_and_join_reads_entrypoints_wiring()
     let elig: u32 = |entry|::classify_join_read_eligibility(ctx, @steps[0u64..0u64], @places[..], 0u32, @written[0u64..0u64]);
     assert_equal_u32(elig, |join_read_eligibility|::JOIN_READ_INELIGIBLE);
 }
+
+machine fill_reverse_dup_mapping_48(
+    entries: @mutable [|frame_type_mapping|::IdentifierMappingEntry],
+    idx: u64
+)
+    requires idx <= 48u64 && entries.length >= 48u64
+    terminates by 48u64 - idx
+{
+    match idx < 48u64 {
+        false -> {},
+        true -> {
+            let key_slot: u64 = 23u64 - (idx % 24u64);
+            let target_val: u32 = match idx < 24u64 {
+                true -> (100u64 + key_slot) as u32,
+                false -> (500u64 + key_slot) as u32
+            };
+            entries[idx] = |frame_type_mapping|::IdentifierMappingEntry {
+                source_identifier: (10u64 + key_slot * 2u64) as u32,
+                target_identifier: target_val
+            };
+            fill_reverse_dup_mapping_48(entries, idx + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_mapping_24(
+    entries: @[|frame_type_mapping|::IdentifierMappingEntry],
+    idx: u64
+) -> bool
+    requires idx <= 24u64 && entries.length >= 24u64
+    terminates by 24u64 - idx
+{
+    match idx < 24u64 {
+        false -> true,
+        true -> {
+            let expected_src: u32 = (10u64 + idx * 2u64) as u32;
+            let expected_dst: u32 = (500u64 + idx) as u32;
+            let e: |frame_type_mapping|::IdentifierMappingEntry = entries[idx];
+            match e.source_identifier == expected_src && e.target_identifier == expected_dst {
+                false -> false,
+                true -> verify_sorted_mapping_24(entries, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine fill_deep_place_chain_72(
+    places: @mutable [|join_read_eligibility|::PlaceHierarchyRow],
+    idx: u64
+)
+    requires idx <= 72u64 && places.length >= 72u64
+    terminates by 72u64 - idx
+{
+    match idx < 72u64 {
+        false -> {},
+        true -> {
+            let parent: u32 = match idx == 0u64 {
+                true -> |join_read_eligibility|::PLACE_PARENT_ABSENT,
+                false -> (idx - 1u64) as u32
+            };
+            places[idx] = |join_read_eligibility|::PlaceHierarchyRow { parent_place_handle: parent };
+            fill_deep_place_chain_72(places, idx + 1u64)
+        }
+    }
+}
+
+public machine test_bulk_heapsort_mapping_and_deep_join_read_chain_over_64()
+    satisfies Stage05FrameTypesAndJoinReadsTests::run
+    crashes? Trap
+{
+    // 1. Bulk O(N log N) build_sorted_identifier_mapping on 48 reverse-ordered entries with 24 duplicate keys.
+    mutable raw_48: [|frame_type_mapping|::IdentifierMappingEntry; 48];
+    fill_reverse_dup_mapping_48(@mutable raw_48[..], 0u64);
+    let unique_24: u64 = |entry|::build_sorted_identifier_mapping(@mutable raw_48[..], 48u64);
+    assert_equal_bool(unique_24 == 24u64, true);
+    assert_equal_bool(verify_sorted_mapping_24(@raw_48[..], 0u64), true);
+    // Already-sorted fast path preserves count and contents.
+    let fast_24: u64 = |entry|::build_sorted_identifier_mapping(@mutable raw_48[..], 24u64);
+    assert_equal_bool(fast_24 == 24u64, true);
+    assert_equal_u32(|entry|::lookup_mapped_identifier(@raw_48[0u64..24u64], 56u32), 523u32);
+    // Binary-search insert_mapped_identifier inserts a middle key cleanly and overwrites an existing key.
+    let ins_mid: |frame_type_mapping|::InsertMappingOutcome = |entry|::insert_mapped_identifier(@mutable raw_48[..], 24u64, 15u32, 915u32);
+    assert_equal_bool(ins_mid.new_count == 25u64 && !ins_mid.used_tail_fast_path, true);
+    assert_equal_u32(|entry|::lookup_mapped_identifier(@raw_48[0u64..25u64], 15u32), 915u32);
+    let ov_mid: |frame_type_mapping|::InsertMappingOutcome = |entry|::insert_mapped_identifier(@mutable raw_48[..], 25u64, 15u32, 999u32);
+    assert_equal_bool(ov_mid.new_count == 25u64 && !ov_mid.used_tail_fast_path, true);
+    assert_equal_u32(|entry|::lookup_mapped_identifier(@raw_48[0u64..25u64], 15u32), 999u32);
+
+    // 2. 72-hop projection chain (> legacy 64-hop cap) verifies root ancestor 0 is reached on both linear and sorted paths.
+    mutable chain_72: [|join_read_eligibility|::PlaceHierarchyRow; 72];
+    fill_deep_place_chain_72(@mutable chain_72[..], 0u64);
+    let ctx: |join_read_eligibility|::JoinReadContext = |join_read_eligibility|::JoinReadContext {
+        is_integer_carrier: true,
+        current_block_matches_join: true,
+        root_identifier: 1u64,
+        roots_before_split: 4u64,
+        values_before_split: 10u64,
+        join_has_structural_parameters: false,
+        join_has_non_constant_operations: false
+    };
+    let steps: [|join_read_eligibility|::JoinProjectionStep; 0] = [];
+    let sorted_written_hit: [u32; 5] = [0u32, 80u32, 90u32, 100u32, 120u32];
+    let sorted_written_miss: [u32; 4] = [80u32, 90u32, 100u32, 120u32];
+
+    assert_equal_u32(
+        |entry|::classify_join_read_eligibility(ctx, @steps[..], @chain_72[..], 71u32, @sorted_written_hit[..]),
+        |join_read_eligibility|::JOIN_READ_LIFT_TO_BLOCK_PARAMETER
+    );
+    assert_equal_u32(
+        |entry|::classify_join_read_eligibility_sorted(ctx, @steps[..], @chain_72[..], 71u32, @sorted_written_hit[..]),
+        |join_read_eligibility|::JOIN_READ_LIFT_TO_BLOCK_PARAMETER
+    );
+    // Negative twin: root 0 absent from written places -> JOIN_READ_NOT_WRITTEN_IN_ARMS.
+    assert_equal_u32(
+        |entry|::classify_join_read_eligibility_sorted(ctx, @steps[..], @chain_72[..], 71u32, @sorted_written_miss[..]),
+        |join_read_eligibility|::JOIN_READ_NOT_WRITTEN_IN_ARMS
+    );
+    // Negative twin: cyclic parent pointer terminates cleanly without infinite loop.
+    chain_72[0u64].parent_place_handle = 71u32;
+    assert_equal_u32(
+        |entry|::classify_join_read_eligibility_sorted(ctx, @steps[..], @chain_72[..], 71u32, @sorted_written_miss[..]),
+        |join_read_eligibility|::JOIN_READ_NOT_WRITTEN_IN_ARMS
+    );
+}

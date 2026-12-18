@@ -16,9 +16,62 @@ public machine path_needs_rebinding(
     |ftm|::path_needs_rebinding(segments, sorted_field_map, sorted_case_map)
 }
 
+public machine rebind_path_segments_in_place(
+    segments: @mutable [|ftm|::CanonicalPathSegment],
+    sorted_field_map: @[|ftm|::IdentifierMappingEntry],
+    sorted_case_map: @[|ftm|::IdentifierMappingEntry]
+) -> u32 {
+    |ftm|::rebind_path_segments_in_place(segments, sorted_field_map, sorted_case_map)
+}
+
+public machine insert_mapped_identifier(
+    entries: @mutable [|ftm|::IdentifierMappingEntry],
+    entry_count: u64,
+    source_identifier: u32,
+    target_identifier: u32
+) -> |ftm|::InsertMappingOutcome
+    requires entry_count <= entries.length
+    ensures result.new_count <= entries.length
+{
+    |ftm|::insert_mapped_identifier(entries, entry_count, source_identifier, target_identifier)
+}
+
+public machine build_sorted_identifier_mapping(
+    entries: @mutable [|ftm|::IdentifierMappingEntry],
+    count: u64
+) -> u64
+    requires count <= entries.length
+    ensures result <= count
+{
+    |ftm|::build_sorted_identifier_mapping(entries, count)
+}
+
 public machine small_identifier_map_new(
 ) -> |ftm|::SmallIdentifierMap {
     |ftm|::small_identifier_map_new()
+}
+
+public machine identifier_map_insert_open(
+    id_map: @mutable |ftm|::SmallIdentifierMap,
+    entries: @mutable [|ftm|::IdentifierMappingEntry],
+    slots: @mutable [|ftm|::IdentifierMapSlot],
+    source_identifier: u32,
+    target_identifier: u32
+) -> bool
+    requires slots.length > 0u64
+{
+    |ftm|::identifier_map_insert_open(id_map, entries, slots, source_identifier, target_identifier)
+}
+
+public machine identifier_map_lookup_open(
+    id_map: @|ftm|::SmallIdentifierMap,
+    entries: @[|ftm|::IdentifierMappingEntry],
+    slots: @[|ftm|::IdentifierMapSlot],
+    source_identifier: u32
+) -> u32
+    requires slots.length > 0u64
+{
+    |ftm|::identifier_map_lookup_open(id_map, entries, slots, source_identifier)
 }
 
 public machine classify_join_read_eligibility(
@@ -29,4 +82,14 @@ public machine classify_join_read_eligibility(
     branch_written_places: @[u32]
 ) -> u32 {
     |jre|::classify_join_read_eligibility(context, projection_steps, place_rows, leaf_place_handle, branch_written_places)
+}
+
+public machine classify_join_read_eligibility_sorted(
+    context: |jre|::JoinReadContext,
+    projection_steps: @[|jre|::JoinProjectionStep],
+    place_rows: @[|jre|::PlaceHierarchyRow],
+    leaf_place_handle: u32,
+    sorted_branch_written_places: @[u32]
+) -> u32 {
+    |jre|::classify_join_read_eligibility_sorted(context, projection_steps, place_rows, leaf_place_handle, sorted_branch_written_places)
 }
