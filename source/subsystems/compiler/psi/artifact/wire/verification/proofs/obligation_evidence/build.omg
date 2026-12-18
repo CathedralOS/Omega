@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_wire_obligation_evidence" };
-    _ = builder.tests.group::<|oetest|::ObligationEvidenceTests::run>();
+    _ = builder.tests.group::<|oetest|::ObligationEvidenceTests::run, |oetest|::run_obligation_evidence_test>();
 }

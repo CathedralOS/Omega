@@ -6,6 +6,14 @@ public trait ObligationEvidenceTests {
         reaches none;
 }
 
+public data ObligationEvidenceTestFn = machine() crashes? Trap;
+
+public machine run_obligation_evidence_test<const Test: ObligationEvidenceTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )
@@ -654,4 +662,216 @@ public machine test_unbounded_obligation_evidence_csr_slices()
             _ -> {}
         }
     }
+}
+
+public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
+    satisfies ObligationEvidenceTests::run
+    crashes? Trap
+    reaches none
+{
+    // 3 machines in ascending machine_id order (10, 20, 30), 2 sites & 2 goals each.
+    mutable machines: [|oe|::MachineEvidenceSpan; 3];
+    mutable sites: [|oe|::ExecutionSite; 6];
+    mutable goals: [|oe|::ExecutionEvidenceGoal; 6];
+    mutable seals: [|oe|::ObligationEvidenceSeal; 7];
+
+    machines[0] = |oe|::MachineEvidenceSpan {
+        machine_id: 10,
+        site_start: 0,
+        site_count: 2,
+        goal_start: 0,
+        goal_count: 2
+    };
+    machines[1] = |oe|::MachineEvidenceSpan {
+        machine_id: 20,
+        site_start: 2,
+        site_count: 2,
+        goal_start: 2,
+        goal_count: 2
+    };
+    machines[2] = |oe|::MachineEvidenceSpan {
+        machine_id: 30,
+        site_start: 4,
+        site_count: 2,
+        goal_start: 4,
+        goal_count: 2
+    };
+
+    sites[0] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 };
+    sites[1] = |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 1 };
+    sites[2] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 2 };
+    sites[3] = |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 2 };
+    sites[4] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 3 };
+    sites[5] = |oe|::ExecutionSite { kind: |oe|::SITE_BLOCK, id: 3 };
+
+    goals[0] = |oe|::ExecutionEvidenceGoal {
+        site: sites[0],
+        obligation_id: 1,
+        has_proposition: true,
+        proposition_digest: 101
+    };
+    goals[1] = |oe|::ExecutionEvidenceGoal {
+        site: sites[1],
+        obligation_id: 2,
+        has_proposition: true,
+        proposition_digest: 102
+    };
+    goals[2] = |oe|::ExecutionEvidenceGoal {
+        site: sites[2],
+        obligation_id: 1,
+        has_proposition: true,
+        proposition_digest: 201
+    };
+    goals[3] = |oe|::ExecutionEvidenceGoal {
+        site: sites[3],
+        obligation_id: 2,
+        has_proposition: true,
+        proposition_digest: 202
+    };
+    goals[4] = |oe|::ExecutionEvidenceGoal {
+        site: sites[4],
+        obligation_id: 1,
+        has_proposition: true,
+        proposition_digest: 301
+    };
+    goals[5] = |oe|::ExecutionEvidenceGoal {
+        site: sites[5],
+        obligation_id: 2,
+        has_proposition: true,
+        proposition_digest: 302
+    };
+
+    // 6 seals sorted by (machine_id, obligation_id).
+    seals[0] = make_seal(10, 1, 101, 0, 0, 1001, 1001);
+    seals[1] = make_seal(10, 2, 102, 0, 0, 1002, 1002);
+    seals[2] = make_seal(20, 1, 201, 0, 0, 2001, 2001);
+    seals[3] = make_seal(20, 2, 202, 0, 0, 2002, 2002);
+    seals[4] = make_seal(30, 1, 301, 0, 0, 3001, 3001);
+    seals[5] = make_seal(30, 2, 302, 0, 0, 3002, 3002);
+
+    // 1. Positive sorted zero-scratch validation.
+    let val_ok: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false);
+    require_true(val_ok.status == |oe|::VALIDATE_OK);
+
+    // 2. Positive sorted zero-scratch fingerprint lookup (hit and miss).
+    let fp_hit: |oe|::FingerprintLookup = |oe|::fingerprint_for_site_sorted_zero_scratch(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..6],
+        20,
+        sites[3],
+        2,
+        false
+    );
+    require_true(fp_hit.status == |oe|::VALIDATE_OK && fp_hit.found && fp_hit.position == 3 && fp_hit.fingerprint == 2002);
+
+    let fp_miss: |oe|::FingerprintLookup = |oe|::fingerprint_for_site_sorted_zero_scratch(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..6],
+        20,
+        sites[3],
+        99,
+        false
+    );
+    require_true(fp_miss.status == |oe|::VALIDATE_OK && !fp_miss.found);
+
+    // 3. Positive sorted zero-scratch projection (subset and all).
+    let sel_sub: [u64; 3] = [30, 10, 30];
+    mutable sel_scratch: [u64; 3];
+    mutable projected: [u64; 6];
+    let proj_sub: |oe|::ProjectionHeader = |oe|::project_for_machines_sorted_zero_scratch(
+        77,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        77,
+        @seals[0..6],
+        @sel_sub[..],
+        false,
+        @mutable sel_scratch[..],
+        @mutable projected[..]
+    );
+    require_true(proj_sub.validation.status == |oe|::VALIDATE_OK && !proj_sub.reused_all && proj_sub.projected_count == 4);
+    require_true(projected[0] == 0 && projected[1] == 1 && projected[2] == 4 && projected[3] == 5);
+
+    let sel_all: [u64; 3] = [20, 30, 10];
+    let proj_all: |oe|::ProjectionHeader = |oe|::project_for_machines_sorted_zero_scratch(
+        77,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        77,
+        @seals[0..6],
+        @sel_all[..],
+        false,
+        @mutable sel_scratch[..],
+        @mutable projected[..]
+    );
+    require_true(proj_all.validation.status == |oe|::VALIDATE_OK && proj_all.reused_all && proj_all.projected_count == 6);
+
+    // 4. Fail-closed twin: unsorted seals rejected with VALIDATE_CAPACITY_EXCEEDED.
+    let saved_s0: |oe|::ObligationEvidenceSeal = seals[0];
+    seals[0] = seals[2];
+    seals[2] = saved_s0;
+    let val_unsorted: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false);
+    require_true(val_unsorted.status == |oe|::VALIDATE_CAPACITY_EXCEEDED);
+    let fp_unsorted: |oe|::FingerprintLookup = |oe|::fingerprint_for_site_sorted_zero_scratch(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..6],
+        20,
+        sites[3],
+        2,
+        false
+    );
+    require_true(fp_unsorted.status == |oe|::VALIDATE_CAPACITY_EXCEEDED);
+    seals[2] = seals[0];
+    seals[0] = saved_s0;
+
+    // 5. Fail-closed twin: duplicate sorted seal rejected by both validator and fingerprint lookup.
+    seals[6] = seals[5];
+    let val_dup: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..7], false);
+    require_true(val_dup.status == |oe|::VALIDATE_DUPLICATE_SEAL && val_dup.machine_id == 30 && val_dup.obligation_id == 2);
+    let fp_dup: |oe|::FingerprintLookup = |oe|::fingerprint_for_site_sorted_zero_scratch(
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        @seals[0..7],
+        30,
+        sites[5],
+        2,
+        false
+    );
+    require_true(fp_dup.status == |oe|::VALIDATE_DUPLICATE_SEAL && fp_dup.found);
+
+    // 6. Fail-closed twin: tampered seal rejected with VALIDATE_SEAL_MISMATCH.
+    seals[2].goal_digest = 9999;
+    let val_tampered: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false);
+    require_true(val_tampered.status == |oe|::VALIDATE_SEAL_MISMATCH && val_tampered.machine_id == 20 && val_tampered.obligation_id == 1);
+    seals[2].goal_digest = 201;
+
+    // 7. Fail-closed twin: unknown selected machine rejected with VALIDATE_UNKNOWN_SELECTED_MACHINE.
+    let sel_unknown: [u64; 2] = [10, 999];
+    let proj_unknown: |oe|::ProjectionHeader = |oe|::project_for_machines_sorted_zero_scratch(
+        77,
+        @machines[..],
+        @sites[..],
+        @goals[..],
+        77,
+        @seals[0..6],
+        @sel_unknown[..],
+        false,
+        @mutable sel_scratch[..],
+        @mutable projected[..]
+    );
+    require_true(proj_unknown.validation.status == |oe|::VALIDATE_UNKNOWN_SELECTED_MACHINE && proj_unknown.validation.machine_id == 999);
+
+    // 8. Fail-closed twin: out-of-bounds MachineEvidenceSpan rejected with VALIDATE_CAPACITY_EXCEEDED.
+    machines[2].goal_count = 10;
+    let val_oob: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false);
+    require_true(val_oob.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && val_oob.machine_id == 30);
 }
