@@ -7595,12 +7595,29 @@ reaches none {
     |run|::Run::retire_plain::<Second in Mem, Second>(move second_run)
 }
 "#;
-    let positive = compile_with_library("positive", valid_source);
-    assert!(
-        positive.is_ok(),
-        "distinct Run::as_mut_slice specializations must preserve each element type and projected domains: {:?}",
-        positive.err()
-    );
+    let artifact = compile_with_library("positive", valid_source)
+        .unwrap_or_else(|errors| panic!("distinct Run specializations must publish: {errors:?}"))
+        .into_portable_publication()
+        .expect("portable publication");
+    let module = artifact.view().module();
+    let mut callables: Vec<_> = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .map(|row| {
+            module
+                .identities
+                .text(row.identity)
+                .expect("boundary identity")
+        })
+        .collect();
+    callables.sort_unstable();
+    for pair in callables.windows(2) {
+        assert_ne!(
+            pair[0], pair[1],
+            "distinct applications need distinct callables"
+        );
+    }
 
     // Negative twin: passing `@mutable [Second]` where `@mutable [First]` is
     // required must fail closed.

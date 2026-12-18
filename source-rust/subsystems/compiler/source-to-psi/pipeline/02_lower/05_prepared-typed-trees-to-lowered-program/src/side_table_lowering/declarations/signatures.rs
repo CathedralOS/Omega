@@ -296,9 +296,7 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         None,
         boundary_name,
         signature,
-        crate::declare::boundary_sources::BoundaryOrigin::Authored(
-            machine_decl.name.source_span().source_id,
-        ),
+        crate::declare::boundary_sources::BoundaryOrigin::Authored(machine_decl.name.source_span()),
     );
     if let Some(state) = first_state {
         let syntax = context.syntax;

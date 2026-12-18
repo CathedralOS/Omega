@@ -74,6 +74,20 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
+### The raw identity negative twin publishes opposite signed zeros
+- Category: A verdict with nothing behind it.
+- Where: [Raw identity negative twin](source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/tests.rs#L1012)
+- Saw: At 16c9d9cbdfa, `mbx test --release -p source-compiler --lib -- named_issuer_and_raw_identity_contract_twins` publishes float_signed_zeros_bad.omg despite its raw identity postcondition on positive and negative zero. The fixture leaves the machine uncalled.
+- Cost: The suite cannot demonstrate rejection. Check whether the machine reaches proof checking before diagnosing float identity.
+- Reported: 2026-12-18, Codex, while checking generic boundary publication.
+
+### A nested generic boundary call accepts a different domain index
+- Category: A verdict with nothing behind it.
+- Where: [Synthetic conformance negative twin](source-rust/subsystems/compiler/source-to-psi/driver/side_table_pipeline/tests.rs#L6324)
+- Saw: At 3c456a8fd31, `mbx test --release -p source-compiler --lib -- synthetic_conformance_body_resolves_nested_generic_boundary_calls` accepts a payload tagged with Word where the selected identity requires Other. Reproduced with the boundary naming patch removed.
+- Cost: A provider body can cross the generic domain boundary without the required proof.
+- Reported: 2026-12-18, Codex, while checking generic boundary publication.
+
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
