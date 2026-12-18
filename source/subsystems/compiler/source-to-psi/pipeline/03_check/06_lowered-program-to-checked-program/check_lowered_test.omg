@@ -3539,6 +3539,52 @@ public machine test_saved_length_only_bounds_indices_of_the_measured_slice()
     require_ok(verdict.guarded_index[8].collection == 0 && verdict.guarded_index[8].index == 0);
 }
 
+public machine test_parameter_carrier_discharges_exactly_the_indices_it_covers()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    check(|tside|::TYPE_U8, 256, true);
+    check(|tside|::TYPE_U8, 255, false);
+    check(|tside|::TYPE_I8, 256, false);
+    check(|tside|::TYPE_U16, 256, false);
+
+    machine check(
+        index_type: u32,
+        length: u64,
+        safe: bool
+    )
+        crashes? Trap
+    {
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |tside|::init_typed_side_table(@mutable typed);
+        let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: length });
+        mutable program: |lpir|::LoweredProgram;
+        |lpir|::init_lowered_program(@mutable program);
+        let items: u32 = |lpir|::append_local(@mutable program, 2, array, true, false);
+        let index: u32 = |lpir|::append_local(@mutable program, 3, index_type, true, false);
+        let block: u32 = |lpir|::append_block(@mutable program);
+        let a: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, array, items, 0, 0);
+        let i: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, index_type, index, 0, 0);
+        let read: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, a, i, 0);
+        |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, read, 0, 0, 0);
+        program.machines[0] = |lpir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 2,
+            local_count: 2,
+            return_type: |tside|::TYPE_U64,
+            entry_block: block,
+            block_count: 1,
+            ..
+        };
+        program.machine_count = 1;
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+        require_ok(verdict.admitted == safe);
+        require_ok(safe || verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    }
+}
+
 public machine test_array_init_index_read_propagates_element_union_range()
     satisfies CheckLoweredTests::run
     crashes? Trap
