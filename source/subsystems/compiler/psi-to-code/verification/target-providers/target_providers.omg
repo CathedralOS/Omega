@@ -109,97 +109,21 @@ machine rosters_equal_loop(
     }
 }
 
-machine shift_supplied_right(
-    arr: @mutable [|sel|::ProviderInstallationSelection],
-    pos: u64,
-    target: u64
+machine copy_installations_loop(
+    src: @[|sel|::ProviderInstallationSelection],
+    dst: @mutable [|sel|::ProviderInstallationSelection],
+    len: u64,
+    i: u64
 )
-    requires pos < arr.length && target <= pos
-    terminates by pos - target
+    requires len <= src.length && len <= dst.length && i <= len
+    terminates by len - i
 {
-    transition pos > target {
+    transition i < len {
         true -> {
-            arr[pos] = arr[pos - 1u64];
-            shift_supplied_right(arr, pos - 1u64, target)
+            dst[i] = src[i];
+            copy_installations_loop(src, dst, len, i + 1u64)
         },
         _ -> {}
-    }
-}
-
-machine insert_sorted_installation_allow_dup(
-    arr: @mutable [|sel|::ProviderInstallationSelection],
-    count: @mutable u64,
-    item: |sel|::ProviderInstallationSelection,
-    i: u64
-) -> bool
-    requires i <= arr.length
-    terminates by arr.length - i
-{
-    let n: u64 = $count;
-    transition n >= arr.length || i > n {
-        true -> false,
-        _ -> {
-            transition i < n {
-                true -> {
-                    transition |sel|::installation_lt(item, arr[i]) {
-                        true -> {
-                            shift_supplied_right(arr, n, i);
-                            arr[i] = item;
-                            $count = n + 1u64;
-                            true
-                        },
-                        _ -> insert_sorted_installation_allow_dup(arr, count, item, i + 1u64)
-                    }
-                },
-                _ -> {
-                    arr[n] = item;
-                    $count = n + 1u64;
-                    true
-                }
-            }
-        }
-    }
-}
-
-machine sort_installations_loop(
-    src: @[|sel|::ProviderInstallationSelection],
-    installation_index: u64,
-    dst: @mutable [|sel|::ProviderInstallationSelection],
-    dst_count: @mutable u64
-) -> bool
-    requires installation_index <= src.length
-    terminates by src.length - installation_index
-{
-    transition installation_index < src.length {
-        true -> {
-            let item: |sel|::ProviderInstallationSelection = src[installation_index];
-            let current_len: u64 = $dst_count;
-            let inserted: bool = match current_len >= dst.length {
-                true -> false,
-                _ ->
-                    match current_len == 0u64 {
-                        true -> {
-                            dst[0u64] = item;
-                            $dst_count = 1u64;
-                            true
-                        },
-                        _ ->
-                            match !|sel|::installation_lt(item, dst[current_len - 1u64]) {
-                                true -> {
-                                    dst[current_len] = item;
-                                    $dst_count = current_len + 1u64;
-                                    true
-                                },
-                                _ -> insert_sorted_installation_allow_dup(dst, dst_count, item, 0u64)
-                            }
-                    }
-            };
-            transition !inserted {
-                true -> false,
-                _ -> sort_installations_loop(src, installation_index + 1u64, dst, dst_count)
-            }
-        },
-        _ -> true
     }
 }
 
@@ -227,6 +151,25 @@ machine installation_in_candidates_loop(
     }
 }
 
+machine supplied_nondecreasing_by_boundary_loop(
+    supplied: @[|sel|::ProviderInstallationSelection],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= supplied.length && i <= len && i >= 1u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            transition supplied[i].boundary_id < supplied[i - 1u64].boundary_id {
+                true -> false,
+                _ -> supplied_nondecreasing_by_boundary_loop(supplied, len, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 machine supplied_has_duplicate_boundary_before(
     supplied: @[|sel|::ProviderInstallationSelection],
     limit: u64,
@@ -251,6 +194,7 @@ machine check_catalog_installations_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
     len: u64,
     i: u64,
+    sorted_by_boundary: bool,
     candidates: @[|sel|::ProviderCandidateConformance]
 ) -> bool
     requires len <= supplied.length && i <= len
@@ -258,14 +202,17 @@ machine check_catalog_installations_loop(
 {
     transition i < len {
         true -> {
-            let dup: bool = supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64);
+            let dup: bool = match sorted_by_boundary {
+                true -> i > 0u64 && supplied[i].boundary_id == supplied[i - 1u64].boundary_id,
+                _ -> supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64)
+            };
             transition dup {
                 true -> false,
                 _ -> {
                     let found: bool = installation_in_candidates_loop(supplied[i], candidates, 0u64);
                     transition !found {
                         true -> false,
-                        _ -> check_catalog_installations_loop(supplied, len, i + 1u64, candidates)
+                        _ -> check_catalog_installations_loop(supplied, len, i + 1u64, sorted_by_boundary, candidates)
                     }
                 }
             }
@@ -361,7 +308,11 @@ public machine admit_checked_roster(
                     transition supplied_len > supplied.length {
                         true -> tp_err(TP_ERR_CAPACITY, 0u8),
                         _ -> {
-                            let cat_ok: bool = check_catalog_installations_loop(supplied, supplied_len, 0u64, candidates);
+                            let sorted_by_boundary: bool = match supplied_len <= 1u64 {
+                                true -> true,
+                                _ -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
+                            };
+                            let cat_ok: bool = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
                             transition !cat_ok {
                                 true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
                                 _ -> {
@@ -491,16 +442,16 @@ public machine admit_selection(
                                         @mutable scratch.folded_preimages[..]
                                     ),
                                 _ -> {
-                                    mutable sorted_count: u64 = 0u64;
-                                    let sorted_ok: bool = sort_installations_loop(
-                                        supplied_candidates,
-                                        0u64,
-                                        @mutable scratch.sorted_supplied[..],
-                                        @mutable sorted_count
-                                    );
-                                    transition !sorted_ok || sorted_count != expected_count || sorted_count > scratch.sorted_supplied.length {
+                                    // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
+                                    let already_sorted: bool = match expected_count <= 1u64 {
+                                        true -> true,
+                                        _ -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
+                                    };
+                                    transition already_sorted || expected_count > scratch.sorted_supplied.length {
                                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                                         _ -> {
+                                            copy_installations_loop(supplied_candidates, @mutable scratch.sorted_supplied[..], expected_count, 0u64);
+                                            |sel|::heapsort_installations(@mutable scratch.sorted_supplied[..], expected_count);
                                             let eq_sorted: bool = rosters_equal_loop(
                                                 @scratch.sorted_supplied[..],
                                                 @scratch.expected_roster[..],

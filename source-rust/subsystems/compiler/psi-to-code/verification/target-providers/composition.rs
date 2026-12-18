@@ -709,36 +709,35 @@ pub fn validate_selected_service_schemas(
     if plans.is_empty() {
         return Ok(());
     }
-    let mut selection_index: Vec<(
-        (&str, Option<semantic_vocabulary::PackageKeyIdentity>),
-        usize,
-    )> = module
-        .interfaces
-        .provider_selections
-        .iter()
-        .enumerate()
-        .map(|(index, choice)| ((choice.target.as_str(), choice.provider_package), index))
-        .collect();
-    if selection_index.len() > 1 && !selection_index.is_sorted() {
-        selection_index.sort_unstable();
-    }
+    let selection_index = (plans.len() > 1 && module.interfaces.provider_selections.len() > 8)
+        .then(|| {
+            let mut index: Vec<(
+                (&str, Option<semantic_vocabulary::PackageKeyIdentity>),
+                usize,
+            )> = module
+                .interfaces
+                .provider_selections
+                .iter()
+                .enumerate()
+                .map(|(index, choice)| ((choice.target.as_str(), choice.provider_package), index))
+                .collect();
+            if index.len() > 1 && !index.is_sorted() {
+                index.sort_unstable();
+            }
+            index
+        });
     for selected in plans {
         let plan = selected;
-        let key = (plan.target.as_str(), plan.provider_type_package_identity);
-        let begin = selection_index.partition_point(|(candidate, _)| *candidate < key);
-        let end =
-            begin + selection_index[begin..].partition_point(|(candidate, _)| *candidate == key);
-        let mut choices = selection_index[begin..end]
-            .iter()
-            .map(|(_, index)| &module.interfaces.provider_selections[*index])
-            .filter(|choice| {
-                module.identities.text(choice.provider_declaration)
-                    == selected.provider_declaration.as_deref()
-                    && module.identities.text(choice.provider_identity)
-                        == Some(plan.provider_type.as_str())
-            });
         let mut matched = None;
-        for choice in &mut choices {
+        let mut check_choice = |choice_index: usize| -> Result<(), String> {
+            let choice = &module.interfaces.provider_selections[choice_index];
+            if module.identities.text(choice.provider_declaration)
+                != selected.provider_declaration.as_deref()
+                || module.identities.text(choice.provider_identity)
+                    != Some(plan.provider_type.as_str())
+            {
+                return Ok(());
+            }
             let application = choice
                 .provider_application
                 .map(|identity| {
@@ -753,7 +752,7 @@ pub fn validate_selected_service_schemas(
                 })
                 .transpose()?;
             if application != plan.application_identity() {
-                continue;
+                return Ok(());
             }
             let choice = module.provider_selection(
                 &choice.target,
@@ -763,12 +762,29 @@ pub fn validate_selected_service_schemas(
             let schema =
                 module.service_schema(choice.schema_declaration, choice.schema_application)?;
             if schema.surface.as_ref() != plan.schema.declaration.as_ref() {
-                continue;
+                return Ok(());
             }
             if matched.replace(choice).is_some() {
                 return Err(
                     "provider plan has competing canonical selected schema applications".into(),
                 );
+            }
+            Ok(())
+        };
+        if let Some(ref index) = selection_index {
+            let key = (plan.target.as_str(), plan.provider_type_package_identity);
+            let begin = index.partition_point(|(candidate, _)| *candidate < key);
+            let end = begin + index[begin..].partition_point(|(candidate, _)| *candidate == key);
+            for &(_, pos) in &index[begin..end] {
+                check_choice(pos)?;
+            }
+        } else {
+            for (pos, choice) in module.interfaces.provider_selections.iter().enumerate() {
+                if choice.target == plan.target
+                    && choice.provider_package == plan.provider_type_package_identity
+                {
+                    check_choice(pos)?;
+                }
             }
         }
         if matched.is_none() {

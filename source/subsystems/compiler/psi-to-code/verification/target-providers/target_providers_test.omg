@@ -2221,3 +2221,257 @@ public machine test_wired_target_providers_entrypoints(
     require_true(tpok.status == |tp|::TP_OK && tpok.admitted_installations == 2u64);
     let _bufs_used: u64 = bufs.inv_rows.length;
 }
+
+machine fill_rev_dup_installations(
+    arr: @mutable [|sel|::ProviderInstallationSelection],
+    idx: u64
+)
+    requires arr.length == 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        true -> {
+            let key: u64 = 24u64 - (idx % 24u64);
+            arr[idx] = |sel|::ProviderInstallationSelection {
+                boundary_id: key,
+                candidate_machine_id: key + 100u64,
+                provider_identity: ID_FIRST,
+                provider_declaration_id: ID_FIRST_MAP
+            };
+            fill_rev_dup_installations(arr, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_sorted_installations_24(
+    arr: @[|sel|::ProviderInstallationSelection],
+    idx: u64
+)
+    requires arr.length >= 24u64 && idx <= 24u64
+    terminates by 24u64 - idx
+    crashes? Trap
+{
+    transition idx < 24u64 {
+        true -> {
+            let expected_key: u64 = idx + 1u64;
+            require_true(arr[idx].boundary_id == expected_key && arr[idx].candidate_machine_id == expected_key + 100u64);
+            verify_sorted_installations_24(arr, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_rev_dup_boundaries(
+    decls: @mutable [|comp|::BoundaryDeclSpec],
+    calls: @mutable [u64],
+    services: @mutable [|comp|::ServiceDeclSpec],
+    svc_calls: @mutable [u64],
+    idx: u64
+)
+    requires decls.length == 48u64 && calls.length == 96u64 && services.length == 48u64 && svc_calls.length == 96u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition idx < 48u64 {
+        true -> {
+            let bid: u64 = idx + 1u64;
+            let rev_ident: u64 = 48u64 - idx;
+            decls[idx] = |comp|::BoundaryDeclSpec {
+                boundary_id: bid,
+                identity_id: 500u64 + rev_ident,
+                sync_entries_start: 0u64,
+                sync_entries_len: 0u64
+            };
+            services[idx] = |comp|::ServiceDeclSpec { service_id: bid, identity_id: 800u64 + rev_ident };
+            // Push every id twice (96 raw entries > 64 scratch cap) to exercise full-buffer compaction.
+            calls[idx] = bid;
+            calls[idx + 48u64] = bid;
+            svc_calls[idx] = bid;
+            svc_calls[idx + 48u64] = bid;
+            fill_rev_dup_boundaries(decls, calls, services, svc_calls, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_sorted_inv_48(
+    slots: @[u64],
+    entries: @[|si|::SynchronousEntryIdentity],
+    idx: u64
+)
+    requires slots.length >= 48u64 && entries.length >= 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+    crashes? Trap
+{
+    transition idx < 48u64 {
+        true -> {
+            require_true(slots[idx] == 501u64 + idx);
+            require_true(entries[idx].application_id == 801u64 + idx);
+            verify_sorted_inv_48(slots, entries, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_folded_16_plans_and_32_deps(
+    plans: @mutable [|si|::ProviderPlanSpec],
+    rows: @mutable [|si|::PlanRowSpec],
+    deps: @mutable [|comp|::FoldedConstantDependencySpec],
+    idx: u64
+)
+    requires plans.length == 16u64 && rows.length == 16u64 && deps.length == 32u64 && idx <= 16u64
+    terminates by 16u64 - idx
+{
+    transition idx < 16u64 {
+        true -> {
+            let rev: u64 = 16u64 - idx;
+            let pd: |si|::Digest32 = |si|::digest_from_u64(900u64 + rev);
+            let pre: |si|::Digest32 = |si|::digest_from_u64(1000u64 + rev);
+            let req: u64 = 2000u64 + rev;
+            plans[idx] = |si|::ProviderPlanSpec {
+                name_id: 3000u64 + idx,
+                target_id: TGT_LINUX_X86_64,
+                provider_type_id: ID_FIRST,
+                has_provider_declaration: true,
+                provider_declaration_id: ID_FIRST_MAP,
+                has_provider_type_package: false,
+                provider_type_package_key: |si|::digest_zero(),
+                has_application_identity: false,
+                application_identity: 0u64,
+                has_origin_package: false,
+                origin_package_key: |si|::digest_zero(),
+                plan_digest: pd,
+                report_fingerprint: pd,
+                plan_identity_preimage: pre,
+                schema_trait_name_id: ID_CHILD,
+                has_schema_trait_package: false,
+                schema_trait_package_key: |si|::digest_zero(),
+                schema_slot_digest: pd,
+                schema_surface_digest: pd,
+                receivers_start: 0u64,
+                receivers_len: 0u64,
+                methods_start: 0u64,
+                methods_len: 0u64,
+                rows_start: idx,
+                rows_len: 1u64
+            };
+            rows[idx] = |si|::PlanRowSpec {
+                method_name_id: ID_READ,
+                requirement_identity: req,
+                declared_requirement_identity: req,
+                binding_kind: |si|::BINDING_COMPILER_INTRINSIC,
+                machine_identity: 0u64,
+                has_machine_package: false,
+                machine_package_key: |si|::digest_zero()
+            };
+            let dep: |comp|::FoldedConstantDependencySpec = |comp|::FoldedConstantDependencySpec {
+                target_id: TGT_LINUX_X86_64,
+                requirement_id: req,
+                plan_digest: pd,
+                has_candidate: false,
+                boundary_id: 0u64,
+                machine_id: 0u64,
+                provider_declaration_id: 0u64
+            };
+            // Push each dep twice (32 raw > 16 preimage cap) to exercise full-buffer digest compaction.
+            deps[idx] = dep;
+            deps[idx + 16u64] = dep;
+            fill_folded_16_plans_and_32_deps(plans, rows, deps, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_sorted_preimages_16(
+    arr: @[|si|::Digest32],
+    idx: u64
+)
+    requires arr.length >= 16u64 && idx <= 16u64
+    terminates by 16u64 - idx
+    crashes? Trap
+{
+    transition idx < 16u64 {
+        true -> {
+            require_true(arr[idx].w0 == 1001u64 + idx);
+            verify_sorted_preimages_16(arr, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_heapsort_and_buffered_compaction_48(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap
+{
+    // 1. Heapsort + dedup 48 reversed/duplicated installations -> 24 strictly sorted unique entries.
+    mutable installs_48: [|sel|::ProviderInstallationSelection; 48];
+    fill_rev_dup_installations(@mutable installs_48[..], 0u64);
+    mutable inst_count: u64 = 48u64;
+    |sel|::sort_and_dedup_installations(@mutable installs_48[..], @mutable inst_count);
+    require_true(inst_count == 24u64);
+    verify_sorted_installations_24(@installs_48[..], 0u64);
+    // Calling again on already-sorted input hits O(n) fast path idempotently.
+    |sel|::sort_and_dedup_installations(@mutable installs_48[..], @mutable inst_count);
+    require_true(inst_count == 24u64);
+    verify_sorted_installations_24(@installs_48[..], 0u64);
+
+    // 2. Inventory derivation with 96 raw reversed/duplicated boundary slots & services into 64-entry scratch.
+    mutable bdecls: [|comp|::BoundaryDeclSpec; 48];
+    mutable bcalls: [u64; 96];
+    mutable sdecls: [|comp|::ServiceDeclSpec; 48];
+    mutable scalls: [u64; 96];
+    fill_rev_dup_boundaries(@mutable bdecls[..], @mutable bcalls[..], @mutable sdecls[..], @mutable scalls[..], 0u64);
+    let machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 1u64, callees_start: 0u64, callees_len: 0u64, boundaries_start: 0u64, boundaries_len: 96u64, sync_entries_start: 0u64, sync_entries_len: 96u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    let empty_u64: [u64; 0] = [];
+    let empty_schemas: [|comp|::ServiceSchemaEntry; 0] = [];
+    let empty_recs: [|si|::ReceiverApplicationSpec; 0] = [];
+    mutable slot_count: u64 = 0u64;
+    mutable entry_count: u64 = 0u64;
+    let inv_st: u8 = |comp|::derive_provider_realization_inventory(
+        1u64,
+        @machines[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @bcalls[..],
+        @scalls[..],
+        @bdecls[..],
+        0u64,
+        48u64,
+        @sdecls[..],
+        0u64,
+        48u64,
+        @empty_schemas[..],
+        0u64,
+        0u64,
+        @empty_recs[..],
+        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
+        @mutable slot_count,
+        @mutable entry_count
+    );
+    require_true(inv_st == |comp|::COMP_OK && slot_count == 48u64 && entry_count == 48u64);
+    verify_sorted_inv_48(@bufs.tp_scratch.comp_scratch.inv_scratch.slots[..], @bufs.tp_scratch.comp_scratch.inv_scratch.entries[..], 0u64);
+
+    // 3. Folded-constant dependency matching with 32 raw reversed/duplicated deps into tight 16-entry buffer.
+    mutable plans_16: [|si|::ProviderPlanSpec; 16];
+    mutable rows_16: [|si|::PlanRowSpec; 16];
+    mutable deps_32: [|comp|::FoldedConstantDependencySpec; 32];
+    fill_folded_16_plans_and_32_deps(@mutable plans_16[..], @mutable rows_16[..], @mutable deps_32[..], 0u64);
+    let empty_cands: [|sel|::ProviderCandidateConformance; 0] = [];
+    mutable pre_count: u64 = 0u64;
+    let dep_st: u8 = |comp|::matching_folded_constant_dependencies(
+        TGT_LINUX_X86_64,
+        true,
+        TGT_LINUX_X86_64,
+        @deps_32[..],
+        @plans_16[..],
+        @rows_16[..],
+        @empty_cands[..],
+        @mutable bufs.preimages[..],
+        @mutable pre_count
+    );
+    require_true(dep_st == |comp|::COMP_OK && pre_count == 16u64);
+    verify_sorted_preimages_16(@bufs.preimages[..], 0u64);
+}

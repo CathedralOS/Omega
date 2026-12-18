@@ -286,13 +286,26 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
     let mut app_candidate_scratch: Vec<usize> = Vec::new();
     let mut plan_edge_offsets = Vec::with_capacity(selected.len() + 1);
     let mut plan_edge_targets: Vec<usize> = Vec::new();
+    let mut plan_edge_seen_gen: Vec<u32> = if selected.len() > 64 {
+        vec![0u32; selected.len()]
+    } else {
+        Vec::new()
+    };
+    let mut plan_edge_gen = 0u32;
     plan_edge_offsets.push(0);
     let mut plan_row_offsets = Vec::with_capacity(selected.len() + 1);
     let mut flat_rows: Vec<RowComposition<'plan>> = Vec::new();
     plan_row_offsets.push(0);
     let mut diagnostics = Vec::new();
     for (source_index, source) in selected.iter().enumerate() {
-        let plan_edge_start = plan_edge_targets.len();
+        let mut plan_edge_mask = 0u64;
+        if selected.len() > 64 {
+            plan_edge_gen = plan_edge_gen.wrapping_add(1);
+            if plan_edge_gen == 0 {
+                plan_edge_seen_gen.fill(0);
+                plan_edge_gen = 1;
+            }
+        }
         let invalid_applications = if source.rows.len() <= 1 {
             source
                 .rows
@@ -307,6 +320,13 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 .rows
                 .iter()
                 .any(|row| source.identities.text(row.requirement_identity).is_empty())
+        } else if source.rows.len() <= 16 {
+            source.rows.iter().enumerate().any(|(row_index, row)| {
+                source.identities.text(row.requirement_identity).is_empty()
+                    || source.rows[..row_index]
+                        .iter()
+                        .any(|prev| prev.requirement_identity == row.requirement_identity)
+            })
         } else {
             let mut applications = source
                 .rows
@@ -505,7 +525,21 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 match (match_count, first_match) {
                     (0, _) => {}
                     (1, Some((target_index, target_plan))) => {
-                        if !plan_edge_targets[plan_edge_start..].contains(&target_index) {
+                        let newly_added = if selected.len() <= 64 {
+                            let bit = 1u64 << target_index;
+                            if (plan_edge_mask & bit) == 0 {
+                                plan_edge_mask |= bit;
+                                true
+                            } else {
+                                false
+                            }
+                        } else if plan_edge_seen_gen[target_index] != plan_edge_gen {
+                            plan_edge_seen_gen[target_index] = plan_edge_gen;
+                            true
+                        } else {
+                            false
+                        };
+                        if newly_added {
                             plan_edge_targets.push(target_index);
                         }
                         let edge = (target_index, invoked.target_row(target_plan));
@@ -694,7 +728,7 @@ fn exact_selected_synchronous_plans<'plan>(
     selected_plans: impl IntoIterator<Item = &'plan ProviderPlan>,
 ) -> Result<Vec<&'plan ProviderPlan>, Vec<diagnostics::Diagnostic>> {
     let input: Vec<&'plan ProviderPlan> = selected_plans.into_iter().collect();
-    let mut selected = Vec::with_capacity(input.len());
+    let mut selected: Vec<&'plan ProviderPlan> = Vec::with_capacity(input.len());
     let mut diagnostics = Vec::new();
     let duplicate_plan = if input.len() > 16 {
         let mut by_ptr: Vec<(usize, usize)> = input
@@ -716,11 +750,6 @@ fn exact_selected_synchronous_plans<'plan>(
     } else {
         None
     };
-    let mut seen_plans: Vec<*const ProviderPlan> = if duplicate_plan.is_none() {
-        Vec::with_capacity(input.len())
-    } else {
-        Vec::new()
-    };
     for (index, plan) in input.into_iter().enumerate() {
         if plan.name.is_empty() {
             diagnostics.push(
@@ -734,13 +763,9 @@ fn exact_selected_synchronous_plans<'plan>(
         let repeated = if let Some(ref is_dup) = duplicate_plan {
             is_dup[index]
         } else {
-            let ptr = plan as *const ProviderPlan;
-            if seen_plans.contains(&ptr) {
-                true
-            } else {
-                seen_plans.push(ptr);
-                false
-            }
+            selected
+                .iter()
+                .any(|&existing| std::ptr::eq(existing, plan))
         };
         if repeated {
             diagnostics.push(
