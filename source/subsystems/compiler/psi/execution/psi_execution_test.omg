@@ -1,9 +1,9 @@
 // Functional tests for PSI execution reach, callable value catalog/widening, and root preparation.
 
-use callable_reach.omg as cr;
-use callable_values.omg as cv;
-use psi_execution_entrypoints.omg as entry;
-use roots.omg as rt;
+use reach/callable_reach.omg as cr;
+use reach/callable_values.omg as cv;
+use execution.omg as entry;
+use reach/roots.omg as rt;
 
 public data TestBufs {
     invocations: [|cr|::ReachableCallableInvocation; 8];

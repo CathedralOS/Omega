@@ -1,12 +1,12 @@
-use contracts.omg as ct;
-use packages.omg as pkg;
-use suspension.omg as susp;
-use unoptimized_behavior.omg as unob;
-use callable_reach.omg as cr;
-use callable_values.omg as cv;
-use roots.omg as rt;
-use static_reach_and_activation.omg as sra;
-use psi_execution_entrypoints.omg as exec_ep;
+use semantics/contracts.omg as ct;
+use semantics/packages.omg as pkg;
+use semantics/suspension.omg as susp;
+use semantics/unoptimized_behavior.omg as unob;
+use reach/callable_reach.omg as cr;
+use reach/callable_values.omg as cv;
+use reach/roots.omg as rt;
+use reach/static_reach_and_activation.omg as sra;
+use execution.omg as exec_ep;
 
 public trait PsiExecutionRuntimeTests {
     machine run()

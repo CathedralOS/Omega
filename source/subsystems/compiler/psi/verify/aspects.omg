@@ -3,8 +3,8 @@
 // access capabilities/placements, semantics, and proof evidence.
 
 use {psi_identities_table}/table.omg as identity_table;
-use {psi_execution}/roots.omg as execution_roots;
-use {psi_execution}/callable_reach.omg;
+use {psi_execution}/reach/roots.omg as execution_roots;
+use {psi_execution}/reach/callable_reach.omg;
 use {psi_interfaces_service_contracts}/services.omg as service_contracts;
 use {psi_layouts_native_layouts}/native_layouts.omg;
 use {psi_layouts_overlays}/overlay.omg as layout_overlays;
