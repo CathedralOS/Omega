@@ -41,11 +41,10 @@ use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
 use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg;
 use {compiler_driver_stage_source_and_native_bindings}/stage_source_and_completions.omg as stage_completions;
-use driver_compile_and_handoff.omg as compile_phase;
-use driver_providers_and_policy.omg as policy_phase;
-use driver_request_and_staging.omg as request_phase;
+use stages/compile_and_handoff.omg as compile_phase;
+use stages/providers_and_policy.omg as policy_phase;
+use stages/request_and_staging.omg as request_phase;
 use source_to_psi_driver.omg as driver;
-use source_to_psi_driver_entrypoints.omg as entry;
 
 public trait SourceToPsiDriverTests {
     machine run()
@@ -376,7 +375,7 @@ machine run_request_phase_fixture_core(
 
     match use_into {
         true ->
-            |entry|::admit_request_and_stage_sources_into(
+            |driver|::admit_request_and_stage_sources_into(
                 summary,
                 @occurrences[..],
                 @declared[..],
@@ -838,7 +837,7 @@ machine run_policy_phase_fixture_core(
 
     match use_into {
         true ->
-            |entry|::settle_providers_bindings_and_policy_into(
+            |driver|::settle_providers_bindings_and_policy_into(
                 summary,
                 @default_statements[..],
                 selected_root_reqs,
@@ -1195,7 +1194,7 @@ machine run_compile_phase_fixture_core(
     );
     match use_into {
         true ->
-            |entry|::orchestrate_compile_judge_and_handoff_into(
+            |driver|::orchestrate_compile_judge_and_handoff_into(
                 summary,
                 @calling_targets[..],
                 @build_files[..],
@@ -1828,10 +1827,10 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     satisfies SourceToPsiDriverTests::run
     crashes? Trap
 {
-    require_ok(|entry|::source_to_psi_driver_ready());
-    let env_ok: |driver|::SourceToPsiDriverEnvelopeResult = |entry|::validate_source_to_psi_driver_envelope(1u64, 2u64);
+    require_ok(|driver|::source_to_psi_driver_ready());
+    let env_ok: |driver|::SourceToPsiDriverEnvelopeResult = |driver|::validate_source_to_psi_driver_envelope(1u64, 2u64);
     require_ok((env_ok.status == |driver|::DRIVER_OK) && env_ok.paging_valid && (env_ok.checked_subpackages == 27u64));
-    let env_bad: |driver|::SourceToPsiDriverEnvelopeResult = |entry|::validate_source_to_psi_driver_envelope(0u64, 2u64);
+    let env_bad: |driver|::SourceToPsiDriverEnvelopeResult = |driver|::validate_source_to_psi_driver_envelope(0u64, 2u64);
     require_ok((env_bad.status == |driver|::DRIVER_ERR_PAGING) && !env_bad.paging_valid);
 
     // Wired `compile_build` side-table receiver validation via driver entrypoint (positive + negative twin).
@@ -1850,7 +1849,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
         referee_source_id: 0u64
     };
     let valid_params: [|compile_build|::BuildReceiverParameterFact; 1] = [valid_param];
-    let recv_ok: |compile_build|::BuildReceiverValidationResult = |entry|::validate_build_entry_receiver(
+    let recv_ok: |compile_build|::BuildReceiverValidationResult = |driver|::validate_build_entry_receiver(
         @build_files[..],
         path_bytes,
         name_bytes,
@@ -1865,7 +1864,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     mutable spoofed_param: |compile_build|::BuildReceiverParameterFact = valid_param;
     spoofed_param.referee_source_id = 1u64;
     let spoofed_params: [|compile_build|::BuildReceiverParameterFact; 1] = [spoofed_param];
-    let recv_bad: |compile_build|::BuildReceiverValidationResult = |entry|::validate_build_entry_receiver(
+    let recv_bad: |compile_build|::BuildReceiverValidationResult = |driver|::validate_build_entry_receiver(
         @build_files[..],
         path_bytes,
         name_bytes,
@@ -1905,7 +1904,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
         }
     ];
     mutable const_reads: [|compile_build|::EvaluatedBuildConstantRead; 2];
-    let const_ok: |compile_build|::EvaluatedConstantsCollectionResult = |entry|::collect_build_evaluated_constants(
+    let const_ok: |compile_build|::EvaluatedConstantsCollectionResult = |driver|::collect_build_evaluated_constants(
         @build_files[..],
         @const_items[..],
         @mutable const_reads[..]
@@ -1913,7 +1912,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     require_ok(const_ok.status == |compile_build|::BUILD_INVOCATION_OK && const_ok.count == 1u64 && const_ok.all_evaluated && const_reads[0u64].value_bits == 77u64);
 
     mutable zero_buf: [|compile_build|::EvaluatedBuildConstantRead; 0];
-    let const_cap: |compile_build|::EvaluatedConstantsCollectionResult = |entry|::collect_build_evaluated_constants(
+    let const_cap: |compile_build|::EvaluatedConstantsCollectionResult = |driver|::collect_build_evaluated_constants(
         @build_files[..],
         @const_items[..],
         @mutable zero_buf[..]
@@ -1929,7 +1928,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
         current_type_count: 3u64
     };
     let failing_witnesses: [u64; 1] = [4u64];
-    let judge_retry: |compile_phase|::LoweredSourceJudgmentOutcome = |entry|::evaluate_lowered_source_judgment(
+    let judge_retry: |compile_phase|::LoweredSourceJudgmentOutcome = |driver|::evaluate_lowered_source_judgment(
         gate_grew,
         1u64,
         0u64,
@@ -1947,7 +1946,7 @@ public machine test_source_to_psi_driver_entrypoints_wiring()
     require_ok(judge_retry.witness_decision.retry_witness_count == 1u64 && judge_retry.witness_decision.retry_witness_indices[0u64] == 4u64);
     require_ok(judge_retry.closure_instruction_delta == 9u64);
 
-    let judge_reject: |compile_phase|::LoweredSourceJudgmentOutcome = |entry|::evaluate_lowered_source_judgment(
+    let judge_reject: |compile_phase|::LoweredSourceJudgmentOutcome = |driver|::evaluate_lowered_source_judgment(
         gate_grew,
         0u64,
         0u64,
