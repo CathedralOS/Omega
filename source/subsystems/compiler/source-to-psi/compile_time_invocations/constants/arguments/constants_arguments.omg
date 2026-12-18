@@ -94,66 +94,86 @@ public data OwnerCollectResult [copy] {
     holder_count: u64;
 }
 
-// 1:1 port of `carrier_requires_predicate_check` via an explicit bounded stack
-// and visited-node accounting (zero fuel).
-public machine carrier_requires_predicate_check(
+machine zero_u8_slice(
+    buf: @mutable [u8],
+    idx: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> {},
+        false -> {
+            buf[idx] = 0u8;
+            zero_u8_slice(buf, idx + 1u64, len)
+        }
+    }
+}
+
+// Unbounded scratch-backed counterpart to `carrier_requires_predicate_check`.
+// Marks nodes visited at push time so every node is pushed at most once (zero
+// stack overflow on high-fanout graphs) and fails closed (`true`) if a closed
+// data node has a malformed field span or if `stack` / `visited` is undersized.
+public machine carrier_requires_predicate_check_with_scratch(
     nodes: @[CarrierNode],
     field_refs: @[u64],
-    root: u64
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
 ) -> bool
-    requires nodes.length <= 64u64
     reaches none
 {
     match root >= nodes.length {
         true -> false,
-        false -> {
-            mutable stack: [u64; 64];
-            mutable visited: [u8; 64];
-            zero_u8(@mutable visited[..], 0u64, nodes.length);
-            stack[0u64] = root;
-            walk(nodes, field_refs, @mutable stack[..], @mutable visited[..], 1u64, nodes.length)
-        }
-    }
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        idx: u64,
-        len: u64
-    )
-        requires len <= buf.length
-        requires idx <= len
-        reaches none
-        terminates by len - idx
-    {
-        match idx == len {
-            true -> {},
-            false -> {
-                buf[idx] = 0u8;
-                zero_u8(buf, idx + 1u64, len)
+        false ->
+            match nodes.length <= stack.length && nodes.length <= visited.length {
+                false -> true,
+                true -> {
+                    zero_u8_slice(visited, 0u64, nodes.length);
+                    visited[root] = 1u8;
+                    stack[0u64] = root;
+                    walk(nodes, field_refs, stack, visited, 1u64, nodes.length)
+                }
             }
-        }
     }
 
-    machine push_fields(
+    machine push_unvisited_fields(
+        nodes_len: u64,
         stack: @mutable [u64],
+        visited: @mutable [u8],
         sp: u64,
         refs: @[u64],
         cur: u64,
         end: u64
     ) -> u64
-        requires 64u64 <= stack.length
-        requires sp <= 64u64
+        requires nodes_len <= stack.length
+        requires nodes_len <= visited.length
+        requires sp <= stack.length
         requires cur <= end
         requires end <= refs.length
-        ensures result <= 64u64
+        ensures result <= stack.length
         reaches none
         terminates by end - cur
     {
-        match cur == end || sp == 64u64 {
+        match cur == end {
             true -> sp,
             false -> {
-                stack[sp] = refs[cur];
-                push_fields(stack, sp + 1u64, refs, cur + 1u64, end)
+                let child: u64 = refs[cur];
+                match child < nodes_len {
+                    false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, cur + 1u64, end),
+                    true ->
+                        match visited[child] == 0u8 && sp < stack.length {
+                            true -> {
+                                visited[child] = 1u8;
+                                stack[sp] = child;
+                                push_unvisited_fields(nodes_len, stack, visited, sp + 1u64, refs, cur + 1u64, end)
+                            },
+                            false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, cur + 1u64, end)
+                        }
+                }
             }
         }
     }
@@ -164,76 +184,93 @@ public machine carrier_requires_predicate_check(
         stack: @mutable [u64],
         visited: @mutable [u8],
         sp: u64,
-        rem_unvisited: u64
+        budget: u64
     ) -> bool
-        requires nodes.length <= 64u64
-        requires 64u64 <= stack.length
-        requires 64u64 <= visited.length
-        requires sp <= 64u64
-        requires rem_unvisited <= 64u64
+        requires nodes.length <= stack.length
+        requires nodes.length <= visited.length
+        requires sp <= stack.length
         reaches none
-        terminates by 65u64 * rem_unvisited + sp
+        terminates by budget
     {
         match sp == 0u64 {
             true -> false,
-            false -> {
-                let next_sp: u64 = sp - 1u64;
-                let idx: u64 = stack[next_sp];
-                match idx >= nodes.length {
-                    true -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited),
-                    false ->
-                        match visited[idx] != 0u8 {
-                            true -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited),
+            false ->
+                match budget == 0u64 {
+                    true -> true,
+                    false -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let idx: u64 = stack[next_sp];
+                        match idx >= nodes.length {
+                            true -> walk(nodes, field_refs, stack, visited, next_sp, budget - 1u64),
                             false -> {
                                 let n: CarrierNode = nodes[idx];
                                 match n.has_domains {
                                     true -> true,
                                     false ->
-                                        match rem_unvisited == 0u64 {
-                                            true -> false,
-                                            false -> {
-                                                visited[idx] = 1u8;
-                                                match n.kind == CARRIER_FIXED_ARRAY {
-                                                    true -> {
-                                                        stack[next_sp] = n.element_index;
-                                                        walk(nodes, field_refs, stack, visited, next_sp + 1u64, rem_unvisited - 1u64)
-                                                    },
-                                                    false ->
-                                                        match (n.kind == CARRIER_NAMED || n.kind == CARRIER_GENERIC) && n.is_closed_data {
-                                                            false -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited - 1u64),
-                                                            true ->
-                                                                match n.has_requires_facts {
-                                                                    true -> true,
-                                                                    false ->
-                                                                        match n.field_start <= n.field_end && n.field_end <= field_refs.length {
-                                                                            false -> walk(nodes, field_refs, stack, visited, next_sp, rem_unvisited - 1u64),
-                                                                            true -> {
-                                                                                let pushed_sp: u64 = push_fields(
-                                                                                    stack,
-                                                                                    next_sp,
-                                                                                    field_refs,
-                                                                                    n.field_start,
-                                                                                    n.field_end
-                                                                                );
-                                                                                match 65u64 * (rem_unvisited - 1u64) + pushed_sp < 65u64 * rem_unvisited + sp {
-                                                                                    false -> false,
-                                                                                    true ->
-                                                                                        walk(nodes, field_refs, stack, visited, pushed_sp, rem_unvisited - 1u64)
-                                                                                }
-                                                                            }
-                                                                        }
+                                        match n.kind == CARRIER_FIXED_ARRAY {
+                                            true -> {
+                                                let elem: u64 = n.element_index;
+                                                let pushed_sp: u64 = match elem < nodes.length {
+                                                    false -> next_sp,
+                                                    true ->
+                                                        match visited[elem] == 0u8 && next_sp < stack.length {
+                                                            true -> {
+                                                                visited[elem] = 1u8;
+                                                                stack[next_sp] = elem;
+                                                                next_sp + 1u64
+                                                            },
+                                                            false -> next_sp
+                                                        }
+                                                };
+                                                walk(nodes, field_refs, stack, visited, pushed_sp, budget - 1u64)
+                                            },
+                                            false ->
+                                                match (n.kind == CARRIER_NAMED || n.kind == CARRIER_GENERIC) && n.is_closed_data {
+                                                    false -> walk(nodes, field_refs, stack, visited, next_sp, budget - 1u64),
+                                                    true ->
+                                                        match n.has_requires_facts {
+                                                            true -> true,
+                                                            false ->
+                                                                match n.field_start <= n.field_end && n.field_end <= field_refs.length {
+                                                                    false -> true,
+                                                                    true -> {
+                                                                        let pushed_sp: u64 = push_unvisited_fields(
+                                                                            nodes.length,
+                                                                            stack,
+                                                                            visited,
+                                                                            next_sp,
+                                                                            field_refs,
+                                                                            n.field_start,
+                                                                            n.field_end
+                                                                        );
+                                                                        walk(nodes, field_refs, stack, visited, pushed_sp, budget - 1u64)
+                                                                    }
                                                                 }
                                                         }
                                                 }
-                                            }
                                         }
                                 }
                             }
                         }
+                    }
                 }
-            }
         }
     }
+}
+
+// 1:1 port of `carrier_requires_predicate_check` via an explicit bounded stack
+// and visited-node accounting (zero fuel).
+public machine carrier_requires_predicate_check(
+    nodes: @[CarrierNode],
+    field_refs: @[u64],
+    root: u64
+) -> bool
+    requires nodes.length <= 64u64
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    carrier_requires_predicate_check_with_scratch(nodes, field_refs, root, @mutable stack[..], @mutable visited[..])
 }
 
 machine find_sub_row(
@@ -256,18 +293,20 @@ machine find_sub_row(
     }
 }
 
-// 1:1 port of `resolved_const_carrier`.
-public machine resolve_const_carrier(
+// Unbounded scratch-backed counterpart to `resolve_const_carrier`.
+public machine resolve_const_carrier_with_scratch(
     nodes: @[CarrierNode],
     field_refs: @[u64],
     subs: @[CarrierSubRow],
     carrier: u64,
-    allow_aggregate: bool
+    allow_aggregate: bool,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
 ) -> CarrierResolution
-    requires nodes.length <= 64u64
+    requires nodes.length < 18446744073709551615u64
     reaches none
 {
-    walk(nodes, field_refs, subs, carrier, allow_aggregate, false, true, nodes.length + 1u64)
+    walk(nodes, field_refs, subs, carrier, allow_aggregate, false, true, nodes.length + 1u64, stack, visited)
 
     machine walk(
         nodes: @[CarrierNode],
@@ -277,10 +316,10 @@ public machine resolve_const_carrier(
         allow_agg: bool,
         acc_requires: bool,
         use_subs: bool,
-        rem_hops: u64
+        rem_hops: u64,
+        stack: @mutable [u64],
+        visited: @mutable [u8]
     ) -> CarrierResolution
-        requires nodes.length <= 64u64
-        requires rem_hops <= 65u64
         reaches none
         terminates by rem_hops
     {
@@ -302,7 +341,7 @@ public machine resolve_const_carrier(
                                     true -> {
                                         let sub: CarrierSubRow = subs[sub_pos];
                                         match sub.binding_kind == SUB_TYPE_REF {
-                                            true -> walk(nodes, field_refs, subs, sub.target_ref, allow_agg, req_here, false, rem_hops - 1u64),
+                                            true -> walk(nodes, field_refs, subs, sub.target_ref, allow_agg, req_here, false, rem_hops - 1u64, stack, visited),
                                             false ->
                                                 match !sub.target_valid_non_tparam {
                                                     true -> CarrierResolution { supported: false, requires_checked_eval: false },
@@ -313,10 +352,12 @@ public machine resolve_const_carrier(
                                                                 match allow_agg && sub.target_has_named_ref && sub.target_named_ref < nodes.length
                                                                         && nodes[sub.target_named_ref].is_canonical_supported {
                                                                     true -> {
-                                                                        let pred: bool = carrier_requires_predicate_check(
+                                                                        let pred: bool = carrier_requires_predicate_check_with_scratch(
                                                                             nodes,
                                                                             field_refs,
-                                                                            sub.target_named_ref
+                                                                            sub.target_named_ref,
+                                                                            stack,
+                                                                            visited
                                                                         );
                                                                         CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                                                     },
@@ -332,7 +373,7 @@ public machine resolve_const_carrier(
                                             false ->
                                                 match allow_agg && n.is_canonical_supported {
                                                     true -> {
-                                                        let pred: bool = carrier_requires_predicate_check(nodes, field_refs, cur);
+                                                        let pred: bool = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
                                                         CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                                     },
                                                     false -> CarrierResolution { supported: false, requires_checked_eval: false }
@@ -345,14 +386,14 @@ public machine resolve_const_carrier(
                                     true ->
                                         match n.is_canonical_supported {
                                             true -> {
-                                                let pred: bool = carrier_requires_predicate_check(nodes, field_refs, cur);
+                                                let pred: bool = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
                                                 CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                             },
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         },
                                     false ->
                                         match n.kind == CARRIER_FIXED_ARRAY && allow_agg && n.has_closed_array_len {
-                                            true -> walk(nodes, field_refs, subs, n.element_index, true, req_here, use_subs, rem_hops - 1u64),
+                                            true -> walk(nodes, field_refs, subs, n.element_index, true, req_here, use_subs, rem_hops - 1u64, stack, visited),
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         }
                                 }
@@ -362,6 +403,22 @@ public machine resolve_const_carrier(
             }
         }
     }
+}
+
+// 1:1 port of `resolved_const_carrier`.
+public machine resolve_const_carrier(
+    nodes: @[CarrierNode],
+    field_refs: @[u64],
+    subs: @[CarrierSubRow],
+    carrier: u64,
+    allow_aggregate: bool
+) -> CarrierResolution
+    requires nodes.length <= 64u64
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    resolve_const_carrier_with_scratch(nodes, field_refs, subs, carrier, allow_aggregate, @mutable stack[..], @mutable visited[..])
 }
 
 machine contains_u64(
@@ -404,15 +461,19 @@ public machine admit_pending_argument(
     }
 }
 
-// 1:1 port of `array_extent_carrier` (explicit type fast path or subtree agreement).
-public machine infer_array_extent_carrier(
+// Unbounded scratch-backed counterpart to `infer_array_extent_carrier`.
+// Marks nodes visited at push time so every expression node is pushed at most once
+// and fails closed (`EXTENT_UNSUPPORTED`) if `stack` / `visited` is undersized or
+// any child index is out of bounds.
+public machine infer_array_extent_carrier_with_scratch(
     has_explicit_carrier: bool,
     explicit_symbol: u32,
     explicit_domain: u32,
     exprs: @[ExtentExprNode],
-    root: u64
+    root: u64,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
 ) -> ExtentCarrierResult
-    requires exprs.length <= 64u64
     reaches none
 {
     match has_explicit_carrier {
@@ -422,39 +483,19 @@ public machine infer_array_extent_carrier(
                 carrier_domain: explicit_domain
             },
         false ->
-            match root >= exprs.length {
+            match root >= exprs.length || exprs.length > stack.length || exprs.length > visited.length {
                 true -> ExtentCarrierResult {
                         status: EXTENT_UNSUPPORTED,
                         carrier_symbol: INVALID_SYMBOL,
                         carrier_domain: 0u32
                     },
                 false -> {
-                    mutable stack: [u64; 64];
-                    mutable visited: [u8; 64];
-                    zero_u8(@mutable visited[..], 0u64, exprs.length);
+                    zero_u8_slice(visited, 0u64, exprs.length);
+                    visited[root] = 1u8;
                     stack[0u64] = root;
-                    walk(exprs, @mutable stack[..], @mutable visited[..], 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
+                    walk(exprs, stack, visited, 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
                 }
             }
-    }
-
-    machine zero_u8(
-        buf: @mutable [u8],
-        idx: u64,
-        len: u64
-    )
-        requires len <= buf.length
-        requires idx <= len
-        reaches none
-        terminates by len - idx
-    {
-        match idx == len {
-            true -> {},
-            false -> {
-                buf[idx] = 0u8;
-                zero_u8(buf, idx + 1u64, len)
-            }
-        }
     }
 
     machine walk(
@@ -462,18 +503,16 @@ public machine infer_array_extent_carrier(
         stack: @mutable [u64],
         visited: @mutable [u8],
         sp: u64,
-        rem_unvisited: u64,
+        budget: u64,
         has_carrier: bool,
         cur_sym: u32,
         cur_dom: u32
     ) -> ExtentCarrierResult
-        requires exprs.length <= 64u64
-        requires 64u64 <= stack.length
-        requires 64u64 <= visited.length
-        requires sp <= 64u64
-        requires rem_unvisited <= 64u64
+        requires exprs.length <= stack.length
+        requires exprs.length <= visited.length
+        requires sp <= stack.length
         reaches none
-        terminates by 65u64 * rem_unvisited + sp
+        terminates by budget
     {
         match sp == 0u64 {
             true ->
@@ -489,31 +528,47 @@ public machine infer_array_extent_carrier(
                             carrier_domain: 0u32
                         }
                 },
-            false -> {
-                let next_sp: u64 = sp - 1u64;
-                let idx: u64 = stack[next_sp];
-                match idx >= exprs.length {
+            false ->
+                match budget == 0u64 {
                     true -> ExtentCarrierResult {
                             status: EXTENT_UNSUPPORTED,
                             carrier_symbol: INVALID_SYMBOL,
                             carrier_domain: 0u32
                         },
-                    false ->
-                        match visited[idx] != 0u8 {
-                            true -> walk(exprs, stack, visited, next_sp, rem_unvisited, has_carrier, cur_sym, cur_dom),
-                            false ->
-                                match rem_unvisited == 0u64 {
-                                    true -> ExtentCarrierResult {
-                                            status: EXTENT_UNSUPPORTED,
-                                            carrier_symbol: INVALID_SYMBOL,
-                                            carrier_domain: 0u32
-                                        },
-                                    false -> {
-                                        visited[idx] = 1u8;
-                                        let node: ExtentExprNode = exprs[idx];
-                                        match node.kind == EXTENT_BINARY {
-                                            true ->
-                                                match next_sp + 2u64 <= 64u64 {
+                    false -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let idx: u64 = stack[next_sp];
+                        match idx >= exprs.length {
+                            true -> ExtentCarrierResult {
+                                    status: EXTENT_UNSUPPORTED,
+                                    carrier_symbol: INVALID_SYMBOL,
+                                    carrier_domain: 0u32
+                                },
+                            false -> {
+                                let node: ExtentExprNode = exprs[idx];
+                                match node.kind == EXTENT_BINARY {
+                                    true ->
+                                        match node.right_child < exprs.length && node.left_child < exprs.length {
+                                            false -> ExtentCarrierResult {
+                                                    status: EXTENT_UNSUPPORTED,
+                                                    carrier_symbol: INVALID_SYMBOL,
+                                                    carrier_domain: 0u32
+                                                },
+                                            true -> {
+                                                let need_r: bool = visited[node.right_child] == 0u8;
+                                                let need_l: bool = visited[node.left_child] == 0u8 && node.left_child != node.right_child;
+                                                let needed: u64 = (
+                                                    match need_r {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    }
+                                                ) + (
+                                                    match need_l {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    }
+                                                );
+                                                match needed <= stack.length - next_sp {
                                                     false ->
                                                         ExtentCarrierResult {
                                                             status: EXTENT_UNSUPPORTED,
@@ -521,52 +576,91 @@ public machine infer_array_extent_carrier(
                                                             carrier_domain: 0u32
                                                         },
                                                     true -> {
-                                                        stack[next_sp] = node.right_child;
-                                                        stack[next_sp + 1u64] = node.left_child;
-                                                        walk(exprs, stack, visited, next_sp + 2u64, rem_unvisited - 1u64, has_carrier, cur_sym, cur_dom)
-                                                    }
-                                                },
-                                            false ->
-                                                match node.kind == EXTENT_INTEGER && !node.has_landing {
-                                                    true -> walk(exprs, stack, visited, next_sp, rem_unvisited - 1u64, has_carrier, cur_sym, cur_dom),
-                                                    false ->
-                                                        match (node.kind == EXTENT_INTEGER || node.kind == EXTENT_CONST_NAME) && node.carrier_symbol != INVALID_SYMBOL {
-                                                            false ->
-                                                                ExtentCarrierResult {
-                                                                    status: EXTENT_UNSUPPORTED,
-                                                                    carrier_symbol: INVALID_SYMBOL,
-                                                                    carrier_domain: 0u32
-                                                                },
+                                                        let sp1: u64 = match need_r {
+                                                            false -> next_sp,
+                                                            true -> {
+                                                                visited[node.right_child] = 1u8;
+                                                                stack[next_sp] = node.right_child;
+                                                                next_sp + 1u64
+                                                            }
+                                                        };
+                                                        match need_l {
+                                                            false -> walk(exprs, stack, visited, sp1, budget - 1u64, has_carrier, cur_sym, cur_dom),
                                                             true ->
-                                                                match has_carrier && (cur_sym != node.carrier_symbol || cur_dom != node.carrier_domain) {
-                                                                    true ->
+                                                                match sp1 < stack.length {
+                                                                    false ->
                                                                         ExtentCarrierResult {
                                                                             status: EXTENT_UNSUPPORTED,
                                                                             carrier_symbol: INVALID_SYMBOL,
                                                                             carrier_domain: 0u32
                                                                         },
-                                                                    false ->
-                                                                        walk(
-                                                                            exprs,
-                                                                            stack,
-                                                                            visited,
-                                                                            next_sp,
-                                                                            rem_unvisited - 1u64,
-                                                                            true,
-                                                                            node.carrier_symbol,
-                                                                            node.carrier_domain
-                                                                        )
+                                                                    true -> {
+                                                                        visited[node.left_child] = 1u8;
+                                                                        stack[sp1] = node.left_child;
+                                                                        walk(exprs, stack, visited, sp1 + 1u64, budget - 1u64, has_carrier, cur_sym, cur_dom)
+                                                                    }
                                                                 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                    false ->
+                                        match node.kind == EXTENT_INTEGER && !node.has_landing {
+                                            true -> walk(exprs, stack, visited, next_sp, budget - 1u64, has_carrier, cur_sym, cur_dom),
+                                            false ->
+                                                match (node.kind == EXTENT_INTEGER || node.kind == EXTENT_CONST_NAME) && node.carrier_symbol != INVALID_SYMBOL {
+                                                    false ->
+                                                        ExtentCarrierResult {
+                                                            status: EXTENT_UNSUPPORTED,
+                                                            carrier_symbol: INVALID_SYMBOL,
+                                                            carrier_domain: 0u32
+                                                        },
+                                                    true ->
+                                                        match has_carrier && (cur_sym != node.carrier_symbol || cur_dom != node.carrier_domain) {
+                                                            true ->
+                                                                ExtentCarrierResult {
+                                                                    status: EXTENT_UNSUPPORTED,
+                                                                    carrier_symbol: INVALID_SYMBOL,
+                                                                    carrier_domain: 0u32
+                                                                },
+                                                            false ->
+                                                                walk(
+                                                                    exprs,
+                                                                    stack,
+                                                                    visited,
+                                                                    next_sp,
+                                                                    budget - 1u64,
+                                                                    true,
+                                                                    node.carrier_symbol,
+                                                                    node.carrier_domain
+                                                                )
                                                         }
                                                 }
                                         }
-                                    }
                                 }
+                            }
                         }
+                    }
                 }
-            }
         }
     }
+}
+
+// 1:1 port of `array_extent_carrier` (explicit type fast path or subtree agreement).
+public machine infer_array_extent_carrier(
+    has_explicit_carrier: bool,
+    explicit_symbol: u32,
+    explicit_domain: u32,
+    exprs: @[ExtentExprNode],
+    root: u64
+) -> ExtentCarrierResult
+    requires exprs.length <= 64u64
+    reaches none
+{
+    mutable stack: [u64; 64];
+    mutable visited: [u8; 64];
+    infer_array_extent_carrier_with_scratch(has_explicit_carrier, explicit_symbol, explicit_domain, exprs, root, @mutable stack[..], @mutable visited[..])
 }
 
 machine insert_sorted_u32(

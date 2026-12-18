@@ -251,3 +251,180 @@ public machine test_extent_carrier_holders_and_deferral()
     assert_true(!|ca|::should_defer_array_extent(true, false, true));
     assert_true(!|ca|::should_defer_array_extent(false, true, false));
 }
+
+public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_nodes()
+    satisfies CompileTimeConstantsArgumentsTests::run
+    crashes? Trap
+{
+    // 72-node CarrierNode chain (> 64-node cap): node i references field i+1 up to leaf 71.
+    mutable nodes: [|ca|::CarrierNode; 72];
+    mutable field_refs: [u64; 71];
+    mutable stack: [u64; 72];
+    mutable visited: [u8; 72];
+    let no_subs: [|ca|::CarrierSubRow; 0] = [];
+    init_carriers(@mutable nodes[..], @mutable field_refs[..], 0u64);
+
+    // Positive 1: leaf 71 has no predicates -> supported, requires_checked_eval == false.
+    let res_clean: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+        @nodes[..],
+        @field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        @mutable stack[..],
+        @mutable visited[..]
+    );
+    assert_true(res_clean.supported && !res_clean.requires_checked_eval);
+
+    // Positive 2: leaf 71 requires facts -> detected past node 64, requires_checked_eval == true.
+    nodes[71u64].has_requires_facts = true;
+    let res_pred: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+        @nodes[..],
+        @field_refs[..],
+        @no_subs[..],
+        0u64,
+        true,
+        @mutable stack[..],
+        @mutable visited[..]
+    );
+    assert_true(res_pred.supported && res_pred.requires_checked_eval);
+    nodes[71u64].has_requires_facts = false;
+
+    // Negative twin 1: malformed field span (start > end) fails closed as requiring predicate check.
+    nodes[70u64].field_start = 10u64;
+    nodes[70u64].field_end = 5u64;
+    assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @field_refs[..], 0u64, @mutable stack[..], @mutable visited[..]));
+    nodes[70u64].field_start = 70u64;
+    nodes[70u64].field_end = 71u64;
+
+    // Negative twin 2: undersized scratch (64 < 72) fails closed as requiring predicate check.
+    mutable short_stack: [u64; 64];
+    mutable short_visited: [u8; 64];
+    assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @field_refs[..], 0u64, @mutable short_stack[..], @mutable short_visited[..]));
+
+    // 72-node ExtentExprNode DAG (> 64-node cap) with 70 shared edges to leaf 71 (tests push-time visited dedup).
+    mutable exprs: [|ca|::ExtentExprNode; 72];
+    init_exprs(@mutable exprs[..], 0u64);
+    exprs[70u64] = |ca|::ExtentExprNode {
+        kind: |ca|::EXTENT_CONST_NAME,
+        left_child: 0u64,
+        right_child: 0u64,
+        has_landing: true,
+        carrier_symbol: 32u32,
+        carrier_domain: 7u32
+    };
+    exprs[71u64] = |ca|::ExtentExprNode {
+        kind: |ca|::EXTENT_INTEGER,
+        left_child: 0u64,
+        right_child: 0u64,
+        has_landing: false,
+        carrier_symbol: 0u32,
+        carrier_domain: 0u32
+    };
+
+    let ext_ok: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+        false,
+        0u32,
+        0u32,
+        @exprs[..],
+        0u64,
+        @mutable stack[..],
+        @mutable visited[..]
+    );
+    assert_eq_u8(ext_ok.status, |ca|::EXTENT_OK_INFERRED);
+    assert_eq_u32(ext_ok.carrier_symbol, 32u32);
+    assert_eq_u32(ext_ok.carrier_domain, 7u32);
+
+    // Negative twin 3: conflicting carrier on leaf 71 -> EXTENT_UNSUPPORTED.
+    exprs[71u64].has_landing = true;
+    exprs[71u64].carrier_symbol = 64u32;
+    exprs[71u64].carrier_domain = 7u32;
+    let ext_conflict: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+        false,
+        0u32,
+        0u32,
+        @exprs[..],
+        0u64,
+        @mutable stack[..],
+        @mutable visited[..]
+    );
+    assert_eq_u8(ext_conflict.status, |ca|::EXTENT_UNSUPPORTED);
+    exprs[71u64].has_landing = false;
+
+    // Negative twin 4: undersized scratch (64 < 72) -> EXTENT_UNSUPPORTED.
+    let ext_ov: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+        false,
+        0u32,
+        0u32,
+        @exprs[..],
+        0u64,
+        @mutable short_stack[..],
+        @mutable short_visited[..]
+    );
+    assert_eq_u8(ext_ov.status, |ca|::EXTENT_UNSUPPORTED);
+
+    machine init_carriers(
+        nodes: @mutable [|ca|::CarrierNode],
+        field_refs: @mutable [u64],
+        i: u64
+    )
+        requires nodes.length == 72u64 && field_refs.length == 71u64 && i <= 72u64
+        terminates by 72u64 - i
+    {
+        transition i < 72u64 {
+            false -> {},
+            true -> {
+                let has_next: bool = i < 71u64;
+                let f_end: u64 = match has_next {
+                    true -> i + 1u64,
+                    false -> i
+                };
+                match has_next {
+                    true -> {
+                        field_refs[i] = i + 1u64;
+                    },
+                    false -> {}
+                };
+                nodes[i] = |ca|::CarrierNode {
+                    kind: |ca|::CARRIER_NAMED,
+                    has_domains: false,
+                    domains_closed: true,
+                    symbol: (100u64 + i) as u32,
+                    is_builtin_int: false,
+                    is_builtin_bool: false,
+                    is_canonical_supported: true,
+                    is_closed_data: true,
+                    has_requires_facts: false,
+                    has_closed_array_len: false,
+                    element_index: 0u64,
+                    field_start: i,
+                    field_end: f_end
+                };
+                init_carriers(nodes, field_refs, i + 1u64)
+            }
+        }
+    }
+
+    machine init_exprs(
+        exprs: @mutable [|ca|::ExtentExprNode],
+        i: u64
+    )
+        requires exprs.length == 72u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            false -> {},
+            true -> {
+                exprs[i] = |ca|::ExtentExprNode {
+                    kind: |ca|::EXTENT_BINARY,
+                    left_child: i + 1u64,
+                    right_child: 71u64,
+                    has_landing: false,
+                    carrier_symbol: 0u32,
+                    carrier_domain: 0u32
+                };
+                init_exprs(exprs, i + 1u64)
+            }
+        }
+    }
+}
