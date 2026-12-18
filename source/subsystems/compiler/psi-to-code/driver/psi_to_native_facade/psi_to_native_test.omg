@@ -1,6 +1,7 @@
 use {native_driver_callback_thunks}/callback_thunks.omg;
 use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg;
 use {native_driver_component_settlement}/component_settlement.omg;
+use {native_driver_component_suppliers}/component_suppliers.omg;
 use {native_driver_dispatch_and_runtime}/driver_dispatch_and_runtime.omg as driver_dispatch;
 use {native_driver_handler_order}/handler_order.omg;
 use {native_driver_image_and_callables}/image_and_callables.omg;
@@ -1559,4 +1560,192 @@ public machine test_driver_inputs_and_callbacks_stages_unbounded_over_16()
         @mutable inst_obs
     );
     require_true(!cb_small_demand.ok && cb_small_demand.status == |callbacks_and_body_stage|::CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND);
+}
+
+machine fill_unbounded_components_csr(
+    idx: u64,
+    count: u64,
+    catalog: @mutable [|inputs_and_suppliers|::SupplierCsrNode],
+    dep_targets: @mutable [u64],
+    products: @mutable [|component_settlement|::ComponentProductRow]
+)
+    requires idx <= count && count <= catalog.length && count <= dep_targets.length && count <= products.length && count >= 1u64 && count <= 100u64
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let pkg_id: u64 = 3000u64 + idx;
+            match idx == 0u64 {
+                true -> {
+                    catalog[0u64] = |inputs_and_suppliers|::SupplierCsrNode {
+                        package_id: pkg_id,
+                        published_owner_id: pkg_id,
+                        dep_start: 0u64,
+                        dep_count: 0u64
+                    };
+                },
+                false -> {
+                    dep_targets[idx - 1u64] = 3000u64 + (idx - 1u64);
+                    catalog[idx] = |inputs_and_suppliers|::SupplierCsrNode {
+                        package_id: pkg_id,
+                        published_owner_id: pkg_id,
+                        dep_start: idx - 1u64,
+                        dep_count: 1u64
+                    };
+                }
+            };
+            products[idx] = |component_settlement|::ComponentProductRow {
+                slot_commitment: 1000u64 + idx,
+                locator_digest: 2000u64 + idx,
+                description_digest: 3000u64 + idx,
+                authority_digest: 4000u64 + idx,
+                selection_id: 5000u64 + idx,
+                application_id: 6000u64 + idx,
+                manifest_identity: 7000u64 + idx,
+                has_same_stack_supply: true,
+                stack_bytes: 128u64,
+                stack_alignment: 16u32,
+                hosted_foreign_frame_count: 1u32,
+                exclusion_mask: 0u64
+            };
+            fill_unbounded_components_csr(idx + 1u64, count, catalog, dep_targets, products)
+        }
+    }
+}
+
+public machine test_driver_components_stage_csr_unbounded_24_suppliers()
+    satisfies PsiToNativeFacadeTests::run
+    crashes? Trap
+{
+    // 24-node CSR supplier chain + 24 distinct component products (> legacy 16-supplier / 16-product caps).
+    mutable catalog: [|inputs_and_suppliers|::SupplierCsrNode; 24];
+    mutable dep_targets: [u64; 24];
+    mutable products: [|component_settlement|::ComponentProductRow; 24];
+    fill_unbounded_components_csr(0u64, 24u64, @mutable catalog[..], @mutable dep_targets[..], @mutable products[..]);
+
+    let roots: [u64; 1] = [3023u64];
+    let empty_imports: [|component_settlement|::ImportBindingRow; 0] = [];
+    let empty_plans: [u64; 0] = [];
+    let empty_sup_binds: [|component_settlement|::SupplierBindingRow; 0] = [];
+    let empty_reached: [u64; 0] = [];
+    let empty_calls: [|components_stage|::ComponentCallSettlementSpec; 0] = [];
+    let empty_receivers: [u32; 0] = [];
+
+    mutable dag_colors: [u8; 24];
+    mutable dag_nodes: [u64; 24];
+    mutable dag_cursors: [u64; 24];
+    mutable dag_verified: [u64; 24];
+    mutable req_keys: [u64; 24];
+    mutable own_keys: [u64; 24];
+    mutable dep_offsets: [u64; 25];
+    mutable dep_out: [u64; 24];
+    mutable stack_kind: [u8; 64];
+    mutable stack_pkg: [u64; 64];
+    mutable stack_pub: [u64; 64];
+    mutable open_keys: [u64; 24];
+    mutable ver_keys: [u64; 24];
+    mutable ver_entries: [|component_suppliers|::SupplierEntry; 24];
+    mutable bound_calls: [u32; 24];
+    mutable emitted: [|component_settlement|::ComponentProductRow; 24];
+
+    let ok_res: |components_stage|::DriverComponentsStageResult = |fep|::verify_and_settle_components_stage_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @empty_sup_binds[..],
+        @empty_reached[..],
+        @products[..],
+        0u64,
+        @empty_calls[..],
+        @empty_receivers[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable dag_verified[..],
+        @mutable req_keys[..],
+        @mutable own_keys[..],
+        @mutable dep_offsets[..],
+        @mutable dep_out[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable ver_keys[..],
+        @mutable ver_entries[..],
+        @mutable bound_calls[..],
+        @mutable emitted[..]
+    );
+    require_true(ok_res.ok && ok_res.verified_supplier_count == 24u64 && ok_res.emitted_product_count == 24u64);
+
+    // Negative twin 1: closing a cycle from node 0 to root 23 fails closed with SUPPLIER_DAG_CYCLE.
+    dep_targets[23u64] = 3023u64;
+    catalog[0u64].dep_start = 23u64;
+    catalog[0u64].dep_count = 1u64;
+    let cyc_res: |components_stage|::DriverComponentsStageResult = |fep|::verify_and_settle_components_stage_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @empty_sup_binds[..],
+        @empty_reached[..],
+        @products[..],
+        0u64,
+        @empty_calls[..],
+        @empty_receivers[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable dag_verified[..],
+        @mutable req_keys[..],
+        @mutable own_keys[..],
+        @mutable dep_offsets[..],
+        @mutable dep_out[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable ver_keys[..],
+        @mutable ver_entries[..],
+        @mutable bound_calls[..],
+        @mutable emitted[..]
+    );
+    require_true(!cyc_res.ok && cyc_res.status == |components_stage|::COMPONENTS_STAGE_ERR_SUPPLIER_DAG_CYCLE);
+    catalog[0u64].dep_start = 0u64;
+    catalog[0u64].dep_count = 0u64;
+
+    // Negative twin 2: undersized requested_keys scratch fails closed with COMPONENTS_STAGE_ERR_CAPACITY.
+    let small_res: |components_stage|::DriverComponentsStageResult = |fep|::verify_and_settle_components_stage_csr(
+        @roots[..],
+        @catalog[..],
+        @dep_targets[..],
+        @empty_imports[..],
+        @empty_plans[..],
+        @empty_sup_binds[..],
+        @empty_reached[..],
+        @products[..],
+        0u64,
+        @empty_calls[..],
+        @empty_receivers[..],
+        @mutable dag_colors[..],
+        @mutable dag_nodes[..],
+        @mutable dag_cursors[..],
+        @mutable dag_verified[..],
+        @mutable req_keys[0u64..16u64],
+        @mutable own_keys[..],
+        @mutable dep_offsets[..],
+        @mutable dep_out[..],
+        @mutable stack_kind[..],
+        @mutable stack_pkg[..],
+        @mutable stack_pub[..],
+        @mutable open_keys[..],
+        @mutable ver_keys[..],
+        @mutable ver_entries[..],
+        @mutable bound_calls[..],
+        @mutable emitted[..]
+    );
+    require_true(!small_res.ok && small_res.status == |components_stage|::COMPONENTS_STAGE_ERR_CAPACITY);
 }

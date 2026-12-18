@@ -189,11 +189,9 @@ machine emit_or_rejoin_products(
     emitted_count: u64,
     rejoined_count: u64
 ) -> ProductEmitOutcome
-    requires candidate_products.length <= MAX_DRIVER_COMPONENT_PRODUCTS
     requires candidate_index <= candidate_products.length
     requires emitted_count <= emitted_products.length
-    requires emitted_products.length <= MAX_DRIVER_COMPONENT_PRODUCTS
-    requires rejoined_count <= MAX_DRIVER_COMPONENT_PRODUCTS
+    requires rejoined_count <= candidate_index
     reaches none
     terminates by candidate_products.length - candidate_index
 {
@@ -216,24 +214,14 @@ machine emit_or_rejoin_products(
             );
             match rejoin.found {
                 true ->
-                    match rejoined_count < MAX_DRIVER_COMPONENT_PRODUCTS {
-                        true ->
-                            emit_or_rejoin_products(
-                                candidate_products,
-                                candidate_index + 1u64,
-                                required_exclusion_mask,
-                                emitted_products,
-                                emitted_count,
-                                rejoined_count + 1u64
-                            ),
-                        false ->
-                            ProductEmitOutcome {
-                                ok: false,
-                                error_code: |component_settlement|::ERR_CAPACITY_EXCEEDED,
-                                emitted_count: emitted_count,
-                                rejoined_count: rejoined_count
-                            }
-                    },
+                    emit_or_rejoin_products(
+                        candidate_products,
+                        candidate_index + 1u64,
+                        required_exclusion_mask,
+                        emitted_products,
+                        emitted_count,
+                        rejoined_count + 1u64
+                    ),
                 false -> {
                     let recorded: |component_settlement|::RecordResult = |component_settlement|::record_emitted_product(
                         emitted_products,
@@ -433,6 +421,222 @@ public machine verify_and_settle_components_stage(
                                                         0u64
                                                     );
                                                     match !emit_outcome.ok || emit_outcome.emitted_count > MAX_DRIVER_COMPONENT_PRODUCTS {
+                                                        true ->
+                                                            failed_components_result(
+                                                                COMPONENTS_STAGE_ERR_INCONSISTENT_SHARED_EXPORT,
+                                                                emit_outcome.error_code as u64
+                                                            ),
+                                                        false -> {
+                                                            let settle_outcome: SettleCallsOutcome = settle_component_calls(
+                                                                @emitted_products[..],
+                                                                emit_outcome.emitted_count,
+                                                                call_specs,
+                                                                0u64,
+                                                                receiver_identities,
+                                                                0u64
+                                                            );
+                                                            match !settle_outcome.ok {
+                                                                true ->
+                                                                    failed_components_result(
+                                                                        COMPONENTS_STAGE_ERR_CALL_SETTLEMENT,
+                                                                        settle_outcome.error_code as u64
+                                                                    ),
+                                                                false ->
+                                                                    DriverComponentsStageResult {
+                                                                        ok: true,
+                                                                        status: COMPONENTS_STAGE_OK,
+                                                                        detail_code: 0u64,
+                                                                        verified_supplier_count: csr_verify.verified_len,
+                                                                        bound_export_count: bind_outcome.bound_count,
+                                                                        emitted_product_count: emit_outcome.emitted_count,
+                                                                        rejoined_product_count: emit_outcome.rejoined_count,
+                                                                        settled_call_count: settle_outcome.settled_count,
+                                                                        settled_commitment_mix: settle_outcome.commitment_mix
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project_csr_catalog(
+    catalog: @[|inputs_and_suppliers|::SupplierCsrNode],
+    dep_targets_in: @[u64],
+    node_index: u64,
+    edge_cursor: u64,
+    requested_keys: @mutable [u64],
+    owner_keys: @mutable [u64],
+    dependency_offsets: @mutable [u64],
+    dependency_targets_out: @mutable [u64]
+) -> CsrBuildOutcome
+    requires catalog.length <= requested_keys.length
+    requires catalog.length <= owner_keys.length
+    requires catalog.length < dependency_offsets.length
+    requires node_index <= catalog.length
+    requires edge_cursor <= dependency_targets_out.length
+    reaches none
+    terminates by catalog.length - node_index
+{
+    transition node_index < catalog.length {
+        false -> {
+            dependency_offsets[node_index] = edge_cursor;
+            CsrBuildOutcome { ok: true, edge_count: edge_cursor }
+        },
+        true -> {
+            let n: |inputs_and_suppliers|::SupplierCsrNode = catalog[node_index];
+            match n.dep_start > dep_targets_in.length || n.dep_count > dep_targets_in.length - n.dep_start || n.dep_count > dependency_targets_out.length - edge_cursor {
+                true -> CsrBuildOutcome { ok: false, edge_count: edge_cursor },
+                false -> {
+                    requested_keys[node_index] = n.package_id;
+                    owner_keys[node_index] = n.published_owner_id;
+                    dependency_offsets[node_index] = edge_cursor;
+                    let next_cursor: u64 = copy_supplier_dependencies(
+                        @dep_targets_in[n.dep_start..(n.dep_start + n.dep_count)],
+                        n.dep_count,
+                        0u64,
+                        dependency_targets_out,
+                        edge_cursor
+                    );
+                    project_csr_catalog(
+                        catalog,
+                        dep_targets_in,
+                        node_index + 1u64,
+                        next_cursor,
+                        requested_keys,
+                        owner_keys,
+                        dependency_offsets,
+                        dependency_targets_out
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Verifies independent supplier closure and settles reached component exports,
+// diamond product rejoins, and component calls over arbitrary-sized CSR graphs
+// and caller-provided scratch slices—lifting the 16-supplier, 4-dep, 64-edge,
+// and 16-product ceilings of `verify_and_settle_components_stage`.
+public machine verify_and_settle_components_stage_csr(
+    supplier_roots: @[u64],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierCsrNode],
+    supplier_dep_targets: @[u64],
+    import_bindings: @[|component_settlement|::ImportBindingRow],
+    plan_digests: @[u64],
+    supplier_bindings: @[|component_settlement|::SupplierBindingRow],
+    reached_boundaries: @[u64],
+    candidate_products: @[|component_settlement|::ComponentProductRow],
+    required_exclusion_mask: u64,
+    call_specs: @[ComponentCallSettlementSpec],
+    receiver_identities: @[u32],
+    dag_colors_scratch: @mutable [u8],
+    dag_frame_nodes: @mutable [u64],
+    dag_frame_cursors: @mutable [u64],
+    dag_verified_out: @mutable [u64],
+    requested_keys: @mutable [u64],
+    owner_keys: @mutable [u64],
+    dependency_offsets: @mutable [u64],
+    dependency_targets_out: @mutable [u64],
+    stack_kind: @mutable [u8],
+    stack_package: @mutable [u64],
+    stack_publication: @mutable [u64],
+    open_keys: @mutable [u64],
+    verified_keys: @mutable [u64],
+    verified_entries: @mutable [|component_suppliers|::SupplierEntry],
+    bound_call_indices: @mutable [u32],
+    emitted_products: @mutable [|component_settlement|::ComponentProductRow]
+) -> DriverComponentsStageResult
+    reaches none
+{
+    let catalog_length: u64 = supplier_catalog.length;
+    match catalog_length > requested_keys.length || catalog_length > owner_keys.length || catalog_length >= dependency_offsets.length || import_bindings.length > bound_call_indices.length {
+        true -> failed_components_result(COMPONENTS_STAGE_ERR_CAPACITY, 1u64),
+        false -> {
+            let dag_outcome: |inputs_and_suppliers|::SupplierCsrVerificationOutcome = |inputs_and_suppliers|::verify_supplier_dag_closure_csr(
+                supplier_roots,
+                supplier_catalog,
+                supplier_dep_targets,
+                dag_colors_scratch,
+                dag_frame_nodes,
+                dag_frame_cursors,
+                dag_verified_out
+            );
+            match dag_outcome.status != |inputs_and_suppliers|::SUPPLIER_VERIFY_OK {
+                true ->
+                    match dag_outcome.status == |inputs_and_suppliers|::SUPPLIER_VERIFY_ERR_CYCLE {
+                        true -> failed_components_result(COMPONENTS_STAGE_ERR_SUPPLIER_DAG_CYCLE, dag_outcome.status),
+                        false -> failed_components_result(COMPONENTS_STAGE_ERR_SUPPLIER_DAG_INVALID, dag_outcome.status)
+                    },
+                false -> {
+                    let csr_outcome: CsrBuildOutcome = project_csr_catalog(
+                        supplier_catalog,
+                        supplier_dep_targets,
+                        0u64,
+                        0u64,
+                        requested_keys,
+                        owner_keys,
+                        dependency_offsets,
+                        dependency_targets_out
+                    );
+                    match !csr_outcome.ok || csr_outcome.edge_count > dependency_targets_out.length {
+                        true -> failed_components_result(COMPONENTS_STAGE_ERR_CAPACITY, 2u64),
+                        false -> {
+                            let csr_verify: |component_suppliers|::VerifySuppliersResult = |component_suppliers|::verify_suppliers(
+                                supplier_roots,
+                                @requested_keys[0u64..catalog_length],
+                                @owner_keys[0u64..catalog_length],
+                                @dependency_offsets[0u64..(catalog_length + 1u64)],
+                                @dependency_targets_out[0u64..csr_outcome.edge_count],
+                                stack_kind,
+                                stack_package,
+                                stack_publication,
+                                open_keys,
+                                verified_keys,
+                                verified_entries
+                            );
+                            match csr_verify.code != |component_suppliers|::OK || csr_verify.verified_len > verified_keys.length || csr_verify.verified_len > verified_entries.length {
+                                true -> failed_components_result(COMPONENTS_STAGE_ERR_CSR_SUPPLIER_VERIFY, csr_verify.code as u64),
+                                false -> {
+                                    let bindings_verified: bool = verify_supplier_bindings_present(
+                                        supplier_bindings,
+                                        0u64,
+                                        @verified_keys[..],
+                                        @verified_entries[..],
+                                        csr_verify.verified_len
+                                    );
+                                    match !bindings_verified {
+                                        true -> failed_components_result(COMPONENTS_STAGE_ERR_UNVERIFIED_SUPPLIER_BINDING, csr_verify.verified_len),
+                                        false -> {
+                                            let bind_outcome: |component_settlement|::BindExportsResult = |component_settlement|::bind_reached_component_exports(
+                                                import_bindings,
+                                                plan_digests,
+                                                supplier_bindings,
+                                                reached_boundaries,
+                                                bound_call_indices
+                                            );
+                                            match bind_outcome.code != |component_settlement|::OK {
+                                                true -> failed_components_result(COMPONENTS_STAGE_ERR_BIND_EXPORTS, bind_outcome.code as u64),
+                                                false -> {
+                                                    let emit_outcome: ProductEmitOutcome = emit_or_rejoin_products(
+                                                        candidate_products,
+                                                        0u64,
+                                                        required_exclusion_mask,
+                                                        emitted_products,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match !emit_outcome.ok || emit_outcome.emitted_count > emitted_products.length {
                                                         true ->
                                                             failed_components_result(
                                                                 COMPONENTS_STAGE_ERR_INCONSISTENT_SHARED_EXPORT,

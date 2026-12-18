@@ -8,6 +8,7 @@ use psi_to_native.omg as facade;
 use {native_driver_callback_thunks}/callback_thunks.omg;
 use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg;
 use {native_driver_component_settlement}/component_settlement.omg;
+use {native_driver_component_suppliers}/component_suppliers.omg;
 use {native_driver_image_and_callables}/image_and_callables.omg;
 use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg;
 use {native_driver_installation_inputs}/installation_inputs.omg;
@@ -191,5 +192,67 @@ public machine execute_callbacks_and_body_stage_with_scratch(
         demand_pending,
         body_observation,
         install_observation
+    )
+}
+
+public machine verify_and_settle_components_stage_csr(
+    supplier_roots: @[u64],
+    supplier_catalog: @[|inputs_and_suppliers|::SupplierCsrNode],
+    supplier_dep_targets: @[u64],
+    import_bindings: @[|component_settlement|::ImportBindingRow],
+    plan_digests: @[u64],
+    supplier_bindings: @[|component_settlement|::SupplierBindingRow],
+    reached_boundaries: @[u64],
+    candidate_products: @[|component_settlement|::ComponentProductRow],
+    required_exclusion_mask: u64,
+    call_specs: @[|components|::ComponentCallSettlementSpec],
+    receiver_identities: @[u32],
+    dag_colors_scratch: @mutable [u8],
+    dag_frame_nodes: @mutable [u64],
+    dag_frame_cursors: @mutable [u64],
+    dag_verified_out: @mutable [u64],
+    requested_keys: @mutable [u64],
+    owner_keys: @mutable [u64],
+    dependency_offsets: @mutable [u64],
+    dependency_targets_out: @mutable [u64],
+    stack_kind: @mutable [u8],
+    stack_package: @mutable [u64],
+    stack_publication: @mutable [u64],
+    open_keys: @mutable [u64],
+    verified_keys: @mutable [u64],
+    verified_entries: @mutable [|component_suppliers|::SupplierEntry],
+    bound_call_indices: @mutable [u32],
+    emitted_products: @mutable [|component_settlement|::ComponentProductRow]
+) -> |components|::DriverComponentsStageResult
+    reaches none
+{
+    |components|::verify_and_settle_components_stage_csr(
+        supplier_roots,
+        supplier_catalog,
+        supplier_dep_targets,
+        import_bindings,
+        plan_digests,
+        supplier_bindings,
+        reached_boundaries,
+        candidate_products,
+        required_exclusion_mask,
+        call_specs,
+        receiver_identities,
+        dag_colors_scratch,
+        dag_frame_nodes,
+        dag_frame_cursors,
+        dag_verified_out,
+        requested_keys,
+        owner_keys,
+        dependency_offsets,
+        dependency_targets_out,
+        stack_kind,
+        stack_package,
+        stack_publication,
+        open_keys,
+        verified_keys,
+        verified_entries,
+        bound_call_indices,
+        emitted_products
     )
 }
