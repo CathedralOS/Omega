@@ -155,26 +155,61 @@ impl TerminalExecution<'_> {
                     self.structural_types().get(&identity)
                 })?;
         }
-        let mut declared = Vec::new();
-        self.referent_reference_paths(referent, &mut Vec::new(), &mut declared)?;
-        if declared.len() != supply.references.len() {
+        let mut declared_count = 0usize;
+        let mut lockstep = true;
+        let mut fallback_segments: Vec<CanonicalStructuralPathSegment> = Vec::new();
+        let mut fallback_spans: Vec<(u32, u32)> = Vec::new();
+        let push_fallback = |segments: &mut Vec<CanonicalStructuralPathSegment>,
+                             spans: &mut Vec<(u32, u32)>,
+                             path: &[CanonicalStructuralPathSegment]| {
+            let start = u32::try_from(segments.len())
+                .expect("referent reference path segment offset fits in u32");
+            let len = u32::try_from(path.len())
+                .expect("referent reference path segment length fits in u32");
+            segments.extend_from_slice(path);
+            spans.push((start, len));
+        };
+        self.visit_referent_reference_paths(referent, &mut Vec::new(), &mut |path| {
+            if declared_count == supply.references.len() {
+                return Err(malformed());
+            }
+            if lockstep {
+                if supply.references[declared_count].0.as_slice() != path {
+                    lockstep = false;
+                    for (matched, _) in &supply.references[..declared_count] {
+                        push_fallback(&mut fallback_segments, &mut fallback_spans, matched);
+                    }
+                    push_fallback(&mut fallback_segments, &mut fallback_spans, path);
+                }
+            } else {
+                push_fallback(&mut fallback_segments, &mut fallback_spans, path);
+            }
+            declared_count += 1;
+            Ok(())
+        })?;
+        if declared_count != supply.references.len() {
             return Err(malformed());
         }
-        let paths_match_lockstep = declared
-            .iter()
-            .zip(&supply.references)
-            .all(|(expected, (offered, _))| expected == offered);
-        if !paths_match_lockstep {
-            if declared.len() <= 8 {
-                if !declared
-                    .iter()
-                    .all(|path| supply.references.iter().any(|(offered, _)| offered == path))
-                {
+        if !lockstep {
+            let span_slice = |&(start, len): &(u32, u32)| {
+                let start = start as usize;
+                &fallback_segments[start..start + len as usize]
+            };
+            if fallback_spans.len() <= 8 {
+                if !fallback_spans.iter().all(|span| {
+                    let expected = span_slice(span);
+                    supply
+                        .references
+                        .iter()
+                        .any(|(offered, _)| offered.as_slice() == expected)
+                }) {
                     return Err(malformed());
                 }
             } else {
-                if !declared.is_sorted() {
-                    declared.sort_unstable();
+                if !fallback_spans.is_sorted_by(|left, right| span_slice(left) <= span_slice(right))
+                {
+                    fallback_spans
+                        .sort_unstable_by(|left, right| span_slice(left).cmp(span_slice(right)));
                 }
                 let mut offered_paths: Vec<&[CanonicalStructuralPathSegment]> = supply
                     .references
@@ -184,10 +219,10 @@ impl TerminalExecution<'_> {
                 if !offered_paths.is_sorted() {
                     offered_paths.sort_unstable();
                 }
-                if declared
+                if fallback_spans
                     .iter()
                     .zip(offered_paths)
-                    .any(|(expected, offered)| expected.as_slice() != offered)
+                    .any(|(expected, offered)| span_slice(expected) != offered)
                 {
                     return Err(malformed());
                 }
@@ -363,11 +398,11 @@ impl TerminalExecution<'_> {
         self.reference_contract(current)
     }
 
-    fn referent_reference_paths(
+    fn visit_referent_reference_paths(
         &self,
         referent: StructuralTypeId,
         prefix: &mut Vec<CanonicalStructuralPathSegment>,
-        found: &mut Vec<Vec<CanonicalStructuralPathSegment>>,
+        visit: &mut impl FnMut(&[CanonicalStructuralPathSegment]) -> Result<(), TerminalInterpretError>,
     ) -> Result<(), TerminalInterpretError> {
         let StructuralTypeShape::Record { fields, .. } =
             &self.structural_declaration(referent)?.shape
@@ -383,9 +418,9 @@ impl TerminalExecution<'_> {
                 self.structural_declaration(member)?.shape,
                 StructuralTypeShape::Reference { .. }
             ) {
-                found.push(prefix.clone());
+                visit(prefix)?;
             } else {
-                self.referent_reference_paths(member, prefix, found)?;
+                self.visit_referent_reference_paths(member, prefix, visit)?;
             }
             prefix.pop();
         }

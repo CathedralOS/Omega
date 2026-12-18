@@ -78,19 +78,88 @@ impl CompactScalarArray {
     }
 }
 
+#[derive(Default)]
+struct FlatCoordSpans {
+    segments: Vec<Path>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl FlatCoordSpans {
+    fn push(&mut self, path: &[Path]) {
+        let start =
+            u32::try_from(self.segments.len()).expect("FlatCoordSpans segment offset fits in u32");
+        let len = u32::try_from(path.len()).expect("FlatCoordSpans segment length fits in u32");
+        self.segments.extend_from_slice(path);
+        self.spans.push((start, len));
+    }
+
+    fn slice(&self, span: (u32, u32)) -> &[Path] {
+        let start = span.0 as usize;
+        &self.segments[start..start + span.1 as usize]
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[Path]> {
+        self.spans.iter().map(|&span| self.slice(span))
+    }
+
+    fn sort_spans(&mut self) {
+        if self.spans.len() <= 1 {
+            return;
+        }
+        let segments = &self.segments;
+        let span_slice = |&(start, len): &(u32, u32)| {
+            let start = start as usize;
+            &segments[start..start + len as usize]
+        };
+        if !self
+            .spans
+            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+        {
+            self.spans
+                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+        }
+    }
+
+    fn contains_sorted(&self, target: &[Path]) -> bool {
+        let Some(&first) = self.spans.first() else {
+            return false;
+        };
+        match self.slice(first).cmp(target) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.spans.len() - 1;
+        if last_index == 0 {
+            return false;
+        }
+        match self.slice(self.spans[last_index]).cmp(target) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index <= 1 {
+            return false;
+        }
+        self.spans[1..last_index]
+            .binary_search_by(|&span| self.slice(span).cmp(target))
+            .is_ok()
+    }
+}
+
 pub(in crate::execution::host_imports) struct CapturedStorage<'layout> {
     pub bytes: Vec<u8>,
     covered: Vec<(usize, usize)>,
     cells: Vec<NativeCell<'layout>>,
     layout: Option<&'layout NativeBorrowedStorageLayout>,
     compact_array: Option<CompactScalarArray>,
-    captured_paths: Vec<Vec<Path>>,
+    captured_paths: FlatCoordSpans,
     primitive_byte_root: bool,
 }
 
 pub(in crate::execution::host_imports) struct PointerOutputPlan {
     selected: Vec<Path>,
-    overlaps: Vec<Vec<Path>>,
+    overlaps: FlatCoordSpans,
 }
 
 impl PointerOutputPlan {
@@ -141,10 +210,10 @@ impl PointerOutputPlan {
             None => return Err(invalid_operands()),
         };
         let mut selected = None;
-        let mut overlaps = Vec::new();
+        let mut overlaps = FlatCoordSpans::default();
         for cell in geometry::expand(layout)? {
             if cell.byte_offset < pointer_bytes && cell.byte_size()? != 0 {
-                overlaps.push(cell.path);
+                overlaps.push(&cell.path);
             }
         }
         for region in layout.opaque_regions() {
@@ -170,7 +239,7 @@ impl PointerOutputPlan {
                             ));
                         }
                     } else if byte_offset < pointer_bytes && region.byte_size != 0 {
-                        overlaps.push(path);
+                        overlaps.push(&path);
                     }
                     Ok(())
                 },
@@ -193,7 +262,7 @@ impl PointerOutputPlan {
                 "native pointer output selects an inactive reference field",
             ));
         }
-        for path in &self.overlaps {
+        for path in self.overlaps.iter() {
             if geometry::is_active(path, buffer.values())? {
                 return Err(TerminalEffectRejection::new(
                     "native root pointer write overlaps other active output storage",
@@ -292,7 +361,7 @@ impl<'layout> CapturedStorage<'layout> {
                 cells: Vec::new(),
                 layout,
                 compact_array: Some(arr),
-                captured_paths: Vec::new(),
+                captured_paths: FlatCoordSpans::default(),
                 primitive_byte_root: false,
             });
         }
@@ -442,12 +511,12 @@ impl<'layout> CapturedStorage<'layout> {
             compact_array: None,
             primitive_byte_root,
             captured_paths: {
-                let mut paths = values
-                    .iter()
-                    .map(|value| value.path.clone())
-                    .collect::<Vec<_>>();
-                if !values_sorted && !paths.is_sorted() {
-                    paths.sort_unstable();
+                let mut paths = FlatCoordSpans::default();
+                for value in values {
+                    paths.push(&value.path);
+                }
+                if !values_sorted {
+                    paths.sort_spans();
                 }
                 paths
             },
@@ -489,7 +558,7 @@ impl<'layout> CapturedStorage<'layout> {
         }
         let mut matches = self.cells.iter().filter(|cell| {
             cell.byte_offset == offset
-                && contains_sorted_path(&self.captured_paths, &cell.path)
+                && self.captured_paths.contains_sorted(&cell.path)
                 && matches!(cell.kind, NativeCellKind::Scalar(field)
                     if matches!(field.logical_scalar, ScalarType::Integer(word) if word.bits() == Some(8) && !word.is_address())
                     && field.stored_scalar == field.logical_scalar)
@@ -650,32 +719,6 @@ fn find_sorted_cell_by_path<'cell, 'layout>(
         .binary_search_by(|cell| cell.path.as_slice().cmp(target_path))
         .ok()
         .map(|offset| &cells[offset + 1])
-}
-
-fn contains_sorted_path(paths: &[Vec<Path>], target: &[Path]) -> bool {
-    let Some(first) = paths.first() else {
-        return false;
-    };
-    match first.as_slice().cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = paths.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    match paths[last_index].as_slice().cmp(target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index <= 1 {
-        return false;
-    }
-    paths[1..last_index]
-        .binary_search_by(|candidate| candidate.as_slice().cmp(target))
-        .is_ok()
 }
 
 fn advance_sorted_cell_by_path<'cell, 'layout>(
