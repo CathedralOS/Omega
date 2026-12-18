@@ -1,4 +1,5 @@
-//! Encode the Windows exports from settled instructions and labels.
+// We encode the x86-64 Windows internet auxiliary exports (`inet_makeaddr` and
+// `inet_lnaof`) from settled `AdapterOperation` steps and patch their `rel8` label branches.
 use super::adapters::encode_operation;
 use physical_recipes::windows_internet::{
     Condition, PlannedAuxiliaryExport, Step, WindowsInternetProgram,

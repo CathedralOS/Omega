@@ -1,3 +1,5 @@
+// Unit tests for PE32+ executable emission, section omission, 32-bit RVA bounds, and `.reloc` placement.
+
 use crate::constants::{IMAGE_BASE, TEXT_RVA};
 use crate::emit_pe_executable;
 use arena::Handle;

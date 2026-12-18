@@ -1,10 +1,4 @@
-/*
-We rejoin mixed structural/scalar function ABIs retained on an `ObjectArtifact`
-to their canonical `TerminalMachine` declarations. We verify that attachment,
-scalar parameter identifiers and types, scalar result
-declarations, and structural parameter places, types, multiplicities, access
-modes, and qualifications match one-for-one.
-*/
+// Rejoins mixed structural/scalar function ABIs retained on an `ObjectArtifact` against their canonical `TerminalMachine` declarations.
 
 use image_emission::ObjectArtifact;
 use terminal_psi::{TerminalMachine, TerminalModule};
@@ -24,6 +18,8 @@ pub(super) fn validate(
                 .windows(2)
                 .all(|pair| pair[0].id < pair[1].id)
         });
+        // Fast-path direct 1-based slot indexing when machine IDs are strictly sorted and dense,
+        // falling back to binary search or a linear uniqueness scan when they are not.
         let machine = if strictly_sorted {
             let slot = function.machine.get().saturating_sub(1) as usize;
             if let Some(candidate) = module

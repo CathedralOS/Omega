@@ -1,4 +1,4 @@
-//! A raw Alpha tape retains the checked Psi and provider selection that produced it.
+// Retains an emitted Alpha bootstrap tape alongside its canonical Terminal Psi artifact, provider admission, and domain-separated BLAKE3 identity.
 use super::NativeImageProviders;
 use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
@@ -17,9 +17,9 @@ impl std::fmt::Display for AlphaTapeIdentity {
 
 pub struct AlphaTape {
     psi: Arc<CanonicalTerminalArtifact>,
-    bytes: Vec<u8>,
-    providers: NativeImageProviders,
-    identity: AlphaTapeIdentity,
+    bytes: Vec<u8>,                  // Non-empty emitted Alpha tape payload.
+    providers: NativeImageProviders, // Must match `TargetProfile::AlphaBootstrap` and `psi.view().identity()`.
+    identity: AlphaTapeIdentity, // Domain-separated BLAKE3 over `psi` manifest identity and `bytes`.
 }
 
 impl std::fmt::Debug for AlphaTape {

@@ -1,3 +1,6 @@
+// Support module for `object_artifact`: exposes read-only AArch64 bulk-memory
+// and frame-slot statistics over the root publication's placed functions.
+
 //! Read-only statistics for the root publication. Compiler-private bodies
 //! have independent machine namespaces and are excluded.
 use super::ObjectArtifact;
@@ -7,23 +10,23 @@ use target_aarch64::memory_inspection::Transfers;
 
 pub struct FunctionMemory {
     pub machine: MachineId,
-    pub frame_bytes: u64,
-    pub largest_slot_bytes: u32,
+    pub frame_bytes: u64, // Total frame size planned by Stage 09 for this machine.
+    pub largest_slot_bytes: u32, // Max single local storage slot size (0 when no local slots).
     /// Stack live at each internal call, excluding the callee's own demand.
     pub calls: Vec<(MachineId, u32)>,
     pub local_slots: usize,
-    pub copies: usize,
-    pub clears: usize,
-    pub temporary_sites: usize,
-    pub blocks: Vec<BlockMemory>,
+    pub copies: usize,            // Selected `CopyBytesV1` bulk-copy operations.
+    pub clears: usize,            // Selected `ZeroBytesV1` bulk-clear operations.
+    pub temporary_sites: usize,   // Selected `TemporaryStackStorageV1` sites.
+    pub blocks: Vec<BlockMemory>, // Only blocks with non-zero decoded AArch64 memory transfers.
 }
 
 pub struct BlockMemory {
     pub block: u32,
-    pub function_offset: u64,
+    pub function_offset: u64, // Byte offset of this block relative to its function's start.
     pub operations: Vec<semantic_vocabulary::OperationId>,
     pub edges: Vec<semantic_vocabulary::EdgeId>,
-    pub transfers: Transfers,
+    pub transfers: Transfers, // Decoded AArch64 load/store transfer counts by width.
 }
 
 impl ObjectArtifact {
@@ -180,6 +183,8 @@ impl<'a> AttributionSites<'a> {
     }
 }
 
+// Fast path: probe the 1-based dense slot `(machine - 1)` directly before
+// falling back to binary search on sparse `MachineId` tables.
 fn find_function_memory_index(rows: &[FunctionMemory], machine: MachineId) -> Option<usize> {
     if let Some(slot) = usize::try_from(machine.get().saturating_sub(1)).ok()
         && rows.get(slot).is_some_and(|row| row.machine == machine)

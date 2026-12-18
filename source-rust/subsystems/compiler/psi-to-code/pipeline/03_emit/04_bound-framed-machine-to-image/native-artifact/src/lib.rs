@@ -7,31 +7,33 @@
 //! ```compile_fail,E0432
 //! use native_artifact::BoundaryExecutionRecord;
 //! ```
-/*
-We own the source-free native artifact handoff from canonical Terminal Psi
-through fragment object publication, executable receiver admission, Direct and
-Dynamic-ELF image construction, independent physical evidence derivation, and
-self-verifying executable/package publication receipts. Our carriers (`NativeArtifact`,
-`DynamicElfNativeArtifact`, `NativeComponentProduct`, `PublishedFragmentObject`,
-`TerminalRuntimeProvisions`, and `ExecutablePublicationReceipt`) bind canonical
-Terminal bytes to target objects, executable images, selected provider plans,
-and domain-separated digest commitments.
-*/
-/*
-We exclude source syntax, AST handles, and source-derived provider-plan arenas
-from this crate so artifact validation, physical evidence replay, and
-installation receipt checks operate purely on canonical Terminal bytes and
-target emission outputs. Separating `NativeArtifact` from `DynamicElfNativeArtifact`
-and `PreparedExecutablePublication` from `PreparedDynamicElfPublication` prevents
-dynamically linked ELF bytes or unverified emission parts from impersonating
-self-contained installable native artifacts.
-*/
-/*
-`publish_fragment_object` takes a `PublishedFunctionObject` from `published_object`
-and prepares it for image composition through `image_emission`.
-`RequestedNativeArtifact::emit` assembles the final image from admitted
-objects and runtime provisions before the driver installs the executable.
-*/
+// We own the source-free native artifact handoff from canonical Terminal Psi
+// through fragment object publication, executable receiver admission, Direct,
+// Dynamic-ELF, Wasm, RISC-V 64, and Alpha image construction, independent
+// physical evidence derivation, and self-verifying executable/package
+// publication receipts. Our carriers (`NativeArtifact`,
+// `DynamicElfNativeArtifact`, `WasmNativeArtifact`, `NativeComponentProduct`,
+// `PublishedFragmentObject`, `TerminalRuntimeProvisions`, and
+// `ExecutablePublicationReceipt`) bind canonical Terminal bytes to target
+// objects, executable images, selected provider plans, and domain-separated
+// digest commitments.
+//
+// `emit_fragment_object` and `publish_fragment_object` prepare independently
+// issued `PublishedFunctionObject`s for image composition via `image_emission`,
+// verifying hosted receiver or UEFI physical entry bindings before returning a
+// `PublishedFragmentObject`. `RequestedNativeArtifact::emit` then assembles
+// the final image from admitted objects and runtime provisions, derives
+// physical evidence independently from canonical Terminal bytes, and hands the
+// finished image to publication receipt verification.
+
+// We deliberately exclude source syntax, AST handles, and source-derived
+// provider-plan arenas from this crate so artifact validation, physical
+// evidence replay, and installation receipt checks operate purely on canonical
+// Terminal bytes and target emission outputs. Keeping `NativeArtifact`
+// separate from `DynamicElfNativeArtifact` (and `PreparedExecutablePublication`
+// separate from `PreparedDynamicElfPublication`) prevents dynamically linked
+// ELF bytes or unverified emission parts from impersonating self-contained
+// installable native artifacts.
 #![forbid(unsafe_code)]
 
 pub(crate) use ::wire::codec_bytes;

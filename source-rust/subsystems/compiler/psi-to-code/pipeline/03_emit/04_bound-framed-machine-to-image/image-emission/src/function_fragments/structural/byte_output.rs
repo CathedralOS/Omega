@@ -1,3 +1,7 @@
+// Project and validate `HostedWriteByteI32` boundary settlements by decoding
+// the emitted byte-output instruction and checking its 1-byte frame scratch
+// slot geometry.
+
 use super::{Error, attribution, fragment, host, placed_text_offset, source};
 use crate::ObjectBoundarySettlement;
 use crate::object_artifact::replay::boundary::runtime_scalar_custody::hosted_i32_argument;
@@ -36,6 +40,9 @@ pub(super) fn settlement(
     let scratch = frame
         .local_storage_slot(slot)
         .ok_or(Error::Mismatch("byte output scratch slot"))?;
+    // The hosted write-byte sequence passes the address of its 1-byte scratch
+    // slot into a host call, so the slot must live inside an allocated frame
+    // (`red_zone_resident_bytes == 0`) rather than a callee-clobbered red zone.
     if frame.red_zone_resident_bytes != 0
         || scratch.frame_offset_bytes != u64::from(offset)
         || scratch.size_bytes != 1

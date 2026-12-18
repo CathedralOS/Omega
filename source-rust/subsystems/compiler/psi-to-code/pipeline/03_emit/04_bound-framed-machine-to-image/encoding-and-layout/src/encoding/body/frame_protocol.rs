@@ -1,4 +1,5 @@
-//! Encode the immutable frame recipes completed by physical planning.
+// We encode each function's planned prologue and epilogue frame recipes into
+// dense byte and unwind-step arenas alongside the body's import and provider bindings.
 use calling_conventions::frame_unwind::FrameProtocolStep;
 use frame_admission::frame_protocol::TargetFrameProtocolEncodingError;
 use machine_code::{

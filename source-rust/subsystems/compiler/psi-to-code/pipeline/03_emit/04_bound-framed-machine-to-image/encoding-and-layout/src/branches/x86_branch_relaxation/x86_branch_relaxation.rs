@@ -1,6 +1,21 @@
-//! Relax x86 conditional branches using the exact byte templates issued by encoding
-//! and indexed at placement. Each sweep shrinks every eligible branch and recomputes
-//! displacements until no instruction shrinks. Independent replay checks the trace.
+// We relax x86-64 conditional branches from 6-byte near forms (`0f 8x disp32`)
+// to 2-byte short forms (`7x disp8`) using the exact byte templates issued by
+// `control_encoding` and indexed in `EncodedControlIndex`. Each sweep scans
+// every conditional branch, checks whether its prospective `rel8` displacement
+// fits in `i8` after accounting for its own 4-byte shrink, commits every
+// eligible branch in a single batch, and reflows only the functions that
+// changed so block offsets and all jump/conditional displacements stay dense
+// and consistent. We repeat until a sweep commits nothing, verifying on every
+// iteration that total function bytes dropped by exactly `4 * commits`.
+//
+// We intentionally scope this module to x86-64 conditional branch shortening
+// and layout reflow. Unconditional fallthrough jump elision lives in
+// `x86_fallthrough.rs`, relay-block jump threading lives in `jump_threading.rs`,
+// and AArch64 conditional widening lives in the AArch64 layout path.
+//
+// Independent replay and transition validation live in
+// `encoding_admission::layout::relaxation`; unit tests covering relaxation
+// sweeps, reflow, jump threading, and fallthrough elision live in `tests.rs`.
 
 #[cfg(test)]
 use machine_code::layout::relaxation_policy::ensure_x86_target;
@@ -124,8 +139,8 @@ fn malformed(instruction: SelectedInstructionId) -> OptimizedX86BranchRelaxation
 
 #[derive(Clone, Copy)]
 enum BlockOffsets<'a> {
-    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
-    Sorted(&'a [(SelectedBlockId, u64)]),
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]), // Used when blocks are already sorted by `SelectedBlockId`, avoiding a scratch sort.
+    Sorted(&'a [(SelectedBlockId, u64)]), // Scratch `(id, offset)` table sorted by `SelectedBlockId` for permuted layouts.
 }
 
 impl BlockOffsets<'_> {
@@ -257,6 +272,9 @@ fn inspect_production_branch_with_offsets(
     }
 }
 
+// Shrinking this branch from 6 to 2 bytes shifts every later block 4 bytes
+// closer while leaving earlier blocks where they are. Either way, x86-64
+// measures `rel8` from the end of the 2-byte instruction (`row.offset + 2`).
 fn prospective_short_displacement(
     block_offsets: BlockOffsets<'_>,
     row: &ResolvedSelectedFormRow,
@@ -473,6 +491,9 @@ fn commit_short_form(
             row.instruction,
         ));
     }
+    // `template.patch` expects the delta from `row.offset` and subtracts
+    // `template.reference_offset` (`SHORT_WIDTH`), while `displacement` was
+    // measured from the end of the 2-byte instruction.
     let displacement = displacement
         .checked_add(SHORT_WIDTH as i64)
         .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;

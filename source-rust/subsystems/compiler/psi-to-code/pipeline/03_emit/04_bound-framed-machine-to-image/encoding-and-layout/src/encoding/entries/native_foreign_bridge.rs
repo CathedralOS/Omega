@@ -1,4 +1,5 @@
-//! Encode the selected adapter with its unresolved foreign-call field.
+// We encode bound foreign adapters and their `NativeForeignBridgePlan`
+// instructions with their unresolved foreign-call relocation field.
 use encoded_body::entries::EncodedForeignAdapter;
 use physical_recipes::native_foreign_bridge::ForeignAdapterParts;
 use physical_recipes::native_foreign_bridge::{

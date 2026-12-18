@@ -1,3 +1,5 @@
+// Unit tests pinning the out-of-bounds diagnostic produced by `patch_bytes`.
+
 use super::write_u64;
 
 #[test]

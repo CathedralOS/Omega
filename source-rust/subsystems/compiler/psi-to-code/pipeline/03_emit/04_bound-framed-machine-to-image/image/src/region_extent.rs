@@ -18,11 +18,11 @@ pub trait ImageDigest: Copy + Eq {
 /// A run of extent bytes that no region claims.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlacedGap<Digest> {
-    pub section_offset: usize,
-    pub address: u64,
-    pub byte_count: usize,
-    pub byte_digest: Digest,
-    pub byte_report_fingerprint: u64,
+    pub section_offset: usize, // Byte offset from the start of the extent.
+    pub address: u64,          // `base_address + section_offset`.
+    pub byte_count: usize,     // Always non-zero; empty spans do not produce gap rows.
+    pub byte_digest: Digest,   // Strong domain-separated digest over the gap's bytes.
+    pub byte_report_fingerprint: u64, // Compact 64-bit FNV-1a reporting fingerprint.
 }
 
 /// A region row before or after placement.
@@ -237,6 +237,8 @@ impl ExtentKind {
             ))
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         };
+        // Defer returning a gap-partition mismatch until every region row has
+        // been checked so a corrupt region surfaces its own diagnostic first.
         let mut gap_index = 0usize;
         let mut gaps_ok = true;
         let mut cursor = 0usize;

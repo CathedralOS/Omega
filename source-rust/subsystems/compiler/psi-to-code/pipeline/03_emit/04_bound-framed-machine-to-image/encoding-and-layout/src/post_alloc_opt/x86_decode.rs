@@ -1,10 +1,7 @@
-//! Conservative x86-64 instruction decoder for local post-allocation latency
-//! list scheduling.
-//!
-//! Recognizes hot-loop GPR ALU, `mov`, `lea`, `imul`, shift, and base+disp
-//! load/store encodings with exact `RFLAGS` read/write tracking. Any instruction
-//! outside this recognized subset decodes as `DecodedInsn::BARRIER` so unknown
-//! opcodes, control flow, atomics, and stack-frame instructions are never reordered.
+// Conservative x86-64 instruction decoder for post-allocation latency list
+// scheduling and liveness; recognizes hot-loop GPR ALU, `mov`, `lea`, `imul`,
+// shift, and base+disp load/store forms with exact `RFLAGS` tracking and treats
+// everything else as `DecodedInsn::BARRIER`.
 
 use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
 

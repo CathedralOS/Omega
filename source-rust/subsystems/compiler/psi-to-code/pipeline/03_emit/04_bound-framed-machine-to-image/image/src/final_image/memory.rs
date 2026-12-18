@@ -1,11 +1,13 @@
+// Materialized `.text`/`.data` byte buffers and `.bss` reservation geometry for `FinalImage`.
+
 use crate::final_image::FinalImageSection;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImageMemory {
-    pub text: Vec<u8>,
-    pub data: Vec<u8>,
-    pub bss_size: usize,
-    pub bss_alignment: usize,
+    pub text: Vec<u8>, // Compiler-encoded `.text`, optionally followed by appended import thunks.
+    pub data: Vec<u8>, // Initialized `.data` bytes; exact length is locked by the data relocation envelope.
+    pub bss_size: usize, // Zero-initialized `.bss` byte count; never backed by a `Vec<u8>`.
+    pub bss_alignment: usize, // Power-of-two `.bss` alignment in bytes (defaults to 1).
 }
 
 impl Default for FinalImageMemory {

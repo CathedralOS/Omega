@@ -1,4 +1,10 @@
-//! Lay out an encoded adapter's body-call instruction before object relocation.
+// We validate that an encoded native entry bridge or foreign bridge contains its
+// expected unresolved direct-call placeholder at `call_field_offset` before
+// object relocation: on x86-64, the 5-byte `call rel32` (`0xe8 00 00 00 00`)
+// starting one byte before `field`; on AArch64, the 4-byte aligned `bl #0`
+// (`0x9400_0000`) at `field`.
+
+// Unit tests live in `mod tests` at the bottom of this file.
 
 use machine_code::layout::AdapterCallField;
 use physical_recipes::{

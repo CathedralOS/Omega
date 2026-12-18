@@ -1,3 +1,5 @@
+// Root `FinalImage` aggregate and per-function unwind record shared across all container emitters.
+
 use arena::Handle;
 use target::NativeTarget;
 
@@ -10,11 +12,11 @@ use crate::final_image::{
 pub struct FinalImage {
     pub target: NativeTarget,
     pub memory: FinalImageMemory,
-    pub import_program: machine_code::import_code::EncodedImportProgram,
+    pub import_program: machine_code::import_code::EncodedImportProgram, // Closed encoded import stubs; target must match `self.target`.
     pub symbol_table: FinalImageSymbolTable,
     pub relocation_table: FinalImageRelocationTable,
-    pub executable_regions: Vec<FinalExecutableRegion>,
-    pub data_regions: Vec<FinalDataRegion>,
+    pub executable_regions: Vec<FinalExecutableRegion>, // Non-overlapping `.text` regions; container writers may append import thunks.
+    pub data_regions: Vec<FinalDataRegion>, // Non-overlapping initialized `.data` regions.
     /// Frames of compiled functions, keyed by their defining text symbol.
     pub function_unwinds: Vec<FinalFunctionUnwind>,
 }

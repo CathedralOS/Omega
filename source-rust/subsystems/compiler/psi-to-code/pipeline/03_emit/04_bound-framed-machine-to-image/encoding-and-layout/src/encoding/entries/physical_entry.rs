@@ -1,4 +1,5 @@
-//! Encode the checked switch to the physical entry stack.
+// We encode a bound physical entry by translating its checked stack-switch
+// plan and sealing the result with `encoded_body::issuer::ENCODER`.
 use super::physical_stack_switch::encode;
 use diagnostics::Diagnostic;
 use encoded_body::entries::EncodedPhysicalEntry;

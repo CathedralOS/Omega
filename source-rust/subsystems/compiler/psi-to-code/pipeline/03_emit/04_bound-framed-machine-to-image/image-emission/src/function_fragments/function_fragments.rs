@@ -2,6 +2,22 @@
 //! and relocations arrive together from object construction. Semantic,
 //! transport and stack evidence refer to that object's function extents.
 
+// `function_fragments` bridges stage 14's `PublishedFunctionObject` into an
+// `ObjectArtifact` ready for image composition, and independently validates
+// that projection when audited. `production::prepare_object_for_image` unpacks
+// the issued sections once, projects per-function stack envelopes, semantic
+// attributions, structural parameters/calls, port effects, boundary
+// settlements, and image-data selections, and attaches any retained
+// `FragmentReplay`. `validation::validate_available` re-derives and checks
+// those projections against the carried `ObjectEmissionInput` (and against
+// retained original instructions when replay inputs are attached).
+//
+// Scope boundary: this module never re-runs instruction selection, register
+// allocation, or object section emission. Every fact we project or check comes
+// from the immutable `PublishedFunctionObject` and its carried emission facts;
+// comparing against earlier compiler stages belongs to `published-object`
+// verification.
+
 #[path = "evidence/attribution/attribution.rs"]
 mod attribution;
 #[path = "layout/code_descriptors/code_descriptors.rs"]

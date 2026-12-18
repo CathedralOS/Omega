@@ -1,3 +1,5 @@
+// Concatenates framed function fragments into a placed text section, patching internal calls and recording foreign/image-address fixups for `text_placement`.
+
 use super::*;
 
 fn place_block_spans(
@@ -337,6 +339,8 @@ fn check_address_fields(
                 field(offset)
                     .map(|field| u32::from_le_bytes([field[0], field[1], field[2], field[3]]))
             };
+            // `0x9fff_ffe0 == 0x9000_0000` checks an unbound `adrp` (immlo/immhi zero);
+            // `0xffff_fc00 == 0x9100_0000` checks an unbound `add` (imm12 zero).
             word(page_patch_offset).is_some_and(|word| word & 0x9fff_ffe0 == 0x9000_0000)
                 && word(page_offset_patch_offset)
                     .is_some_and(|word| word & 0xffff_fc00 == 0x9100_0000)
@@ -463,6 +467,7 @@ fn resolve(
             {
                 return Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch);
             }
+            // AArch64 `b`/`bl` encodes a signed 26-bit word offset (`[-2^25, 2^25)` words).
             let byte_displacement =
                 i128::from(callee_section_offset) - i128::from(call_section_offset);
             if byte_displacement % 4 != 0 {

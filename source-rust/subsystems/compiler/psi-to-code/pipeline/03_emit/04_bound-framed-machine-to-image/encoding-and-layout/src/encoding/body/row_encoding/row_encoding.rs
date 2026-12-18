@@ -1,34 +1,36 @@
-/*
-We encode one selected instruction and its paired post-allocation physical
-machine instruction into a `SelectedFormEncodingRow` and intern its bytes and
-decoded footprint into the shared `SelectedFormEncodedRowStore`
-(`:RouteDrivenEncoding`).
-
-Each `SelectedInstructionKind` declares its encoding route (`route_of`):
-- `RowRoute::ResolvedAddress` requires a resolved physical address whose
-  operation encoding admission accepts for the kind
-  (`admits_address_operation`) and encodes the frame, memory, or hosted
-  byte-channel instruction form.
-- `RowRoute::InternalCallTemplate` encodes a dynamic call or a direct internal
-  scalar call template carrying an `UnresolvedInternalMachineCall` fixup.
-- `RowRoute::NormalizedForeignCallTemplate` resolves the function's
-  `SelectedNormalizedForeignCall` record (`normalized_foreign_call_record`) and
-  encodes a table-dispatched call, direct system call, or foreign import call
-  template with callback materializations.
-- `RowRoute::ByteLiteralAddress` encodes a PC-relative byte-literal address
-  (`lea [rip + disp32]` on x86-64, `adrp` + `add` on AArch64) with an
-  `UnresolvedImageAddress` fixup.
-- `RowRoute::DeferredControlFlow` records `DeferredControl` without bytes so
-  stage 12 layout can encode the branch once block offsets are resolved.
-- `RowRoute::Ordinary` encodes a self-contained scalar or hosted process-exit
-  instruction.
-
-Every non-address route rejects a present `ResolvedPhysicalAddress`, and every
-encoded draft verifies that the ISA encoder's register reads, register writes,
-implicit unit effects, and byte length match the machine alternative's
-declarations before interning. These are the encoding contracts every build
-enforces; encoding admission's byte replay runs only for an audited body.
-*/
+// We encode one selected instruction and its paired post-allocation physical
+// machine instruction into a `SelectedFormEncodingRow` and intern its bytes and
+// decoded footprint into the shared `SelectedFormEncodedRowStore`
+// (`:RouteDrivenEncoding`).
+//
+// Each `SelectedInstructionKind` declares its encoding route (`route_of`):
+// - `RowRoute::ResolvedAddress` requires a resolved physical address whose
+//   operation encoding admission accepts for the kind
+//   (`admits_address_operation`) and encodes the frame, memory, or hosted
+//   byte-channel instruction form.
+// - `RowRoute::InternalCallTemplate` encodes a dynamic call or a direct internal
+//   scalar call template carrying an `UnresolvedInternalMachineCall` fixup.
+// - `RowRoute::NormalizedForeignCallTemplate` resolves the function's
+//   `SelectedNormalizedForeignCall` record (`normalized_foreign_call_record`) and
+//   encodes a table-dispatched call, direct system call, or foreign import call
+//   template with callback materializations.
+// - `RowRoute::ByteLiteralAddress` encodes a PC-relative byte-literal address
+//   (`lea [rip + disp32]` on x86-64, `adrp` + `add` on AArch64) with an
+//   `UnresolvedImageAddress` fixup.
+// - `RowRoute::DeferredControlFlow` records `DeferredControl` without bytes so
+//   stage 12 layout can encode the branch once block offsets are resolved.
+// - `RowRoute::Ordinary` encodes a self-contained scalar or hosted process-exit
+//   instruction.
+//
+// Every non-address route rejects a present `ResolvedPhysicalAddress`, and every
+// encoded draft verifies that the ISA encoder's register reads, register writes,
+// implicit unit effects, and byte length match the machine alternative's
+// declarations before interning. These are the encoding contracts every build
+// enforces; encoding admission's byte replay runs only for an audited body.
+//
+// Unit tests for row routing, narrow loads, indirect calls, and replay tamper
+// rejection live in `tests.rs`; independent row replay lives in
+// `encoding_admission::validate_row`.
 
 use calling_conventions::{NativePlace, ValueLocation};
 use isa_aarch64::{
@@ -375,9 +377,12 @@ fn reject_unrouted_address(address: Option<ResolvedPhysicalAddress>) -> Result<(
     Ok(())
 }
 
+// Almost all instructions have at most 8 operands; storing up to 8 views inline
+// avoids a per-row heap allocation on the hot encoding loop, spilling to
+// `overflow` only for wide call rows.
 pub(super) struct InlineViews {
     inline: [RegisterViewId; 8],
-    len: usize,
+    len: usize, // Active prefix of `inline`; 0 when `overflow` is non-empty.
     overflow: Vec<RegisterViewId>,
 }
 
@@ -444,9 +449,11 @@ impl InlineViews {
     }
 }
 
+// Mirrors `InlineViews` so operand access lists avoid per-row heap allocation
+// for instructions with at most 8 operands.
 pub(super) struct InlineAccesses {
     inline: [RegisterOperandAccess; 8],
-    len: usize,
+    len: usize, // Active prefix of `inline`; 0 when `overflow` is non-empty.
     overflow: Vec<RegisterOperandAccess>,
 }
 

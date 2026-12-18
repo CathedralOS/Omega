@@ -1,3 +1,6 @@
+// Unit tests verifying `CurrentImageSelections` enforces exact owner,
+// operation, reference, block, and scalar-type custody on placed image addresses.
+
 use super::*;
 use machine_code::PlacedImageAddress;
 use post_allocation_machine::PhysicalFunction;

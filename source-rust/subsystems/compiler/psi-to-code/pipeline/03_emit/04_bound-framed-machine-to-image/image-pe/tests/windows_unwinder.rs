@@ -19,6 +19,8 @@ use image::{
 use native_object::SymbolKind;
 use target::NativeTarget;
 
+// @Volatile: raw Windows x64 `CONTEXT` buffer (`sizeof(CONTEXT) == 0x4d0`) and
+// ABI-fixed field offsets from `<winnt.h>` so this test needs no Win32 crate.
 #[repr(C, align(16))]
 struct Context([u8; 0x4d0]);
 

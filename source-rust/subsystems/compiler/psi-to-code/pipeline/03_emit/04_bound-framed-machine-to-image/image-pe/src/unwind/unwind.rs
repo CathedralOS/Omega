@@ -1,32 +1,32 @@
-/*
-Windows finds a function's frame through the exception directory (data
-directory 3): a sorted `.pdata` table of function ranges, each pointing at
-`.xdata` unwind information. Without a row, the unwinder treats the function as
-a leaf whose return address sits at the stack pointer, so exception dispatch
-and stack walks that reach an Omega frame read the wrong return address.
+// Windows finds a function's frame through the exception directory (data
+// directory 3): a sorted `.pdata` table of function ranges, each pointing at
+// `.xdata` unwind information. Without a row, the unwinder treats the function
+// as a leaf whose return address sits at the stack pointer, so exception
+// dispatch and stack walks that reach an Omega frame read the wrong return
+// address.
+//
+// We write one row per compiled function that moves the stack pointer or saves
+// a preserved register (`FinalImage::function_unwinds`), from the prologue and
+// epilogue steps the frame protocol encoder recorded. Both tables live in
+// `.rdata` after the import and export directories.
 
-We write one row per compiled function that moves the stack pointer or saves a
-preserved register (`FinalImage::function_unwinds`), from the prologue and
-epilogue steps the frame protocol encoder recorded. Both tables live in
-`.rdata` after the import and export directories.
-
-x64 rows hold `UNWIND_INFO` version 1. Each prologue instruction that changes
-the frame gets an unwind code keyed by its end offset. `SizeOfProlog` and code
-offsets are one byte, so a prologue longer than 255 bytes (a large frame with
-many stack-commit probes) is split into consecutive rows; each later row is a
-chained `UNWIND_INFO` whose parent is the previous row. The unwinder recognizes
-`add rsp, N; ret` epilogues by their bytes, and the earlier register reloads
-leave the saved values in place, so x64 needs no epilogue description.
-
-ARM64 rows hold `.xdata` records. Omega's AArch64 prologue is `sub sp`, probe
-loads, then one `str` per saved register, which never matches the packed
-`.pdata` shapes (those save `x29, lr` pairs with `stp`), so every row uses
-unwind codes. ARM64 unwind codes count instructions: the unwinder skips the
-codes of prologue instructions that have not run yet. We therefore emit exactly
-one code per prologue instruction (`nop` for probes and address computations)
-and an epilogue scope for every return, whose codes follow the epilogue
-instructions in order.
-*/
+// x64 rows hold `UNWIND_INFO` version 1. Each prologue instruction that changes
+// the frame gets an unwind code keyed by its end offset. `SizeOfProlog` and
+// code offsets are one byte, so a prologue longer than 255 bytes (a large frame
+// with many stack-commit probes) is split into consecutive rows; each later row
+// is a chained `UNWIND_INFO` whose parent is the previous row. The unwinder
+// recognizes `add rsp, N; ret` epilogues by their bytes, and the earlier
+// register reloads leave the saved values in place, so x64 needs no epilogue
+// description.
+//
+// ARM64 rows hold `.xdata` records. Omega's AArch64 prologue is `sub sp`, probe
+// loads, then one `str` per saved register, which never matches the packed
+// `.pdata` shapes (those save `x29, lr` pairs with `stp`), so every row uses
+// unwind codes. ARM64 unwind codes count instructions: the unwinder skips the
+// codes of prologue instructions that have not run yet. We therefore emit
+// exactly one code per prologue instruction (`nop` for probes and address
+// computations) and an epilogue scope for every return, whose codes follow the
+// epilogue instructions in order.
 
 use calling_conventions::MachineRegister;
 use calling_conventions::frame_unwind::{
@@ -42,9 +42,9 @@ use image::align_to;
 
 /// `.xdata` followed by the sorted `.pdata` table, ready to place at `base_rva`.
 pub(crate) struct PeUnwindTables {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) directory_offset: usize,
-    pub(crate) directory_size: usize,
+    pub(crate) bytes: Vec<u8>, // `.xdata` payload padded to 4 bytes, followed by `.pdata` rows.
+    pub(crate) directory_offset: usize, // Byte offset of `.pdata` inside `bytes`.
+    pub(crate) directory_size: usize, // Byte length of `.pdata` (0 when every function is frameless).
 }
 
 impl PeUnwindTables {
@@ -167,9 +167,9 @@ pub(crate) fn build_unwind_tables(
 }
 
 struct PdataRow {
-    begin: u32,
-    end: u32,
-    unwind: u32,
+    begin: u32,  // Inclusive function (or chained region) start RVA.
+    end: u32,    // Exclusive end RVA (omitted from 8-byte ARM64 `.pdata` rows).
+    unwind: u32, // RVA of the `.xdata` unwind record.
 }
 
 fn rva(base: u32, offset: usize) -> Result<u32, Diagnostic> {

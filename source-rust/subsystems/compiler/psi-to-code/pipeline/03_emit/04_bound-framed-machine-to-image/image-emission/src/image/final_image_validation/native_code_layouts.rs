@@ -1,3 +1,7 @@
+// Support module for `final_image_validation`: verifies serialized native code
+// layout descriptors in `.data`, their `.text` address references, and exposes
+// linked-address inspection (`inspect_native_code_layouts`).
+
 use crate::object::private_object_composition::ObjectNamespace;
 use diagnostics::Diagnostic;
 use image::EmittedImageOutput;
@@ -67,6 +71,9 @@ pub(super) fn validate_targets(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })
     };
+    // Each serialized descriptor in `.data` is a 24-byte header
+    // `[entry_addr: u64, regions_ptr: u64, region_count: u64]` immediately
+    // followed by `region_count` 16-byte `[base_addr: u64, length: u64]` rows.
     for descriptor in &pool.layouts {
         let regions_offset = checked_offset(descriptor.data_offset, 24)?;
         if word(descriptor.data_offset)? != text_address(descriptor.layout.entry_section_offset)?
@@ -113,6 +120,8 @@ pub(super) fn validate_targets(
                     ),
             );
         };
+        // Probe the dense 1-based slot `(machine - 1)` first; fall back to
+        // binary search (if sorted) or linear scan for sparse/reordered pools.
         let descriptor = usize::try_from(machine.get().saturating_sub(1))
             .ok()
             .and_then(|slot| pool.layouts.get(slot))
@@ -166,18 +175,18 @@ pub(super) fn validate_targets(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedNativeCodeLayout {
-    pub private_function: Option<function_identity::MachineFunctionIdentity>,
-    pub data_section_offset: usize,
+    pub private_function: Option<function_identity::MachineFunctionIdentity>, // `None` for the root namespace; `Some` for a composed private callback body.
+    pub data_section_offset: usize, // Byte offset of the 24-byte descriptor header in the linked `.data` section.
     pub terminal_psi: terminal_psi::TerminalPsiIdentity,
     pub machine: semantic_vocabulary::MachineId,
-    pub entry: u64,
+    pub entry: u64, // Linked virtual address of the machine's entry instruction.
     pub regions: Vec<LinkedNativeCodeRegion>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkedNativeCodeRegion {
-    pub base: u64,
-    pub length: u64,
+    pub base: u64,   // Linked virtual address of the region's first byte in `.text`.
+    pub length: u64, // Exact byte length attributed to this region.
 }
 
 pub fn inspect_native_code_layouts(
@@ -221,6 +230,9 @@ pub fn inspect_native_code_layouts(
             })
         };
         descriptions.reserve(pool.layouts.len());
+        // Each serialized descriptor in `.data` is a 24-byte header
+        // `[entry_addr: u64, regions_ptr: u64, region_count: u64]` immediately
+        // followed by `region_count` 16-byte `[base_addr: u64, length: u64]` rows.
         for descriptor in &pool.layouts {
             let regions = descriptor
                 .layout

@@ -1,4 +1,5 @@
-//! Encode the entry and its import stubs from the same selected physical plan.
+// We encode a bound hosted program entry and its import stubs together from
+// the same selected physical plan.
 use diagnostics::Diagnostic;
 use encoded_body::entries::EncodedHostedProgramEntry;
 use physical_recipes::hosted_program::HostedProgramParts;

@@ -1,11 +1,16 @@
-/*
-We prove after relocation patching that only declared relocation bitfields
-changed between the compiler-encoded bytes and the final relocated bytes. For
-`.text`, we derive per-byte bitmasks directly from `relocation_field_geometry`
-so the patcher and the envelope verifier share a single source of truth; for
-`.data`, we verify that changes occur exclusively inside non-overlapping,
-eight-byte-aligned `Absolute64` slots.
-*/
+// Post-relocation envelope verification proving that only declared relocation
+// bitfields changed between compiler-encoded bytes and final relocated bytes.
+//
+// For `.text`, we derive per-byte bitmasks directly from
+// `relocation_field_geometry` so the in-place patchers and the envelope
+// verifier share a single source of truth; for `.data`, we verify that
+// mutations occur exclusively inside non-overlapping, eight-byte-aligned
+// `Absolute64` slots.
+
+// `.text` and `.data` envelopes are intentionally asymmetric: `.text` checks
+// only the compiler-encoded prefix (`..encoded_text_bytes.len()`) because PE
+// and Mach-O append import thunks after compiler code, whereas `.data` locks
+// exact byte length (`final_data_bytes.len() == encoded_data_bytes.len()`).
 
 use crate::relocations::relocation_field_geometry;
 use diagnostics::Diagnostic;
@@ -137,6 +142,8 @@ pub fn validate_final_initialized_data_relocation_envelope(
         )
     }
 
+    // Fast-path already-ordered relocation plans without allocating a scratch
+    // Vec; fall back to sorting a copy only when records arrive out of order.
     if in_order {
         let ordered = relocations
             .records()
@@ -169,6 +176,8 @@ pub fn validate_final_text_relocation_envelope(
         ))
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
+    // Check only the compiler-encoded prefix; container writers may append
+    // import thunks after compiler code.
     let final_compiler_text = &final_text_bytes[..encoded_text_bytes.len()];
     let mut in_order = true;
     let mut previous_offset: Option<usize> = None;
@@ -270,6 +279,8 @@ pub fn validate_final_text_relocation_envelope(
         )
     }
 
+    // Fast-path already-ordered relocation plans without allocating a scratch
+    // Vec; fall back to sorting a copy only when records arrive out of order.
     if in_order {
         let ordered = relocations
             .records()

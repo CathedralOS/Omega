@@ -1,3 +1,17 @@
+// Validate that initialized `.data` code-descriptor tables and data-section
+// relocations in an `ObjectArtifact` (including composed private namespaces)
+// match stage 14's issued sections and carried `CurrentImageSelections`.
+//
+// `validate_selections` checks that the pool's callable catalogs and placed
+// descriptor addresses match the admitted source, and requires each address to
+// resolve to its declared callable contract in `CurrentImageSelections`.
+// `validate_image_data_relocations` walks every composed namespace in order,
+// verifies its pools, `.data` bytes, and symbol custody against stage 14's
+// issued sections, and streams the composed `SectionKind::Data` relocations
+// element-by-element against the namespace-offset issued records.
+//
+// Provenance: unit tests for relocation roster checks live in `tests.rs`.
+
 use super::Error;
 #[cfg(test)]
 use native_object::RelocationRecord;
@@ -122,6 +136,10 @@ pub(crate) fn validate_image_data_relocations(
                 ));
             }
         }
+        // Stream the composed `SectionKind::Data` relocations in lockstep with
+        // each namespace's issued data relocations shifted by `namespace.data_offset`.
+        // We keep scanning on mismatch rather than returning early so we still
+        // check symbol and pool invariants consistently, then reject at the end.
         for (_, record) in issued
             .relocations
             .records()

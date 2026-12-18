@@ -1,3 +1,6 @@
+// Unit tests for `runtime_scalar_custody`: ensures AArch64 hosted byte-output
+// decoding binds the exact operating system and rejects cross-OS/cross-ISA targets.
+
 use super::{MachineRegister, NativeTarget, decode_selected_byte_output};
 
 #[test]

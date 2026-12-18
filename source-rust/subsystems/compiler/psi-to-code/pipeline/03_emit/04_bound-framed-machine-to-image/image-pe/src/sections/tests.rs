@@ -1,3 +1,5 @@
+// Unit tests for PE section RVA and raw-offset layout planning.
+
 use super::{plan_pe_sections, rdata_rva_after_text};
 use crate::constants::{FILE_ALIGNMENT, SECTION_ALIGNMENT, TEXT_RVA};
 use arena::Handle;

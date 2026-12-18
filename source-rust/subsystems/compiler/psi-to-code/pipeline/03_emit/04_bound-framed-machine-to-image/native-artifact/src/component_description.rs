@@ -1,4 +1,4 @@
-//! Publish the component identity, provider receipts and stack demand of the finished native image.
+// Publishes a component's identity, retained provider receipts, outgoing authority inventory, and stack-demand obligations from a canonical Terminal artifact.
 use component_description::encode_component_description_checked;
 use component_description::inventory::{
     DerivedInventory, derive_component_inventory, port_mechanism_assumption,
@@ -37,11 +37,10 @@ pub(super) fn publish_component_description(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct StackDemandFacts {
-    pub entry: MachineId,
-    pub ceiling_bytes: u64,
-    pub stack_alignment: u32,
-    /// Hosted bindings whose unbounded frames run above the ceiling.
-    pub hosted_foreign_frames: usize,
+    pub entry: MachineId, // Selected entry machine whose static call-graph stack closure is being bound.
+    pub ceiling_bytes: u64, // Static stack ceiling in bytes for the selected entry closure.
+    pub stack_alignment: u32, // Required ABI stack alignment in bytes at entry.
+    pub hosted_foreign_frames: usize, // Hosted foreign bindings whose unbounded frames run above `ceiling_bytes`.
 }
 
 impl StackDemandFacts {
@@ -96,8 +95,8 @@ fn component_references_requirement(
 pub(super) struct ComponentDescriptionFacts<'a> {
     pub artifact: &'a terminal_codec::CanonicalTerminalArtifact,
     pub selected_provider_plans: &'a build_providers::selections::SelectedProviderPlanFacts,
-    pub stack_demand: Option<StackDemandFacts>,
-    pub realization_identity: Option<[u8; 32]>,
+    pub stack_demand: Option<StackDemandFacts>, // `None` for portable component descriptions published before native stack selection.
+    pub realization_identity: Option<[u8; 32]>, // Content-addressed native locator digest; `None` before native realization.
 }
 
 fn describe_decoded_component_facts(
@@ -174,6 +173,7 @@ fn describe_decoded_component_facts(
             identity: requirement_identity.clone(),
             evidence,
         });
+        // Requirements not sealed by a retained provider plan remain open import slots that installation must bind.
         if sealed_digest.is_none() {
             let slot = u32::try_from(imports.len()).unwrap_or(u32::MAX);
             imports.push(ImportSlot {

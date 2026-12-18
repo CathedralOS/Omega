@@ -1,3 +1,7 @@
+// Serializes dynamic-linker, entry-point, platform build-version, and dylib
+// identity/load commands (`LC_LOAD_DYLINKER`, `LC_MAIN`, `LC_BUILD_VERSION`,
+// `LC_LOAD_DYLIB`, `LC_ID_DYLIB`).
+
 use crate::file_layout::constants::{
     MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE, MACHO_LOAD_DYLINKER_COMMAND_SIZE,
     MACHO_MAIN_COMMAND_SIZE,
@@ -6,11 +10,15 @@ use crate::file_layout::layout::align_to;
 use image::OutputBuffer;
 use std::borrow::Cow;
 
+// Pre-encoded `LC_LOAD_DYLINKER` (`0x0e`, size 32, name offset 12,
+// `"/usr/lib/dyld\0"` zero-padded to 8-byte alignment).
 const LOAD_DYLINKER_COMMAND: [u8; MACHO_LOAD_DYLINKER_COMMAND_SIZE] = [
     0x0e, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, b'/', b'u', b's', b'r',
     b'/', b'l', b'i', b'b', b'/', b'd', b'y', b'l', b'd', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ];
 
+// Pre-encoded `LC_BUILD_VERSION` (`0x32`, size 32, `PLATFORM_MACOS` = 1,
+// minos 13.0.0, sdk 13.0.0, 1 tool entry: `TOOL_LD` = 3, version 0).
 const BUILD_VERSION_COMMAND: [u8; MACHO_EXECUTABLE_BUILD_VERSION_COMMAND_SIZE] = [
     0x32, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00,
     0x00, 0x00, 0x0d, 0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -21,10 +29,10 @@ pub(crate) fn write_macho_load_dylinker_command(output: &mut OutputBuffer) {
 }
 
 pub(crate) fn write_macho_main_command(output: &mut OutputBuffer, entry_offset: usize) {
-    output.write_u32_le(0x8000_0028);
+    output.write_u32_le(0x8000_0028); // LC_MAIN
     output.write_u32_le(MACHO_MAIN_COMMAND_SIZE as u32);
     output.write_u64_le(u64::try_from(entry_offset).expect("Mach-O entry offset overflow"));
-    output.write_u64_le(0);
+    output.write_u64_le(0); // stacksize = 0 (use OS default stack)
 }
 
 pub(crate) fn write_macho_executable_build_version_command(output: &mut OutputBuffer) {
@@ -33,9 +41,9 @@ pub(crate) fn write_macho_executable_build_version_command(output: &mut OutputBu
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MachoDylib {
-    pub(crate) path: Cow<'static, [u8]>,
-    pub(crate) timestamp: u32,
-    pub(crate) current_version: u32,
+    pub(crate) path: Cow<'static, [u8]>, // Non-empty, NUL-free install name bytes.
+    pub(crate) timestamp: u32, // Mach-O `dylib.timestamp` (2 matches ld64's fixed sentinel).
+    pub(crate) current_version: u32, // Packed `XXXX.YY.ZZ` (`major << 16 | minor << 8 | patch`).
     pub(crate) compatibility_version: u32,
 }
 
@@ -93,11 +101,11 @@ impl MachoDylib {
 }
 
 pub(crate) fn write_macho_load_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
-    write_macho_dylib_command(output, dylib, 0xc);
+    write_macho_dylib_command(output, dylib, 0xc); // LC_LOAD_DYLIB
 }
 
 pub(crate) fn write_macho_id_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib) {
-    write_macho_dylib_command(output, dylib, 0xd);
+    write_macho_dylib_command(output, dylib, 0xd); // LC_ID_DYLIB
 }
 
 fn write_macho_dylib_command(output: &mut OutputBuffer, dylib: &MachoDylib, command: u32) {

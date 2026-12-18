@@ -1,3 +1,5 @@
+// Unit tests for `projection`: verifies survivor filtering, machine-local vs module-wide D29 uniqueness, and rejection of duplicate or detached inputs.
+
 use super::{D29ReferenceCoordinate, ValidatedProjectionCoordinates, derive_optimized_scope};
 use operation_operands::values::AbstractFunctionResult;
 use optimization_core::{OptimizationSelectionIdentity, OptimizationUnitIdentity};

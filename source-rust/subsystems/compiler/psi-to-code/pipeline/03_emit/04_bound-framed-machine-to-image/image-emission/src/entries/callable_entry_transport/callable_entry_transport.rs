@@ -1,3 +1,15 @@
+// We validate and bind callable entry transports against sealed `ObjectArtifact` bodies.
+// Given a body and an inbound `BoundaryEntryPlan` (plus parameter ordinals), we collect the
+// body's transitive native CPU footprint via `body_footprint::collect`, build the expected
+// `NativeEntryBridgeRequest` from the body's entry ABI and observed effects, and verify that
+// the attached transport either carries the exact verified bridge bytes (when a bridge or
+// installed interrupt wrapper is required) or omits the bridge when identity transport suffices
+// and the checked complete effects match verbatim.
+//
+// Execution domains stay strictly separated here: a privileged installed body cannot be bound
+// as an ordinary callable entry, and an installed private entry must keep its retained
+// callback identity, inbound plan, and ordinals unchanged.
+
 mod body_footprint;
 
 pub use body_footprint::NativeBodyCpuState;

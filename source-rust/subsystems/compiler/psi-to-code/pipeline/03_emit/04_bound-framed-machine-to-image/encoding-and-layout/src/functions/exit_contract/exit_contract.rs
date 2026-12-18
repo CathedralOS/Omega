@@ -1,8 +1,20 @@
-/*
-We construct whole-function exit contracts from the current machine layout, checking ABI preservation, stack disposition and exit effects while recording their evidence. The producer joins exact input identities and computes the contract once; it does not replay layout stages or the record it just produced.
+// We construct whole-function exit contracts from the current machine layout,
+// checking ABI preservation, stack disposition, and exit effects (returns,
+// process exits, traps, crashes, calls) while recording their evidence into a
+// `WholeFunctionExitContract`. The producer (`produce::check_exits`) joins
+// exact input identities and computes the contract once without re-running
+// layout stages or re-reading the record it just produced.
+//
+// Artifact validation calls `validate_exit_record_for_current_layout` after
+// layout and optimization have been validated separately. That path checks
+// every stored contract field, function roster, callee-saved and link-register
+// write, return encoding, process exit, and authored crash independently
+// against the current layout.
 
-Artifact validation calls `validate_exit_record_for_current_layout` after separately validating the layout and optimization. That path checks the stored contract independently, including callee-saved and link-register effects, returns, process exits and authored crashes. Original-input correspondence is checked separately from these current-output obligations.
-*/
+// We check only current-output exit obligations here. Original-input
+// correspondence and layout/optimization replay belong to their own stages.
+
+// Unit tests live in `tests.rs`.
 
 use std::sync::Arc;
 
@@ -42,8 +54,8 @@ pub(crate) use machine_code::exit_requirements::WholeFunctionExitContractError;
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct UnitSet {
-    low: u128,
-    high: Vec<RegisterUnitId>,
+    low: u128,                 // Bitmask for `RegisterUnitId(0..128)` without heap allocation.
+    high: Vec<RegisterUnitId>, // Strictly sorted overflow units with id >= 128.
 }
 
 impl UnitSet {
@@ -110,6 +122,7 @@ impl UnitSet {
     }
 }
 
+// Sorts by key and keeps the last entry for duplicate keys (matching map-insert precedence).
 pub(super) fn sorted_dedup_index<K: Copy + Ord, V>(
     iter: impl IntoIterator<Item = (K, V)>,
 ) -> Vec<(K, V)> {
@@ -163,7 +176,7 @@ struct ValidationInputs<'a> {
 
 struct ValidationContext {
     stack_pointer: RegisterViewId,
-    link_register: Option<RegisterViewId>,
+    link_register: Option<RegisterViewId>, // `Some(x30)` on AArch64; `None` on x86-64.
     stack_units: UnitSet,
     link_units: UnitSet,
     callee_saved: UnitSet,

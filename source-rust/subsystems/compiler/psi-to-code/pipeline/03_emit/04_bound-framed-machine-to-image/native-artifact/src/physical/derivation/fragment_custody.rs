@@ -1,13 +1,4 @@
-/*
-We reconstruct fragment-published external-entry, selected-call, callback, and
-scalar argument/result custody from the current physical transport plan before
-foreign-call physical evidence derivation accepts the projected records (`fragment_normalized_foreign_rejoin`).
-
-Symbolic imports rejoin their exact unresolved relocation fields and canonical
-import symbol names, whereas kernel syscall and table-dispatch entries decode
-the complete placed instruction bytes against the retained syscall number or
-table binding and fixed register operand homes.
-*/
+// Reconstructs fragment-published foreign-call transport, import fields, fixed-activation fields, and kernel/table instruction bytes before foreign-call evidence derivation accepts them.
 
 use crate::OptimizedBoundaryOccurrence;
 use crate::physical::derivation::foreign_calls::floating_control;
@@ -21,7 +12,7 @@ pub(super) struct FragmentForeignCallRejoin<'a> {
     pub(super) import: Option<(
         &'a native_object::RelocationFreeObjectUnresolvedForeignCall,
         &'a native_object::RelocationFreeObjectNormalizedImport,
-    )>,
+    )>, // `Some` for symbolic imports; `None` for fixed activations, syscalls, and table dispatches.
     pub(super) record: &'a selected_instructions::SelectedNormalizedForeignCall,
     pub(super) call_span: &'a machine_code::PlacedInstructionSpan,
 }
@@ -162,6 +153,8 @@ pub(super) fn fragment_normalized_foreign_rejoin<'a>(
             if start != foreign.text_offset {
                 return Err("kernel entry moved away from its selected instruction");
             }
+            // Stack-allocate up to 8 operand views to avoid heap allocation for ordinary syscall
+            // and table-dispatch arities.
             let mut inline_views;
             let heap_views;
             let views: &[_] = if transport.operand_views.is_empty() {

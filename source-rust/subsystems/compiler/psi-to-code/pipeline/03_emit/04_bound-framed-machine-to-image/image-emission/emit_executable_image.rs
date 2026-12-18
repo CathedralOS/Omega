@@ -1,3 +1,23 @@
+// We dispatch executable and foreign shared-library image emission from an
+// `ObjectArtifact` (`emit_executable_image`) and verify emitted outputs against
+// independent replay (`validate_direct_executable_image_output`).
+//
+// `ObjectArtifact::settle_elf_loader` upgrades a `Direct` request to
+// `DynamicElf` when an ELF artifact carries normalized imports, refusing
+// missing or mismatched interpreter plans before emission. `emit_executable_image`
+// then enforces that private object definitions are complete and routes:
+// - import-bearing ELF objects to `emit_dynamic_elf_image`;
+// - direct ELF, Mach-O (optionally code-signed), and PE/COFF (with loader stack
+//   reserve sizing) objects through `emit_direct_executable_image_signed`;
+// - `ForeignSharedLibrary` requests through `emit_foreign_shared_library_image`,
+//   which validates export sections, materializes aligned exported data and
+//   callback relocations into `FinalImage`, and hands off to the format writer.
+
+// Scope boundary: WebAssembly module/component requests and Alpha tapes are
+// refused here because they emit through separate pipelines. Default emission
+// trusts the format writers to resolve fixups and place regions; independent
+// replay and PE unwind verification run in `validate_direct_executable_image_output`.
+
 pub use target::ExecutableImageEmissionRequest;
 
 use diagnostics::Diagnostic;
@@ -623,7 +643,7 @@ pub struct ExecutableImage {
     companions: Vec<crate::NativeCompanionImage>,
     psi: TerminalPsiIdentity,
     target: NativeTarget,
-    subsystem: Option<u16>,
+    subsystem: Option<u16>, // `Some` only for COFF/PE direct executables; `None` for ELF, Mach-O, and shared libraries.
     functions: Vec<ObjectFunction>,
     private_functions: Vec<ObjectCompilerPrivateFunction>,
     semantic_code_attribution: Vec<ObjectCodeAttribution>,
@@ -631,7 +651,7 @@ pub struct ExecutableImage {
     boundary_settlements: Vec<ObjectBoundarySettlement>,
     foreign_calls: Vec<crate::ObjectForeignCall>,
     final_image_symbol_digest: image::FinalImageSymbolDigest,
-    foreign_shared_library: Option<target::ForeignSharedLibraryRequest>,
+    foreign_shared_library: Option<target::ForeignSharedLibraryRequest>, // Retained for replay validation when emitted as a foreign shared library.
     output: EmittedImageOutput,
 }
 

@@ -1,8 +1,4 @@
-/*
-A direct executable publication receipt records digests of its inputs, the
-emitted container and its installation. A dynamic ELF receipt uses a separate
-digest domain. Both receipts bind the output path at installation.
-*/
+// Support module for `native-artifact`: prepares and seals domain-separated publication and installation receipts for direct native executables, dynamic ELF images, and Wasm modules.
 
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::{RetainedDynamicElfArtifact, RetainedNativeArtifact};
@@ -121,17 +117,17 @@ pub fn executable_container_digest(bytes: &[u8]) -> ExecutableContainerDigest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutablePublicationReceipt {
-    pub(crate) output_path: PathBuf,
-    pub(crate) native_artifact_identity: [u8; 32],
-    pub(crate) publication_inputs_digest: NativePublicationInputsDigest,
-    pub(crate) callback_placement_identity_report_fingerprint: u64,
-    pub(crate) boundary_contract_report_fingerprint: Option<u64>,
-    pub(crate) inventory_digest: image::PlacedExecutableRegionInventoryDigest,
-    pub(crate) inventory_report_fingerprint: u64,
-    pub(crate) publication_evidence_digest: NativePublicationEvidenceDigest,
-    pub(crate) container_byte_count: usize,
-    pub(crate) container_digest: ExecutableContainerDigest,
-    pub(crate) installation_evidence_digest: ExecutableInstallationEvidenceDigest,
+    pub(crate) output_path: PathBuf, // Installed filesystem path bound into `installation_evidence_digest`.
+    pub(crate) native_artifact_identity: [u8; 32], // Identity of the retained native artifact being published.
+    pub(crate) publication_inputs_digest: NativePublicationInputsDigest, // Digest over artifact identity, semantic bytes, target, symbols, and inventory.
+    pub(crate) callback_placement_identity_report_fingerprint: u64, // Fingerprint of the callback placement report.
+    pub(crate) boundary_contract_report_fingerprint: Option<u64>, // `None` for direct producers; retained for historical/external receipt verification.
+    pub(crate) inventory_digest: image::PlacedExecutableRegionInventoryDigest, // Digest of placed executable regions in the container.
+    pub(crate) inventory_report_fingerprint: u64, // Fingerprint of the executable-region inventory report.
+    pub(crate) publication_evidence_digest: NativePublicationEvidenceDigest, // Digest sealing artifact, inputs, inventory, and container bytes.
+    pub(crate) container_byte_count: usize, // Exact byte length of the emitted executable container.
+    pub(crate) container_digest: ExecutableContainerDigest, // Domain-separated digest of the emitted container bytes.
+    pub(crate) installation_evidence_digest: ExecutableInstallationEvidenceDigest, // Final digest binding `publication_evidence_digest` to `output_path`.
 }
 
 impl ExecutablePublicationReceipt {
@@ -237,6 +233,8 @@ pub struct PreparedExecutablePublication<'artifact> {
 impl<'artifact> PreparedExecutablePublication<'artifact> {
     pub fn new(artifact: &'artifact RetainedNativeArtifact) -> Result<Self, String> {
         let output = artifact.image().output();
+        // Reject directory separators or traversal components so publication
+        // only names a single local filename within the caller's target directory.
         if Path::new(&output.file_name).components().count() != 1 {
             return Err("native artifact supplied a non-local output filename".to_owned());
         }
@@ -336,10 +334,10 @@ impl<'artifact> PreparedDynamicElfPublication<'artifact> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DynamicElfPublicationReceipt {
-    output_path: PathBuf,
-    dynamic_elf_artifact_identity: [u8; 32],
-    container_byte_count: usize,
-    container_digest: ExecutableContainerDigest,
+    output_path: PathBuf, // Installed filesystem path for the dynamic ELF image.
+    dynamic_elf_artifact_identity: [u8; 32], // Identity of the retained dynamic ELF artifact.
+    container_byte_count: usize, // Exact byte length of the emitted ELF container.
+    container_digest: ExecutableContainerDigest, // Domain-separated digest of the ELF container bytes.
 }
 
 impl DynamicElfPublicationReceipt {
@@ -424,11 +422,11 @@ fn wasm_installation_evidence_digest(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasmPublicationReceipt {
-    output_path: PathBuf,
-    wasm_artifact_identity: [u8; 32],
-    container_byte_count: usize,
-    container_digest: ExecutableContainerDigest,
-    installation_evidence_digest: [u8; 32],
+    output_path: PathBuf, // Installed filesystem path bound into `installation_evidence_digest`.
+    wasm_artifact_identity: [u8; 32], // Identity of the retained Wasm artifact.
+    container_byte_count: usize, // Exact byte length of the emitted Wasm module.
+    container_digest: ExecutableContainerDigest, // Domain-separated digest of the Wasm bytes.
+    installation_evidence_digest: [u8; 32], // Domain-separated digest binding identity, path, and container.
 }
 
 impl WasmPublicationReceipt {

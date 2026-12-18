@@ -1,28 +1,16 @@
-//! Post-allocation redundant stack-slot reload elimination and store-to-load
-//! forwarding over framed `FunctionFragment`s (x86-64 and AArch64).
-//!
-//! Performs an exact forward dataflow analysis over the fragment CFG tracking,
-//! for each physical GPR, which stack slot `(rsp/sp + offset, size)` currently
-//! holds an identical value:
-//! 1. **Same-register redundant reload** (`mov [rsp+off], r` / `ldr xR, [sp, #off]`
-//!    when `r` already holds `(off, 8)`): delete the reload (`row.bytes.clear()`).
-//! 2. **Cross-register reload / store-to-load forwarding** (`mov [rsp+off], dst`
-//!    when another GPR `src` already holds `(off, 8)`): replace the memory load
-//!    with a 0-cycle register move (`mov src, dst` / `orr xDst, xzr, xSrc`).
-//! 3. **Register-to-register copy propagation**: `mov src, dst` copies `src`'s
-//!    cached slot binding to `dst`.
-//! 4. **Multi-block CFG propagation**: single-predecessor fallthrough/branch
-//!    chains (such as switch-dispatch `mov [rsp+off], rcx; cmp ...; je ...`)
-//!    and diamond/loop joins (via lattice intersection) eliminate redundant
-//!    reloads across basic-block boundaries.
-//! 5. **Conservative aliasing & call safety**:
-//!    - Any overlapping `[rsp/sp + off]` store invalidates affected cached slots.
-//!    - If the function takes any stack-frame address (`has_stack_escape`),
-//!      non-SP stores and calls conservatively clear all cached slots.
-//!    - If the function never takes a stack-frame address, non-SP stores cannot
-//!      alias stack slots, and calls preserve universal callee-saved GPRs
-//!      (`rbx/rbp/r12..r15` on x86-64; `x19..x28` on AArch64) while clearing
-//!      caller-saved GPRs.
+// Forward CFG dataflow pass for redundant stack-slot reload elimination and
+// store-to-load forwarding over framed `FunctionFragment`s on x86-64 and AArch64.
+//
+// For each physical GPR we track which stack slot `(rsp/sp + offset, size)`
+// holds an identical value, intersecting incoming states at CFG joins:
+// 1. Same-register redundant reload -> clear `row.bytes`.
+// 2. Cross-register reload / store-to-load forwarding -> replace memory load
+//    with a register-to-register move.
+// 3. Register-to-register copy propagation -> copy the cached slot binding.
+// 4. Conservative aliasing & call safety: overlapping SP-relative stores
+//    invalidate affected slots; if a stack address escapes (`StackEscapeInfo`),
+//    non-SP stores and calls invalidate escaping slots while preserving
+//    non-escaping slots and universal callee-saved GPRs across calls.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU8;
@@ -79,8 +67,8 @@ impl SlotKey {
 
 #[derive(Debug, Clone, Copy, Eq)]
 struct SlotState {
-    occupied: u32,
-    regs: [SlotKey; MAX_REGS],
+    occupied: u32, // Bit `r` is set iff `regs[r]` holds a valid cached `SlotKey`.
+    regs: [SlotKey; MAX_REGS], // Valid only at indices where `occupied` bit is set; stale entries ignored.
 }
 
 impl PartialEq for SlotState {
@@ -311,9 +299,10 @@ pub(super) fn forward_reloads(
     changed
 }
 
+// Flat CSR adjacency list over block indices (`0..fragment.blocks.len()`).
 pub(super) struct SuccessorGraph {
-    offsets: Vec<u32>,
-    targets: Vec<u32>,
+    offsets: Vec<u32>, // Length `block_count + 1`; block `b` owns `targets[offsets[b]..offsets[b + 1]]`.
+    targets: Vec<u32>, // Deduplicated successor block indices per source block.
 }
 
 impl SuccessorGraph {

@@ -1,3 +1,5 @@
+// Unit tests for initialized-data relocation envelope slot validation and mutation rejection.
+
 use super::validate_final_initialized_data_relocation_envelope;
 use native_object::{
     ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationPlan, RelocationRecord,

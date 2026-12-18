@@ -1,3 +1,21 @@
+// We derive and verify interrupt-handler stack requirements for compiler-private
+// bodies installed into an `ObjectArtifact`:
+// - `installed_interrupt_stack_requirement` combines a private body's finite
+//   stack demand (no hosted foreign calls allowed), its admitted arrival bridge's
+//   frame + call-stack bias, and its `faults::derive` fault-exclusion premises.
+// - `validate_installed_stack_requirements` runs during private-object
+//   composition: for every interrupt scope in the root or any private body's
+//   installation authority, it recomposes arrival demand via
+//   `installation_admission::arrival::compose` and requires exact equality with
+//   the authority's pre-admitted stack guards.
+// - `root_reserve` and `require_installed_root_provision` tie interrupt arrivals
+//   that borrow the application's physical entry stack back to a bound
+//   `PhysicalEntryBinding` so bare-metal images reserve enough root stack.
+//
+// Scope boundary: per-instruction architectural fault-surface analysis lives in
+// `faults.rs`, and ordinary non-interrupt callback stack derivation lives in
+// `super::stack_demand`.
+
 use crate::{FunctionFragmentObjectArtifactError as Error, PrivateFunctionObject};
 use installation_conditions::InstalledInterruptStackRequirement;
 mod faults;
@@ -81,6 +99,8 @@ pub(crate) fn validate_installed_stack_requirements(
             identity.callback_thunk_placement_index(),
         )
     };
+    // Avoid allocating a sorted index when callers already pass private objects
+    // in strictly increasing `(vocabulary_marker, fingerprint, placement_index)` order.
     let objects: Option<Vec<&PrivateFunctionObject>> = if private_objects
         .windows(2)
         .all(|pair| key(pair[0].identity) < key(pair[1].identity))

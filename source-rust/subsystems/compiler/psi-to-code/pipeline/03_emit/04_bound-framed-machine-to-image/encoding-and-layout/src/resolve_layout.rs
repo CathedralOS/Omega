@@ -1,3 +1,22 @@
+// Crate root for stage 12 (`selected-form-encoding-to-resolved-layout`): takes
+// sealed stage-11 encoded entries (`publish`) and function bodies
+// (`publish_function_body`), derives baseline function-relative offsets, settles
+// branch relaxation policy, projects instructions into framed coordinates with
+// optional PGO block layout and post-allocation peepholes, concatenates framed
+// fragments into one closed `.text` section, and publishes linkable native
+// objects and relocation tables.
+//
+// Scope boundary: this crate owns encoding, function-relative layout, frame
+// application, text placement, and object-plan assembly; it does not serialize
+// ELF/Mach-O/PE container bytes or link external libraries (those belong to
+// downstream image emission).
+//
+// Provenance: independent replay validators enter via
+// `validate_optimized_fixed_frame_text_section`,
+// `verify_reconstructed_frame_requirements`, and
+// `validate_optimized_relocation_free_object_container`; crate tests live under
+// `src/tests/`.
+
 //! Resolve the function-relative offsets of encoded instructions and entry
 //! fixups, apply encoded frame fragments, place function text, and publish
 //! linkable native objects.
@@ -209,8 +228,8 @@ pub struct PublishedBodyResolution {
     /// Framed machine code before trailing function alignment.
     #[cfg(feature = "recovery-trace")]
     pub occupied_bytes: u64,
-    pub published: PublishedFunctionObject,
-    pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>,
+    pub published: PublishedFunctionObject, // Final relocation-free object, sections, and optional replay container.
+    pub baseline_for_audit: Option<machine_code::ResolvedMachineProgram>, // Captured only when `contracts.audit_requested()` is true.
 }
 
 /// Resolve an encoded function body's function-relative layout, settle branch

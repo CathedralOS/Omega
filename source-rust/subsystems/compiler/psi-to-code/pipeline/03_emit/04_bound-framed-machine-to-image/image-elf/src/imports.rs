@@ -1,9 +1,4 @@
-/*
-We extract canonical referenced ELF import requests (`ElfImportRequest`) from a
-`FinalImage`. We validate the import rows, then return an `ElfImportRequest`
-for each import with a relocation. Each request retains the symbol handle,
-locator and consuming relocations.
-*/
+// Extracts and validates canonical referenced ELF import requests (`ElfImportRequest`) and their consuming relocations from a `FinalImage`.
 
 use diagnostics::Diagnostic;
 use image::{
@@ -33,7 +28,7 @@ pub(crate) enum ElfImportLocator {
 pub(crate) struct ElfImportRequest {
     pub(crate) symbol_handle: FinalImageSymbolHandle,
     pub(crate) locator: ElfImportLocator,
-    pub(crate) relocations: Vec<FinalImageRelocation>,
+    pub(crate) relocations: Vec<FinalImageRelocation>, // Guaranteed non-empty after `canonical_referenced_imports` filters unreferenced rows.
 }
 
 pub(crate) fn canonical_referenced_imports(
@@ -47,6 +42,7 @@ pub(crate) fn canonical_referenced_imports(
         .filter(|&(_, import)| symbols.is_valid(import.symbol_handle))
         .map(|(_, import)| import.symbol_handle.arena_index() as usize)
         .max();
+    // Dense map from symbol arena index to `requests` row (`usize::MAX` = absent).
     let mut row_by_slot = match max_valid_slot {
         Some(max_slot) => vec![usize::MAX; max_slot + 1],
         None => Vec::new(),
@@ -111,6 +107,8 @@ pub(crate) fn canonical_referenced_imports(
                     }
                     NormalizedImportLocator::Component(component) => {
                         let filename = component.image_filename();
+                        // Prefix `$ORIGIN/` so `ld.so` resolves sibling component `.so` files
+                        // next to the loading binary regardless of the process working directory.
                         let mut object = Vec::with_capacity(8 + filename.len());
                         object.extend_from_slice(b"$ORIGIN/");
                         object.extend_from_slice(filename.as_bytes());

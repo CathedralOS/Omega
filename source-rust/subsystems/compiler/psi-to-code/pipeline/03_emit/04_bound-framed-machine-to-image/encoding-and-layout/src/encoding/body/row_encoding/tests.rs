@@ -1,3 +1,6 @@
+// Unit tests for row routing, indirect callable encoding, narrow loads across
+// four targets, and tamper rejection in both `encode_row` and `encoding_admission::validate_row`.
+
 use machine_code::{
     ResolvedPhysicalAddress, SelectedFormEncodedRowStore, SelectedFormEncodingRow,
     SelectedFormEncodingState, SelectedFormMachineDisposition,

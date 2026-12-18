@@ -1,3 +1,5 @@
+// Unit and Windows loader tests verifying the emitted `omega_host.dll` internet provider container.
+
 use super::emit_windows_internet_provider;
 use machine_code::{EncodedAuxiliaryExport, WindowsInternetProviderCode};
 

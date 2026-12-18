@@ -1,11 +1,14 @@
-/*
-We bind execution entry points to sealed object bodies: `physical_entry` binds
-incoming CPU and stack-switch requirements, `callable_entry_transport` pairs a
-callable entry bridge with its body footprint, `hosted_entry_storage`,
-`hosted_receiver`, and `hosted_unit_entry` synthesize and verify hosted process
-and receiver entry shims on x86-64 and AArch64, and `foreign_adapter` emits
-standalone native foreign-call adapter images.
-*/
+// We bind execution entry points to sealed `ObjectArtifact` bodies. Each submodule owns one
+// entry boundary: `physical_entry` binds incoming CPU and stack-switch requirements,
+// `callable_entry_transport` pairs a callable entry bridge with the body's observed CPU
+// footprint, `hosted_entry_storage`, `hosted_receiver`, and `hosted_unit_entry` synthesize and
+// verify hosted process and receiver entry shims on x86-64 and AArch64, `foreign_adapter` emits
+// standalone native foreign-call adapter images, and `private_entry_origin` carries the
+// provenance of private function entries.
+//
+// `ObjectArtifact::original_bss` lives here because multiple hosted entry builders need to
+// append an owned entry stack onto the body's existing BSS section. We require at most one BSS
+// section so the stack offset and alignment extension are unambiguous.
 
 impl crate::ObjectArtifact {
     fn original_bss(

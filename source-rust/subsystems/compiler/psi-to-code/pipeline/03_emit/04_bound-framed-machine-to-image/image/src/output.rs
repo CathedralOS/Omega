@@ -1,8 +1,5 @@
-/*
-We define the emitter output carriers: `ExecutableImageOutput` from a container
-writer and `EmittedImageOutput`, which also carries the final-image counts that
-native artifacts bind into their identity.
-*/
+// Emitter output carriers (`ImageBytes`, `SharedLibraryOutput`, `ExecutableImageOutput`,
+// and `EmittedImageOutput`) handed off from container writers to downstream verification.
 
 use std::fmt;
 use std::ops::{Bound, Deref, RangeBounds};
@@ -13,8 +10,8 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ImageBytes {
     backing: ImageBytesBacking,
-    start: usize,
-    end: usize,
+    start: usize, // Inclusive byte offset into `backing`; invariant: `start <= end <= backing.len()`.
+    end: usize,   // Exclusive byte offset into `backing`.
 }
 
 #[derive(Clone)]
@@ -154,6 +151,7 @@ impl PartialEq for ImageBytes {
     fn eq(&self, other: &Self) -> bool {
         let left = self.as_slice();
         let right = other.as_slice();
+        // Fast-path identical sub-views of the same backing buffer in O(1).
         (left.len() == right.len() && left.as_ptr() == right.as_ptr()) || left == right
     }
 }
@@ -241,7 +239,7 @@ pub struct EmittedImageOutput {
     pub final_text_bytes: ImageBytes,
     pub final_data_bytes: ImageBytes,
     pub final_import_data_bytes: Vec<u8>,
-    pub callback_placement_identity_report_fingerprint: u64,
+    pub callback_placement_identity_report_fingerprint: u64, // Compact reporting fingerprint only (0 for direct executables).
     pub file_name: String,
     pub format: String,
     pub text_bytes: usize,

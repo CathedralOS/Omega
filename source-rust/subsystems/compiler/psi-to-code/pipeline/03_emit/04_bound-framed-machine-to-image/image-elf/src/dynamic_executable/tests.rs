@@ -1,3 +1,5 @@
+// Unit tests for Step 3 dynamic ELF64 byte emission, callback relocation resolution, custody retention on error, and fragment disjointness.
+
 use super::emit_elf_dynamic_executable;
 use crate::image_elf::constants::elf_page_size;
 use crate::image_elf::test_support::{

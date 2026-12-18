@@ -1,3 +1,7 @@
+// Collect each function's outgoing `CallStackEdge`s from resolved internal
+// machine calls and reached indirect callable invocations for stack-envelope
+// projection and validation.
+
 use super::{Error, MachineId};
 use crate::object_input::ObjectEmissionInput;
 use selected_instructions::SelectedCallTarget;
@@ -7,8 +11,8 @@ use target_vocabulary::{CallSiteOwner, NativeCallTarget};
 pub(in crate::function_fragments) struct CallStackEdge {
     pub owner: CallSiteOwner,
     pub callee: MachineId,
-    pub section_offset: u64,
-    pub tail_call: bool,
+    pub section_offset: u64, // `.text`-relative offset of the call relocation field or emitted call span.
+    pub tail_call: bool, // True for sibling tail branches (`jmp`/`b`) that tear down the caller frame first.
 }
 
 impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge {
@@ -28,7 +32,7 @@ impl From<&machine_code::PlacedInternalMachineCallResolution> for CallStackEdge 
 
 pub(in crate::function_fragments) struct InternalCallIndex<'input> {
     calls: &'input [machine_code::PlacedInternalMachineCallResolution],
-    order: Option<Vec<(MachineId, usize)>>,
+    order: Option<Vec<(MachineId, usize)>>, // `None` when `calls` is already sorted by `caller` `MachineId`.
 }
 
 impl<'input> InternalCallIndex<'input> {

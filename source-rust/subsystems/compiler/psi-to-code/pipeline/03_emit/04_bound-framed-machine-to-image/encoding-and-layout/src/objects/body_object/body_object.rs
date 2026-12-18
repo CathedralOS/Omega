@@ -1,5 +1,23 @@
-//! Sections, symbols and relocations for one placed body. All offsets in this
-//! artifact are object-relative; image composition rebases them as a unit.
+// We assemble the object-relative sections, symbols, unwind plans, and
+// relocations (`FunctionObjectSections`) for one placed function body
+// (`assemble`). We declare function symbols in `.text` (naming the semantic
+// entry via `entry_symbol_name` and private machines
+// `omega_terminal_machine_<id>`), derive per-function unwind plans from
+// stage-11 protocol steps and stage-13 frame applications (`function_unwinds`),
+// resolve fixed-activation calls, declare private addresses, place byte-literal,
+// code-descriptor, and native-code-layout pools, declare image-residence
+// storage, emit import/CPU-probe/pool/address relocations, and check object
+// bindings (including the Windows internet companion).
+
+// All offsets in `FunctionObjectSections` are object-relative; image
+// composition rebases them as a unit. Frameless functions whose prologue steps
+// are all `Unchanged` emit no unwind row because they move neither the stack
+// pointer nor any preserved register.
+
+// Per-section helpers live in sibling submodules (`byte_literals`,
+// `code_descriptors`, `fixed_activations`, `image_addresses`, `image_residence`,
+// `imports`, `native_code_layouts`, `private_addresses`); unit tests for unwind
+// indexing, `ObjectFunctionLookup`, and the Windows companion check live below.
 use crate::{
     ObjectPlan, ObjectPublication, SectionKind, SectionPlan, SymbolKind, SymbolPlan, SymbolSection,
     entry_symbol_name,
@@ -26,8 +44,8 @@ enum ObjectFunctionFallback {
 }
 
 pub(super) struct ObjectFunctionLookup<'a, F> {
-    functions: &'a [F],
-    fallback: Option<ObjectFunctionFallback>,
+    functions: &'a [F], // Placed function locations; probed directly at `machine - 1` first.
+    fallback: Option<ObjectFunctionFallback>, // Lazily built only when a query misses the 1-based dense probe.
 }
 
 impl<'a, F: AsRef<ObjectFunctionLocation>> ObjectFunctionLookup<'a, F> {

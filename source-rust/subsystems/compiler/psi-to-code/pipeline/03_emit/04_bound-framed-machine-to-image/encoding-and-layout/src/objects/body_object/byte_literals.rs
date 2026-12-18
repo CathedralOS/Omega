@@ -1,3 +1,6 @@
+// Packs quoted byte literals into an aligned, deduplicated pool appended to `.text`
+// and builds the `.text` relocations that point at each literal's pool offset.
+
 use super::{Error, ObjectFunctionLocation};
 use crate::{
     ObjectByteLiteralAddress, ObjectByteLiteralPool, ObjectPlan, ObjectPublication,
@@ -5,6 +8,8 @@ use crate::{
 };
 use machine_code::PlacedImageAddress;
 pub use published_object::BYTE_LITERAL_POOL_SYMBOL_NAME as POOL_SYMBOL_NAME;
+// `.text` is at least 16-byte aligned, so literals up to 16-byte alignment can
+// be placed at exact image offsets without widening the section alignment.
 const POOL_ALIGNMENT: usize = 16;
 
 pub(super) fn place(
@@ -142,6 +147,9 @@ fn pack_octets(
             slot = (slot + 1) & bucket_mask;
         };
         let offset = match existing_entry {
+            // Reuse an identical byte sequence only if its existing offset already
+            // satisfies this site's alignment; otherwise emit a newly aligned copy
+            // and update the slot so stricter subsequent lookups can reuse it.
             Some(entry_index) if aligned(entries[entry_index].1) => entries[entry_index].1,
             found => {
                 let offset = (text_offset + pool.len())
@@ -163,6 +171,8 @@ fn pack_octets(
         };
         offsets.push(offset);
     }
+    // Reserve at least one aligned granule even when every literal is empty so
+    // the pool symbol owns non-zero size and cannot alias a following symbol.
     let end = text_offset
         .checked_add(pool.len().max(1))
         .and_then(|end| end.checked_next_multiple_of(POOL_ALIGNMENT))
@@ -179,6 +189,9 @@ fn literal_octets<'a>(
     let literal = row
         .byte_literal()
         .ok_or(Error::Mismatch("non-literal address in literal pool"))?;
+    // Inlined literals record the caller's call site in `row.operation` while
+    // their bytes live under the callee's publication facts, so only direct
+    // literals must match `row.operation == literal.operation`.
     if !row.is_inlined_byte_literal() && row.operation != literal.operation {
         return Err(Error::Mismatch("literal address operation changed"));
     }

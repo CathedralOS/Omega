@@ -1,3 +1,7 @@
+// Retain stage 14's `StagedOptimizedRelocationFreeObjectContainer` alongside an
+// `ObjectArtifact` for explicit post-emission audits, enforcing same-issuance
+// and single-attachment custody.
+
 use std::sync::Arc;
 
 use published_object::StagedOptimizedRelocationFreeObjectContainer;
@@ -68,6 +72,8 @@ impl crate::ObjectArtifact {
     }
 }
 
+// Short-circuit on shared `Arc` identity before falling back to comparing the
+// underlying object plan and text section across distinct retained handles.
 impl PartialEq for FragmentReplay {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.object, &other.object)

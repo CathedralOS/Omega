@@ -1,3 +1,5 @@
+// Unit tests verifying that `hash_scalar_type` preserves fixed-width legacy digest bytes and distinguishes parameterized widths by owner and value.
+
 use super::*;
 use semantic_vocabulary::{IntegerType, MachineId, ValueId, WidthParameter};
 

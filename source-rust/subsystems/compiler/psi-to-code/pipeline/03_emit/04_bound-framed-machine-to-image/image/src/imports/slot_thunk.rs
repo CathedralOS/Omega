@@ -161,6 +161,9 @@ impl FinalImage {
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let footprint = body.resources.effects.footprint().clone();
+        // Copy the encoded stub onto the stack to release the immutable borrow
+        // of `self.import_program` before mutating `self.memory.text`; x86-64
+        // (6 bytes) and AArch64 (12 bytes) slot thunks always fit in 16 bytes.
         let mut stack_bytes = [0u8; 16];
         stack_bytes[..byte_count].copy_from_slice(&body.bytes);
         self.memory
@@ -240,6 +243,9 @@ impl FinalImage {
                 && region.byte_count == byte_count
                 && region.symbol == symbol
         };
+        // Binary-search when `executable_regions` is sorted by offset, then
+        // fall back to a reverse scan because freshly installed thunks sit at
+        // the tail even if the vector has not been sorted yet.
         let probe = self
             .executable_regions
             .partition_point(|region| region.section_offset < text_offset);

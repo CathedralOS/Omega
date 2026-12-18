@@ -1,3 +1,13 @@
+// We derive and place `PhysicalEntryRequirements` for UEFI x86-64 physical entries:
+// - `partitions` sums the body's finite stack demand ceiling, bridge frame + call stack bias,
+//   `StackSwitch` overhead, arrival admission reserve, and installed interrupt root reserve,
+//   floored by `arrival.guaranteed_available_bytes()`, and lays out BSS via
+//   `PhysicalEntryPartitions::derive`.
+// - `place` freezes an already-planned requirement against the artifact's actual `existing_bss`.
+// - `derive` recomputes the full requirement from the artifact, verifying the arrival stack
+//   contract, collecting deduplicated `(MachineId, OperationId)` installed interrupt scopes,
+//   and delegating CPU-mode verification to `cpu::derive`.
+
 use super::{PhysicalEntryPartitions, StackSwitch, invalid};
 use crate::{ObjectArtifact, StackDemand};
 use calling_conventions::BoundaryEntryPlan;
@@ -21,7 +31,7 @@ pub struct PhysicalEntryRequirements {
     contract: ProgramEntryPhysicalContractPlan,
     stack: PhysicalEntryStackRequirement,
     retained_storage: PhysicalEntryPartitions,
-    installed_scopes: Vec<(MachineId, OperationId)>,
+    installed_scopes: Vec<(MachineId, OperationId)>, // Sorted and deduplicated.
     installed_cpu: Option<InstalledPhysicalCpuRequirement>,
 }
 

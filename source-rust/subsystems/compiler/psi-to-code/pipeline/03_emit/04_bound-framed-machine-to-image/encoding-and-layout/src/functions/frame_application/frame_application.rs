@@ -1,6 +1,15 @@
-//! Write the frame as instruction rows are emitted. Widen displaced branches to a
-//! fixed point before patching their bytes. Replay independently checks widths,
-//! fallthroughs, fixups and the prologue and epilogue spans against the original rows.
+// We apply target frame prologues and epilogues as instruction rows are emitted
+// (`writer::FrameWriter`), then align x86-64 loop headers and widen displaced
+// conditional branches to a fixed point before patching branch bytes
+// (`branch_patching::patch_branches`).
+//
+// Independent validation (`validate_function_fragment_frame_application`)
+// re-checks callee-saved frame requirements and resolved fragments, replays any
+// active PGO block layout and post-allocation peephole passes on the unframed
+// rows, verifies branch widths, fallthroughs, shifted fixups, and prologue/epilogue
+// byte spans, and confirms the captured `PlacedBodyEvidence` matches bit-for-bit.
+
+// Unit tests live in `tests.rs` (plus data-structure tests in `branch_patching.rs`).
 
 use crate::fragment_emission::ResolvedFragmentEmissionError as FunctionFragmentEmissionError;
 use crate::fragment_emission::validate_resolved_function_fragments;

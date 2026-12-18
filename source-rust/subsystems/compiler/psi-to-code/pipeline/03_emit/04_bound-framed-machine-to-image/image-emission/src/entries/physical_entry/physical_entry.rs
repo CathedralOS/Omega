@@ -1,3 +1,17 @@
+// We bind, prepare, and verify UEFI x86-64 physical entry wrappers (`omega_physical_entry`)
+// that switch from the firmware arrival stack onto a private BSS-backed stack before calling
+// the sealed body.
+//
+// `bind_encoded_physical_entry` attaches an `EncodedPhysicalEntry` to an `ObjectArtifact` and
+// places its `PhysicalEntryRequirements` against `original_bss_bytes()`. `validate_binding`
+// recomputes the entry bridge request, body stack demand, installed root reserve, and
+// requirements from scratch and verifies both the bridge and `StackSwitch` bytes. `prepare`
+// extends BSS with a 24-byte `omega_physical_saved_state` slot (`SavedStack` +0,
+// `SavedAccumulator` +8, `SavedScratch` +16) followed by the aligned private stack and
+// `omega_physical_stack_top`, appends the stack-switch wrapper to `.text`, and emits
+// `X86_64Relative32` fixups. After linking, `validate_image` re-resolves those rel32
+// displacements against final virtual addresses and verifies the PE entry point.
+
 use crate::entries::callable_entry_transport::native_entry_request;
 use crate::object_artifact::stack_demand::derive_body_stack_demand;
 use calling_conventions::BoundaryEntryPlan;
@@ -38,11 +52,11 @@ pub struct PhysicalEntryBinding {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalEntryPartitions {
-    pub retained_start_offset: u64,
-    pub saved_state_offset: u64,
-    pub stack_offset: u64,
-    pub stack_byte_count: u64,
-    pub end_offset: u64,
+    pub retained_start_offset: u64, // End of the body's original BSS before physical entry storage.
+    pub saved_state_offset: u64, // Aligned BSS offset of the 24-byte `omega_physical_saved_state` slot.
+    pub stack_offset: u64,       // Aligned BSS offset where the private stack begins.
+    pub stack_byte_count: u64,   // Aligned stack size (>= `minimum_stack_bytes` and total demand).
+    pub end_offset: u64, // `stack_offset + stack_byte_count`; `omega_physical_stack_top` and total BSS size.
 }
 
 impl PhysicalEntryBinding {
@@ -169,6 +183,7 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
     if binding.entry != artifact.entry || artifact.hosted_entry.is_some() {
         return Err(invalid("selected ordinary body or arrival kind changed"));
     }
+    // Avoid heap allocation for ordinary entry signatures with <= 16 parameters.
     let params = &binding.bridge.request().parameters;
     let mut stack_ordinals = [0u32; 16];
     let mut heap_ordinals = Vec::new();

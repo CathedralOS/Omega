@@ -1,3 +1,6 @@
+// Collects internal 64-bit pointer relocations in `.data`, encodes the dyld PIE
+// rebase opcode stream, and verifies patched preferred pointer values.
+
 use super::write_uleb128;
 use diagnostics::Diagnostic;
 use image::{
@@ -14,13 +17,13 @@ const REBASE_OPCODE_DO_REBASE_IMM_TIMES: u8 = 0x50;
 const POINTER_WIDTH: usize = 8;
 
 pub(crate) struct MachoRebaseInfo {
-    data_segment: u8,
-    sites: Vec<MachoRebaseSite>,
+    data_segment: u8, // :MachoSegmentIndex (must fit in 4-bit immediate `0..=15`).
+    sites: Vec<MachoRebaseSite>, // Strictly increasing, 8-byte-aligned `.data` offsets.
 }
 
 struct MachoRebaseSite {
-    offset: usize,
-    symbol: FinalImageSymbolHandle,
+    offset: usize,                  // 8-byte-aligned byte offset inside `.data`.
+    symbol: FinalImageSymbolHandle, // Internal image symbol (never `FinalImageSection::None`).
     addend: i64,
 }
 

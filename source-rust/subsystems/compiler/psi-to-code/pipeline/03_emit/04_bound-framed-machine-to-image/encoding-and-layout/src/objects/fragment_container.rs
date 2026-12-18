@@ -1,12 +1,6 @@
-/*
-We publish each body's relocation-free object (`publish_function_object`) and,
-when a validator asks for it, retain the placed fixed-frame text section beside
-it (`StagedOptimizedRelocationFreeObjectContainer`). Normal compilation trusts the
-freshly constructed object. The validator
-(`validate_optimized_relocation_free_object_container`) checks object placement
-custody, then rebuilds both the relocation-free object and its linkable sections
-from the placed text and compares the two.
-*/
+// Publishes each body's relocation-free object and linkable sections, optionally
+// retaining the placed fixed-frame text and frame application so the validator
+// can rebuild both and verify publication custody.
 
 use crate::{
     RelocationFreeObjectFromTextError, construct_relocation_free_object_from_text,

@@ -1,3 +1,6 @@
+// Validates hosted `Unit` entry shims that stay on the OS loader stack when foreign calls
+// require an unbounded host stack, including Windows `ExitProcess` import-thunk relocation checks.
+
 use super::UnitEntryForm;
 use diagnostics::Diagnostic;
 use native_object::{RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
@@ -70,6 +73,7 @@ pub(super) fn validate(
         let field = text.len() - 4;
         let kind = match artifact.target.architecture {
             target::Architecture::X86_64 => RelocationKind::X86_64Relative32,
+            // Little-endian AArch64 `BL` has opcode `0b100101` in bits 31..26 (top byte `0x94..=0x97`).
             target::Architecture::Aarch64 if linked[linked.len() - 1] & 0xfc == 0x94 => {
                 RelocationKind::Aarch64Branch26
             }

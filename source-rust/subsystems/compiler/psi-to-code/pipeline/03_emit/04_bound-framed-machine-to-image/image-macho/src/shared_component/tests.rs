@@ -1,3 +1,6 @@
+// Unit and round-trip tests for Mach-O `MH_DYLIB` shared components, foreign
+// shared libraries, and export-trie validation.
+
 use super::{MachoComponentExport, emit_macho_shared_component};
 use image::{
     FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,

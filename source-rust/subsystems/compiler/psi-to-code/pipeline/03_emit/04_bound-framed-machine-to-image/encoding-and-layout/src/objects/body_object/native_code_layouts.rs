@@ -1,3 +1,7 @@
+// Materializes per-machine native code-layout metadata tables in `.data` and
+// emits the 64-bit relocations binding each descriptor to its function entry
+// and code regions.
+
 use super::ObjectFunctionLocation;
 use super::{Error, refuse_symbol_collision};
 use crate::code_layout::SeenMachineSet;
@@ -14,11 +18,11 @@ use semantic_vocabulary::MachineId;
 const LINEAR_LOOKUP_LIMIT: usize = 8;
 
 enum MachineSliceIndex<'a, T> {
-    Direct(&'a [T]),
-    SmallLinear(&'a [T]),
+    Direct(&'a [T]), // Already sorted by `MachineId`; binary search in place with zero allocation.
+    SmallLinear(&'a [T]), // Unsorted but at most `LINEAR_LOOKUP_LIMIT` entries; linear scan beats sorting.
     Sorted {
         items: &'a [T],
-        entries: Vec<(MachineId, usize)>,
+        entries: Vec<(MachineId, usize)>, // `(machine, original_index)` sorted for binary search.
     },
 }
 
@@ -176,6 +180,12 @@ pub fn place(
         }
         let matched = native_index.find_unique(machine, |layout| layout.machine)?;
         let layout = matched.clone();
+        // On-disk `.data` record layout (8-byte aligned):
+        //   [0..8]   Absolute64 -> function entry symbol (patched in `records`)
+        //   [8..16]  Absolute64 -> self + 24 (start of the region array)
+        //   [16..24] u64 region count
+        //   [24 + i*16 .. +8]  Absolute64 -> function symbol + region offset
+        //   [24 + i*16 + 8 .. +16] u64 region byte length
         let data_offset = data.len();
         let byte_count = 24usize
             .checked_add(

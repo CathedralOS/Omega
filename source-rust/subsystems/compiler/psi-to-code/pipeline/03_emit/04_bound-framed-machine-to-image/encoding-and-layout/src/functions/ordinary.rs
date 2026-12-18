@@ -1,7 +1,17 @@
+// We construct function-relative block and instruction layouts for ordinary
+// functions in stage 12. `derive_order` orders blocks along mandatory
+// conditional fallthrough chains and greedily links unconditional jumps (preferring
+// single-in-degree targets, then chain heads) so adjacent jumps can elide, while
+// keeping storage positions independent of sparse `SelectedBlockId`s.
+// `derive_plan` computes offsets and iteratively widens AArch64 conditional
+// branches whose taken displacement exceeds the signed 19-bit word range.
+// `layout` resolves every row's byte vector, branch evidence, and internal-call,
+// foreign-call, or image-address fixup bounds.
+
+// Unit tests for `derive_order` (via `order_suite!`) and `BlockPositionLookup`
+// live in `mod tests` at the bottom of this file.
+
 use machine_code::layout_requirements::*;
-/*
-We construct function-relative block and instruction layouts for ordinary functions in stage 12. We select the program-wide layout policy (`select`), order blocks along mandatory conditional fallthrough chains while keeping storage positions independent of sparse block identifiers (`derive_order`), iteratively widen AArch64 conditional branches whose taken displacement exceeds the signed 19-bit word range (`derive_plan`), and resolve each row's byte vector, branch evidence, and call or image-address fixup bounds (`layout`).
-*/
 
 use machine_code::{
     CallbackAddressDestination, DeferredControlEncodingReason, ImageAddressFields,
@@ -709,6 +719,8 @@ fn validate_callback_materializations(
                     u32::from_le_bytes(fields[..4].try_into().map_err(|_| Error::OffsetOverflow)?);
                 let offset =
                     u32::from_le_bytes(fields[4..8].try_into().map_err(|_| Error::OffsetOverflow)?);
+                // `0x60ff_ffe0` masks AArch64 `adrp` immlo (bits 30..29) + immhi (bits 23..5);
+                // `0x003f_fc00` masks `add` imm12 (bits 21..10). Both must still be zero.
                 if page & 0x60ff_ffe0 != 0 || offset & 0x003f_fc00 != 0 {
                     return unexpected(instruction.id);
                 }
@@ -774,6 +786,8 @@ fn resolve_branch(
                 ))),
             ));
         }
+        // x86-64 PC-relative displacements measure from the end of the branch;
+        // AArch64 displacements measure from the branch instruction's own offset.
         let displacement = match architecture {
             Architecture::X86_64 => byte_displacement(
                 target_offset,
@@ -846,6 +860,8 @@ fn resolve_branch(
     if fallthrough_offset != branch_end {
         return Err(Error::BranchFallthroughMismatch(instruction.id));
     }
+    // x86-64 PC-relative displacements measure from the end of the branch;
+    // AArch64 displacements measure from the branch instruction's own offset.
     let displacement = match architecture {
         Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
         Architecture::Aarch64 => byte_displacement(taken_offset, instruction_offset)?,

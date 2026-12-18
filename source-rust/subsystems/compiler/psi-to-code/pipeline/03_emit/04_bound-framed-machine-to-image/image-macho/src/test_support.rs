@@ -1,3 +1,5 @@
+// Shared test helpers for constructing minimal `FinalImage` fixtures in `image-macho`.
+
 use arena::Handle;
 use image::{FinalImage, FinalImageMemory, FinalImageRelocation};
 

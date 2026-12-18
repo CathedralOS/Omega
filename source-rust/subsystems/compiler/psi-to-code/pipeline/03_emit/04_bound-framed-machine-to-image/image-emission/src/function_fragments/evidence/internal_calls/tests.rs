@@ -1,3 +1,6 @@
+// Unit tests for internal-call argument copy-extent resolution, out-of-order
+// fragment indexing, and rejection of malformed or overlapping transfer spans.
+
 use super::*;
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentControlProvenance,

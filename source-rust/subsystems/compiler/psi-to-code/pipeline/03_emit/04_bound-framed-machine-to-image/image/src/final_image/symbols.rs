@@ -1,3 +1,5 @@
+// Arena-backed symbol and import tables plus the domain-separated BLAKE3 symbol-table digest.
+
 use crate::final_image::FinalImage;
 use arena::{Arena, Handle};
 use native_object::SymbolKind;
@@ -34,6 +36,8 @@ pub fn final_image_symbol_digest(image: &FinalImage) -> FinalImageSymbolDigest {
     FinalImageSymbolDigest::from_digest(digest.finish())
 }
 
+// Encode `is_valid()` alongside raw `(arena_index, generation)` so an invalid
+// handle cannot alias a valid handle that happens to share zeroed coordinates.
 fn digest_handle(
     digest: &mut crate::digest_encoder::DomainDigestEncoder,
     handle: FinalImageSymbolHandle,
@@ -47,8 +51,8 @@ fn digest_handle(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImageSymbolTable {
-    pub entry_symbol: FinalImageSymbolHandle,
-    pub symbols: Arena<FinalImageSymbol>,
+    pub entry_symbol: FinalImageSymbolHandle, // Entry-point symbol; `Handle::invalid()` for libraries without an entry.
+    pub symbols: Arena<FinalImageSymbol>, // Populated 1:1 with `ObjectPlan::layout.symbols` so raw handles stay valid without remapping.
     pub imports: Arena<FinalImageImport>,
 }
 
@@ -81,9 +85,9 @@ impl Default for FinalImageSymbolTable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalImageSymbol {
     pub name: String,
-    pub section: FinalImageSection,
-    pub offset: usize,
-    pub size: usize,
+    pub section: FinalImageSection, // `None` for unresolved imports until a container writer installs a thunk in `.text`.
+    pub offset: usize,              // Byte offset within `section`.
+    pub size: usize,                // Byte extent within `section`.
     pub kind: SymbolKind,
 }
 
@@ -112,8 +116,8 @@ pub enum FinalImageSection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FinalImageImport {
-    pub symbol_handle: FinalImageSymbolHandle,
-    pub import: FinalImageImportPlan,
+    pub symbol_handle: FinalImageSymbolHandle, // Must point to a valid row in `FinalImageSymbolTable::symbols`.
+    pub import: FinalImageImportPlan, // Physical import identity; takes precedence over `symbol.name`.
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

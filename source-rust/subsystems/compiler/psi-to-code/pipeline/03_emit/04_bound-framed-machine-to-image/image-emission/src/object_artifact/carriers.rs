@@ -1,3 +1,7 @@
+// Support module for `object_artifact`: defines `ObjectArtifact` and all of
+// its placed function, private-body, stack, attribution, and boundary carrier
+// structs along with indexed lookup helpers.
+
 use machine_code::{BoundarySettlementRecord, PortEffectRecord, SemanticCodeAttribution};
 use native_object::{ObjectPlan, ObjectSymbolHandle, RelocationPlan};
 use program_entry_contracts::hosted_receiver::AdmittedHostedReceiver;
@@ -9,6 +13,7 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectArtifact {
+    // Issued Stage 14 inputs and retained replay/composition provenance.
     pub(crate) emission_input: std::sync::Arc<crate::object_input::ObjectEmissionInput>,
     pub(crate) image_data: crate::function_fragments::image_data::ObjectImageData,
     pub(crate) foreign_call_plans:
@@ -16,17 +21,19 @@ pub struct ObjectArtifact {
     pub(crate) imports: std::sync::Arc<machine_code::import_code::EncodedImportProgram>,
     pub(crate) windows_internet: Option<std::sync::Arc<machine_code::WindowsInternetProviderCode>>,
     pub(crate) projected: crate::function_fragments::ProjectedObject,
-    pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>,
-    pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>,
-    pub(crate) retained_entry_storage: ObjectSymbolHandle,
+    pub(crate) hosted_entry: Option<crate::hosted_program::EncodedHostedProgramEntry>, // Mutually exclusive with `physical_entry`.
+    pub(crate) physical_entry: Option<crate::PhysicalEntryBinding>, // Mutually exclusive with `hosted_entry`.
+    pub(crate) retained_entry_storage: ObjectSymbolHandle, // Invalid handle unless the body uses shared image-residence storage.
     pub(crate) requires_graph_storage_replay: bool,
     pub(crate) fragment_replay: Option<crate::function_fragments::replay::FragmentReplay>,
-    pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>,
+    pub(crate) composition_source: Option<std::sync::Arc<ObjectArtifact>>, // Pre-composition root snapshot when `private_functions` were linked with retention.
+    // Identity, target, and entry selection.
     pub(crate) psi: TerminalPsiIdentity,
     pub(crate) target: NativeTarget,
     pub(crate) profile: Option<target::TargetProfile>,
-    pub(crate) entry: MachineId,
-    pub(crate) cohort_primary_entry: Option<MachineId>,
+    pub(crate) entry: MachineId, // Active entry (may be switched via `select_hosted_cohort_entry`).
+    pub(crate) cohort_primary_entry: Option<MachineId>, // Original root entry preserved when `entry` is redirected to a cohort member.
+    // Placed object sections, symbols, relocations, and derived lookup indices.
     pub(crate) object: ObjectPlan,
     pub(crate) relocations: RelocationPlan,
     pub(crate) text_bytes: Vec<u8>,
@@ -34,8 +41,8 @@ pub struct ObjectArtifact {
     pub(crate) functions: Vec<ObjectFunction>,
     pub(crate) private_functions: Vec<ObjectCompilerPrivateFunction>,
     pub(crate) semantic_code_attribution: Vec<ObjectCodeAttribution>,
-    pub(crate) machine_attribution_ranges: Vec<std::ops::Range<usize>>,
-    pub(crate) text_relocation_spans: Vec<(usize, usize)>,
+    pub(crate) machine_attribution_ranges: Vec<std::ops::Range<usize>>, // Parallel to `functions`; slices `semantic_code_attribution` per machine.
+    pub(crate) text_relocation_spans: Vec<(usize, usize)>, // Sorted `(start, prefix_max_end)` over `.text` relocations for O(log N) range intersection.
     pub(crate) port_effects: Vec<ObjectPortEffect>,
     pub(crate) boundary_settlements: Vec<ObjectBoundarySettlement>,
     pub(crate) foreign_calls: Vec<ObjectForeignCall>,
@@ -187,6 +194,9 @@ impl ObjectArtifact {
         let mut rows = Vec::new();
         collect(self, &mut rows);
         if rows.len() > 1 {
+            // Sort by the cheap `(entry, installation, condition_tag)` key so
+            // full structural equality deduplication only scans within each
+            // equal-key run instead of O(N^2) across all rows.
             rows.sort_unstable_by_key(|row| (row.entry(), row.installation(), row.condition_tag()));
             let mut write_index = 0usize;
             let mut run_start = 0usize;
@@ -430,6 +440,10 @@ impl ObjectArtifact {
         text_relocation_spans_hit(&self.text_relocation_spans, start, end)
     }
 
+    // Build a prefix-max interval index over `.text` relocations: after sorting
+    // by `span_start`, we replace each `span_end` with `max(end[0..=i])`. Then
+    // any interval with `span_start < query_end` intersects `[query_start, query_end)`
+    // iff the last such interval has `prefix_max_end > query_start`.
     pub(crate) fn build_text_relocation_spans(relocations: &RelocationPlan) -> Vec<(usize, usize)> {
         let mut spans = relocations
             .records()
@@ -523,15 +537,15 @@ impl ObjectFunction {
 pub struct ObjectCompilerPrivateFunction {
     pub identity: function_identity::MachineFunctionIdentity,
     pub source_psi: TerminalPsiIdentity,
-    pub function: ObjectPrivateFunctionEntry,
-    pub body: std::sync::Arc<ObjectArtifact>,
+    pub function: ObjectPrivateFunctionEntry, // Points to `entry_bridge` when present, otherwise the body's entry function.
+    pub body: std::sync::Arc<ObjectArtifact>, // Original uncomposed private artifact.
     pub entry_bridge: Option<published_object::NativeEntryBridge>,
     pub entry_effects: calling_conventions::StateEffectsEvidence,
     pub inbound: calling_conventions::BoundaryEntryPlan,
     pub inbound_ordinals: Vec<u32>,
-    pub text_offset: usize,
-    pub data_offset: usize,
-    pub symbol_bindings: arena::Arena<PrivateObjectSymbolBinding>,
+    pub text_offset: usize, // 16-byte aligned base of `body`'s `.text` in the composed artifact.
+    pub data_offset: usize, // 16-byte aligned base of `body`'s `.data` in the composed artifact.
+    pub symbol_bindings: arena::Arena<PrivateObjectSymbolBinding>, // Maps `body`-local symbol handles to composed handles.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

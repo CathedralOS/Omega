@@ -1,8 +1,4 @@
-/*
-We rejoin admitted provider executions and validate the physical custody of
-their privileged port effects, direct port reads, Linux
-write-line byte sequences, and completion receipts.
-*/
+// Support module for `derivation`: rejoins admitted provider executions and validates physical custody for privileged port writes, direct port reads, and completion receipts.
 
 use crate::OptimizedBoundaryOccurrence;
 use crate::physical::derivation::evidence::{sole_match, span, text_relocation_overlaps};
@@ -83,6 +79,8 @@ pub(crate) fn metadata_port_effect_custody(
     {
         return Err("metadata port D41 settlement custody is incomplete or substituted");
     }
+    // The privileged port-write instruction must sit immediately before the
+    // zero-byte metadata settlement marker in both operation order and code bytes.
     let Some((effect_index, object_effect)) = sole_match(
         object
             .port_effects()
@@ -233,6 +231,8 @@ pub(crate) fn direct_port_read_custody(
     if return_attribution.text_offset != expected_return_object_offset {
         return Err("direct port-read D41 return moved away from its custody");
     }
+    // Confirm the port-read encoding and the immediately following x86-64 `ret`
+    // (`0xc3`) stay byte-identical across machine, object text, and final image.
     if target_x86_64::inspection::decode_immediate_port_read_u8(bytes) != Some(realization.port)
         || function_bytes.get(return_offset) != Some(&0xc3)
         || object.text_bytes().get(return_attribution.text_offset) != Some(&0xc3)
@@ -247,6 +247,8 @@ pub(crate) fn settlement_completion_custody_is_exact(
     settlement: &machine_code::BoundarySettlementRecord,
     identities: &terminal_psi::TerminalIdentityTable,
 ) -> bool {
+    // Reject uninterned field segments up front so absent identities cannot
+    // match or bypass downstream completion-receipt custody checks.
     if settlement.arguments.iter().any(|argument| {
         argument.path.iter().any(
             |segment| matches!(segment, terminal_psi::StructuralPathSegment::Field(identity) if *identity == terminal_psi::TerminalIdentityIndex::ABSENT),

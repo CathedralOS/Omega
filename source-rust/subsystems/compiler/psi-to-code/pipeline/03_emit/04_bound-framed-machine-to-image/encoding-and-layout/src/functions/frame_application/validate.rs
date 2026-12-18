@@ -1,3 +1,5 @@
+// Replays PGO/peephole layout, fixed-point branch widths, fixup shifts, and frame bytes to validate a `FunctionFragmentFrameApplication` for `frame_application`.
+
 use super::*;
 use machine_code::{FunctionTargetFrameLayout, TargetFrameLayoutPlan};
 
@@ -526,6 +528,9 @@ pub(super) fn advance(
         .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)
 }
 
+// Replays the fixed-point loop-alignment and conditional-branch widening
+// simulation over `(alternative, byte_len)` pairs without copying instruction
+// bytes, then checks that the candidate matches every resulting width and key.
 fn validate_widths(
     source: &FunctionFragment,
     candidate: &FunctionFragment,

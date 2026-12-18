@@ -1,3 +1,8 @@
+// Project a stage-14 `PublishedFunctionObject` into an `ObjectArtifact`,
+// computing per-function stack envelopes, semantic code attributions,
+// structural call/parameter records, image-data selections, port effects, and
+// boundary settlements.
+
 use super::{Error, attribution, host, source};
 use crate::{
     ObjectArtifact, ObjectCodeAttribution, ObjectFunction, ObjectScalarCallStack,
@@ -66,6 +71,11 @@ pub fn prepare_object_for_image(
         let frame_bytes = u32::try_from(frame.map_or(0, |frame| frame.frame_size_bytes))
             .map_err(|_| Error::Overflow)?;
         let alignment = frame.map_or(16, |frame| u32::from(frame.abi_stack_alignment_bytes));
+        // :ReturnAddressLinkageBytes
+        // On x86-64, a non-tail `call` pushes an 8-byte return address onto the
+        // stack before entering the callee, adding 8 transient bytes to caller
+        // live stack demand. Link-register and Wasm targets do not push a
+        // return address at the call instruction itself.
         let linkage = match text.target.architecture {
             target::Architecture::X86_64 => 8,
             target::Architecture::Aarch64

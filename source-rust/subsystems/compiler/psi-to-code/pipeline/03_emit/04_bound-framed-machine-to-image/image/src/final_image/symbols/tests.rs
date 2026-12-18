@@ -1,3 +1,5 @@
+// Unit tests verifying that `final_image_symbol_digest` catches symbol mutations at unchanged handles.
+
 use crate::final_image::{
     FinalImage, FinalImageMemory, FinalImageSymbol, final_image_symbol_digest,
 };

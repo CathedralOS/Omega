@@ -1,3 +1,5 @@
+// Independently validates a retained `WholeFunctionExitContract` against the current machine layout for `exit_contract`.
+
 use super::instructions::*;
 use super::*;
 
@@ -631,9 +633,12 @@ fn check_claimed_return(
 
 const FLAT_MACHINE_HASH_THRESHOLD: usize = 16;
 
+// Flat set of seen `MachineId`s: appends in O(1) for monotone input, falls back
+// to sorted binary search below `FLAT_MACHINE_HASH_THRESHOLD`, and promotes to an
+// open-addressed linear-probing table once unsorted size exceeds the threshold.
 struct FlatMachineSet {
     entries: Vec<MachineId>,
-    buckets: Vec<usize>,
+    buckets: Vec<usize>, // Power-of-two table of indices into `entries`; `usize::MAX` marks empty slots.
 }
 
 impl FlatMachineSet {

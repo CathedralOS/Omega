@@ -1,4 +1,5 @@
-//! Encode an already selected callable bridge and preserve its exact entry contract.
+// We encode bound callable and private-function entry transports by translating
+// any present entry bridge while preserving the exact entry contract.
 use super::native_entry_bridge::encode_native_entry_bridge;
 use encoded_body::entries::{CallableEntryTransport, EncodedPrivateEntry};
 use physical_recipes::native_entry_bridge::NativeEntryBridgeError;

@@ -1,12 +1,14 @@
+// Emits framed instruction bytes with prologue/epilogue spans and shifts row fixups for `frame_application`.
+
 use super::*;
 
 /// Write each instruction at its framed offset. Source offsets advance only over
 /// instruction bytes, so empty rows retain their order beside returns.
 pub(crate) struct FrameWriter<'a> {
-    pub bytes: Vec<u8>,
-    pub source_offset: u64,
-    pub frame: FunctionAppliedFrameProtocol,
-    epilogue: &'a [u8],
+    pub bytes: Vec<u8>, // Framed function byte buffer (prologue + body + epilogues).
+    pub source_offset: u64, // Unframed byte offset; excludes prologue/epilogue bytes.
+    pub frame: FunctionAppliedFrameProtocol, // Recorded prologue and per-return epilogue spans.
+    epilogue: &'a [u8], // Shared epilogue bytes inserted before every return or tail call.
 }
 
 impl<'a> FrameWriter<'a> {
@@ -16,6 +18,7 @@ impl<'a> FrameWriter<'a> {
         prologue: &[u8],
         epilogue: &'a [u8],
     ) -> Result<Self, FunctionFragmentFrameApplicationError> {
+        // Framed functions must supply both prologue and epilogue; frameless functions supply neither.
         if prologue.is_empty() != epilogue.is_empty() {
             return Err(FunctionFragmentFrameApplicationError::UnsupportedFramedControl(machine));
         }

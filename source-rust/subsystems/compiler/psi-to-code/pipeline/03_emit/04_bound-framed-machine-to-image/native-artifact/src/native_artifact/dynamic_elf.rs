@@ -1,10 +1,4 @@
-/*
-We construct, seal, and replay the non-installable Dynamic-ELF native artifact
-(`DynamicElfNativeArtifact`). We keep `DynamicElfNativeArtifactIdentity`
-domain-separated from `NativeArtifactIdentity` and replay boundary settlements
-and foreign calls from the retained object after validating the requested
-dynamic ELF image.
-*/
+// Seals and replays the non-installable Dynamic-ELF native artifact (`DynamicElfNativeArtifact`), keeping its identity domain-separated from direct `NativeArtifactIdentity`.
 
 use super::identity::derive_native_artifact_identity;
 use super::{NativeArtifactParts, NativeProviderExecution, NativeSelectedProviderPlan};
@@ -41,7 +35,7 @@ pub struct DynamicElfNativeArtifact(RetainedDynamicElfArtifact);
 #[derive(Debug)]
 pub struct RetainedDynamicElfArtifact {
     parts: DynamicElfNativeArtifactParts,
-    identity: DynamicElfNativeArtifactIdentity,
+    identity: DynamicElfNativeArtifactIdentity, // Domain-separated over `derive_native_artifact_identity` so dynamic ELF artifacts cannot collide with direct `NativeArtifactIdentity`.
 }
 
 pub type DynamicElfNativeArtifactParts =

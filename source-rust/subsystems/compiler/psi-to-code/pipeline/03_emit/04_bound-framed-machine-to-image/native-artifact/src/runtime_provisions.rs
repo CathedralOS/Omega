@@ -1,4 +1,4 @@
-//! Runtime plans with their published component products and receipts.
+// Support module for `native-artifact`: pairs admitted runtime plans with their retained component products, component publication receipts, and lazily materialized execution provisions.
 use psi_entry_memory::CheckedPrivateEntryRamRecipe;
 use psi_scalar_applications::AdmittedScalarApplications;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
@@ -52,10 +52,10 @@ impl AdmittedRuntimeProgram {
 
 #[derive(Debug, Clone)]
 pub struct TerminalRuntimeProvisions<A = Arc<image_emission::NativeForeignAdapterImage>> {
-    plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<A>,
-    components: Vec<Arc<crate::NativeComponentProduct>>,
-    execution: std::sync::OnceLock<published_runtime_input::RuntimeExecutionProvisions>,
-    component_publications: Vec<crate::NativeComponentPublicationReceipt>,
+    plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<A>, // Admitted runtime plan for the root program and its host provisions.
+    components: Vec<Arc<crate::NativeComponentProduct>>, // Immutable component product roster validated against `plan`.
+    execution: std::sync::OnceLock<published_runtime_input::RuntimeExecutionProvisions>, // Lazily built execution view; cleared whenever `components` changes.
+    component_publications: Vec<crate::NativeComponentPublicationReceipt>, // One-to-one publication receipts recorded in `components` order.
 }
 
 impl<A> TerminalRuntimeProvisions<A> {
@@ -218,6 +218,7 @@ impl<A> TerminalRuntimeProvisions<A> {
         components: Vec<Arc<crate::NativeComponentProduct>>,
     ) -> Result<Self, &'static str> {
         self.validate_component_products(&components)?;
+        // Drop any cached execution provisions because the component roster is changing.
         self.execution.take();
         self.components = components;
         Ok(self)

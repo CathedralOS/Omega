@@ -1,15 +1,26 @@
-//! Place the hosted stack and private receivers at the final BSS origin.
+// We lay out and validate the BSS backing for hosted owned-stack and receiver entry shims.
+// Starting right after the body's existing BSS bytes, we pack regions in order:
+//   1. 16-byte aligned 16-byte saved continuation slot (`omega_hosted_saved_continuation`)
+//   2. `stack_byte_count` bytes of owned stack, ending at `omega_hosted_stack_top` (0-byte symbol)
+//   3. For each private RAM extent: aligned to `extent.alignment` (must be power of two),
+//      `contents_bytes` followed immediately by `observation_header_bytes`.
+//
+// `provision` clones the `ObjectPlan`, inserts those BSS symbols, and extends (or creates) the
+// single BSS section with the maximum required alignment. `validate_partitions` then re-checks
+// the final emitted image's BSS size and 16-byte virtual-address alignment against the stack
+// demand ceiling.
+
 use diagnostics::Diagnostic;
 
 use physical_recipes::hosted_program::HostedStackLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HostedEntryPartitions {
-    pub(crate) saved_continuation_offset: u64,
-    pub(crate) stack_offset: u64,
+    pub(crate) saved_continuation_offset: u64, // BSS-relative; 16-byte aligned, >= original BSS.
+    pub(crate) stack_offset: u64,              // Immediately follows the 16-byte continuation slot.
     pub(crate) stack_byte_count: u64,
-    pub(crate) allocation_offset: u64,
-    pub(crate) end_offset: u64,
+    pub(crate) allocation_offset: u64, // Stack top (`stack_offset + stack_byte_count`); private RAM starts here.
+    pub(crate) end_offset: u64,        // Total required BSS size after all private RAM extents.
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,8 +113,8 @@ pub(super) fn partitions(
 }
 
 pub(crate) struct HostedEntryStorage {
-    pub(crate) scratch: native_object::ObjectSymbolHandle,
-    pub(crate) stack_top: native_object::ObjectSymbolHandle,
+    pub(crate) scratch: native_object::ObjectSymbolHandle, // 16-byte saved continuation slot.
+    pub(crate) stack_top: native_object::ObjectSymbolHandle, // Zero-sized symbol at the top of the owned stack.
     pub(crate) private_ram: Vec<native_object::ObjectSymbolHandle>,
     pub(crate) observation_headers: Vec<native_object::ObjectSymbolHandle>,
 }

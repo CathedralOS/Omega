@@ -1,3 +1,5 @@
+// Static ELF64 segment and section file-offset / virtual-address planner.
+
 use crate::image_elf::constants::{
     ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE, elf_page_size,
 };
@@ -7,12 +9,12 @@ use image::{FinalImage, FinalImageLayout};
 
 pub(crate) struct ElfSections {
     pub(crate) text_offset: usize,
-    pub(crate) data_offset: usize,
+    pub(crate) data_offset: usize, // 0 when `.data` is empty so the file ends right after `.text`.
     pub(crate) text_address: u64,
     pub(crate) data_address: u64,
     pub(crate) bss_address: u64,
-    pub(crate) data_memory_size: u64,
-    pub(crate) page_size: u64,
+    pub(crate) data_memory_size: u64, // Covers `.data`, BSS alignment gap, and `.bss`.
+    pub(crate) page_size: u64,        // :Aarch64PageSizeSplit
 }
 
 impl ElfSections {

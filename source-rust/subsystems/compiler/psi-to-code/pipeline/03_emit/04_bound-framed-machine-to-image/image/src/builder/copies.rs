@@ -1,3 +1,5 @@
+// Copies symbols, executable/data regions, function unwinds, normalized imports, and relocations from `ObjectPlan`/`RelocationPlan` into `FinalImage`.
+
 use crate::final_image::{
     FinalDataRegion, FinalDataRegionOrigin, FinalExecutableRegion, FinalExecutableRegionOrigin,
     FinalFunctionUnwind, FinalImage, FinalImageImport, FinalImageImportPlan, FinalImageRelocation,
@@ -98,6 +100,9 @@ pub(super) fn copy_object_imports(image: &mut FinalImage, object: &ObjectPlan) {
         .filter(|import| import.symbol.is_valid())
         .map(|import| import.symbol.arena_index() as usize)
         .max();
+    // Index normalized imports by arena slot in a small stack array (spilling
+    // to a Vec only past 64 slots) so lookup stays O(1) without a hash map;
+    // any slot collision falls back to a linear scan over `normalized`.
     let mut inline_slots = [usize::MAX; 64];
     let mut heap_slots = Vec::new();
     let first_by_slot: &mut [usize] = match max_slot {

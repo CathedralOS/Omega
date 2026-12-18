@@ -1,20 +1,17 @@
-//! Local x86-64 post-allocation peephole pass for `post_alloc_opt`.
-//!
-//! Runs over straight-line non-control-flow instruction regions before local
-//! latency scheduling and `frame_application::patch_branches`. Every rewrite
-//! preserves exact register and `RFLAGS` semantics:
-//! 1. Elide redundant `test r64, r64` immediately after 64-bit `and`/`or`/`xor`
-//!    writing the exact same register (identical SF/ZF/PF and CF=OF=0).
-//! 2. Rewrite `mov r32, 0` (5–6 bytes) to `xor r32, r32` (2–3 bytes, zero-cycle
-//!    dependency breaker) when `RFLAGS` is provably overwritten before any read.
-//! 3. Collapse double-negation `sete r8; movzbl r8, r32; test r64, r64; sete r8;
-//!    movzbl r8, r32` into `setne r8; movzbl r8, r32` when `RFLAGS` is dead.
-//! 4. Fold `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr` (scalar and VEX
-//!    memory ops, including 2-byte -> 3-byte VEX promotion) when `%tmp` is dead.
-//! 5. Fold `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...` when
-//!    `%vec_tmp` is dead and vector widths match.
-//! 6. Fold `mov mem, %tmp; cmp/add/sub/and/or/xor/imul` -> `op mem, %dst` when
-//!    widths match and `%tmp` is dead.
+// Local x86-64 post-allocation peephole pass over straight-line regions before
+// latency scheduling and `frame_application::patch_branches`.
+//
+// Every rewrite preserves exact GPR and `RFLAGS` semantics:
+// 1. Elide redundant `cmp`/`test` across flag-preserving instructions and
+//    `test r64, r64` after 64-bit `and`/`or`/`xor` into the same register.
+// 2. Rewrite `mov r32, 0` (or `movq $0, r64`) to `xor r32, r32` when `RFLAGS`
+//    is dead, and fold `mov + alu` into 3-address `lea`.
+// 3. Collapse double-negation `sete; movzbl; test; sete; movzbl` into
+//    `setne; movzbl` when `RFLAGS` is dead.
+// 4. Fold `lea addr, %tmp; mem_op (%tmp)` -> `mem_op addr`, VEX vector loads
+//    into VEX ALU, and scalar `mov mem, %tmp` into ALU/`cmp`/`imul`.
+// 5. Fuse multi-limb carry sequences (`setb; movzbl; lea/sub`) into `adc`/`sbb`
+//    and forward consecutive XMM stack-lane stores into YMM reloads.
 
 use super::aarch64_decode::{MemAccess, REG_FLAGS};
 use super::x86_decode::decode_x86_64;
@@ -689,10 +686,10 @@ fn next_non_empty(region: &[FunctionFragmentInstructionSpan], start: usize) -> O
 /// liveness checks linear across the whole region with zero allocations.
 #[derive(Default)]
 struct FlagsLivenessCursor {
-    valid: bool,
-    scan_start: usize,
-    next_event: usize,
-    dead_before_event: bool,
+    valid: bool,       // Must be cleared whenever any instruction in `region` is mutated.
+    scan_start: usize, // Start index of the cached scan; queries inside `scan_start..=next_event` hit the cache.
+    next_event: usize, // Index of the first flag read/write/barrier at or after `scan_start` (or `region.len()`).
+    dead_before_event: bool, // True iff `next_event` overwrites `RFLAGS` before any read (or `flags_dead_at_end` at end).
 }
 
 impl FlagsLivenessCursor {

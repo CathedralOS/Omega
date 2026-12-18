@@ -1,3 +1,6 @@
+// Unit tests for `code_signature`: verifies precomputed SHA-256 constants,
+// emitted blob lengths, malformed Mach-O/SuperBlob rejection, and page hashes.
+
 use super::{
     EMPTY_REQUIREMENTS_SHA256, ZERO_4K_PAGE_SHA256, ZERO_16K_PAGE_SHA256,
     code_signature_identifier, code_signature_size, macho_ad_hoc_code_signature_for_container,

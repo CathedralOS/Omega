@@ -1,3 +1,5 @@
+// Unit tests for canonical ELF import extraction, duplicate/stale handle rejection, and interleaved relocation invariance.
+
 use super::{
     ElfImportLocator, FinalImage, FinalImageSection, SymbolKind, canonical_referenced_imports,
 };

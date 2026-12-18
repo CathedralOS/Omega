@@ -1,3 +1,7 @@
+// Unit tests verifying `validate_incoming_location` enforces exact pointer
+// residence, shape, copy-slot presence, and access-kind distinctions for
+// owned, borrowed, and opaque structural parameters.
+
 use calling_conventions::{
     IndirectPointerLocation, MachineRegister, ValueLocation, ValuePlacement, ValueShape,
 };

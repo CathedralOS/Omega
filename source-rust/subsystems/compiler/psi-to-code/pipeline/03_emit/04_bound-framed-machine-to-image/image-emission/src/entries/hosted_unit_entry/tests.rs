@@ -1,3 +1,6 @@
+// Unit tests for `hosted_unit_entry`: verifies loader-stack and AArch64 owned-stack shim
+// validation plus PE32+, ELF64, and Mach-O `LC_MAIN` header entry-point checks.
+
 fn placed_hosted_code(
     target: target::NativeTarget,
     mode: machine_code::hosted_entry::HostedEntryMode,

@@ -1,3 +1,5 @@
+// Unit tests for `LC_DYLD_INFO_ONLY` rebase and bind offset encoding.
+
 use super::write_macho_dyld_info_command;
 
 #[test]

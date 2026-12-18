@@ -1,4 +1,14 @@
-//! Resolve and publish object-relative relocation fields for hosted and physical program entries.
+// We validate and publish object-relative relocation fields for
+// `EncodedHostedProgramEntry` (`HostedProgramObject`) and
+// `EncodedPhysicalEntry` (`PhysicalProgramObject`) via `EncodedForm`.
+//
+// For hosted entries (`publish_hosted_program`), we verify every fixup is
+// sorted, non-overlapping, in-bounds, and carries its expected zeroed
+// placeholder word (`0` for x86-64 `rel32`; `0x9400_0000` for AArch64 `bl`,
+// `0x9000_0000` masked for `adrp`, and `0x9100_0000` masked for `add` imm12).
+// For physical entries (`publish_physical_program`), we validate the
+// stack-switch bridge and its non-overlapping zeroed 4-byte fixups, then
+// resolve the entry bridge's call field via `entry_layout::resolve_native_entry_bridge`.
 use crate::bridge_object::bridge_from_call_field;
 use crate::{EncodedForm, RelocationKind, sealed::EncodedFormSealed};
 use diagnostics::Diagnostic;

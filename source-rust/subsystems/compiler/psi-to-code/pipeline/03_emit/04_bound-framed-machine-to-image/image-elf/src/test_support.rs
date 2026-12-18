@@ -1,3 +1,5 @@
+// Shared ELF64 test fixtures, versioned-import image builders, and interpreter plans used across `image-elf` unit tests.
+
 use crate::image_elf::imports::{ElfImportRequest, canonical_referenced_imports};
 use image::FinalImage;
 use target::{NormalizedElfInterpreterPlan, TargetProfile, normalize_elf_interpreter_plan};

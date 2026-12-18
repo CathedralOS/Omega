@@ -1,4 +1,6 @@
-//! Encode hosted entry operations and emit symbolic placement fields.
+// We encode hosted program entry shims for x86-64 and AArch64, emitting
+// symbolic fixups for external references and patching local failure branches
+// to the single `FailureLabel`.
 use super::adapters::NativeAdapterArch;
 use calling_conventions::MachineRegister as R;
 use machine_code::hosted_entry::{
@@ -61,6 +63,9 @@ pub fn encode_hosted_entry<Origin>(
                 bytes.reserve(contents.len() * 7);
                 fixups.reserve(contents.len());
                 for (offset, byte) in contents.into_iter().enumerate() {
+                    // `mov byte ptr [rip + disp32], imm8` puts the 1-byte immediate
+                    // after `disp32`, so RIP is 1 byte past the relocation field;
+                    // subtracting 1 from the addend compensates for that extra byte.
                     bytes.extend([0xc6, 0x05]);
                     x86_reference(&mut bytes, &mut fixups, destination, offset as i64 - 1);
                     bytes.push(byte);

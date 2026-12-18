@@ -1,3 +1,7 @@
+// Support module for `object`: dispatches shared-component and foreign
+// shared-library container emission across ELF, Mach-O, and PE writers and
+// re-checks component entry effects on the emitted text bytes.
+
 use diagnostics::Diagnostic;
 use published_object::NativeEntryBridge;
 
@@ -33,11 +37,11 @@ impl ComponentSharedContainer {
 }
 
 pub struct ComponentSharedImage {
-    companions: Vec<crate::NativeCompanionImage>,
+    companions: Vec<crate::NativeCompanionImage>, // Auxiliary native images (e.g. Windows helper companions) emitted alongside the component.
     body: crate::ObjectArtifact,
     entry_bridge: Option<NativeEntryBridge>,
     image: ComponentSharedContainer,
-    slot_commitment: [u8; 32],
+    slot_commitment: [u8; 32], // Matches the exported `__omega_slot_<hex>` symbol in `image`.
 }
 
 impl ComponentSharedImage {
@@ -65,6 +69,9 @@ impl ComponentSharedImage {
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
             })?;
         if let Some(bridge) = &self.entry_bridge {
+            // The bridge executes on the caller's stack before entering the body,
+            // so total alignment must satisfy the body, inbound ABI, and internal ABI,
+            // and entry cost includes both the bridge frame and its call-site stack bias.
             let alignment = demand
                 .stack_alignment()
                 .max(u32::from(bridge.request().inbound.call.stack_alignment))
@@ -83,6 +90,8 @@ impl ComponentSharedImage {
     }
 }
 
+// On failure we hand `ComponentFunctionImage` back to the caller so it does
+// not lose ownership of the prepared image when inspecting or retrying.
 pub struct ComponentSharedImageEmissionError {
     pub function: crate::ComponentFunctionImage,
     pub diagnostic: Diagnostic,

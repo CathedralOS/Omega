@@ -1,10 +1,12 @@
+// Virtual section base addresses supplied by a container emitter before relocation and placement.
+
 use crate::final_image::FinalImageSection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FinalImageLayout {
-    pub text_address: u64,
-    pub data_address: u64,
-    pub bss_address: u64,
+    pub text_address: u64, // Virtual base address of `.text`; must match the ISA's instruction alignment.
+    pub data_address: u64, // Virtual base address of initialized `.data`.
+    pub bss_address: u64,  // Virtual base address of zero-initialized `.bss`.
 }
 
 impl FinalImageLayout {

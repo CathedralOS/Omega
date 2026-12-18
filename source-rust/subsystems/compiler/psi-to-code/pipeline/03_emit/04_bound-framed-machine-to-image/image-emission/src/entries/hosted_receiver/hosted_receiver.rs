@@ -1,3 +1,12 @@
+// We verify hosted receiver bindings and their final emitted executable images.
+// `validate_binding` checks that the artifact's target, profile, target slot, derived stack
+// demand, and entry argument contracts still match the admitted `AdmittedHostedReceiver`.
+// `validate_image` then re-runs `hosted_program::prepare_shim` and checks the emitted image
+// end-to-end: exact object/text/relocation match, a unique executable region for the shim,
+// container entry-point targeting (`LC_MAIN` for Mach-O, `AddressOfEntryPoint` for PE/COFF,
+// `e_entry` for ELF), BSS partition invariants, and target-specific instruction decoding via
+// `instructions::validate_*`.
+
 #[path = "instructions/instructions.rs"]
 pub(crate) mod instructions;
 
@@ -201,6 +210,7 @@ fn elf_entry_points_to(output: &image::EmittedImageOutput, offset: usize) -> boo
         .final_image_layout
         .text_address
         .checked_add(offset as u64);
+    // ELF64 header `e_entry` is a little-endian u64 at bytes 24..32.
     let encoded_entry = output
         .bytes
         .get(24..32)

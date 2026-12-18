@@ -1,3 +1,6 @@
+// Support module for `runtime_scalar_custody`: verifies shape and decoded
+// register custody for `HostedExitProcessI32` boundary settlements.
+
 use super::{
     Architecture, BoundaryExecutionRecord, BoundarySettlementRecord, CompilerBuiltinExecution,
     IntegerSign, InternalUnitScalarArgumentSourceRecord, MachineRegister, NativeTarget, ScalarType,
@@ -29,6 +32,9 @@ pub(crate) fn shape_is_exact(target: NativeTarget, settlement: &BoundarySettleme
     else {
         return false;
     };
+    // On x86-64, the exit syscall expects the status in `rdi`: if the argument
+    // is already in `rdi`, the 3-byte `mov rdi, reg` is omitted (9 bytes vs 12).
+    // AArch64 always emits a 4-instruction (16-byte) exit sequence.
     let byte_count = if target == NativeTarget::linux_x64() || target == NativeTarget::macos_x64() {
         if matches!(
             argument.placement.locations.as_slice(),

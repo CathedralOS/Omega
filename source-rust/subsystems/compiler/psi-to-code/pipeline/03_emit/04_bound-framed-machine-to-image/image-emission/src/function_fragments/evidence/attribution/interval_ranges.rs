@@ -1,3 +1,6 @@
+// Unit tests verifying `overlap_range` against exhaustive direct membership across empty and
+// non-empty spans.
+
 use super::overlap_range;
 
 #[test]

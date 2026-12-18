@@ -1,5 +1,6 @@
-//! AArch64 post-allocation `ldp`/`stp` load/store pairing and post-index
-//! addressing (`ldr/str/ldp/stp ..., [base], #imm`) peephole passes.
+// AArch64 post-allocation `ldp`/`stp` load/store pairing, post-index addressing
+// folding (`ldr/str/ldp/stp ..., [base], #imm`), and consecutive post-index
+// vector-stream pairing over straight-line pure regions.
 
 use super::aarch64_decode::{
     MemAccess, MemLoc, PairRegClass, RegMask, decode_aarch64, encode_ldp_stp,

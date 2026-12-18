@@ -1,11 +1,4 @@
-/*
-We install each import's encoded thunk onto `.text` (x86-64 `jmp [rip+disp32]`,
-AArch64 `adrp x16; ldr x16, [x16]; br x16`), build the deterministic `.rdata`
-import directory, import lookup tables, hint/name table, and IAT for both
-by-name and by-ordinal imports, point each thunk at its IAT slot once layout is
-fixed, and re-verify that every thunk kept its canonical form through general
-relocation patching.
-*/
+// Installs PE import thunks onto `.text`, builds the `.rdata` import directory and IAT, and patches and validates every thunk.
 
 use crate::bytes::{write_u16_at, write_u32_at, write_u64_at};
 use crate::constants::IMAGE_BASE;
@@ -61,10 +54,10 @@ impl PeIsa {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PeImportThunk {
-    pub(crate) symbol: String,
-    pub(crate) library: Vec<u8>,
+    pub(crate) symbol: String, // Object-local import symbol name for diagnostics and placement.
+    pub(crate) library: Vec<u8>, // Non-empty, NUL-free DLL filename bytes.
     pub(crate) lookup: PeImportLookup,
-    pub(crate) text_offset: usize,
+    pub(crate) text_offset: usize, // Byte offset of the installed thunk inside `.text`.
 }
 
 pub(crate) fn install_import_thunks(
@@ -117,6 +110,8 @@ pub(crate) fn install_import_thunks(
         let symbol = image.symbol_table.symbols.get(symbol_handle).name.clone();
         let (library, lookup) = match &import.import {
             FinalImageImportPlan::Normalized(target::NormalizedImportLocator::Foreign(locator)) => {
+                // Subsystems 10..=12 are EFI application/boot/runtime images,
+                // which run without a Windows loader and cannot resolve DLL imports.
                 if !locator.target().imports_through_pe()
                     || locator.target().native_target() != image.target
                     || matches!(subsystem, 10..=12)
@@ -215,12 +210,12 @@ pub(crate) fn install_import_thunks(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PeImportTable {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) iat_table_offsets: Vec<usize>,
-    pub(crate) import_directory_rva: u32,
-    pub(crate) import_directory_size: usize,
-    pub(crate) iat_rva: u32,
-    pub(crate) iat_size: usize,
+    pub(crate) bytes: Vec<u8>, // Contiguous `.rdata` prefix: descriptors, ILTs, IATs, DLL names, hint/names.
+    pub(crate) iat_table_offsets: Vec<usize>, // Byte offset within `bytes` of each import's 8-byte IAT slot, in thunk order.
+    pub(crate) import_directory_rva: u32,     // 0 when empty; otherwise `rdata_rva`.
+    pub(crate) import_directory_size: usize, // Descriptor table byte size including the 20-byte NUL terminator.
+    pub(crate) iat_rva: u32,                 // RVA of the contiguous IAT region inside `.rdata`.
+    pub(crate) iat_size: usize, // Byte size of the IAT region (matches ILT region size).
 }
 
 pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> PeImportTable {
@@ -327,6 +322,8 @@ pub(crate) fn build_import_table(imports: &[PeImportThunk], rdata_rva: u32) -> P
             };
             let slot_offset = iat_base + slot * 8;
             iat_table_offsets[import_index] = slot_offset;
+            // On disk, ILT and IAT hold identical lookup entries; the Windows
+            // loader overwrites the IAT slots with resolved addresses at load time.
             write_u64_at(&mut bytes, ilt_base + slot * 8, lookup);
             write_u64_at(&mut bytes, slot_offset, lookup);
             import_index = next_in_library[import_index];

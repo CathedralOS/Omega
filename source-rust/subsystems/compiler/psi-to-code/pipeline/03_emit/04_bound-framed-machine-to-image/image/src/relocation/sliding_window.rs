@@ -1,13 +1,12 @@
-/*
-64 KiB sliding-window positional relocation patcher (Mark 3 streaming emission win).
-
-Patches an arbitrarily large backing section (in-memory slice or `Read + Write + Seek`
-stream/file) through a bounded caller-owned window scratch slice (default
-`RELOC_WINDOW_BYTES = 65_536`, minimum 8 bytes). When a relocation site lies outside
-or straddles the end of the active window, the dirty window is flushed back to the
-backing store and a fresh window is loaded starting at `site.offset`, keeping peak
-working-set memory O(64 KiB) regardless of output binary size.
-*/
+// Bounded sliding-window positional relocation patcher over arbitrary slices or
+// `Read + Write + Seek` streams (Mark 3 streaming emission win).
+//
+// We patch an arbitrarily large backing section through a caller-owned scratch
+// window (default `RELOC_WINDOW_BYTES = 65_536`, minimum 8 bytes). When a
+// relocation site lies outside or straddles the end of the active window, we
+// flush the dirty window back to the backing store and load a fresh window
+// starting at `site.offset`, keeping working-set memory bounded by
+// `window.len()` regardless of output binary size.
 
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 
@@ -28,8 +27,8 @@ pub const RELOC_WINDOW_BYTES: usize = 65_536;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelocationPatchSite {
     pub kind: RelocationKind,
-    pub offset: u64,
-    pub target_address: u64,
+    pub offset: u64,         // Section-relative byte offset in the backing store.
+    pub target_address: u64, // Fully resolved virtual target address (symbol + addend).
 }
 
 /// Telemetry returned by sliding-window relocation patching.
@@ -42,9 +41,9 @@ pub struct SlidingWindowStats {
 }
 
 struct WindowCursor {
-    base: u64,
-    len: usize,
-    dirty: bool,
+    base: u64,   // Backing-store byte offset corresponding to `window[0]`.
+    len: usize,  // Valid byte count currently loaded into `window[..len]`.
+    dirty: bool, // True when `window[..len]` has un-flushed patches.
     window_loads: usize,
     window_flushes: usize,
 }
@@ -154,6 +153,9 @@ fn apply_site_in_window(
             let instruction_address = window_address
                 .checked_add(local_offset as u64)
                 .ok_or_else(|| relocation_error("AArch64 ADRP instruction address overflows"))?;
+            // Pass `site.offset` (section-relative), not `local_offset`: after
+            // a reload at a misaligned `site.offset`, `local_offset` is 0 and
+            // would mask the misalignment check.
             patch_aarch64_adrp(
                 window,
                 local_offset,

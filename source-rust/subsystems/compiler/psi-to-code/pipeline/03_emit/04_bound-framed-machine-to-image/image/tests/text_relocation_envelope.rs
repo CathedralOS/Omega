@@ -1,11 +1,4 @@
-//! Tests, inside the owning crate, of `validate_final_text_relocation_envelope`:
-//! the format-neutral proof that final `.text` keeps every encoded bit except
-//! the exact immediate fields that checked relocation records name.
-//! Image-emission's `final_image_validation` also calls it. These tests pin
-//! that relocations applied through the shared patcher replay through the
-//! envelope, each relocation kind masks only its declared field bits, a
-//! suffix the emitter appends stays outside the envelope, and malformed or
-//! overlapping fields are rejected.
+// Integration tests for `validate_final_text_relocation_envelope`, pinning that final `.text` keeps every encoded bit except declared relocation fields, admits emitter-appended suffixes, and rejects malformed or overlapping records.
 
 mod common;
 

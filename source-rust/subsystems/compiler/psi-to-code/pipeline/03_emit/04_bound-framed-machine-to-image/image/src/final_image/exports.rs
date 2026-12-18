@@ -1,3 +1,5 @@
+// Defines and validates foreign-ABI shared-library export rosters shared by PE, ELF, and Mach-O emitters.
+
 use std::cmp::Ordering;
 
 use native_object::SymbolKind;
@@ -8,9 +10,9 @@ use crate::final_image::{FinalImage, FinalImageSection, FinalImageSymbolHandle};
 /// library container (`image-pe`, `image-elf`, or `image-macho`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedLibraryExport {
-    pub symbol: FinalImageSymbolHandle,
-    pub name: Vec<u8>,
-    pub ordinal: Option<u16>,
+    pub symbol: FinalImageSymbolHandle, // Must name a non-empty `.text` function or `.data` object.
+    pub name: Vec<u8>, // NUL-free export name; may be empty only for PE ordinal-only exports.
+    pub ordinal: Option<u16>, // 1-based PE export ordinal; rejected when `allow_ordinals` is false.
 }
 
 /// Validates a shared library's foreign export roster against `image`.
@@ -27,6 +29,9 @@ pub fn validate_shared_library_exports(
     if exports.is_empty() {
         return Err("shared library has no selected exports");
     }
+    // Track strict monotonicity during the validation pass so already-sorted
+    // export rosters prove uniqueness in O(n) with zero heap allocation; only
+    // unsorted rosters allocate and sort a scratch vector below.
     let check_duplicates = exports.len() > 1;
     let mut ordinal_count = 0usize;
     let mut previous_ordinal: Option<u16> = None;

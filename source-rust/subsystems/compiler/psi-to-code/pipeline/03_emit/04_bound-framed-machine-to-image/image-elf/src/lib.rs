@@ -1,36 +1,48 @@
-/*
-We emit 64-bit ELF static executables (`emit_elf_executable`), three-step
-dynamically linked executables (`emit_elf_dynamic_executable`), and `ET_DYN`
-position-independent shared components (`emit_elf_shared_component`) for Linux
-x86-64 (`EM_X86_64 = 62`) and AArch64 (`EM_AARCH64 = 183`). Linux RISC-V
-(`EM_RISCV = 243`) supports static LP64D executables only. Static executables
-emit a compact 64-byte ELF header and two program headers (`PT_LOAD` for
-`.text` and `.data`/`.bss` at `IMAGE_BASE = 0x400000`) with zero section
-headers, refusing any image with referenced imports before mutating it.
+// We emit 64-bit ELF static executables (`emit_elf_executable`), three-step
+// dynamically linked executables (`emit_elf_dynamic_executable`), and `ET_DYN`
+// position-independent shared components / foreign shared libraries
+// (`emit_elf_shared_component`, `emit_elf_foreign_shared_library`) for Linux
+// x86-64 (`EM_X86_64 = 62`) and AArch64 (`EM_AARCH64 = 183`), plus static LP64D
+// executables for Linux RISC-V (`EM_RISCV = 243`).
+//
+// Static executables write a compact 64-byte ELF header and two `PT_LOAD`
+// program headers (`.text` and `.data`/`.bss` at `IMAGE_BASE = 0x400000`) with
+// zero section headers. Dynamically linked executables run a three-step pipeline:
+// 1. `dynamic_layout`: preflight inputs, plan the 14 ELF64 sections and 5 program
+//    headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), and assign
+//    virtual addresses and file offsets under `elf_page_size`.
+// 2. `dynamic_relocation`: build dynamic symbol/string/hash/version tables and
+//    resolve image-local, `.plt`/`.got.plt`, `.rela.plt`/`.rela.dyn`, and
+//    `.dynamic` relocations against the planned addresses.
+// 3. `dynamic_executable`: emit deterministic ELF64 bytes and wrap the admitted
+//    `FinalImage` and `ExecutableImageOutput` in `ValidatedElfDynamicExecutable`.
 
-Dynamically linked executables run a direct three-step pipeline:
-1. `dynamic_layout`: preflight inputs, plan the 14 ELF64 sections and 5 program
-   headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), and assign
-   virtual addresses and file offsets under `elf_page_size` (`0x1000` on
-   x86-64, `0x1_0000` on AArch64) so every binary loads on its target's
-   supported kernel page sizes.
-   `AARCH64_RELOCATION_PAGE_SIZE` (`0x1000`) stays separate because ADRP page
-   arithmetic always uses 4 KiB pages regardless of kernel page size.
-2. `dynamic_relocation`: build dynamic symbol/string/hash/version tables and
-   resolve image-local, `.plt`/`.got.plt`, `.rela.plt`/`.rela.dyn`, and
-   `.dynamic` relocations against the planned addresses.
-3. `dynamic_executable`: emit deterministic ELF64 bytes and wrap the admitted
-   `FinalImage` and `ExecutableImageOutput` in `ValidatedElfDynamicExecutable`.
-*/
+// Scope boundary: this crate owns ELF64 container layout and binary emission
+// only. Static emission refuses any image with referenced imports before
+// mutating it so dynamic linking always routes through `dynamic_executable`, and
+// Linux RISC-V is intentionally static-only (no dynamic executable or `ET_DYN`
+// support here).
 
-/*
-`image` supplies `FinalImage`, `apply_relocations`, and region placement;
-`image-emission` invokes `emit_elf_executable`, `emit_elf_dynamic_executable`,
-and `emit_elf_shared_component`. Keeping dynamic table construction in
-`dynamic_tables` lets both dynamic executables and `ET_DYN` shared components
-share one canonical encoder for `.dynstr`, `.dynsym`, `.hash`, and version
-requirements.
-*/
+// Integration: `image` supplies `FinalImage`, `apply_relocations`, and region
+// placement; `image-emission` invokes `emit_elf_executable`,
+// `emit_elf_dynamic_executable`, `emit_elf_shared_component`, and
+// `emit_elf_foreign_shared_library`. Keeping dynamic table construction in
+// `dynamic_tables` lets both dynamic executables and `ET_DYN` shared components
+// share one canonical encoder for `.dynstr`, `.dynsym`, `.hash`, and version
+// requirements.
+
+// :Aarch64PageSizeSplit
+// Linux arm64 kernels run with 4 KiB, 16 KiB, or 64 KiB pages, so AArch64
+// `PT_LOAD` segments align to 64 KiB (`0x1_0000`) to stay loadable on all three,
+// while x86-64 and RISC-V use 4 KiB (`0x1000`). AArch64 `ADRP` page arithmetic
+// always uses 4 KiB (`AARCH64_RELOCATION_PAGE_SIZE = 0x1000`) regardless of
+// kernel page size, so segment alignment and ADRP page math stay separate.
+
+// :GotPltHeaderLayout
+// `.got.plt` reserves 3 leading 8-byte header words (`GOT_PLT_HEADER_WORDS = 3`)
+// before the first import slot: word 0 holds `_DYNAMIC`'s address on x86-64 (0
+// on AArch64), and words 1–2 are reserved for the dynamic loader's link_map and
+// lazy resolver. Slot `k` lives at byte offset `(3 + k) * 8`.
 
 #[path = "shared_component/shared_component.rs"]
 mod shared_component;
@@ -66,9 +78,7 @@ mod constants {
     pub(crate) const PROGRAM_HEADER_SIZE: usize = 56;
     pub(crate) const PROGRAM_HEADER_COUNT: usize = 2;
     pub(crate) const IMAGE_BASE: u64 = 0x400000;
-    /// Linux arm64 kernels run with 4 KiB, 16 KiB or 64 KiB pages, so AArch64
-    /// `PT_LOAD` segments align to 64 KiB (`0x1_0000`), while Linux x86-64
-    /// and RISC-V use 4 KiB pages (`0x1000`).
+    // :Aarch64PageSizeSplit
     pub(crate) const fn elf_page_size(architecture: target::Architecture) -> u64 {
         match architecture {
             target::Architecture::X86_64 | target::Architecture::Riscv64 => 0x1000,
@@ -85,7 +95,7 @@ mod constants {
     pub(crate) const ELF64_RELA_SIZE: usize = 24;
     pub(crate) const ELF64_SYMBOL_SIZE: usize = 24;
     pub(crate) const ELF64_GOT_WORD_SIZE: usize = 8;
-    pub(crate) const GOT_PLT_HEADER_WORDS: usize = 3;
+    pub(crate) const GOT_PLT_HEADER_WORDS: usize = 3; // :GotPltHeaderLayout
     pub(crate) const SHF_WRITE: u64 = 0x1;
     pub(crate) const SHF_ALLOC: u64 = 0x2;
     pub(crate) const SHF_EXECINSTR: u64 = 0x4;

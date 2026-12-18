@@ -1,3 +1,5 @@
+// Places and replays classified initialized-data and import-slot region inventories with BLAKE3 custody digests.
+
 use crate::region_extent::{ExtentKind, PlacedGap, PlacedRegion, Region};
 use crate::{FinalImage, FinalImageLayout};
 use diagnostics::Diagnostic;
@@ -33,19 +35,19 @@ pub enum FinalDataRegionOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalDataRegion {
     pub origin: FinalDataRegionOrigin,
-    pub section_offset: usize,
-    pub byte_count: usize,
-    pub symbol: String,
+    pub section_offset: usize, // Byte offset within the data extent.
+    pub byte_count: usize,     // Must be non-zero and lie within the extent.
+    pub symbol: String,        // Owning symbol name (empty for anonymous compiler data or padding).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacedDataRegion {
     pub origin: FinalDataRegionOrigin,
     pub section_offset: usize,
-    pub address: u64,
+    pub address: u64, // `base_address + section_offset` checked against overflow.
     pub byte_count: usize,
-    pub byte_digest: PlacedDataRegionBytesDigest,
-    pub byte_report_fingerprint: u64,
+    pub byte_digest: PlacedDataRegionBytesDigest, // Domain-separated BLAKE3 digest over the placed slice.
+    pub byte_report_fingerprint: u64,             // FNV-1a fingerprint for concise report display.
     pub symbol: String,
 }
 
@@ -57,10 +59,10 @@ pub struct PlacedDataRegionInventory {
     pub data_byte_count: usize,
     pub data_digest: FinalInitializedDataDigest,
     pub data_report_fingerprint: u64,
-    pub inventory_digest: PlacedDataRegionInventoryDigest,
+    pub inventory_digest: PlacedDataRegionInventoryDigest, // Commits to address, length, regions, and gaps.
     pub inventory_report_fingerprint: u64,
-    pub regions: Vec<PlacedDataRegion>,
-    pub unclassified_gaps: Vec<PlacedDataGap>,
+    pub regions: Vec<PlacedDataRegion>, // Sorted, non-overlapping classified spans.
+    pub unclassified_gaps: Vec<PlacedDataGap>, // Exact complement of `regions` over `0..data_byte_count`.
 }
 
 region_rows!(FinalDataRegion, PlacedDataRegion);
@@ -76,6 +78,7 @@ impl PlacedRegion for PlacedDataRegion {
     fn byte_report_fingerprint(&self) -> u64 {
         self.byte_report_fingerprint
     }
+    // @Volatile: numeric tags feed into the `DATA.inventory_domain` BLAKE3 digest.
     fn origin_tag(&self) -> u8 {
         match self.origin {
             FinalDataRegionOrigin::CompilerData => 1,
@@ -87,6 +90,7 @@ impl PlacedRegion for PlacedDataRegion {
 
 impl PlacedDataRegionInventory {
     pub fn empty() -> Self {
+        // Cache the canonical empty-extent BLAKE3 digests once across all import-free images.
         static EMPTY_DIGESTS: std::sync::OnceLock<(
             FinalInitializedDataDigest,
             u64,

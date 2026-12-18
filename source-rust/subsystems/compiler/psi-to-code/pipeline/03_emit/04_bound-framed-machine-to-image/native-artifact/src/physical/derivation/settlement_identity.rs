@@ -1,8 +1,4 @@
-/*
-We compute the canonical SHA-256 parent identities for hosted builtin
-settlements, admitted provider normalized foreign calls, in-place provider
-settlements and installed provider internal calls.
-*/
+// Support module for `derivation`: computes domain-separated parent identities for hosted builtin settlements, normalized foreign calls, in-place provider settlements, and installed provider internal calls.
 
 use crate::NativeSelectedProviderPlanDigest;
 pub(crate) use crate::OptimizedBoundaryOccurrence;
@@ -36,6 +32,8 @@ pub(crate) fn hosted_builtin_settlement_identity(
     digest.bytes(requirement_identity.as_bytes());
     digest.raw(selected_plan_digest.as_bytes());
     hash_target(&mut digest, target);
+    // Role tag `1` separates hosted builtins from external (`2`), in-place
+    // provider (`3`), and installed internal-call (`4`) settlements.
     digest.byte(1);
     digest.raw(&identity_tags);
     if let Some(scalar_argument) = scalar_argument {
@@ -103,6 +101,7 @@ pub(crate) fn admitted_provider_boundary_trait_settlement_identity(
         }
     }
     hash_target(&mut digest, target);
+    // Role tag `2`: normalized foreign call settlement.
     digest.byte(2);
     target_vocabulary::encode_external_execution(&mut scratch, execution);
     digest.raw(&scratch);
@@ -135,6 +134,7 @@ pub(crate) fn admitted_provider_settlement_identity(
     digest.bytes(requirement_identity.as_bytes());
     digest.raw(selected_plan_digest.as_bytes());
     hash_target(&mut digest, target);
+    // Role tag `3`: in-place admitted provider settlement.
     digest.byte(3);
     hash_provider_execution_record(&mut digest, &execution.into());
     hash_boundary_settlement_record(&mut digest, settlement)?;
@@ -164,6 +164,7 @@ pub(crate) fn installed_provider_internal_call_identity(
     digest.bytes(requirement_identity.as_bytes());
     digest.raw(selected_plan_digest.as_bytes());
     hash_target(&mut digest, target);
+    // Role tag `4`: installed provider internal call settlement.
     digest.byte(4);
     digest.raw(&boundary.get().to_le_bytes());
     digest.bytes(provider_declaration.as_bytes());

@@ -1,3 +1,5 @@
+// Unit tests for ELF64 dynamic table generation, GNU hash vectors, insertion-order independence, and `.gnu.version_r` grouping.
+
 use super::{build_dynamic_import_tables, derive_shared_import_contents, gnu_hash};
 use crate::image_elf::imports::canonical_referenced_imports;
 use crate::image_elf::test_support::{

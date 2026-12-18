@@ -1,3 +1,20 @@
+// Project per-function structural parameter/call records and boundary
+// settlements (`ClaimCompletion`, `HostedWriteByteI32`, `HostedExitProcessI32`)
+// from `ObjectEmissionInput` into `ObjectFunction` and
+// `ObjectBoundarySettlement`.
+//
+// `populate` routes structural parameter descriptors and homes into either
+// `scalar_structural_parameters` (for mixed structural/scalar ABIs) or
+// `unit_parameters`, then appends placed `internal_unit_calls`.
+//
+// `settlement_attributions` emits zero-byte `SemanticCodeAttribution` anchors
+// only for `ClaimCompletion` settlements, because hosted byte-output and
+// process-exit settlements already own non-zero instruction spans attributed
+// by `attribution::produce_current`. `settlements` emits all
+// `ObjectBoundarySettlement` rows in placed-function order, delegating
+// `HostedWriteByteI32` to `byte_output.rs` and `HostedExitProcessI32` to
+// `process_exit.rs`. Independent verification lives in `validation.rs`.
+
 mod byte_output;
 mod process_exit;
 mod validation;

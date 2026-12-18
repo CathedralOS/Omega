@@ -1,7 +1,7 @@
-//! An unsigned entry check can already rule out a later overflow guard.
-//! For example, a count below 257 cannot overflow when scaled by four.
-//! Only discard the bound's materialization when the accepted path executes
-//! it before the guard and that guard is its sole use, including on backedges.
+// Prunes AArch64 unsigned overflow guards already ruled out by a dominating
+// entry-block bound check, clearing the bound materialization, compare, and
+// branch words only when the accepted path executes the materialization before
+// the guard and that guard is its sole use across the entire function.
 
 use super::aarch64_control::{flags_unused, guard};
 use super::aarch64_decode::{decode_aarch64, read_u32_le};

@@ -1,3 +1,7 @@
+// Translates architecture-specific `ImageAddressFields` into `.text` relocation
+// records (single 32-bit PC-relative on x86-64; ADRP page-21 plus ADD page-offset-12
+// pair on AArch64).
+
 use super::{Error, host};
 use crate::{ObjectSymbolHandle, RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
 use machine_code::ImageAddressFields;

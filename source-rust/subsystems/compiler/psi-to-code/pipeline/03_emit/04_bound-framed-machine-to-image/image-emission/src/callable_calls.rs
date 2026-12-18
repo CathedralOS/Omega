@@ -1,4 +1,4 @@
-//! Read call demands from the current form's prepared invocation records.
+// Bridges `PhysicalCallOrigins` and `SelectedProgramContracts` to prepared `ReachableCallableInvocations` and maps `CallSiteOwner` values to `CallableInvocationSite`.
 
 use terminal_semantics::callable_values::ReachableCallableInvocations;
 

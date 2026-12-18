@@ -1,8 +1,11 @@
-//! Direct tail calls have no caller continuation. A scratch copy can disappear
-//! only if the callee ABI permits clobbering it and takes no input there.
-//! Recover the parallel assignment from a suffix of moves, then emit each
-//! destination after the last use of its old value. Keep the original sequence
-//! for cycles, where the scratch register may be necessary.
+// Reschedules AArch64 tail-call argument move suffixes to eliminate disposable
+// scratch copies while keeping cycles and ABI inputs intact.
+//
+// Direct tail calls have no caller continuation, so a scratch copy can
+// disappear only if the callee ABI permits clobbering it and takes no input
+// there. We recover the parallel assignment from a suffix of moves, then emit
+// each destination after the last use of its old value, leaving cycles untouched
+// because the scratch register may be breaking the cycle.
 
 use super::aarch64_decode::read_u32_le;
 use super::{ForeignSiteSet, has_instruction_boundary};

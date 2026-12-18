@@ -1,3 +1,5 @@
+// Places and replays classified `.text` executable-region inventories with BLAKE3 digests and state-footprint commitments.
+
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::region_extent::{ExtentKind, PlacedGap, PlacedRegion, Region};
 use crate::{FinalImage, FinalImageLayout};
@@ -19,6 +21,7 @@ const TEXT: ExtentKind = ExtentKind {
     extent_domain: b"omega.final-executable-text.blake3.v1\0",
     region_domain: b"omega.placed-executable-region-bytes.blake3.v1\0",
     gap_domain: b"omega.placed-executable-gap-bytes.blake3.v1\0",
+    // `v2` binds optional `footprint` and `entry_effects` evidence via `digest_more`.
     inventory_domain: b"omega.placed-executable-region-inventory.blake3.v2\0",
 };
 
@@ -32,10 +35,10 @@ pub enum FinalExecutableRegionOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalExecutableRegion {
     pub origin: FinalExecutableRegionOrigin,
-    pub section_offset: usize,
-    pub byte_count: usize,
+    pub section_offset: usize, // Byte offset within `.text`.
+    pub byte_count: usize,     // Must be non-zero and lie within `.text`.
     pub symbol: String,
-    pub footprint: Option<calling_conventions::StateFootprintEvidence>,
+    pub footprint: Option<calling_conventions::StateFootprintEvidence>, // Present on import thunks and checked wrappers.
     pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
 }
 
@@ -43,10 +46,10 @@ pub struct FinalExecutableRegion {
 pub struct PlacedExecutableRegion {
     pub origin: FinalExecutableRegionOrigin,
     pub section_offset: usize,
-    pub address: u64,
+    pub address: u64, // `text_address + section_offset` checked against overflow.
     pub byte_count: usize,
-    pub byte_digest: PlacedExecutableRegionBytesDigest,
-    pub byte_report_fingerprint: u64,
+    pub byte_digest: PlacedExecutableRegionBytesDigest, // Domain-separated BLAKE3 digest over the placed slice.
+    pub byte_report_fingerprint: u64, // FNV-1a fingerprint for concise report display.
     pub symbol: String,
     pub footprint: Option<calling_conventions::StateFootprintEvidence>,
     pub entry_effects: Option<calling_conventions::StateEffectsEvidence>,
@@ -60,10 +63,10 @@ pub struct PlacedExecutableRegionInventory {
     pub text_byte_count: usize,
     pub text_digest: FinalExecutableTextDigest,
     pub text_report_fingerprint: u64,
-    pub inventory_digest: PlacedExecutableRegionInventoryDigest,
+    pub inventory_digest: PlacedExecutableRegionInventoryDigest, // Commits to address, length, regions, evidence, and gaps.
     pub inventory_report_fingerprint: u64,
-    pub regions: Vec<PlacedExecutableRegion>,
-    pub unclassified_gaps: Vec<PlacedExecutableGap>,
+    pub regions: Vec<PlacedExecutableRegion>, // Sorted, non-overlapping classified spans.
+    pub unclassified_gaps: Vec<PlacedExecutableGap>, // Exact complement of `regions` over `0..text_byte_count`.
 }
 
 region_rows!(FinalExecutableRegion, PlacedExecutableRegion);
@@ -79,6 +82,7 @@ impl PlacedRegion for PlacedExecutableRegion {
     fn byte_report_fingerprint(&self) -> u64 {
         self.byte_report_fingerprint
     }
+    // @Volatile: numeric tags feed into the `TEXT.inventory_domain` BLAKE3 digest.
     fn origin_tag(&self) -> u8 {
         match self.origin {
             FinalExecutableRegionOrigin::CompilerFunction => 1,

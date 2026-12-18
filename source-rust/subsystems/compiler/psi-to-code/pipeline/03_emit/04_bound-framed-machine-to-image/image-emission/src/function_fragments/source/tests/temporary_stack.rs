@@ -1,3 +1,7 @@
+// Unit tests verifying `temporary_stack_bytes_for_function` isolates
+// per-function temporary stack peaks across function orders and rejects
+// changed, missing, extra, or duplicate encoding rows.
+
 use super::super::temporary_stack_bytes_for_function;
 use machine_code::{
     SelectedFormDecodedFootprint, SelectedFormEncodedRowStore, SelectedFormEncodingRow,

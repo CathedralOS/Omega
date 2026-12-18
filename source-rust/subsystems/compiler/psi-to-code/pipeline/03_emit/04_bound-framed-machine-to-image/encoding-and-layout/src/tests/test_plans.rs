@@ -1,5 +1,5 @@
-//! Placeholder frame and layout plans for unit tests that need a plan to point
-//! at but never read its rows. Both point at the same placeholder machine plan.
+// Placeholder frame and resolved-layout plans for unit tests that need a valid handle to point at without reading its rows.
+
 use std::sync::Arc;
 
 use machine_code::{ResolvedMachineLayout, TargetFrameLayoutPlan};

@@ -1,5 +1,19 @@
 //! Resolve placed descriptor and layout references against their carried
 //! physical origins. The object producer cannot reopen instruction graphs.
+
+// `CurrentImageSelections` wraps the `ImageAddressOrigins` table captured
+// during frame planning so `code_descriptors` and `native_code_layouts` can
+// check every `PlacedImageAddress` (its owning machine, block, operation,
+// reference target, and optional scalar result type) without re-inspecting
+// instruction graphs.
+//
+// `prepare_for` returns `Ok(None)` whenever no placed address requires origin
+// indexing, avoiding a clone of `ImageAddressOrigins` on ordinary objects that
+// emit no descriptor or native-layout address references.
+//
+// Provenance: unit tests for owner, reference, block, and scalar-type custody
+// live in `tests.rs`.
+
 use super::Error;
 use machine_code::{PlacedImageAddress, image_origins::ImageAddressOrigins};
 use semantic_vocabulary::ScalarType;

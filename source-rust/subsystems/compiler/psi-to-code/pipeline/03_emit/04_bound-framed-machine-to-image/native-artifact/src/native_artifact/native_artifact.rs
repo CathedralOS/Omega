@@ -1,13 +1,28 @@
-/*
-We construct, seal, and replay the Terminal/object/image join for direct native
-artifacts (`NativeArtifact`) and dispatch requested image emission across the
-authority-distinct Direct (`NativeArtifact`) and Dynamic-ELF
-(`DynamicElfNativeArtifact`) products (`RequestedNativeArtifact`). We also project
-source-free provider selections (`NativeSelectedProviderPlan`) and provider
-execution reports (`NativeProviderExecution`), validate D29 boundary-application
-coverage (`validate_boundary_application_coverage`), and seal domain-separated
-artifact identities (`NativeArtifactIdentity`).
-*/
+// We construct, seal, and replay the Terminal/object/image join for direct
+// native artifacts (`NativeArtifact`), dispatch requested image emission across
+// authority-distinct targets (`RequestedNativeArtifact`: Direct, Dynamic-ELF,
+// Wasm, Alpha, and RISC-V 64), and coordinate cohort emission (`CohortImageInput`).
+//
+// On ordinary emission (`NativeArtifact::from_emitted_parts`), we seal the
+// emitted image and compute `NativeArtifactIdentity` in a single pass without
+// re-deriving physical evidence. Receivers and explicit audits call `validate`
+// or `physical_evidence`, which replay the direct image, verify mixed
+// structural/scalar ABIs, D29 boundary-application coverage, and provider
+// executions, and re-derive physical evidence directly from canonical Terminal
+// bytes and emitted `.text`.
+
+// We keep `NativeArtifact` (installable direct image) separate from
+// `DynamicElfNativeArtifact`, `WasmNativeArtifact`, `AlphaTape`, and
+// `Riscv64Executable` at the type level so non-installable or foreign-format
+// outputs cannot slip into direct native installation paths. Physical evidence
+// derivation stays outside the artifact identity preimage so emission never
+// needs a second pass over the emitted bytes just to compute an identity.
+
+// Submodules own format-specific artifacts (`alpha`, `dynamic_elf`, `riscv64`,
+// `wasm`), the canonical identity preimage (`identity`), mixed structural/scalar
+// ABI rejoining (`mixed_structural_scalar`), and provider-execution replay
+// (`provider_execution`). Unit tests live in `tests.rs` and
+// `mixed_structural_scalar/tests.rs`.
 
 use ::boundary_applications::TerminalBoundaryApplicationCoverage;
 use build_providers::selections::{
@@ -533,6 +548,7 @@ impl CohortImageInput {
             Some(self.providers.terminal_authority_closure_review);
         let mut behavior_exclusion_receipt = self.providers.behavior_exclusion_receipt;
         let mut physical_evidence_scope = Some(physical_evidence_scope);
+        // Move owned fields on the final iteration instead of cloning them one last time.
         for (index, (entry_id, hosted_entry)) in entries.into_iter().enumerate() {
             let is_last = index == last_index;
             let mut object = if is_last {
@@ -833,11 +849,11 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub target: target::NativeTarget,
     pub psi_artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     pub object: image_emission::ObjectArtifact,
-    pub image: Image,
-    pub selected_provider_closure_report_identity: u64,
+    pub image: Image, // Parameterized so the same carrier moves from `ExecutableImageEmissionRequest` to emitted `ExecutableImage` / `RequestedDynamicElfImage`.
+    pub selected_provider_closure_report_identity: u64, // Non-zero report identity for the selected provider closure.
     pub selected_provider_closure_digest: NativeSelectedProviderClosureDigest,
-    pub selected_provider_plans: Vec<NativeSelectedProviderPlan>,
-    pub provider_executions: Vec<NativeProviderExecution>,
+    pub selected_provider_plans: Vec<NativeSelectedProviderPlan>, // Sorted strictly by `report_identity` with deduplicated `requirement_identities`.
+    pub provider_executions: Vec<NativeProviderExecution>, // Canonical order by `(requirement_identity, plan_report_identity, exec_report_identity)`.
     pub native_bindings: native_binding_admission::RetainedNativeBindings,
     pub native_calling: Vec<calling_conventions::BoundaryCallingApplication>,
     pub terminal_authority_policy_identity: TerminalAuthorityPolicyIdentity,

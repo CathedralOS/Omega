@@ -1,9 +1,22 @@
-/*
-We emit separately loadable Mach-O `MH_DYLIB` shared components with
-deterministic ULEB128 export tries (`LC_DYLD_EXPORTS_TRIE`) and `LC_ID_DYLIB`
-identities while replaying the emitted trie to verify that every exported
-symbol resolves to its exact relocated `.text` offset.
-*/
+// We emit separately loadable Mach-O `MH_DYLIB` shared components
+// (`emit_macho_shared_component`) and foreign shared libraries
+// (`emit_macho_foreign_shared_library`) with deterministic ULEB128 export
+// tries (`LC_DYLD_EXPORTS_TRIE`) and `LC_ID_DYLIB` identities. For Omega
+// shared components, we derive a content-addressed `@rpath/libomega-component-<hex>.dylib`
+// install name and matching code-signature identifier from a domain-separated
+// digest over the target profile and sorted `(name, slot_commitment)` pairs.
+// On validation, `validate_export_trie` replays the emitted `LC_DYLD_EXPORTS_TRIE`
+// interval inside `__LINKEDIT` and verifies every exported symbol resolves to
+// its exact relocated offset.
+
+// We intentionally emit only regular symbol exports pointing into emitted
+// `.text` functions (or initialized `.data` objects for foreign shared
+// libraries); BSS symbols, ordinal exports, re-exports, and resolver flags are
+// refused. Both emission entry points return the caller's original `FinalImage`
+// and export roster untouched inside the error carrier on rejection.
+
+// Trie encoding and replay live in `exports.rs`; unit and round-trip tests
+// live in `tests.rs`.
 
 use ::wire::digest_encoder::DomainDigestEncoder;
 use diagnostics::Diagnostic;
@@ -18,9 +31,9 @@ use crate::isa::MachoIsa;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachoComponentExport {
-    pub symbol: FinalImageSymbolHandle,
-    pub name: Vec<u8>,
-    pub slot_commitment: [u8; 32],
+    pub symbol: FinalImageSymbolHandle, // Must name a non-empty `Function` in `.text`.
+    pub name: Vec<u8>,                  // Non-empty, NUL-free exported Mach-O symbol bytes.
+    pub slot_commitment: [u8; 32], // Non-zero, unique custody digest folded into the dylib install name.
 }
 
 #[derive(Debug)]

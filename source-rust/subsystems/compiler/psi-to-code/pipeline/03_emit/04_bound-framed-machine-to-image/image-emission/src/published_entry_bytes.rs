@@ -1,3 +1,6 @@
+// Support module for `image-emission`: replays and verifies published entry-bridge
+// and physical stack-switch machine bytes after object/image relocation.
+
 //! Verify entry instructions after the object or image has applied relocations.
 use diagnostics::Diagnostic;
 use physical_recipes::native_entry_bridge::{
@@ -23,6 +26,8 @@ pub fn verify_entry_bridge_bytes(
         return Err(Error::ReplayMismatch);
     }
     if bridge.request().target.architecture == Architecture::Aarch64 {
+        // Confirm the relocated 32-bit word is still an AArch64 `BL` (top 6 bits
+        // `100101` = `0x9400_0000`) so relocation only patched the imm26 target.
         let word = u32::from_le_bytes(
             bytes[field..end]
                 .try_into()
@@ -96,6 +101,8 @@ pub(crate) fn verify_stack_switch_bytes(
     let expected =
         target_x86_64::decode_x86_64_generated_entry(&switch.bytes, Some(switch.body_call))
             .map_err(|error| invalid(&error))?;
+    // When no fixup bytes differed from the template, the decoded instruction
+    // stream is identical to `expected`, so we avoid decoding the same bytes twice.
     if !any_fixup_changed {
         if expected.effects != switch.effects {
             return Err(invalid(

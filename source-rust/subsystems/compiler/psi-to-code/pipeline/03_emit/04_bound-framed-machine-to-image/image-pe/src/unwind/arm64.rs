@@ -1,3 +1,5 @@
+// Encodes Windows ARM64 `.xdata` unwind records, epilogue scopes, and per-instruction unwind code streams.
+
 use super::*;
 
 const NOP: u8 = 0xe3;
@@ -5,8 +7,8 @@ const END: u8 = 0xe4;
 const MAX_SCALED_OFFSET: u32 = (1 << 18) - 1;
 
 pub(super) struct Arm64CodeBuffer {
-    bytes: [u8; 1024],
-    len: usize,
+    bytes: [u8; 1024], // Extended `.xdata` encodes up to 255 4-byte code words (1020 bytes); 1024 covers the ceiling.
+    len: usize, // Tracks total logical bytes pushed even past 1024 so overflow is caught before emission.
 }
 
 impl Arm64CodeBuffer {
@@ -107,6 +109,8 @@ pub(super) fn append_xdata(
     }
     let code_words = codes.len.div_ceil(4);
     let epilogue_count = frame.epilogue_offsets.len();
+    // Inline header fields are 5 bits wide (max 31); exceeding either count
+    // zeroes both inline fields and appends the 32-bit extension word.
     let extended = epilogue_count > 31 || code_words > 31;
     let mut header = length / 4;
     if !extended {
@@ -171,6 +175,7 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Arm64CodeBuffer) -> Resu
             register,
             frame_offset_bytes,
         } => {
+            // ARM64 `save_reg`/`save_freg` carry a 6-bit offset scaled by 8 bytes (max 63 * 8 = 504).
             if !frame_offset_bytes.is_multiple_of(8) || frame_offset_bytes > 504 {
                 return Err(unrepresentable(
                     "an ARM64 register saved more than 504 bytes above the stack pointer",
@@ -200,6 +205,7 @@ fn append_code(effect: FrameProtocolEffect, codes: &mut Arm64CodeBuffer) -> Resu
             second,
             frame_offset_bytes,
         } => {
+            // ARM64 `save_reg`/`save_freg` carry a 6-bit offset scaled by 8 bytes (max 63 * 8 = 504).
             if !frame_offset_bytes.is_multiple_of(8) || frame_offset_bytes > 504 {
                 return Err(unrepresentable(
                     "an ARM64 register pair saved more than 504 bytes above the stack pointer",

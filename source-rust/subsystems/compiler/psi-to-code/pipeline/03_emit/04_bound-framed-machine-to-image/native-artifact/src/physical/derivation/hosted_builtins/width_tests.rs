@@ -1,3 +1,5 @@
+// Unit tests verifying that `signed_immediate_fits_declared` requires a concrete integer width and rejects out-of-range or parameterized-width immediates.
+
 use super::*;
 use semantic_vocabulary::{IntegerSign, IntegerType, MachineId, ValueId, WidthParameter};
 

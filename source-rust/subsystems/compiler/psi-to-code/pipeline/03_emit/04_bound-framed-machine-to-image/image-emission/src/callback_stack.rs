@@ -1,5 +1,5 @@
-//! Compose reachable callback bodies in call order. Planning supplies physical
-//! call edges and object replay supplies its independently retained addresses.
+// Composes physical stack demands across reachable callback bodies in iterative post-order, preserving call order and first-failure precedence for both planning and object replay.
+
 use function_identity::MachineFunctionIdentity;
 use machine_code::physical_stack::{
     PhysicalStackProgram, StackDemand, StackDemandError, derive_cohort_physical_stack_demand,
@@ -10,8 +10,8 @@ use semantic_vocabulary::MachineId;
 pub struct CallbackStackBody<'a> {
     pub program: &'a PhysicalStackProgram,
     pub entry: MachineId,
-    pub callbacks: Vec<MachineFunctionIdentity>,
-    pub entry_cost: u64,
+    pub callbacks: Vec<MachineFunctionIdentity>, // Deduplicated in-place preserving first-seen call order before traversal.
+    pub entry_cost: u64, // Extra stack bytes charged by the callback entry bridge; ignored on the root body.
 }
 
 #[derive(Debug)]
@@ -31,9 +31,9 @@ enum State {
 
 struct Frame<'a> {
     body: CallbackStackBody<'a>,
-    row: Option<usize>,
-    child_start: usize,
-    child_len: usize,
+    row: Option<usize>, // `None` for the root body; `Some(roster_index)` for callback bodies.
+    child_start: usize, // Slice start inside the flat `resolved_children` buffer.
+    child_len: usize, // Number of children resolved so far; also the cursor into `body.callbacks`.
 }
 
 impl<'a> Frame<'a> {
@@ -64,6 +64,8 @@ fn hash_identity_bytes(bytes: &[u8]) -> usize {
     hash as usize
 }
 
+// Linear scan avoids hashing and bucket clears for small callback lists; larger lists
+// reuse a single open-addressed FNV-1a table storing 1-based indices so 0 means empty.
 fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>, buckets: &mut Vec<usize>) {
     if values.len() <= 1 {
         return;
@@ -110,6 +112,8 @@ fn dedup_preserve_order(values: &mut Vec<MachineFunctionIdentity>, buckets: &mut
     values.truncate(write);
 }
 
+// Three-tier lookup avoids sorting/allocating when the roster is small (<= 8) or already
+// sorted by encoded identity bytes, falling back to a sorted `(key, row)` index otherwise.
 const ROSTER_LINEAR_THRESHOLD: usize = 8;
 
 enum RosterLookup<'a, T> {

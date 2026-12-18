@@ -1,8 +1,14 @@
-/*
-We compute the single-pass PE32+ section layout (`PeSections`) and deterministic
-4 KiB-paged base relocation blocks (`BaseRelocations` in `.reloc`) from the
-final `.text`, `.rdata`, `.data`, and `.bss` extents.
-*/
+// We compute the single-pass PE32+ section layout (`PeSections`) and
+// deterministic 4 KiB-paged base relocation blocks (`BaseRelocations` in
+// `.reloc`) from the final `.text`, `.rdata`, `.data`, and `.bss` extents.
+//
+// Sections always follow the fixed order `.text`, `.rdata`, `.data`, `.reloc`,
+// `.bss`. Each non-empty section advances the virtual RVA cursor by
+// `SECTION_ALIGNMENT` (4 KiB) and the raw file cursor by `FILE_ALIGNMENT`
+// (512 bytes), except `.bss` which occupies virtual space only (`raw_size = 0`).
+// Because `.reloc` records only page-relative offsets of `Absolute64` sites in
+// `.text` and `.data`, we can build `.reloc` as soon as `data_rva` is known,
+// before general relocation patching runs.
 
 use crate::constants::{
     COFF_HEADER_SIZE, DOS_HEADER_SIZE, FILE_ALIGNMENT, IMAGE_BASE, OPTIONAL_HEADER_SIZE,
@@ -14,13 +20,16 @@ use image::{FinalImage, FinalImageLayout};
 use relocations::{BaseRelocations, build_base_relocations};
 
 pub(crate) struct PeSections {
+    // Unaligned virtual byte counts for `.text` and `.rdata`.
     pub(crate) text_virtual_size: usize,
     pub(crate) rdata_virtual_size: usize,
+    // Presence flags for optional sections (`.text` is always emitted).
     pub(crate) has_rdata: bool,
     pub(crate) has_data: bool,
     pub(crate) has_reloc: bool,
     pub(crate) has_bss: bool,
     pub(crate) section_count: usize,
+    // `FILE_ALIGNMENT`-rounded sizes and on-disk file offsets.
     pub(crate) headers_size: usize,
     pub(crate) text_raw_size: usize,
     pub(crate) rdata_raw_size: usize,
@@ -30,6 +39,7 @@ pub(crate) struct PeSections {
     pub(crate) rdata_raw: usize,
     pub(crate) data_raw: usize,
     pub(crate) reloc_raw: usize,
+    // `SECTION_ALIGNMENT`-aligned 32-bit RVAs and total virtual image span.
     pub(crate) rdata_rva: u32,
     pub(crate) data_rva: u32,
     pub(crate) reloc_rva: u32,

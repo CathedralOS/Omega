@@ -1,3 +1,5 @@
+// Unit tests for canonical ULEB128 decoding in the Mach-O loader-fixup verifier.
+
 use super::Stream;
 
 #[test]

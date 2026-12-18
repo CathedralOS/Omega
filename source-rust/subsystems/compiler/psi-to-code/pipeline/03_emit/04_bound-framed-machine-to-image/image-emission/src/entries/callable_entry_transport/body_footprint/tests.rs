@@ -1,3 +1,6 @@
+// Unit tests for `body_footprint`: callable target authentication, masked-interrupt checks,
+// vector/flags register accounting, encoded-row indexing, and lookup helpers.
+
 use super::*;
 use calling_conventions::MachineRegister;
 use machine_code::SelectedFormDecodedFootprint;

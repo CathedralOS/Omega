@@ -1,14 +1,12 @@
-/*
-Single-pass pre-sized `OutputBuffer` and flat 12-byte `Fixup` array (Mark 3
-streaming emission win).
-
-Container emitters (`image-elf`, `image-pe`, `image-macho`) allocate one exact
-`OutputBuffer` up front, stream headers, load commands, sections, and tables
-directly into it without intermediate `Vec<u8>` copies, record relocations and
-deferred field patches as cache-dense 12-byte POD `Fixup` records, and resolve
-all fixups in one linear in-place pass before handing the backing bytes off to
-`ImageBytes` in O(1).
-*/
+// Single-pass pre-sized `OutputBuffer` and flat 12-byte `Fixup` array for
+// streaming container emission (Mark 3 streaming emission win).
+//
+// Container emitters (`image-elf`, `image-pe`, `image-macho`) allocate one exact
+// `OutputBuffer` up front, stream headers, load commands, sections, and tables
+// directly into it without intermediate `Vec<u8>` copies, record relocations and
+// deferred field patches as 12-byte POD `Fixup` records, and resolve all fixups
+// in one linear in-place pass before handing the backing bytes off to
+// `ImageBytes` in O(1).
 
 use diagnostics::Diagnostic;
 use native_object::RelocationKind;
@@ -84,22 +82,24 @@ impl FixupSection {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fixup {
-    pub patch_offset: u32,
-    pub target_id: u32,
+    pub patch_offset: u32, // Exact byte offset inside `OutputBuffer::bytes` (limits containers to 4 GiB).
+    pub target_id: u32, // Index into `OutputBuffer::targets`, or inline `u32` value for `PatchU32Le`.
     pub kind: FixupKind,
     pub section: FixupSection,
-    pub flags: u16,
+    pub flags: u16, // Reserved; currently zero-initialized by all emitters.
 }
 
+// Lock the 12-byte POD layout so adding a field or padding cannot silently
+// bloat the flat fixup array.
 const _: () = assert!(std::mem::size_of::<Fixup>() == 12);
 const _: () = assert!(std::mem::align_of::<Fixup>() == 4);
 
 /// Single-pass pre-sized byte stream paired with a flat 12-byte [`Fixup`] array.
 #[derive(Debug, Clone, Default)]
 pub struct OutputBuffer {
-    bytes: Vec<u8>,
+    bytes: Vec<u8>, // Pre-sized container byte stream; handed to `ImageBytes` without copying.
     fixups: Vec<Fixup>,
-    targets: Vec<u64>,
+    targets: Vec<u64>, // Resolved 64-bit target addresses/values indexed by `Fixup::target_id`.
 }
 
 impl OutputBuffer {

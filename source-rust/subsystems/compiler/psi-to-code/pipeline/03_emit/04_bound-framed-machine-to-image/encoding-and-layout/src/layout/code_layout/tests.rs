@@ -1,3 +1,5 @@
+// Unit tests for span coalescing, frame attribution, overflow rejection, and `MachineIndex` lookup in `code_layout`.
+
 use super::*;
 
 #[test]

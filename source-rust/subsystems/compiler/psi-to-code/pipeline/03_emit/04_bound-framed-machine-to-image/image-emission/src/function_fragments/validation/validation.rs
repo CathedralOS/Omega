@@ -7,6 +7,20 @@
 //! which reads the outputs a compile retains only when it requested an audit
 //! (wiki/spec/build/command_line.md "Independent stage validators").
 
+// `validate_available` is the audit entry point for an `ObjectArtifact`. When
+// a `FragmentReplay` is attached (`validate_function_fragment_object_artifact`),
+// we verify same-text custody and—for uncomposed single-object artifacts—run
+// `validate_original` to re-check privileged termination, deployment profile,
+// publication identity, call origins, foreign call plans, and temporary-stack
+// peaks directly against the retained original instructions.
+//
+// `validate_current` then checks physical-entry binding, delegates composed
+// private-object artifacts to `private_object_composition::validate_composition`,
+// and for single-object artifacts verifies carried stack facts and re-derives
+// sections, pools, image-data selections, port effects, semantic attributions,
+// stack envelopes (`stack::validate`), structural parameters/calls, and
+// boundary settlements against `artifact.emission_input`.
+
 mod stack;
 
 use super::{Error, attribution, host, source};

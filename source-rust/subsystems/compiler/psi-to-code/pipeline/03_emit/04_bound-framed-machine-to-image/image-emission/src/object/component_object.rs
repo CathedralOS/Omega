@@ -1,3 +1,7 @@
+// Support module for `object`: prepares a single-export `ComponentFunctionImage`
+// from an `ObjectArtifact` and callable entry transport, appending any entry
+// bridge and binding its `__omega_slot_<hex>` export symbol.
+
 use crate::entries::callable_entry_transport::native_entry_request;
 use diagnostics::Diagnostic;
 use image::{
@@ -8,10 +12,10 @@ use published_object::NativeEntryBridge;
 
 pub struct ComponentFunctionImage {
     pub(crate) body: crate::ObjectArtifact,
-    pub(crate) entry_bridge: Option<NativeEntryBridge>,
+    pub(crate) entry_bridge: Option<NativeEntryBridge>, // `None` when the body's own ABI already satisfies the component slot.
     pub(crate) image: FinalImage,
-    pub(crate) export_symbol: image::FinalImageSymbolHandle,
-    pub(crate) slot_commitment: [u8; 32],
+    pub(crate) export_symbol: image::FinalImageSymbolHandle, // Points to the entry bridge when present, otherwise `body`'s entry symbol.
+    pub(crate) slot_commitment: [u8; 32], // Non-zero 32-byte slot digest used to derive `__omega_slot_<hex>`.
 }
 
 impl ComponentFunctionImage {
@@ -75,6 +79,8 @@ pub fn prepare_component_function_image(
             }
             crate::published_entry_bytes::verify_entry_bridge_bytes(bridge, bridge.bytes())
                 .map_err(|error| invalid(&error.to_string()))?;
+            // Align the appended entry bridge to 16 bytes so target function
+            // entry alignment holds regardless of the body's trailing `.text` length.
             let offset = image
                 .memory
                 .text

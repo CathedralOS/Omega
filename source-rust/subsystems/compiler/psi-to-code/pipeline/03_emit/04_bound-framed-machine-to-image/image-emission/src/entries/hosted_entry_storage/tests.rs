@@ -1,3 +1,6 @@
+// Unit tests for `hosted_entry_storage`: verifies BSS alignment padding across origins and
+// overflow rejection.
+
 use super::*;
 use physical_recipes::hosted_program::PrivateRamExtent;
 

@@ -1,4 +1,6 @@
-//! Internal scalar call and normalized foreign call template encoding with callback materialization.
+// We encode internal scalar calls (direct fixup templates and dynamic indirect
+// calls) and normalized foreign calls (table dispatch, syscalls, and import/fixed-activation
+// templates with callback materializations).
 
 use super::*;
 

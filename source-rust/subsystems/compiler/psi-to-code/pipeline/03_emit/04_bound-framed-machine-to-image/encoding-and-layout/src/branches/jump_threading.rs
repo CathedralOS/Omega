@@ -1,5 +1,5 @@
-//! Bypass blocks whose only instruction is a direct x86 jump. All row widths
-//! stay fixed, so only a redirected branch's displacement needs patching.
+// We bypass x86-64 relay blocks whose only instruction is a 5-byte `jmp rel32`
+// (`0xe9`) without changing any row width, patching only redirected branch displacements.
 use crate::x86_branch_relaxation::charge;
 use machine_code::layout::relaxation_policy::{
     OptimizedX86BranchRelaxationError as Error, X86BranchRelaxationWorkAxis as Axis,
@@ -10,16 +10,16 @@ use selected_instructions::SelectedBlockId;
 
 #[derive(Clone, Copy)]
 enum Destination {
-    Forward(usize),
-    Visiting(usize),
-    Cycle,
-    End(SelectedBlockId, u64),
+    Forward(usize),            // Unvisited relay block pointing to the next block index.
+    Visiting(usize), // Active DFS node; keeps its `next` link so the unwind pass overwrites the chain in place.
+    Cycle,           // Relay chain loops back onto itself; incoming branches stay unchanged.
+    End(SelectedBlockId, u64), // Non-relay terminal block and its byte offset.
 }
 
 #[derive(Clone, Copy)]
 enum BlockIndex<'a> {
-    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]),
-    Sorted(&'a [(SelectedBlockId, usize)]),
+    Direct(&'a [machine_code::ResolvedSelectedBlockLayout]), // Blocks already sorted by `SelectedBlockId`.
+    Sorted(&'a [(SelectedBlockId, usize)]), // Scratch `(id, block_index)` table for unsorted block layouts.
 }
 
 impl BlockIndex<'_> {
@@ -158,6 +158,9 @@ pub(super) fn thread(
         if !blocks_sorted {
             fill_block_indices(function, &mut indices);
         }
+        // Even without relay blocks, we still charge `rule_evaluations` and
+        // validate every target so budget usage and `MissingTargetBlock` errors
+        // match the full threading path.
         if !has_forwarding_block(function) {
             let block_index = if blocks_sorted {
                 BlockIndex::Direct(&function.blocks)

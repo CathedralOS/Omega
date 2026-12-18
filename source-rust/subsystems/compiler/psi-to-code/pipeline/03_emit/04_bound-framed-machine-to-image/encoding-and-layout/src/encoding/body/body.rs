@@ -1,4 +1,16 @@
-//! Function-body encoding: frame protocols, control transfers, and selected-form rows.
+// We encode a `BoundFunctionBody` into an `EncodedFunctionBody` in three
+// phases: encode any bound fixed-activation call routines, encode the frame
+// protocols and import/provider bindings (`frame_protocol::encode_function_frame`),
+// and encode every selected instruction row across all functions
+// (`encode_program` / `compute`) into a shared `SelectedFormEncodedRowStore`.
+// When multiple workers are available and at least two functions are present,
+// we encode functions in parallel into per-function stores and merge them back
+// in original function order so emitted bytes and handles stay deterministic.
+//
+// Every build checks per-row encoding contracts (declared byte length, encoded
+// effects, external operands, and the frame-address equation) as rows are
+// emitted. Full `encoding_admission` replay (re-encoding and re-hashing every
+// row) runs only when `requirements.capture_original` marks the body for audit.
 
 mod control_encoding;
 mod frame_protocol;
@@ -208,6 +220,8 @@ fn compute(
                 (idx, count)
             })
             .collect();
+        // Sort longest-first so one large function starts immediately instead
+        // of stalling the tail of the worker pool after small functions finish.
         jobs.sort_unstable_by(|&(a_idx, a_len), &(b_idx, b_len)| {
             (b_len, a_idx).cmp(&(a_len, b_idx))
         });

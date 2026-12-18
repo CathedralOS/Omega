@@ -1,3 +1,5 @@
+// Constructs a `WholeFunctionExitContract` from the current layout, frame plan, and exit requirements for `exit_contract`.
+
 use super::instructions::*;
 use super::*;
 
@@ -277,6 +279,9 @@ pub(crate) fn check_exits(
             Some(index)
         };
 
+        // A zero-frame function with no returns or tail calls that terminates via
+        // `PrivilegedStopV1` never returns to a caller, so it is exempt from
+        // callee-saved and link-register preservation checks.
         let exact_control_privileged_exit = function_frame
             .is_some_and(|frame| frame.frame_size_bytes == 0 && frame.callee_save_slots.is_empty())
             && !function.blocks.iter().any(|block| {
@@ -345,6 +350,9 @@ pub(crate) fn check_exits(
                     *lookup_sorted(rows, (function.machine, instruction.id))
                         .ok_or(MissingInstruction(instruction.id))?
                 };
+                // When conditional-branch relaxation ran, a baseline variant-0
+                // comparison branch is permitted to appear as its relaxed
+                // variant-1 encoding in the resolved layout.
                 let relaxed_less_than_alternative = layout_custody.relax_conditional_branches
                     && (instruction.comparison_branch()
                         == Some(machine_instruction.alternative.key.family))

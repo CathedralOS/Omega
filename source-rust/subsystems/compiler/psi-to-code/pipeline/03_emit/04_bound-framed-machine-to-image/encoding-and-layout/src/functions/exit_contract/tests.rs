@@ -1,3 +1,5 @@
+// Unit tests for exit-contract ABI policy, callback/syscall/return/atomic/float/memory admission in `exit_contract`.
+
 use super::instructions::*;
 use super::*;
 use encoding_admission::exit_requirements::scalar_return_view;

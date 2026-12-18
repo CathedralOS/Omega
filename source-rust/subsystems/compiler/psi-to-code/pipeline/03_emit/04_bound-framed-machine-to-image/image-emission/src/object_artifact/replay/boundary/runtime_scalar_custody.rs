@@ -1,3 +1,10 @@
+// We verify runtime scalar-argument custody for compiler-builtin and admitted
+// hosted boundary settlements (`HostedWriteByteI32` here, `HostedExitProcessI32`
+// in `process_exit`). Each checker confirms that the settlement carries only a
+// single 32-bit signed integer in one machine register, that its byte length
+// matches the target's exact syscall stub, and that decoding the emitted machine
+// bytes recovers the recorded register and scratch-slot offset.
+
 use calling_conventions::{MachineRegister, ValueLocation, ValueShape};
 use machine_code::{
     BoundaryExecutionRecord, BoundarySettlementRecord, InternalUnitScalarArgumentSourceRecord,
@@ -128,6 +135,10 @@ pub(crate) fn selected_byte_output_shape_is_exact(
     else {
         return false;
     };
+    // Fixed byte lengths of the x86-64 `write(1, &scratch, 1)` syscall stubs
+    // (macOS adds 2 bytes for the BSD syscall class prefix + carry-flag check);
+    // AArch64 length depends on whether `scratch_byte_offset` fits in `strb`'s
+    // immediate range.
     let byte_count = if target == NativeTarget::linux_x64() {
         40
     } else if target == NativeTarget::macos_x64() {

@@ -1,6 +1,16 @@
-// An ordinary hosted import has no finite foreign-stack bound. Keep the
-// loader's OS-backed stack for that closure instead of switching onto a
-// fixed BSS stack sized only for the checked Omega frames.
+// We prepare and validate hosted `Unit` program entry shims and provide container-level entry
+// verification across PE32+, ELF64, and Mach-O 64-bit images.
+//
+// `prepare` checks installed root stack provisions and dispatches to `physical_entry::prepare` or
+// `hosted_program::prepare`. After final image emission, `validate_unit_shim` splits by stack
+// custody: `owned_stack` verifies fixed BSS-backed stack switches when `StackDemand` has a
+// finite ceiling, while `loader_stack` verifies shims that stay on the OS loader stack (an
+// ordinary hosted import has no finite foreign-stack bound, so we cannot switch onto a fixed
+// BSS stack sized only for checked Omega frames).
+//
+// `pe_entry_points_to`, `elf_entry_points_to`, and `main_points_to` independently parse the
+// emitted container headers to confirm the OS loader enters at the exact shim offset and bytes.
+
 mod loader_stack;
 
 mod owned_stack;
@@ -13,9 +23,9 @@ use native_object::{
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct EntryShim {
     pub(crate) surface: EntrySurface,
-    pub(crate) symbol: ObjectSymbolHandle,
-    pub(crate) offset: usize,
-    pub(crate) stack: Option<owned_stack::HostedUnitStackPlan>,
+    pub(crate) symbol: ObjectSymbolHandle, // Function symbol inserted at the end of `.text`.
+    pub(crate) offset: usize,              // Byte offset of the shim within `.text`.
+    pub(crate) stack: Option<owned_stack::HostedUnitStackPlan>, // Present only for `ProvisionedUnit`.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,6 +310,8 @@ pub(crate) fn validate_unit_shim(
     }
 }
 
+// Parses PE32+ (`0x20b`) headers to confirm `AddressOfEntryPoint` lands at `.text + shim_offset`
+// and that the raw file bytes at `PointerToRawData + shim_offset` match `expected_shim`.
 pub(crate) fn pe_entry_points_to(
     bytes: &[u8],
     target: target::NativeTarget,
@@ -395,6 +407,9 @@ pub(crate) fn pe_entry_points_to(
     bytes.get(raw_start..raw_end) == Some(expected_shim)
 }
 
+// Parses ELF64 little-endian `ET_EXEC` (`e_type == 2`) headers and executable `PT_LOAD`
+// segments (`p_type == 1`, `PF_X`) to confirm `e_entry` matches `text_address + shim_offset`
+// and the mapped file bytes match `expected_shim`.
 pub(crate) fn elf_entry_points_to(
     bytes: &[u8],
     machine: u16,
@@ -460,6 +475,8 @@ pub(crate) fn elf_entry_points_to(
     bytes.get(shim_file_offset..shim_file_end) == Some(expected_shim)
 }
 
+// Parses 64-bit Mach-O (`0xfeed_facf`) load commands to confirm the unique `LC_MAIN`
+// (`0x8000_0028`) entry offset equals `LC_SEGMENT_64` (`0x19`) `__text.offset + shim_offset`.
 pub(crate) fn main_points_to(
     bytes: &[u8],
     shim_offset: usize,

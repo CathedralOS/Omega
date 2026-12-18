@@ -1,3 +1,5 @@
+// Unit tests for frame application, x86-64/AArch64 branch widening, loop-header alignment, and published branch readback in `frame_application`.
+
 use super::{
     FunctionFragment, FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
     FunctionFragmentControlProvenance, FunctionFragmentEmissionPlan,

@@ -1,3 +1,5 @@
+// Support module for `operator_applications`: derives the contiguous physical byte hull for fragment-published IEEE floating-point comparisons while rejecting absorbed foreign semantic sites.
+
 use super::{
     OperatorPhysicalSpan, OptimizedOperatorOccurrence, PhysicalRelocationDisposition, derive_span,
     ranges_overlap,
@@ -51,6 +53,11 @@ pub(super) fn derive(
     .map(Some)
 }
 
+// An IEEE float comparison can split across multiple attribution rows separated
+// by private spill/reload gaps. We take the enclosing hull `[first, end)` and
+// verify that no foreign semantic site (including a zero-width marker strictly
+// inside `(start, limit)`) overlaps it; `prefix_max_end` and `suffix_min_start`
+// let us skip rescanning prefix or suffix slices when they cannot reach the hull.
 fn comparison_interval(
     machine: MachineId,
     operation: OperationId,

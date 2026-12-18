@@ -1,3 +1,25 @@
+// Stage 15 (`image-emission`) is the final native-emission stage: it consumes
+// already-placed body objects (`published-object` + `machine-code`) and drives
+// them all the way to executable or shared-library bytes. The work splits into
+// four internal lanes:
+// - `function_fragments`: prepares a sealed `ObjectArtifact` from an issued
+//   object publication and validates its instruction, attribution, and data
+//   relocation records.
+// - `object_artifact`: owns the `ObjectArtifact` carrier, stack-demand
+//   derivation, installed-interrupt stack/fault checks, and boundary custody
+//   replays.
+// - `object`: composes compiler-private callback bodies into a root object
+//   without colliding local symbol namespaces, and emits ELF/PE/Mach-O
+//   shared-component containers.
+// - `entries` and `image`: bind physical, hosted, or foreign entry shims,
+//   write the target container, and verify the emitted bytes against the
+//   object plan.
+//
+// We deliberately keep Stage 14's issuer and raw boundary/bridge types out of
+// this crate's public API (enforced by the `compile_fail` doc-tests below) so
+// downstream callers cannot forge publications or reach past Stage 15's
+// validated entry surfaces.
+
 //! Bind entries, compose body objects and emit executable and shared images.
 //! Each input body already has its text and data sections, symbols and relocations.
 //! `function_fragments` relates those sections to instruction and stack evidence.

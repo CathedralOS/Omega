@@ -1,7 +1,15 @@
+// Support module for `installed_stack`: derives `InstalledBodyFaultPremises`
+// for an installed interrupt body by checking RAM/stack/CPL0 closure, verifying
+// no floating-point state is touched, and auditing every placed instruction's
+// trap behavior against its encoded or deferred-branch effects.
+
 use crate::{FunctionFragmentObjectArtifactError as Error, ObjectArtifact};
 use installation_conditions::InstalledBodyFaultPremises;
 use selected_instructions::MachineEncodedTrapBehavior as Trap;
 
+// Zero-allocation sorted lookup when rows are already ordered by `MachineId`
+// (probing the dense 1-based slot first), falling back to a sorted `(id, idx)`
+// index otherwise; both modes enforce uniqueness and refuse duplicates.
 enum UniqueMachineLookup<'a, T> {
     DirectSorted(&'a [T]),
     SortedIndex {
@@ -233,6 +241,10 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
             }
             match effects.trap {
                 Trap::NeverV1 => {}
+                // An architectural fault is only admissible inside a quiet
+                // installed handler if it is discharged by checked RAM/stack
+                // bounds, CPL0 privilege, a verified relative branch target,
+                // or a closed internal call already checked above.
                 Trap::MayArchitecturalFaultV1 => {
                     use machine_code::fault_origins::FaultOperation;
                     let memory = instruction.operation == FaultOperation::MemoryOrStack;
@@ -266,6 +278,9 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
     }))
 }
 
+// Ordinary instructions carry their decoded effects in `instruction_effects`,
+// whereas deferred relative branches/jumps record theirs on the layout row's
+// `ResolvedBranchEvidence`. Having both or neither indicates corrupted readback.
 fn resolve_instruction_effects<'a>(
     encoded: Option<&'a selected_instructions::MachineEncodedEffects>,
     branch: Option<&'a machine_code::ResolvedBranchEvidence>,

@@ -1,8 +1,4 @@
-/*
-We derive physical evidence for selected boundary calls realized as ordinary
-resolved internal calls, rejoining their call-stack custody and fragment
-call-graph origins to an installed provider settlement plan.
-*/
+// Derives physical evidence for selected boundary calls realized as resolved internal calls, rejoining call-stack custody and fragment call origins against installed provider conformances.
 
 use crate::BoundaryInternalCallCustody;
 use crate::BoundaryTraitSettlementRole;
@@ -287,6 +283,8 @@ pub(super) fn derive_boundary_internal_call_child(
         .function_on_machine(call.target())
         .ok_or("selected boundary internal call names an absent object callee")?;
     let call_field_offset = call.text_offset();
+    // On x86-64 `call_field_offset` points at the 4-byte rel32 displacement immediately after the
+    // 1-byte `0xe8` opcode; on AArch64 it points directly at the 4-byte `bl` instruction.
     let opcode = match target.architecture {
         Architecture::X86_64 => call_field_offset.checked_sub(1),
         Architecture::Aarch64 => Some(call_field_offset),

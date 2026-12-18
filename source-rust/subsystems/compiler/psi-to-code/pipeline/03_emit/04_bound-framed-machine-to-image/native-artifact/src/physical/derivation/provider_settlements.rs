@@ -1,8 +1,4 @@
-/*
-We derive physical children for admitted provider settlements realized in place
-by supported target mechanisms, replaying their structural argument, completion,
-and target-specific byte custody across machine, object, and final-image bytes.
-*/
+// Support module for `derivation`: derives physical children for in-place admitted provider settlements after checking their operation, completion, and byte custody.
 
 use crate::BoundaryTraitSettlementRole;
 use crate::NativePhysicalChild;
@@ -44,6 +40,8 @@ pub(super) fn derive_admitted_provider_settlement_child(
     let BoundaryExecutionRecord::AdmittedProvider(execution_record) = settlement.execution else {
         return Ok(None);
     };
+    // Return `Ok(None)` for realizations outside the in-place set so the caller
+    // can dispatch them elsewhere or record an explicit evidence gap.
     let supported = matches!(
         settlement.realization,
         BoundaryRealization::MetadataOnlyPort(_)
@@ -169,6 +167,8 @@ pub(super) fn derive_admitted_provider_settlement_child(
     if machine_bytes != object_bytes || object_bytes != final_image_bytes {
         return Err("installed D41 settlement bytes changed across physical custody");
     }
+    // All four in-place realizations emit direct instruction bytes with no
+    // linker fixups, so any overlapping text relocation indicates tampering.
     let object_end = installed
         .text_offset
         .checked_add(settlement.byte_count)

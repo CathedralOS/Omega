@@ -1,3 +1,11 @@
+// Bounds-checked little-endian scalar reads and writes shared by every
+// relocation patcher (`relocations`, `sliding_window`, and `stream_emit`).
+//
+// We route all instruction and slot byte patching through `relocation_range`
+// so an out-of-bounds or `usize`-overflowing relocation offset always surfaces
+// an `ImageRelocationOrLayoutFailed` diagnostic instead of panicking on a
+// slice index.
+
 use std::ops::Range;
 
 use diagnostics::Diagnostic;

@@ -1,4 +1,27 @@
 //! Join closed internal-call plans to current instruction spans.
+
+// We project each function's closed `PhysicalFunctionInternalCalls` plan onto
+// the concrete instruction spans emitted in its `FunctionFragment`, producing
+// `InternalUnitCallRecord` rows with verified `code_offset`, `byte_count`, and
+// copied argument bytes.
+//
+// To avoid O(calls * instructions) scans on large functions without paying for
+// hash maps, we build three small flat helpers on demand:
+// - `FragmentInstructionIndex` scans fragment spans once; when instruction IDs
+//   are already monotonic it binary-searches `spans` directly with zero extra
+//   allocation, otherwise it sorts an `(id, row_index)` indirection table.
+// - `RowStamp` deduplicates extent spans using a single `u64` bitmask for
+//   fragments with <= 64 spans and an epoch-stamped `Vec<u32>` above that,
+//   keeping `clear()` O(1) across arguments.
+// - `AttributionSiteLookup` probes `row_hint` and `row_hint + 1` first for the
+//   common sequential case, scans linearly for <= 8 rows, and lazily builds a
+//   sorted `(site, row_index)` table for larger out-of-order tables while
+//   preserving wrap-around from `row_hint`.
+//
+// Provenance: unit tests for copy-extent geometry live in `tests.rs`, and
+// `site_lookup_tests` at the bottom of this file covers hint/wrap/duplicate
+// behavior on large attribution tables.
+
 use super::{Error, host};
 use crate::object_input::ObjectEmissionInput;
 use machine_code::internal_call_plans::*;
@@ -39,8 +62,8 @@ pub(super) fn publication(
 }
 
 struct FragmentInstructionIndex<'a> {
-    spans: Vec<&'a machine_code::FunctionFragmentInstructionSpan>,
-    by_id: Vec<(selected_instructions::SelectedInstructionId, usize)>,
+    spans: Vec<&'a machine_code::FunctionFragmentInstructionSpan>, // All instruction spans in fragment order.
+    by_id: Vec<(selected_instructions::SelectedInstructionId, usize)>, // Empty when `spans` is already sorted by `instruction` ID.
 }
 
 impl<'a> FragmentInstructionIndex<'a> {
@@ -116,9 +139,9 @@ impl<'a> FragmentInstructionIndex<'a> {
 }
 
 struct RowStamp {
-    inline_mask: u64,
-    stamps: Vec<u32>,
-    epoch: u32,
+    inline_mask: u64, // Used when `stamps` is empty (fragment has <= 64 spans).
+    stamps: Vec<u32>, // One epoch slot per span when `row_count > 64`.
+    epoch: u32, // Never 0; incremented on `clear()` so we avoid zeroing `stamps` each argument.
 }
 
 impl RowStamp {
@@ -167,9 +190,9 @@ impl RowStamp {
 }
 
 struct ArgumentExtentScratch {
-    seen_rows: RowStamp,
-    spans: Vec<(usize, usize)>,
-    transfer_rows: Vec<(usize, usize, usize)>,
+    seen_rows: RowStamp, // Detects duplicate instruction IDs within one argument's `extent`.
+    spans: Vec<(usize, usize)>, // `(offset, byte_count)` pairs for `extent` spans.
+    transfer_rows: Vec<(usize, usize, usize)>, // `(row_index, offset, byte_count)` for `transfers`.
 }
 
 impl ArgumentExtentScratch {
@@ -212,6 +235,9 @@ fn argument_extent_with_index(
     };
     let invalid =
         || Error::Mismatch("owned argument copy differs from physical memory obligations");
+    // Fast path for the common single-instruction copy: avoids allocating or
+    // touching `ArgumentExtentScratch` when one extent span and one transfer
+    // span cover the exact same byte interval.
     if extent.len() == 1 && transfers.len() == 1 {
         let (_, ext_span) = index.lookup(extent[0])?;
         let start = host(ext_span.offset)?;
@@ -305,8 +331,8 @@ fn argument_extent_with_index(
 
 struct AttributionSiteLookup<'a> {
     rows: &'a [SemanticCodeAttribution],
-    row_hint: usize,
-    by_site: Option<Vec<(machine_code::SemanticCodeSite, usize)>>,
+    row_hint: usize, // Cursor biased toward sequential call order; also anchors duplicate-site wrap-around.
+    by_site: Option<Vec<(machine_code::SemanticCodeSite, usize)>>, // Lazily built only when `rows.len() > 8` and sequential probes miss.
 }
 
 impl<'a> AttributionSiteLookup<'a> {

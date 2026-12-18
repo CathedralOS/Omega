@@ -1,3 +1,5 @@
+// Extracts `.bss` byte size and alignment from an `ObjectPlan` section table.
+
 use native_object::{ObjectPlan, SectionKind};
 
 pub(super) fn bss_layout(object: &ObjectPlan) -> (usize, usize) {

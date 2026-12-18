@@ -1,3 +1,5 @@
+// Unit tests for `fragment_comparison`: verifies hull coverage across private spill gaps and rejection of invalid coordinates or foreign semantic sites.
+
 use super::{MachineId, ObjectCodeAttribution, OperationId, SemanticCodeSite, comparison_interval};
 
 fn row(offset: usize, length: usize) -> ObjectCodeAttribution {

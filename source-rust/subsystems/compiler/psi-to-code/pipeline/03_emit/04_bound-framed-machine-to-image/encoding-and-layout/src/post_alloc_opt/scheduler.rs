@@ -1,10 +1,7 @@
-//! Local basic-block post-allocation latency list scheduler.
-//!
-//! Within a straight-line pure region (bounded by calls, branches, barriers,
-//! traps, fixups, and unrecognized opcodes), builds the physical-register
-//! RAW/WAR/WAW + conservative memory-aliasing dependency DAG and schedules
-//! instructions using critical-path height and earliest-ready cycle to separate
-//! load->use (4 cyc) and mul/fmla->use (3 cyc) stalls.
+// Local basic-block post-allocation latency list scheduler over straight-line
+// pure regions (up to `MAX_SCHED_REGION` instructions), building a stack-only
+// RAW/WAR/WAW and conservative memory-alias DAG to hide load->use (4-cycle)
+// and mul/fmla->use (3-cycle) stalls.
 
 use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, gpr_or_sp};
 use super::aarch64_ldpstp::may_alias_loc;

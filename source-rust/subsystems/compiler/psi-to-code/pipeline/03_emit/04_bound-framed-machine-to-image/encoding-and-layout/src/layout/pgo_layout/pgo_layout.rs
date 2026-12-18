@@ -1,19 +1,24 @@
-//! Profile-Guided Optimization (PGO) — Hot/Cold Basic-Block Layout & Branch Weighting.
-//!
-//! Runs on framed `FunctionFragment`s right before `post_alloc_opt` and
-//! `frame_application::patch_branches`, and is replayed deterministically by
-//! `frame_application::validate` under
-//! `--every-validator` (`FixedFrameCorrespondence`).
-//!
-//! Key guarantees:
-//! - `entry_block` (index 0) is strictly pinned at position 0.
-//! - Every conditional branch preserves its fallthrough adjacency invariant:
-//!   either its original fallthrough stays immediately after it, or its
-//!   condition sense is inverted and its original taken target is placed
-//!   immediately after it as a 0-cycle fallthrough.
-//! - Cold blocks (traps, crashes, aborts, cold conditional calls, or blocks
-//!   with zero empirical execution count) sink cleanly to the tail of the
-//!   function, keeping hot loop bodies and fallthrough traces contiguous.
+// We perform profile-guided hot/cold basic-block layout on framed
+// `FunctionFragment`s right before `post_alloc_opt` and
+// `frame_application::patch_branches`, and replay it deterministically inside
+// `frame_application::validate` under `--every-validator`. `compute_block_order`
+// runs Pettis-Hansen trace chaining in three phases: (1) greedily flip
+// conditional branches when the taken arm is hotter than fallthrough (or
+// fallthrough is cold and taken is not), (2) merge unconditional jump chains in
+// descending edge-weight order without pulling cold blocks onto warm chains,
+// and (3) emit the entry chain first, greedily pick remaining warm chains by
+// incoming affinity from already-placed blocks, and sink all cold chains to the
+// tail. `reorder_function_fragment` then applies the flips, permutes blocks,
+// updates jump elision/un-elision for the new adjacency, and rebuilds bytes,
+// offsets, fixups, and epilogues.
+
+// We strictly pin `entry_block` at index 0, preserve every conditional branch's
+// fallthrough adjacency invariant, and fall back to identity order whenever a
+// fragment contains a mid-block branch or an implicit fallthrough cycle.
+
+// Branch-inversion helpers and `ResolvedControls` live in `branch_flip.rs`,
+// edge-weight analysis and profile parsing live in `profile.rs`, and unit tests
+// live in `tests.rs`.
 
 pub(crate) mod branch_flip;
 pub(crate) mod profile;

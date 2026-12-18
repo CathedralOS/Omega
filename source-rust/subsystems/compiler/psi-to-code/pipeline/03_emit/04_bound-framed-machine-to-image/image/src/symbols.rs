@@ -1,9 +1,13 @@
+// Symbol handle conversion, virtual address lookup, and entry-symbol validation on `FinalImage`.
+
 use crate::final_image::{
     FinalImage, FinalImageLayout, FinalImageSection, FinalImageSymbol, FinalImageSymbolHandle,
 };
 use arena::Handle;
 use native_object::{ObjectSymbolHandle, SectionKind, SymbolSection};
 
+// Reuses raw `(arena_index, generation)` coordinates directly because
+// `copy_object_symbols` populates the final symbol arena in the same single pass.
 pub(crate) fn final_image_symbol_handle(symbol: ObjectSymbolHandle) -> FinalImageSymbolHandle {
     if symbol.is_valid() {
         Handle::from_parts(symbol.arena_index(), symbol.generation())

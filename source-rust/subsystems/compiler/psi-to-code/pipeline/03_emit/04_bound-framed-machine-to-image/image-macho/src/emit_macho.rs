@@ -1,40 +1,41 @@
-/*
-We emit position-independent (PIE), ad-hoc code-signed, dyld-linked Mach-O
-`MH_EXECUTE` executables (`emit_macho_executable`, `emit_macho_executable_signed`)
-and `MH_DYLIB` shared components (`emit_macho_shared_component`) for macOS
-AArch64 and x86-64. Executables map a 4 GiB unmapped `__PAGEZERO` segment below
-`IMAGE_BASE = 0x1_0000_0000`, align loader segments to the ISA page size
-(16 KiB on AArch64, 4 KiB on x86-64), bind all imported symbols eagerly at load
-time through `__DATA,__got` pointer slots, and embed a SHA-256 `CodeDirectory`
-superblob at the end of `__LINKEDIT`.
+// We emit position-independent (PIE), ad-hoc code-signed, dyld-linked Mach-O
+// `MH_EXECUTE` executables (`emit_macho_executable`, `emit_macho_executable_signed`)
+// and `MH_DYLIB` shared components (`emit_macho_shared_component`,
+// `emit_macho_foreign_shared_library`) for macOS AArch64 and x86-64.
+// Executables map a 4 GiB unmapped `__PAGEZERO` segment below
+// `MACHO_EXECUTABLE_BASE = 0x1_0000_0000`, align loader segments to the ISA
+// page size (16 KiB on AArch64, 4 KiB on x86-64), bind all imported symbols
+// eagerly at load time through `__DATA` pointer slots, and embed a SHA-256
+// `CodeDirectory` superblob at the end of `__LINKEDIT`.
+//
+// Emission proceeds in a strict transaction order: we validate the target,
+// signing identifier, and BSS alignment; preflight the referenced dylib roster
+// (capped at 15 dylibs by the 4-bit dyld bind ordinal immediate, with
+// `libSystem.B.dylib` anchored at ordinal 1) before mutating `FinalImage`;
+// install import thunks and pointer slots; encode the dyld rebase and bind
+// opcode streams; plan all container offsets (re-planning once when an export
+// trie or symtab is present and asserting segment geometry did not shift);
+// patch import thunks and apply relocations; re-verify rebased pointers and
+// thunk opcodes; serialize the header, load commands, segments, and
+// `__LINKEDIT` payloads; and sign the completed prefix. Under `cfg!(test)`, we
+// also replay the container mapping, loader fixups, and export trie against
+// the finished bytes.
 
-Emission proceeds in a strict transaction order: we preflight the referenced
-dylib roster (capped at 15 dylibs by the 4-bit dyld bind ordinal immediate,
-with `libSystem.B.dylib` anchored at ordinal 1) before mutating `FinalImage`,
-install import thunks and pointer slots, encode the dyld bind and PIE rebase
-opcode streams, plan all container offsets in a single pass, apply relocations
-and re-verify rebased pointers and thunk opcodes, serialize the Mach-O header,
-load commands, segments, and `__LINKEDIT` payloads, sign the completed prefix,
-and replay the container mapping and loader fixups against the finished bytes.
-*/
+// We emit only referenced imports into the dylib roster, bind stream, and
+// pointer slots so programs do not pull in unused macOS frameworks at load
+// time. Because `LC_CODE_SIGNATURE` and `__LINKEDIT` sizes are written before
+// the file bytes exist to be hashed, `code_signature_size` and
+// `macho_ad_hoc_code_signature_for_container` derive both the planned extent
+// and the final superblob from the same calculation over the code limit and
+// signing identifier, preventing drift between load commands and the trailing
+// signature blob.
 
-/*
-We emit only referenced imports into the dylib roster, bind stream, and GOT so
-programs do not pull in unused macOS frameworks at load time. Because
-`LC_CODE_SIGNATURE` and `__LINKEDIT` sizes are written before the file bytes
-exist to be hashed, `CodeSignatureLayout` derives both the planned signature
-extent and the final superblob layout from a single calculation over the code
-limit and signing identifier, preventing any drift between the load commands
-and the trailing signature blob.
-*/
-
-/*
-`image` supplies `FinalImage`, `apply_relocations`, and region placement;
-`file_layout.rs` owns the container offset plan; `dyld_linking.rs` owns import
-thunks, rebase/bind streams, load commands, and loader replay verifiers;
-`code_signature.rs` owns ad-hoc signing; and `shared_component/shared_component.rs` owns
-`MH_DYLIB` export tries and component emission.
-*/
+// `image` supplies `FinalImage`, `OutputBuffer`, relocation application, and
+// region placement; `file_layout.rs` owns `MachOImagePlan`; `dyld_linking.rs`
+// owns import thunks, rebase/bind streams, load commands, and loader replay
+// verifiers; `code_signature.rs` owns ad-hoc signing; and
+// `shared_component/shared_component.rs` owns `MH_DYLIB` export tries and
+// component emission. End-to-end tests live in `tests.rs`.
 
 pub(crate) use ::wire::codec_bytes;
 
@@ -129,6 +130,8 @@ fn write_macho_symtab_into(
     strtab_offset: usize,
     strtab_len: usize,
 ) {
+    // Mach-O section indices are 1-based across all segments: 1 = `__text`,
+    // 2 = `__data` (when present) or `__bss`, 3 = `__bss` when `__data` exists.
     let has_data = !image.memory.data.is_empty();
     let bss_section: u8 = if has_data { 3 } else { 2 };
 
@@ -241,6 +244,10 @@ fn emit_macho_container_contents(
     } else {
         (0, 0, 0)
     };
+    // Export tries depend on `plan.text_offset` and `plan.data_offset`, so we
+    // plan once with zero export/symtab sizes, encode those payloads, and
+    // re-plan. Because both live in `__LINKEDIT` after `__TEXT` and `__DATA`,
+    // re-planning must leave earlier segment geometry unchanged.
     if identity.is_some() || nsyms > 0 {
         let text_offset = plan.text_offset;
         let data_offset = plan.data_offset;

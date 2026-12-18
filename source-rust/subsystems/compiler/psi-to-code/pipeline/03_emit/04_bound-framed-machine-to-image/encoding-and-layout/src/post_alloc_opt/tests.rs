@@ -1,3 +1,7 @@
+// Unit tests for post-allocation AArch64 pairing/post-index/decoding, x86-64
+// peepholes/decoding/carry-folding/stack-lane forwarding, spill-reload
+// dataflow, and local latency list scheduling.
+
 mod aarch64_control;
 
 use super::aarch64_decode::{

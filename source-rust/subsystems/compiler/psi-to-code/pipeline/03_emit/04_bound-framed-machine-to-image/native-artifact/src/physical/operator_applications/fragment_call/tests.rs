@@ -1,3 +1,5 @@
+// Unit tests for `fragment_call`: checks exact relative call destination decoding on x86-64 and AArch64.
+
 use super::{Architecture, validate_destination};
 
 #[test]

@@ -1,3 +1,5 @@
+// Verifies that floating-point control-state save/restore instruction bytes around a normalized foreign call target the same 8-byte-aligned stack slot displacement.
+
 use crate::physical::fragment_publication::FragmentPublicationBinding;
 use image_emission::ObjectForeignCall;
 use selected_instructions::SelectedNormalizedForeignCall;
@@ -80,5 +82,7 @@ fn check(
         | Architecture::Wasm32
         | Architecture::Wasm64 => None,
     };
+    // Both the save and restore instruction sequences must reference the exact same
+    // 8-byte-aligned stack slot displacement recorded in the foreign-call custody.
     (slots == Some((displacement, displacement))).then_some(())
 }

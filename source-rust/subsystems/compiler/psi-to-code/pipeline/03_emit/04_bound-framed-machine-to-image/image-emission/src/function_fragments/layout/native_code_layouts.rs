@@ -1,3 +1,7 @@
+// Validate that `NativeCodeLayoutPool` starts immediately after any
+// code-descriptor prefix in `.data` and that every `NativeCodeLayout` address
+// matches `CurrentImageSelections`.
+
 use super::Error;
 pub(crate) use published_object::NativeCodeLayoutPool;
 use selected_instructions::SelectedImageAddressReference;
@@ -12,6 +16,9 @@ pub(super) fn validate_selections(
             SelectedImageAddressReference::NativeCodeLayout { .. }
         )
     });
+    // Native code layout tables are packed directly after code descriptor
+    // tables in `.data`, so `prefix` is both the required `data_start` when a
+    // layout pool exists and the exact `.data` length when it does not.
     let prefix = artifact.code_descriptor_pool.as_ref().map_or(0, |pool| {
         pool.descriptors
             .last()

@@ -1,3 +1,5 @@
+// Unit tests verifying block-order derivation, x86-64 short-branch relaxation, AArch64 imm19 widening, and trampoline threading in layout validation.
+
 use encoding_admission::layout::{derive_order, validate_function, validate_row};
 
 #[cfg(test)]
@@ -122,6 +124,8 @@ mod tests {
         ResolvedBranchEvidence, ResolvedSelectedFunctionLayout, SelectedFunctionLayoutPolicy,
     };
 
+    // AArch64 `b.cond` encodes a signed 19-bit word offset (+/-1 MiB, or 2^18 instructions),
+    // so (2^18 + 4) four-byte instructions forces widening to an inverted skip plus `b`.
     const PAD_BEYOND_IMM19: usize = (1 << 18) + 4;
 
     fn jump(source: u32, destination: u32) -> SelectedTerminator {

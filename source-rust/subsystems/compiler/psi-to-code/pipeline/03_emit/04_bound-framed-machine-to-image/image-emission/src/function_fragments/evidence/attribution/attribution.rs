@@ -1,3 +1,19 @@
+// We produce and validate canonical `SemanticCodeAttribution` rows mapping authored
+// `OperationId` and control `EdgeId` sites to exact machine-code byte intervals in a
+// `FunctionFragment`.
+//
+// `produce_current` collects every instruction's provenance operations and semantic control
+// edges (conditional fallthroughs emit zero-byte anchors at `when_fallthrough_offset`), sorts
+// by `(operation_ordinal, site, code_offset, byte_count)` so sibling edges sharing an ordinal
+// cannot split one another's contiguous runs, coalesces adjacent spans per site while rejecting
+// overlaps, and re-sorts into canonical `(operation_ordinal, code_offset, byte_count)` order.
+//
+// `validate_current` checks each row's published ordinal, verifies maximal non-overlapping
+// intervals per site (`prev_end < row.code_offset`) via `SiteEndIndex`, confirms exact byte
+// coverage against `PhysicalSpans` (falling back to a linear scan on unordered fragments),
+// enforces strictly increasing `(operation_ordinal, code_offset)` order, and verifies that
+// every instruction's operations and control edges are covered.
+
 use super::{Error, host};
 use crate::order::strictly_increasing;
 use machine_code::{
@@ -225,6 +241,9 @@ fn hash_semantic_code_site(site: SemanticCodeSite) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+// Open-addressed per-site last-end tracker with splitmix64 hashing and a 1-entry MRU cache;
+// stays linear for <= 8 sites to avoid allocating a bucket table, and stores `entry_index + 1`
+// in `buckets` so `0` acts as the empty sentinel.
 struct SiteEndIndex {
     entries: Vec<(SemanticCodeSite, usize)>,
     buckets: Vec<usize>,
@@ -324,6 +343,8 @@ impl SiteEndIndex {
     }
 }
 
+// Avoids heap allocation for the common 0/1/2-edge control forms while borrowing the
+// provenance slice directly for `Control::None`.
 enum ControlEdges<'inputs> {
     Empty,
     One(semantic_vocabulary::EdgeId),
@@ -660,6 +681,8 @@ impl<'inputs> PhysicalSpans<'inputs> {
     }
 }
 
+// Binary-searches sorted non-overlapping spans for `[start, end)` so `bytes_are_exact` visits
+// only overlapping instructions rather than scanning the entire fragment.
 fn overlap_range<T>(
     spans: &[T],
     start: usize,
