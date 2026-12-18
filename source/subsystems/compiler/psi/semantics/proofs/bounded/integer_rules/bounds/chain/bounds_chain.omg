@@ -156,35 +156,84 @@ machine checked_abs_i64(
     }
 }
 
-machine bit_length_nonneg_loop(
-    v: i64,
-    acc: u64
+public machine bit_length_nonneg(
+    v: i64
 ) -> u64
-    requires v >= 0i64 && acc <= 63u64
+    requires v >= 0i64
     ensures result <= 63u64
-    terminates by 63u64 - acc
 {
-    transition v == 0i64 || acc >= 63u64 {
-        true -> acc,
-        false -> bit_length_nonneg_loop(v / 2i64, acc + 1u64)
+    let u: u64 = v as u64;
+    transition u == 0u64 {
+        true -> 0u64,
+        false -> {
+            let hi32: bool = (u & 0xffffffff00000000u64) != 0u64;
+            let m1: u64 = match hi32 {
+                true -> u >> 32u64,
+                false -> u
+            };
+            let b1: u64 = match hi32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let m2: u64 = match hi16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match hi16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let m3: u64 = match hi8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match hi8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let m4: u64 = match hi4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match hi4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let m5: u64 = match hi2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match hi2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            let hi1: u64 = match (m5 & 0x2u64) != 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
+            };
+            let raw: u64 = hi1 + 1u64;
+            match raw <= 63u64 {
+                true -> raw,
+                false -> 63u64
+            }
+        }
     }
 }
 
-machine pow2_u64_loop(
-    k: u64,
-    acc: i64
+public machine pow2_i64(
+    k: u64
 ) -> i64
-    requires k <= 62u64 && acc >= 1i64 && acc <= 4611686018427387904i64
-    terminates by k
+    requires k <= 62u64
+    ensures result >= 1i64 && result <= 4611686018427387904i64
 {
-    transition k == 0u64 {
-        true -> acc,
-        false -> {
-            transition acc <= 2305843009213693952i64 {
-                true -> pow2_u64_loop(k - 1u64, acc * 2i64),
-                false -> acc
-            }
-        }
+    let u: u64 = 1u64 << k;
+    match u >= 1u64 && u <= 4611686018427387904u64 {
+        true -> u as i64,
+        false -> 1i64
     }
 }
 
@@ -193,7 +242,7 @@ machine checked_pow2_i64(
 ) -> CheckedI64 {
     transition k < 0i64 || k > 62i64 {
         true -> CheckedI64 { ok: false, value: 0i64 },
-        false -> CheckedI64 { ok: true, value: pow2_u64_loop(k as u64, 1i64) }
+        false -> CheckedI64 { ok: true, value: pow2_i64(k as u64) }
     }
 }
 
@@ -451,8 +500,8 @@ public machine eval_chain_step(
                                                                                     transition state.val < 0i64 {
                                                                                         true -> ChainState { valid: true, val: -1i64, lower: false },
                                                                                         false -> {
-                                                                                            let w1: u64 = bit_length_nonneg_loop(state.val, 0u64);
-                                                                                            let w2: u64 = bit_length_nonneg_loop(step.arg, 0u64);
+                                                                                            let w1: u64 = bit_length_nonneg(state.val);
+                                                                                            let w2: u64 = bit_length_nonneg(step.arg);
                                                                                             let width: u64 = max_u64(w1, w2);
                                                                                             transition width == 63u64 {
                                                                                                 true ->
@@ -464,15 +513,11 @@ public machine eval_chain_step(
                                                                                                 false -> {
                                                                                                     transition width <= 62u64 {
                                                                                                         true -> {
-                                                                                                            let p2: i64 = pow2_u64_loop(width, 1i64);
-                                                                                                            transition p2 >= 1i64 {
-                                                                                                                true ->
-                                                                                                                    ChainState {
-                                                                                                                        valid: true,
-                                                                                                                        val: p2 - 1i64,
-                                                                                                                        lower: false
-                                                                                                                    },
-                                                                                                                false -> invalid
+                                                                                                            let p2: i64 = pow2_i64(width);
+                                                                                                            ChainState {
+                                                                                                                valid: true,
+                                                                                                                val: p2 - 1i64,
+                                                                                                                lower: false
                                                                                                             }
                                                                                                         },
                                                                                                         false -> invalid

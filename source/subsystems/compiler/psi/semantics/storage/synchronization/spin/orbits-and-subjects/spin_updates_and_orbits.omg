@@ -372,28 +372,17 @@ public machine orbit_additive_decide(
     }
 }
 
-machine msb_mask_loop(
-    v: u64,
-    bit: u64,
-    best: u64
-) -> u64
-    requires bit <= 63u64
-    terminates by 63u64 - bit
-{
-    transition (bit < 63u64) {
-        false -> best,
-        true -> {
-            let b: u64 = 1u64 << bit;
-            transition ((v & b) != 0u64) {
-                true -> {
-                    msb_mask_loop(v, bit + 1u64, b)
-                },
-                false -> {
-                    msb_mask_loop(v, bit + 1u64, best)
-                }
-            }
-        }
-    }
+public machine msb_mask_low63(
+    v: u64
+) -> u64 {
+    let m0: u64 = v & 0x7fffffffffffffffu64;
+    let m1: u64 = m0 | (m0 >> 1u64);
+    let m2: u64 = m1 | (m1 >> 2u64);
+    let m3: u64 = m2 | (m2 >> 4u64);
+    let m4: u64 = m3 | (m3 >> 8u64);
+    let m5: u64 = m4 | (m4 >> 16u64);
+    let m6: u64 = m5 | (m5 >> 32u64);
+    m6 -% (m6 >> 1u64)
 }
 
 machine is_power_of_two(
@@ -439,7 +428,7 @@ public machine orbit_xor_decide(
         false -> {
             let minimum: u64 = bit_clear(sign, m);
             let maximum: u64 = minimum | m;
-            let high: u64 = msb_mask_loop(changed, 0u64, 0u64);
+            let high: u64 = msb_mask_low63(changed);
             let accepts_less: bool = cond_accepts(cond.order, cond.positive, ORD_LESS);
             transition (accepts_less) {
                 true -> {

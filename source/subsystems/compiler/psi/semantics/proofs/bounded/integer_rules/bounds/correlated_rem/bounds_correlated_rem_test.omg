@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -88,4 +87,37 @@ public machine test_naf_weight_and_binary_applied_fast_paths()
     assert_true(|rem|::add_applied_steps(0u64, 9u64) == 1u64);
     assert_true(|rem|::add_applied_steps(10u64, 5u64) == 4u64);
     assert_true(|rem|::add_applied_steps(7u64, 1u64) > 4u64);
+}
+
+machine verify_rem_bitops_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        false -> {},
+        true -> {
+            let single: u64 = 1u64 << bit;
+            assert_true(|rem|::bit_length_u64(single) == bit + 1u64);
+            let low_ones: u64 = 18446744073709551615u64 >>(63u64 - bit);
+            assert_true(|rem|::bit_length_u64(low_ones) == bit + 1u64);
+            assert_true(|rem|::trailing_ones_u64(low_ones) == bit + 1u64);
+            // Clearing bit `bit` from all-ones leaves exactly `bit` trailing ones.
+            assert_true(|rem|::trailing_ones_u64(18446744073709551615u64 ^ single) == bit);
+            verify_rem_bitops_loop(bit + 1u64)
+        }
+    }
+}
+
+public machine test_correlated_rem_binary_search_bit_length_and_trailing_ones()
+    satisfies BoundedBoundsCorrelatedRemTests::run
+    crashes? Trap
+{
+    assert_true(|rem|::bit_length_u64(0u64) == 0u64);
+    assert_true(|rem|::bit_length_u64(18446744073709551615u64) == 64u64);
+    assert_true(|rem|::trailing_ones_u64(0u64) == 0u64);
+    assert_true(|rem|::trailing_ones_u64(18446744073709551615u64) == 64u64);
+    verify_rem_bitops_loop(0u64);
 }
