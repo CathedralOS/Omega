@@ -155,7 +155,9 @@ pub(crate) fn macho_rebase_info_for_segment(
                 relocation.offset
             )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
-        if let Some(prev) = sites.last()
+        if sites.is_empty() {
+            sites.reserve(image.relocation_table.relocations.len());
+        } else if let Some(prev) = sites.last()
             && relocation.offset <= prev.offset
         {
             strictly_increasing = false;

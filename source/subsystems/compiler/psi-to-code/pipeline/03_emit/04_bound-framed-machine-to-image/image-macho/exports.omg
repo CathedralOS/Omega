@@ -462,48 +462,143 @@ public machine encode_export_trie(
         requires count <= 255u64
         ensures result <= 255u64
         reaches none
-        terminates by 255u64 - count
     {
-        transition edge_idx < 1024u64 && count < 255u64 {
-            false -> count,
-            true -> {
-                let e: TrieEdge = scratch.edges[edge_idx];
-                insert_sorted(@mutable scratch.sorted_edges[..], count, e);
-                collect_edges_sorted(scratch, e.next_edge, count + 1u64)
+        let total: u64 = gather_edges(scratch, edge_idx, count);
+        match total > 1u64 && !edges_sorted(@scratch.sorted_edges[..], total, 1u64) {
+            true -> heapsort_edges(@mutable scratch.sorted_edges[..], total),
+            false -> {}
+        };
+        total
+
+        machine gather_edges(
+            scratch: @mutable ExportTrieScratch,
+            cursor: u64,
+            written: u64
+        ) -> u64
+            requires written <= 255u64
+            ensures result <= 255u64
+            reaches none
+            terminates by 255u64 - written
+        {
+            transition cursor < 1024u64 && written < 255u64 {
+                false -> written,
+                true -> {
+                    let e: TrieEdge = scratch.edges[cursor];
+                    scratch.sorted_edges[written] = e;
+                    gather_edges(scratch, e.next_edge, written + 1u64)
+                }
             }
         }
 
-        machine insert_sorted(
+        machine edges_sorted(
+            arr: @[TrieEdge],
+            len: u64,
+            idx: u64
+        ) -> bool
+            requires len <= arr.length && idx >= 1u64 && idx <= len
+            reaches none
+            terminates by len - idx
+        {
+            transition idx < len {
+                false -> true,
+                true ->
+                    match arr[idx - 1u64].byte <= arr[idx].byte {
+                        true -> edges_sorted(arr, len, idx + 1u64),
+                        false -> false
+                    }
+            }
+        }
+
+        machine sift_down_edges(
+            arr: @mutable [TrieEdge],
+            root: u64,
+            heap_len: u64,
+            fuel: u64
+        )
+            requires heap_len <= arr.length && root < heap_len
+            reaches none
+            terminates by fuel
+        {
+            match fuel > 0u64 && root <= 4611686018427387903u64 {
+                true -> {
+                    let doubled: u64 = root + root;
+                    let left: u64 = doubled + 1u64;
+                    match left < heap_len {
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let largest: u64 = match right < heap_len && arr[right].byte > arr[left].byte {
+                                true -> right,
+                                false -> left
+                            };
+                            match arr[largest].byte > arr[root].byte {
+                                true -> {
+                                    let tmp: TrieEdge = arr[root];
+                                    arr[root] = arr[largest];
+                                    arr[largest] = tmp;
+                                    sift_down_edges(arr, largest, heap_len, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        }
+
+        machine heapify_edges(
             arr: @mutable [TrieEdge],
             len: u64,
-            item: TrieEdge
+            remaining: u64
         )
-            requires len < arr.length
+            requires len <= arr.length && remaining <= len
+            reaches none
+            terminates by remaining
+        {
+            match remaining == 0u64 {
+                true -> {},
+                false -> {
+                    let root: u64 = remaining - 1u64;
+                    sift_down_edges(arr, root, len, 64u64);
+                    heapify_edges(arr, len, root)
+                }
+            }
+        }
+
+        machine drain_heap_edges(
+            arr: @mutable [TrieEdge],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            reaches none
+            terminates by heap_len
+        {
+            match heap_len <= 1u64 {
+                true -> {},
+                false -> {
+                    let last: u64 = heap_len - 1u64;
+                    let max_elem: TrieEdge = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = max_elem;
+                    sift_down_edges(arr, 0u64, last, 64u64);
+                    drain_heap_edges(arr, last)
+                }
+            }
+        }
+
+        machine heapsort_edges(
+            arr: @mutable [TrieEdge],
+            len: u64
+        )
+            requires len <= arr.length
             reaches none
         {
-            arr[len] = item;
-            shift(arr, len)
-
-            machine shift(
-                arr: @mutable [TrieEdge],
-                j: u64
-            )
-                requires j < arr.length
-                reaches none
-                terminates by j
-            {
-                transition j > 0u64 {
-                    false -> {},
-                    true ->
-                        match arr[j - 1u64].byte > arr[j].byte {
-                            true -> {
-                                let tmp: TrieEdge = arr[j - 1u64];
-                                arr[j - 1u64] = arr[j];
-                                arr[j] = tmp;
-                                shift(arr, j - 1u64)
-                            },
-                            false -> {}
-                        }
+            match len <= 1u64 {
+                true -> {},
+                false -> {
+                    heapify_edges(arr, len, len / 2u64);
+                    drain_heap_edges(arr, len)
                 }
             }
         }
