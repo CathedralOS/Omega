@@ -1,0 +1,336 @@
+// 1:1 port of `post_alloc_opt/aarch64_arguments.rs`:
+// Recovers the parallel register assignment from a suffix of AArch64 `MOV Xd, Xm`
+// and `MOVZ Xd, #0` tail-call argument moves, eliminates disposable scratch moves
+// and identity copies, and emits each destination after the last use of its old
+// value while preserving cycles and coalesced zero-width evidence slots.
+
+use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+
+public const A64_COPY_ZERO: u8 = 31u8;
+const A64_MOV_REG: u32 = 0xaa00_03e0u32;
+const A64_MOV_ZERO: u32 = 0xd280_0000u32;
+const A64_CALLER_SAVED_X0_X17: u32 = 0x0003_ffffu32;
+
+public data A64CopyPair [copy] {
+    matched: bool;
+    destination: u8;
+    source: u8;
+}
+
+// 1:1 port of `aarch64_arguments::return_scratch` + `disposable`.
+// Returns the bitmask of AArch64 X0..X17 registers that the callee ABI permits
+// clobbering and that carry neither return locations nor parameter inputs.
+public machine disposable_scratch_mask(
+    is_aapcs64: bool,
+    ordinary_clobber_x_mask: u32,
+    result_x_mask: u32,
+    parameter_x_mask: u32
+) -> u32 {
+    match is_aapcs64 {
+        false -> 0u32,
+        true -> {
+            let scratch: u32 = ordinary_clobber_x_mask & A64_CALLER_SAVED_X0_X17;
+            let live_mask: u32 = result_x_mask | parameter_x_mask;
+            scratch & (live_mask ^ 0xffff_ffffu32)
+        }
+    }
+}
+
+// 1:1 port of `aarch64_arguments::copy`.
+public machine decode_tail_copy(
+    word: u32
+) -> A64CopyPair {
+    let dest: u32 = word & 31u32;
+    match dest == 31u32 {
+        true -> A64CopyPair { matched: false, destination: 0u8, source: 0u8 },
+        false ->
+            match {
+                (word & 0xffe0_ffe0u32) == A64_MOV_REG -> A64CopyPair {
+                        matched: true,
+                        destination: dest as u8,
+                        source: ((word >> 16u32) & 31u32) as u8
+                    },
+                (word & 0xffff_ffe0u32) == A64_MOV_ZERO -> A64CopyPair {
+                        matched: true,
+                        destination: dest as u8,
+                        source: A64_COPY_ZERO
+                    },
+                _ -> A64CopyPair { matched: false, destination: 0u8, source: 0u8 }
+            }
+    }
+}
+
+// Encodes `MOVZ Xd, #0` when `source == A64_COPY_ZERO`, or `MOV Xd, Xm` otherwise.
+public machine encode_tail_copy(
+    destination: u8,
+    source: u8
+) -> u32 {
+    let d: u32 = (destination as u32) & 31u32;
+    match source == A64_COPY_ZERO {
+        true -> A64_MOV_ZERO | d,
+        false -> A64_MOV_REG | (((source as u32) & 31u32) <<% 16u32) | d
+    }
+}
+
+data CollectResult [copy] {
+    ok: bool;
+    pending: u32;
+    original_length: u64;
+}
+
+data ReadyScanResult [copy] {
+    pending: u32;
+    blocked: u32;
+}
+
+data EmitScheduleResult [copy] {
+    pending: u32;
+    length: u64;
+}
+
+machine lowest_set_bit_u32(
+    mask: u32,
+    bit_idx: u64
+) -> u64
+    requires bit_idx <= 32u64
+    ensures result <= 32u64
+    terminates by 32u64 - bit_idx
+{
+    transition bit_idx < 32u64 {
+        false -> 32u64,
+        true ->
+            match (mask & (1u32 <<% (bit_idx as u32))) != 0u32 {
+                true -> bit_idx,
+                false -> lowest_set_bit_u32(mask, bit_idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `aarch64_arguments::reschedule`.
+// Non-elided words in `words` must all be `MOV Xd, Xm` or `MOVZ Xd, #0`; already-elided
+// slots (`WORD_ELIDED`) are preserved empty in place. Returns `true` iff a strictly
+// shorter acyclic schedule was written back into `words`.
+public machine reschedule_tail_copies(
+    words: @mutable [u32],
+    scratch_mask: u32
+) -> bool {
+    mutable origin: [u8; 32] = [
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8,
+        20u8,
+        21u8,
+        22u8,
+        23u8,
+        24u8,
+        25u8,
+        26u8,
+        27u8,
+        28u8,
+        29u8,
+        30u8,
+        31u8
+    ];
+    let collected: CollectResult = collect_origins_loop(@words[..], 0u64, @mutable origin[..], 0u32, 0u64);
+    match !collected.ok || collected.original_length < 2u64 {
+        true -> false,
+        false -> {
+            let masked_pending: u32 = collected.pending & (scratch_mask ^ 0xffff_ffffu32);
+            mutable uses: [u8; 32];
+            let scanned: ReadyScanResult = scan_pending_uses_loop(@origin[..], masked_pending, 0u64, masked_pending, 0u32, @mutable uses[..]);
+            let ready_init: u32 = scanned.pending & (scanned.blocked ^ 0xffff_ffffu32);
+            mutable schedule: [u32; 31];
+            let emitted: EmitScheduleResult = emit_schedule_loop(
+                @origin[..],
+                @mutable uses[..],
+                @mutable schedule[..],
+                scanned.pending,
+                ready_init,
+                0u64,
+                31u64
+            );
+            match emitted.pending != 0u32 || emitted.length >= collected.original_length {
+                true -> false,
+                false -> {
+                    write_back_loop(words, @schedule[..], emitted.length, 0u64, 0u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine collect_origins_loop(
+        ws: @[u32],
+        idx: u64,
+        origin_map: @mutable [u8],
+        pending_acc: u32,
+        orig_len: u64
+    ) -> CollectResult
+        requires origin_map.length == 32u64 && idx <= ws.length && orig_len <= idx
+        terminates by ws.length - idx
+    {
+        transition idx < ws.length {
+            false -> CollectResult { ok: true, pending: pending_acc, original_length: orig_len },
+            true -> {
+                let w: u32 = ws[idx];
+                match w == |ldp|::WORD_ELIDED {
+                    true -> collect_origins_loop(ws, idx + 1u64, origin_map, pending_acc, orig_len),
+                    false -> {
+                        let cp: A64CopyPair = decode_tail_copy(w);
+                        match cp.matched && cp.destination < 31u8 && cp.source < 32u8 {
+                            false -> CollectResult { ok: false, pending: 0u32, original_length: 0u64 },
+                            true -> {
+                                let dst64: u64 = cp.destination as u64;
+                                let src64: u64 = cp.source as u64;
+                                origin_map[dst64] = origin_map[src64];
+                                let next_pending: u32 = pending_acc | (1u32 <<% (cp.destination as u32));
+                                collect_origins_loop(ws, idx + 1u64, origin_map, next_pending, orig_len + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_pending_uses_loop(
+        origin_map: @[u8],
+        initial_pending: u32,
+        dest: u64,
+        pending_acc: u32,
+        blocked_acc: u32,
+        uses_out: @mutable [u8]
+    ) -> ReadyScanResult
+        requires origin_map.length == 32u64 && uses_out.length == 32u64 && dest <= 31u64
+        terminates by 31u64 - dest
+    {
+        transition dest < 31u64 {
+            false -> ReadyScanResult { pending: pending_acc, blocked: blocked_acc },
+            true -> {
+                let dbit: u32 = 1u32 <<% (dest as u32);
+                match (initial_pending & dbit) == 0u32 {
+                    true -> scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, blocked_acc, uses_out),
+                    false -> {
+                        let src: u64 = origin_map[dest] as u64;
+                        match src == dest {
+                            true -> {
+                                let next_pending: u32 = pending_acc & (dbit ^ 0xffff_ffffu32);
+                                scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, next_pending, blocked_acc, uses_out)
+                            },
+                            false ->
+                                match src < 32u64 {
+                                    true -> {
+                                        let cur_uses: u8 = uses_out[src];
+                                        let next_uses: u8 = match cur_uses < 255u8 {
+                                            true -> cur_uses + 1u8,
+                                            false -> 255u8
+                                        };
+                                        uses_out[src] = next_uses;
+                                        let next_blocked: u32 = blocked_acc | (1u32 <<% (src as u32));
+                                        scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, next_blocked, uses_out)
+                                    },
+                                    false -> scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, blocked_acc, uses_out)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_schedule_loop(
+        origin_map: @[u8],
+        uses_arr: @mutable [u8],
+        sched_out: @mutable [u32],
+        pending_mask: u32,
+        ready_mask: u32,
+        written: u64,
+        fuel: u64
+    ) -> EmitScheduleResult
+        requires origin_map.length == 32u64 && uses_arr.length == 32u64 && sched_out.length == 31u64
+        requires written <= 31u64 && fuel <= 31u64 && written + fuel <= 31u64
+        ensures result.length <= 31u64
+        terminates by fuel
+    {
+        transition fuel > 0u64 && ready_mask != 0u32 {
+            false -> EmitScheduleResult { pending: pending_mask, length: written },
+            true -> {
+                let dest: u64 = lowest_set_bit_u32(ready_mask, 0u64);
+                transition dest < 31u64 && written < 31u64 {
+                    false -> EmitScheduleResult { pending: pending_mask, length: written },
+                    true -> {
+                        let dbit: u32 = 1u32 <<% (dest as u32);
+                        let src_u8: u8 = origin_map[dest];
+                        let src: u64 = src_u8 as u64;
+                        let next_ready_base: u32 = ready_mask & (dbit ^ 0xffff_ffffu32);
+                        let next_pending: u32 = pending_mask & (dbit ^ 0xffff_ffffu32);
+                        sched_out[written] = encode_tail_copy(dest as u8, src_u8);
+                        let next_ready: u32 = match src < 32u64 {
+                            false -> next_ready_base,
+                            true -> {
+                                let cur_u: u8 = uses_arr[src];
+                                let dec_u: u8 = match cur_u > 0u8 {
+                                    true -> cur_u - 1u8,
+                                    false -> 0u8
+                                };
+                                uses_arr[src] = dec_u;
+                                match dec_u == 0u8 {
+                                    true -> next_ready_base | (next_pending & (1u32 <<% (src as u32))),
+                                    false -> next_ready_base
+                                }
+                            }
+                        };
+                        emit_schedule_loop(origin_map, uses_arr, sched_out, next_pending, next_ready, written + 1u64, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_back_loop(
+        ws: @mutable [u32],
+        sched: @[u32],
+        sched_len: u64,
+        idx: u64,
+        non_empty_idx: u64
+    )
+        requires sched_len <= sched.length && idx <= ws.length && non_empty_idx <= idx
+        terminates by ws.length - idx
+    {
+        transition idx < ws.length {
+            false -> {},
+            true ->
+                match ws[idx] == |ldp|::WORD_ELIDED {
+                    true -> write_back_loop(ws, sched, sched_len, idx + 1u64, non_empty_idx),
+                    false -> {
+                        match non_empty_idx < sched_len {
+                            true -> {
+                                ws[idx] = sched[non_empty_idx];
+                            },
+                            false -> {
+                                ws[idx] = |ldp|::WORD_ELIDED;
+                            }
+                        };
+                        write_back_loop(ws, sched, sched_len, idx + 1u64, non_empty_idx + 1u64)
+                    }
+                }
+        }
+    }
+}

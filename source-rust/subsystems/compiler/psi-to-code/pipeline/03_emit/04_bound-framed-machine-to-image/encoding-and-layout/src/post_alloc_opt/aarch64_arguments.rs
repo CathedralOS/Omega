@@ -40,6 +40,9 @@ pub(super) fn shorten_tail_copies(
         {
             continue;
         }
+        if body.len() < 2 {
+            continue;
+        }
         foreign_sites.populate_from_rows(body);
         let count = body
             .iter()
@@ -124,21 +127,25 @@ fn reschedule(rows: &mut [Row], scratch: u32) -> bool {
         origin[destination] = origin[source];
         pending |= 1 << destination;
     }
+    if original_length < 2 {
+        return false;
+    }
     pending &= !scratch;
     let mut uses = [0u8; 32];
-    for (destination, &source) in origin.iter().enumerate() {
+    let mut blocked = 0u32;
+    let mut scan = pending;
+    while scan != 0 {
+        let destination = scan.trailing_zeros() as usize;
+        scan &= scan - 1;
+        let source = origin[destination];
         if source == destination {
             pending &= !(1 << destination);
-        } else if pending & (1 << destination) != 0 {
+        } else {
             uses[source] += 1;
+            blocked |= 1 << source;
         }
     }
-    let mut ready = pending;
-    for (register, &count) in uses.iter().enumerate() {
-        if count != 0 {
-            ready &= !(1 << register);
-        }
-    }
+    let mut ready = pending & !blocked;
     let mut schedule = [0u32; 31];
     let mut length = 0;
     while ready != 0 {

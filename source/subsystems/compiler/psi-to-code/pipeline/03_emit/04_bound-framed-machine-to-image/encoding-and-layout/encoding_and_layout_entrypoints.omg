@@ -14,6 +14,7 @@ use branches/x86_branch_relaxation.omg as br;
 use encoding/publication_and_control_encoding.omg as pce;
 use layout/ordinary_order.omg as oo;
 use layout/text_placement.omg as tplace;
+use post_alloc_opt/aarch64_arguments.omg as aarg;
 use post_alloc_opt/aarch64_arithmetic.omg as aa;
 use post_alloc_opt/aarch64_ldpstp.omg as ldp;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
@@ -81,6 +82,22 @@ public machine el_text_section_alignment(
     arch: u8
 ) -> u64 {
     |tplace|::text_section_alignment(arch)
+}
+
+public machine el_aarch64_disposable_scratch_mask(
+    is_aapcs64: bool,
+    ordinary_clobber_x_mask: u32,
+    result_x_mask: u32,
+    parameter_x_mask: u32
+) -> u32 {
+    |aarg|::disposable_scratch_mask(is_aapcs64, ordinary_clobber_x_mask, result_x_mask, parameter_x_mask)
+}
+
+public machine el_aarch64_reschedule_tail_copies(
+    words: @mutable [u32],
+    scratch_mask: u32
+) -> bool {
+    |aarg|::reschedule_tail_copies(words, scratch_mask)
 }
 
 public machine el_aarch64_fold_register_operations(
