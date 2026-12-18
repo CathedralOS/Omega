@@ -30,3 +30,84 @@ public machine owned_structure_claims_compare_claim_paths(
 {
     |fcc|::compare_claim_paths(a, b)
 }
+
+public machine owned_structure_claims_type_contains_claim_csr(
+    nodes: @[|cri|::TypeNodeSpan],
+    children: @[u64],
+    root: u64,
+    path: @mutable [|cri|::ClaimFrame],
+    color: @mutable [u8]
+) -> |cri|::RosterOutcome {
+    |cri|::type_contains_claim_csr(nodes, children, root, path, color)
+}
+
+public machine owned_structure_claims_zero_establishes_linear_csr(
+    nodes: @[|cri|::TypeNodeSpan],
+    children: @[u64],
+    root: u64,
+    worklist: @mutable [u64],
+    seen: @mutable [u8]
+) -> bool {
+    |cri|::zero_establishes_linear_csr(nodes, children, root, worklist, seen)
+}
+
+public machine owned_structure_claims_path_starts_with_slice(
+    full: @[u64],
+    prefix: @[u64]
+) -> bool {
+    |ctc|::path_starts_with_slice(full, prefix)
+}
+
+public machine owned_structure_claims_paths_may_overlap_slice(
+    a: @[u64],
+    b: @[u64]
+) -> bool {
+    |ctc|::claim_paths_may_overlap_slice(a, b)
+}
+
+public machine owned_structure_claims_return_matches_catalog_slice(
+    catalogue: @[|ctc|::CatalogEntry],
+    bindings: @[|ctc|::ReturnBinding],
+    seen: @mutable [u8]
+) -> bool {
+    |ctc|::return_matches_catalog_slice(catalogue, bindings, seen)
+}
+
+public machine owned_structure_claims_compare_claim_path_slices(
+    a: @[u64],
+    b: @[u64]
+) -> i8 {
+    |fcc|::compare_claim_path_slices(a, b)
+}
+
+public machine owned_structure_claims_canonicalize_claim_catalogue_csr(
+    pool: @[u64],
+    paths: @mutable [|fcc|::ClaimPathSpan],
+    len: u64,
+    maximum: u64
+) -> |fcc|::CanonicalCatalogueResult
+    requires len <= paths.length
+{
+    |fcc|::canonicalize_claim_catalogue_csr(pool, paths, len, maximum)
+}
+
+public machine owned_structure_claims_sorted_catalogue_has_overlap_csr(
+    pool: @[u64],
+    paths: @[|fcc|::ClaimPathSpan],
+    len: u64
+) -> bool
+    requires len <= paths.length
+{
+    |fcc|::sorted_catalogue_has_overlap_csr(pool, paths, len)
+}
+
+public machine owned_structure_claims_catalogue_contains_path_csr(
+    pool: @[u64],
+    expected: @[|fcc|::ClaimPathSpan],
+    len: u64,
+    target: @[u64]
+) -> bool
+    requires len <= expected.length
+{
+    |fcc|::catalogue_contains_path_csr(pool, expected, len, target)
+}
