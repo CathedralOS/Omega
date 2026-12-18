@@ -88,3 +88,34 @@ public machine count_initial_ready_sccs(
 ) -> u64 {
     |wf|::count_initial_ready_sccs(remaining_callees, scc_count)
 }
+
+public machine forwarded_arg_targets_init(
+    cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+    offsets: @mutable [u32]
+) -> bool {
+    |wf|::forwarded_arg_targets_init(cursor, offsets)
+}
+
+public machine forwarded_arg_targets_push(
+    cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+    targets: @mutable [|wf|::ForwardedArgTarget],
+    target: |wf|::ForwardedArgTarget
+) -> bool {
+    |wf|::forwarded_arg_targets_push(cursor, targets, target)
+}
+
+public machine forwarded_arg_targets_finish_slot(
+    cursor: @mutable |wf|::ForwardedArgTargetsCursor,
+    offsets: @mutable [u32],
+    targets: @mutable [|wf|::ForwardedArgTarget]
+) -> bool {
+    |wf|::forwarded_arg_targets_finish_slot(cursor, offsets, targets)
+}
+
+public machine forwarded_arg_targets_slot_span(
+    cursor: @|wf|::ForwardedArgTargetsCursor,
+    offsets: @[u32],
+    callee_formal: u32
+) -> |wf|::ForwardedArgSlotSpan {
+    |wf|::forwarded_arg_targets_slot_span(cursor, offsets, callee_formal)
+}
