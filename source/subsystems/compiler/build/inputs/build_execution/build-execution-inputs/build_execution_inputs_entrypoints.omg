@@ -10,6 +10,7 @@ use {compiler_build_inputs_source_consumption}/source_consumption.omg as sc;
 use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
 use {build_inputs}/dependency_graph.omg as graph;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {wire}/hashes/digest_encoder.omg as dde;
@@ -178,6 +179,198 @@ public machine bei_local_sources_begin(
     imports: @mutable |bei_imp|::EntryImports
 ) -> bool {
     |bei_loc|::begin(path, imports)
+}
+
+public machine bei_local_sources_begin_slices(
+    path: @[u8],
+    header: @mutable |bei_imp|::EntryImportsHeader,
+    paths: @mutable [u8]
+) -> bool {
+    |bei_loc|::begin_slices(path, header, paths)
+}
+
+public machine bei_local_sources_request_slices(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    header: @mutable |bei_imp|::EntryImportsHeader,
+    edges_buf: @mutable [|bei_imp|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|bei_imp|::PendingPackage]
+) -> bool {
+    |bei_loc|::request_slices(source, source_id, generation, root, members, ordinal, header, edges_buf, paths, local_paths, owners, packages_buf)
+}
+
+public machine bei_local_sources_prepare_slices(
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |bei_ps|::PreparedSourcesHeader
+) -> bool {
+    |bei_loc|::prepare_slices(requests, request_edges, request_local_paths, request_owners, request_paths, files, bytes, imports_out, output)
+}
+
+public machine bei_local_sources_assemble_slices(
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|bei_imp|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |bei_ps|::PreparedSourcesHeader
+) -> bool {
+    |bei_loc|::assemble_slices(
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output
+    )
+}
+
+public machine bei_local_sources_assemble_package_slices(
+    key: |provenance|::PackageKeyIdentity,
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|bei_imp|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |bei_ps|::PreparedSourcesHeader
+) -> bool {
+    |bei_loc|::assemble_package_slices(
+        key,
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output
+    )
+}
+
+public machine bei_local_sources_assemble_product_slices(
+    root: |provenance|::PackageKeyIdentity,
+    packages: @[|graph|::PackageKeyDigest],
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|bei_imp|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |bei_ps|::PreparedSourcesHeader
+) -> bool {
+    |bei_loc|::assemble_product_slices(
+        root,
+        packages,
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        count,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output
+    )
+}
+
+public machine bei_local_sources_assemble_member_slices(
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    request_local_paths: @[|custody|::TextSpan],
+    request_owners: @[u64],
+    request_paths: @[u8],
+    request_package_capacity: u64,
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    used: u64,
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|bei_imp|::Occurrence],
+    expanded: @mutable [bool],
+    imports_out: @mutable [|sources|::SourceImportBinding],
+    output: @mutable |bei_ps|::PreparedSourcesHeader
+) -> bool {
+    |bei_loc|::assemble_member_slices(
+        requests,
+        request_edges,
+        request_local_paths,
+        request_owners,
+        request_paths,
+        request_package_capacity,
+        files,
+        bytes,
+        used,
+        selection_active,
+        selection_edges,
+        expanded,
+        imports_out,
+        output
+    )
+}
+
+public machine bei_prepared_sources_header_empty(
+) -> |bei_ps|::PreparedSourcesHeader {
+    |bei_ps|::prepared_sources_header_empty()
 }
 
 public machine bei_bind_prelude(

@@ -243,6 +243,25 @@ machine activate_units(
     }
 }
 
+public data PreparedSourcesHeader [copy] {
+    units: PreludeSources;
+    roots: |sources|::SourceRoots;
+    file_count: u64;
+    byte_count: u64;
+    import_count: u64;
+}
+
+public machine prepared_sources_header_empty(
+) -> PreparedSourcesHeader {
+    PreparedSourcesHeader {
+        units: PreludeSources { .. },
+        roots: |sources|::SourceRoots { .. },
+        file_count: 0u64,
+        byte_count: 0u64,
+        import_count: 0u64
+    }
+}
+
 public data PreparedSources [copy] {
     units: PreludeSources;
     roots: |sources|::SourceRoots;

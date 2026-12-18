@@ -1576,3 +1576,450 @@ public machine test_build_imports_unbounded_slices_beyond_capacity()
         true
     ));
 }
+
+machine fill_short_stem_5(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length >= 5u64 && idx < 1000u64
+{
+    buf[0u64] = 102u8;
+    buf[1u64] = 95u8;
+    buf[2u64] = ((idx / 100u64) as u8) + 48u8;
+    buf[3u64] = (((idx / 10u64) % 10u64) as u8) + 48u8;
+    buf[4u64] = ((idx % 10u64) as u8) + 48u8;
+}
+
+machine copy_bytes_slice_bei(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires idx <= src.length && dst_off <= dst.length && src.length <= dst.length - dst_off
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[dst_off + idx] = src[idx];
+            copy_bytes_slice_bei(dst, dst_off, src, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine request_many_standalone_loop(
+    header: @mutable |authored|::EntryImportsHeader,
+    edges_buf: @mutable [|authored|::Occurrence],
+    paths: @mutable [u8],
+    local_paths: @mutable [|custody|::TextSpan],
+    owners: @mutable [u64],
+    packages_buf: @mutable [|authored|::PendingPackage],
+    ordinal_base: u64,
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= 100u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            mutable stem: [u8; 5];
+            fill_short_stem_5(@mutable stem[..], idx);
+            let members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 } })];
+            let ok: bool = |bei_ep|::bei_local_sources_request_slices(
+                @stem[..],
+                0u64,
+                1u32,
+                |ids|::ident_missing(),
+                @members[..],
+                ordinal_base +| idx,
+                header,
+                edges_buf,
+                paths,
+                local_paths,
+                owners,
+                packages_buf
+            );
+            transition ok {
+                false -> false,
+                true -> request_many_standalone_loop(header, edges_buf, paths, local_paths, owners, packages_buf, ordinal_base, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine populate_local_files_loop(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    used: u64,
+    local_paths: @[|custody|::TextSpan],
+    req_paths: @[u8],
+    has_pkg: bool,
+    pkg_key: |provenance|::PackageKeyIdentity,
+    idx: u64,
+    local_count: u64
+) -> u64
+    requires used <= pool.length && idx <= local_count && local_count <= local_paths.length && files.length >= 1u64 && local_count <= files.length - 1u64
+    ensures result <= pool.length
+    terminates by local_count - idx
+{
+    transition idx == local_count {
+        true -> used,
+        false -> {
+            let sp: |custody|::TextSpan = local_paths[idx];
+            transition sp.start <= req_paths.length && sp.len <= req_paths.length - sp.start && used <= pool.length && sp.len <= pool.length - used {
+                false -> 0u64,
+                true -> {
+                    let path_slice: @[u8] = @req_paths[sp.start..sp.start + sp.len];
+                    copy_bytes_slice_bei(pool, used, path_slice, 0u64);
+                    mutable row: |custody|::SourceFile;
+                    row.source_id.index = idx + 1u64;
+                    row.origin = |custody|::SOURCE_ORIGIN_USER;
+                    row.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+                    row.resolution_stratum = |custody|::STRATUM_BASE;
+                    row.has_package_identity = has_pkg;
+                    row.package_identity = pkg_key;
+                    row.path = |custody|::TextSpan { start: used, len: sp.len };
+                    row.source = |custody|::TextSpan { start: used, len: 0u64 };
+                    files[idx + 1u64] = row;
+                    populate_local_files_loop(files, pool, used + sp.len, local_paths, req_paths, has_pkg, pkg_key, idx + 1u64, local_count)
+                }
+            }
+        }
+    }
+}
+
+public machine test_local_sources_unbounded_slices_beyond_capacity()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    // 1. Scale beyond SRC_MAX_FILES (64) AND IMPORT_CAPACITY (128):
+    //    entry "main.omg" + 70 distinct local files = 71 files (> 64),
+    //    imported twice each -> 140 import edges (> 128, ordinals 0..139).
+    mutable hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable req_edges: [|authored|::Occurrence; 160];
+    mutable req_paths: [u8; 2048];
+    mutable req_local_paths: [|custody|::TextSpan; 80];
+    mutable req_owners: [u64; 80];
+    mutable req_pkgs: [|authored|::PendingPackage; 4];
+
+    require_true(|bei_ep|::bei_local_sources_begin_slices("main.omg", @mutable hdr, @mutable req_paths[..]));
+    require_true(hdr.entry_length == 8u64 && hdr.used == 8u64);
+    require_true(request_many_standalone_loop(
+        @mutable hdr,
+        @mutable req_edges[..],
+        @mutable req_paths[..],
+        @mutable req_local_paths[..],
+        @mutable req_owners[..],
+        @mutable req_pkgs[..],
+        0u64,
+        0u64,
+        70u64
+    ));
+    require_true(request_many_standalone_loop(
+        @mutable hdr,
+        @mutable req_edges[..],
+        @mutable req_paths[..],
+        @mutable req_local_paths[..],
+        @mutable req_owners[..],
+        @mutable req_pkgs[..],
+        70u64,
+        0u64,
+        70u64
+    ));
+    require_true(hdr.local_count == 70u64 && hdr.count == 140u64);
+
+    // Populate 71 user files (entry + 70 locals).
+    mutable files: [|custody|::SourceFile; 80];
+    mutable pool: [u8; 2048];
+    let entry_name: @[u8] = "main.omg";
+    copy_bytes_slice_bei(@mutable pool[..], 0u64, entry_name, 0u64);
+    files[0u64].source_id.index = 0u64;
+    files[0u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0u64].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    files[0u64].resolution_stratum = |custody|::STRATUM_BASE;
+    files[0u64].path = |custody|::TextSpan { start: 0u64, len: 8u64 };
+    files[0u64].source = |custody|::TextSpan { start: 0u64, len: 0u64 };
+    let zero_key: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    let pool_used: u64 = populate_local_files_loop(
+        @mutable files[..],
+        @mutable pool[..],
+        8u64,
+        @req_local_paths[..],
+        @req_paths[..],
+        false,
+        zero_key,
+        0u64,
+        70u64
+    );
+    require_true(pool_used == 8u64 + 70u64 * 9u64);
+
+    // 1a. prepare_slices handles 71 files and 140 edges cleanly.
+    mutable imports_out: [|sources|::SourceImportBinding; 160];
+    mutable prep_hdr: |prelude|::PreparedSourcesHeader = |bei_ep|::bei_prepared_sources_header_empty();
+    require_true(|bei_ep|::bei_local_sources_prepare_slices(
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        @files[..71u64],
+        @pool[..pool_used],
+        @mutable imports_out[..],
+        @mutable prep_hdr
+    ));
+    require_true(prep_hdr.file_count == 71u64 && prep_hdr.byte_count == pool_used && prep_hdr.import_count == 140u64);
+    require_true(imports_out[0u64].importer_source_id == 0u64 && imports_out[0u64].import_ordinal == 0u64 && imports_out[0u64].declaration_source_id == 1u64);
+    require_true(imports_out[69u64].importer_source_id == 0u64 && imports_out[69u64].import_ordinal == 69u64 && imports_out[69u64].declaration_source_id == 70u64);
+    require_true(imports_out[139u64].importer_source_id == 0u64 && imports_out[139u64].import_ordinal == 139u64 && imports_out[139u64].declaration_source_id == 70u64);
+
+    // 1b. assemble_slices handles 71 files and 140 edges on poisoned dirty scratch.
+    mutable sel_active: [bool; |authored|::CATALOG_FILE_COUNT];
+    mutable sel_expanded: [bool; |authored|::CATALOG_FILE_COUNT];
+    poison_bools_bei(@mutable sel_active[..], true, 0u64);
+    poison_bools_bei(@mutable sel_expanded[..], true, 0u64);
+    mutable sel_edges: [|authored|::Occurrence; 200];
+    mutable asm_hdr: |prelude|::PreparedSourcesHeader = |bei_ep|::bei_prepared_sources_header_empty();
+    require_true(|bei_ep|::bei_local_sources_assemble_slices(
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        71u64,
+        @mutable pool[..],
+        pool_used,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 71u64 && asm_hdr.byte_count == pool_used && asm_hdr.import_count == 140u64);
+    require_true(imports_out[139u64].import_ordinal == 139u64 && imports_out[139u64].declaration_source_id == 70u64);
+
+    // 2. Package / Product / Member slice entrypoints.
+    mutable pkg_key: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    pkg_key.digest[0u64] = 42u8;
+    files[0u64].has_package_identity = true;
+    files[0u64].package_identity = pkg_key;
+    let pkg_used: u64 = populate_local_files_loop(@mutable files[..], @mutable pool[..], 8u64, @req_local_paths[..], @req_paths[..], true, pkg_key, 0u64, 70u64);
+    require_true(pkg_used == pool_used);
+    require_true(|bei_ep|::bei_local_sources_assemble_package_slices(
+        pkg_key,
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        71u64,
+        @mutable pool[..],
+        pkg_used,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 71u64 && asm_hdr.import_count == 140u64);
+
+    let closed_pkgs: [|dg|::PackageKeyDigest; 1] = [|dg|::PackageKeyDigest { bytes: pkg_key.digest }];
+    require_true(|bei_ep|::bei_local_sources_assemble_product_slices(
+        pkg_key,
+        @closed_pkgs[..],
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        71u64,
+        @mutable pool[..],
+        pkg_used,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 71u64 && asm_hdr.import_count == 140u64);
+
+    // Member with zero local imports succeeds on entry 0.
+    mutable mem_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable mem_paths: [u8; 64];
+    require_true(|bei_ep|::bei_local_sources_begin_slices("main.omg", @mutable mem_hdr, @mutable mem_paths[..]));
+    require_true(|bei_ep|::bei_local_sources_assemble_member_slices(
+        mem_hdr,
+        @req_edges[0u64..0u64],
+        @req_local_paths[0u64..0u64],
+        @req_owners[0u64..0u64],
+        @mem_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        @mutable pool[..],
+        8u64,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 1u64 && asm_hdr.import_count == 0u64);
+
+    // 3. Exact parity with legacy assemble/prepare on a small standalone graph.
+    mutable leg_imp: |authored|::EntryImports;
+    |bei_ep|::bei_reset_imports(@mutable leg_imp);
+    require_true(|local_sources|::begin("main.omg", @mutable leg_imp));
+    let m_util: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 } })];
+    require_true(|local_sources|::request("util", 0u64, 1u32, |ids|::ident_missing(), @m_util[..], 0u64, @mutable leg_imp));
+    mutable sl_hdr: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable sl_edges: [|authored|::Occurrence; 4];
+    mutable sl_paths: [u8; 64];
+    mutable sl_lpaths: [|custody|::TextSpan; 4];
+    mutable sl_owners: [u64; 4];
+    require_true(|bei_ep|::bei_local_sources_begin_slices("main.omg", @mutable sl_hdr, @mutable sl_paths[..]));
+    require_true(|bei_ep|::bei_local_sources_request_slices(
+        "util",
+        0u64,
+        1u32,
+        |ids|::ident_missing(),
+        @m_util[..],
+        0u64,
+        @mutable sl_hdr,
+        @mutable sl_edges[..],
+        @mutable sl_paths[..],
+        @mutable sl_lpaths[..],
+        @mutable sl_owners[..],
+        @mutable req_pkgs[..]
+    ));
+    mutable pfiles: [|custody|::SourceFile; 4];
+    mutable ppool: [u8; 64];
+    copy_bytes_slice_bei(@mutable ppool[..], 0u64, "main.omg", 0u64);
+    copy_bytes_slice_bei(@mutable ppool[..], 8u64, "util.omg", 0u64);
+    pfiles[0u64].source_id.index = 0u64;
+    pfiles[0u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    pfiles[0u64].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    pfiles[0u64].resolution_stratum = |custody|::STRATUM_BASE;
+    pfiles[0u64].path = |custody|::TextSpan { start: 0u64, len: 8u64 };
+    pfiles[1u64].source_id.index = 1u64;
+    pfiles[1u64].origin = |custody|::SOURCE_ORIGIN_USER;
+    pfiles[1u64].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    pfiles[1u64].resolution_stratum = |custody|::STRATUM_BASE;
+    pfiles[1u64].path = |custody|::TextSpan { start: 8u64, len: 8u64 };
+    mutable leg_out: |prelude|::PreparedSources;
+    require_true(|local_sources|::assemble(@leg_imp, @mutable pfiles[..], 2u64, @mutable ppool[..], 16u64, @mutable leg_out));
+    require_true(|bei_ep|::bei_local_sources_assemble_slices(
+        sl_hdr,
+        @sl_edges[..],
+        @sl_lpaths[..],
+        @sl_owners[..],
+        @sl_paths[..],
+        req_pkgs.length,
+        @mutable pfiles[..],
+        2u64,
+        @mutable ppool[..],
+        16u64,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(leg_out.file_count == asm_hdr.file_count && leg_out.byte_count == asm_hdr.byte_count && leg_out.import_count == asm_hdr.import_count);
+    require_true(leg_out.imports[0u64].importer_source_id == imports_out[0u64].importer_source_id && leg_out.imports[0u64].import_ordinal == imports_out[0u64].import_ordinal
+        && leg_out.imports[0u64].declaration_source_id == imports_out[0u64].declaration_source_id);
+
+    // 4. Fail-closed negative twins.
+    // 4a. begin_slices refuses non-empty header and undersized paths slice.
+    require_true(!|bei_ep|::bei_local_sources_begin_slices("main.omg", @mutable sl_hdr, @mutable sl_paths[..]));
+    mutable empty_hdr2: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
+    mutable tiny_p: [u8; 4];
+    require_true(!|bei_ep|::bei_local_sources_begin_slices("main.omg", @mutable empty_hdr2, @mutable tiny_p[..]));
+
+    // 4b. Undersized imports_out in prepare_slices fails closed and clears output.
+    files[0u64].has_package_identity = false;
+    files[0u64].package_identity = zero_key;
+    _ = populate_local_files_loop(@mutable files[..], @mutable pool[..], 8u64, @req_local_paths[..], @req_paths[..], false, zero_key, 0u64, 70u64);
+    require_true(!|bei_ep|::bei_local_sources_prepare_slices(
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        @files[..71u64],
+        @pool[..pool_used],
+        @mutable imports_out[0u64..100u64],
+        @mutable prep_hdr
+    ));
+    require_true(prep_hdr.file_count == 0u64 && prep_hdr.import_count == 0u64);
+
+    // 4c. Undersized selection_edges in assemble_slices fails closed and clears output.
+    require_true(!|bei_ep|::bei_local_sources_assemble_slices(
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        71u64,
+        @mutable pool[..],
+        pool_used,
+        @mutable sel_active[..],
+        @mutable sel_edges[0u64..100u64],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 0u64 && asm_hdr.import_count == 0u64);
+
+    // 4d. assemble_member_slices refuses local imports.
+    require_true(!|bei_ep|::bei_local_sources_assemble_member_slices(
+        sl_hdr,
+        @sl_edges[..],
+        @sl_lpaths[..],
+        @sl_owners[..],
+        @sl_paths[..],
+        req_pkgs.length,
+        @mutable pfiles[..],
+        @mutable ppool[..],
+        16u64,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 0u64 && asm_hdr.import_count == 0u64);
+
+    // 4e. assemble_product_slices refuses root package absent from closed package set.
+    mutable other_key: |provenance|::PackageKeyIdentity = |provenance|::package_key_zero();
+    other_key.digest[0u64] = 99u8;
+    require_true(!|bei_ep|::bei_local_sources_assemble_product_slices(
+        other_key,
+        @closed_pkgs[..],
+        hdr,
+        @req_edges[..],
+        @req_local_paths[..],
+        @req_owners[..],
+        @req_paths[..],
+        req_pkgs.length,
+        @mutable files[..],
+        71u64,
+        @mutable pool[..],
+        pool_used,
+        @mutable sel_active[..],
+        @mutable sel_edges[..],
+        @mutable sel_expanded[..],
+        @mutable imports_out[..],
+        @mutable asm_hdr
+    ));
+    require_true(asm_hdr.file_count == 0u64 && asm_hdr.import_count == 0u64);
+}
