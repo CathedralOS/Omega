@@ -201,84 +201,131 @@ public machine resolved_alias_id(
     }
 }
 
-public machine project_executed_requests(
-    executed_requests: @[ExecutedBuildRequestRecord]
-) -> DependencyProjectionsSummary
+public data DependencyProjectionsSliceResult [copy] {
+    status: u8;
+    product_count: u64;
+    build_count: u64;
+}
+
+public machine project_executed_requests_into(
+    executed_requests: @[ExecutedBuildRequestRecord],
+    out_product_uses: @mutable [DependencyUseRecord],
+    out_build_uses: @mutable [DependencyUseRecord]
+) -> DependencyProjectionsSliceResult
+    ensures result.product_count <= out_product_uses.length && result.build_count <= out_build_uses.length
     reaches none
 {
-    mutable summary: DependencyProjectionsSummary;
-    summary.status = PROJ_ERR_NONE;
-    summary.product_count = 0u64;
-    summary.build_count = 0u64;
-    collect_loop(executed_requests, @mutable summary, 0u64);
-    match summary.status != PROJ_ERR_NONE {
-        true -> {
-            summary.product_count = 0u64;
-            summary.build_count = 0u64;
-        },
-        false -> {}
-    };
-    summary
+    collect_loop(executed_requests, out_product_uses, out_build_uses, 0u64, 0u64, 0u64)
 
     machine collect_loop(
         requests: @[ExecutedBuildRequestRecord],
-        accumulator: @mutable DependencyProjectionsSummary,
-        request_index: u64
-    )
-        requires request_index <= requests.length
+        product_uses: @mutable [DependencyUseRecord],
+        build_uses: @mutable [DependencyUseRecord],
+        request_index: u64,
+        product_count: u64,
+        build_count: u64
+    ) -> DependencyProjectionsSliceResult
+        requires request_index <= requests.length && product_count <= product_uses.length && build_count <= build_uses.length
+        ensures result.product_count <= product_uses.length && result.build_count <= build_uses.length
         terminates by requests.length - request_index
         reaches none
     {
-        match request_index == requests.length || accumulator.status != PROJ_ERR_NONE {
-            true -> {},
+        transition request_index == requests.length {
+            true -> DependencyProjectionsSliceResult {
+                    status: PROJ_ERR_NONE,
+                    product_count: product_count,
+                    build_count: build_count
+                },
             false -> {
                 let current_request: ExecutedBuildRequestRecord = requests[request_index];
                 match !current_request.is_dependency_request {
-                    true -> collect_loop(requests, accumulator, request_index + 1u64),
+                    true -> collect_loop(requests, product_uses, build_uses, request_index + 1u64, product_count, build_count),
                     false ->
                         match current_request.dependency_use.source_request.request_kind > SOURCE_REQUEST_GIT || current_request.dependency_use.source_request.selection_kind > PACKAGE_SELECTION_NAMED {
-                            true -> {
-                                accumulator.status = PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS;
-                            },
+                            true -> DependencyProjectionsSliceResult {
+                                    status: PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                                    product_count: 0u64,
+                                    build_count: 0u64
+                                },
                             false ->
                                 match current_request.dependency_use.source_request.has_explicit_alias && !current_request.alias_is_valid {
-                                    true -> {
-                                        accumulator.status = PROJ_ERR_INVALID_ALIAS;
-                                    },
-                                    false -> {
+                                    true -> DependencyProjectionsSliceResult {
+                                            status: PROJ_ERR_INVALID_ALIAS,
+                                            product_count: 0u64,
+                                            build_count: 0u64
+                                        },
+                                    false ->
                                         match current_request.purpose {
                                             0u8 ->
-                                                match accumulator.product_count >= MAX_SCOPE_DEPENDENCIES {
+                                                match product_count < product_uses.length {
+                                                    false ->
+                                                        DependencyProjectionsSliceResult {
+                                                            status: PROJ_ERR_SCOPE_CAPACITY,
+                                                            product_count: 0u64,
+                                                            build_count: 0u64
+                                                        },
                                                     true -> {
-                                                        accumulator.status = PROJ_ERR_SCOPE_CAPACITY;
-                                                    },
-                                                    false -> {
-                                                        accumulator.product_uses[accumulator.product_count] = current_request.dependency_use;
-                                                        accumulator.product_count = accumulator.product_count + 1u64;
+                                                        product_uses[product_count] = current_request.dependency_use;
+                                                        collect_loop(
+                                                            requests,
+                                                            product_uses,
+                                                            build_uses,
+                                                            request_index + 1u64,
+                                                            product_count + 1u64,
+                                                            build_count
+                                                        )
                                                     }
                                                 },
                                             1u8 ->
-                                                match accumulator.build_count >= MAX_SCOPE_DEPENDENCIES {
+                                                match build_count < build_uses.length {
+                                                    false ->
+                                                        DependencyProjectionsSliceResult {
+                                                            status: PROJ_ERR_SCOPE_CAPACITY,
+                                                            product_count: 0u64,
+                                                            build_count: 0u64
+                                                        },
                                                     true -> {
-                                                        accumulator.status = PROJ_ERR_SCOPE_CAPACITY;
-                                                    },
-                                                    false -> {
-                                                        accumulator.build_uses[accumulator.build_count] = current_request.dependency_use;
-                                                        accumulator.build_count = accumulator.build_count + 1u64;
+                                                        build_uses[build_count] = current_request.dependency_use;
+                                                        collect_loop(
+                                                            requests,
+                                                            product_uses,
+                                                            build_uses,
+                                                            request_index + 1u64,
+                                                            product_count,
+                                                            build_count + 1u64
+                                                        )
                                                     }
                                                 },
-                                            _ -> {
-                                                accumulator.status = PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS;
-                                            }
-                                        };
-                                        collect_loop(requests, accumulator, request_index + 1u64)
-                                    }
+                                            _ ->
+                                                DependencyProjectionsSliceResult {
+                                                    status: PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS,
+                                                    product_count: 0u64,
+                                                    build_count: 0u64
+                                                }
+                                        }
                                 }
                         }
                 }
             }
         }
     }
+}
+
+public machine project_executed_requests(
+    executed_requests: @[ExecutedBuildRequestRecord]
+) -> DependencyProjectionsSummary
+    reaches none
+{
+    mutable summary: DependencyProjectionsSummary;
+    let res: DependencyProjectionsSliceResult = project_executed_requests_into(
+        executed_requests,
+        @mutable summary.product_uses[..],
+        @mutable summary.build_uses[..]
+    );
+    summary.status = res.status;
+    summary.product_count = res.product_count;
+    summary.build_count = res.build_count;
+    summary
 }
 
 public machine authored_request_count(
