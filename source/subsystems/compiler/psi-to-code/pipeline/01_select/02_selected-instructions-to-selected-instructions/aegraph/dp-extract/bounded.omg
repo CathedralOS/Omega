@@ -1368,9 +1368,9 @@ public machine bounded_extract(
     {
         transition offset < span_len {
             true -> {
-                match span_start > nodes.length || offset >= nodes.length - span_start {
-                    true -> BOUNDED_ERR_NO_COVER,
-                    _ -> {
+                match span_start <= nodes.length && offset < nodes.length - span_start {
+                    false -> BOUNDED_ERR_NO_COVER,
+                    true -> {
                         let node_index: u64 = span_start + offset;
                         match !can_emit[node_index] {
                             true ->
@@ -1710,11 +1710,13 @@ public machine bounded_extract(
                         let next_pending_base: Mask128 = mask128_and_not(pending, bit);
                         $active = mask128_or($active, bit);
                         let dom: BoundedDomain = ws.domains[class_index];
-                        match dom.start > 1152u64 || dom.count > 1152u64 || dom.count > 1152u64 - dom.start {
-                            true -> BOUNDED_ERR_CAPACITY,
-                            _ -> {
-                                strip_required_needs(@mutable ws.choices[..], dom.start, dom.count, required, 0u64);
-                                let charge_status: u8 = budget_charge(budget, dom.count * dom.count);
+                        let dom_start: u64 = dom.start;
+                        let dom_count: u64 = dom.count;
+                        match dom_start <= 1152u64 && dom_count <= 1152u64 && dom_count <= 1152u64 - dom_start {
+                            false -> BOUNDED_ERR_CAPACITY,
+                            true -> {
+                                strip_required_needs(@mutable ws.choices[..], dom_start, dom_count, required, 0u64);
+                                let charge_status: u8 = budget_charge(budget, dom_count * dom_count);
                                 match charge_status != BOUNDED_OK {
                                     true -> charge_status,
                                     _ -> {
@@ -1723,8 +1725,8 @@ public machine bounded_extract(
                                         let preferred_node: u32 = tree_costs[class_index].best_node;
                                         collect_survivors_loop(
                                             @ws.choices[..],
-                                            dom.start,
-                                            dom.count,
+                                            dom_start,
+                                            dom_count,
                                             preferred_node,
                                             @mutable ws.survivors[..],
                                             @mutable survivor_count,
@@ -1734,13 +1736,13 @@ public machine bounded_extract(
                                         match survivor_count > 128u64 {
                                             true -> BOUNDED_ERR_CAPACITY,
                                             _ -> {
-                                                compact_survivors_loop(@mutable ws.choices[..], dom.start, @ws.survivors[..], survivor_count, 0u64);
+                                                compact_survivors_loop(@mutable ws.choices[..], dom_start, @ws.survivors[..], survivor_count, 0u64);
                                                 mutable final_count: u64 = survivor_count;
                                                 match mask128_is_empty(mask128_and(required, bit)) {
                                                     true -> {
-                                                        match final_count < 1152u64 - dom.start {
+                                                        match final_count < 1152u64 - dom_start {
                                                             true -> {
-                                                                ws.choices[dom.start + final_count] = BoundedChoice {
+                                                                ws.choices[dom_start + final_count] = BoundedChoice {
                                                                     has_node: false,
                                                                     node_id: 0u32,
                                                                     bytes: 0u32,
@@ -1753,7 +1755,7 @@ public machine bounded_extract(
                                                     },
                                                     _ -> {}
                                                 };
-                                                ws.domains[class_index] = BoundedDomain { start: dom.start, count: final_count };
+                                                ws.domains[class_index] = BoundedDomain { start: dom_start, count: final_count };
                                                 ws.links[class_index] = mask128_or(ws.links[class_index], dependencies);
                                                 add_reverse_links(dependencies, bit, @mutable ws.links[..], 128u64);
                                                 let added_pending: Mask128 = mask128_and_not(dependencies, $active);

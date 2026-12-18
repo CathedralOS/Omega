@@ -2001,24 +2001,26 @@ machine unwind_loop(
                             let frame: PendingFrame = pending[top_idx as u64];
                             match frame.kind {
                                 0u8 -> {
-                                    match (frame.proof_id as u64) >= nodes.length || frame.child_cursor >= INVALID_TERM {
-                                        true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
-                                        _ -> {
-                                            let ev0: u32 = match frame.child_cursor == 0u32 {
+                                    let proof_id_u64: u64 = frame.proof_id as u64;
+                                    let child_cursor: u32 = frame.child_cursor;
+                                    match proof_id_u64 < nodes.length && child_cursor < INVALID_TERM {
+                                        false -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                        true -> {
+                                            let ev0: u32 = match child_cursor == 0u32 {
                                                 true -> val,
                                                 _ -> frame.ev0
                                             };
-                                            let ev1: u32 = match frame.child_cursor == 1u32 {
+                                            let ev1: u32 = match child_cursor == 1u32 {
                                                 true -> val,
                                                 _ -> frame.ev1
                                             };
-                                            let ev2: u32 = match frame.child_cursor == 2u32 {
+                                            let ev2: u32 = match child_cursor == 2u32 {
                                                 true -> val,
                                                 _ -> frame.ev2
                                             };
                                             let combined_local: bool = frame.uses_local || val_uses_local;
-                                            let next_cursor: u32 = frame.child_cursor + 1u32;
-                                            let p: ProofNodeDesc = nodes[frame.proof_id as u64];
+                                            let next_cursor: u32 = child_cursor + 1u32;
+                                            let p: ProofNodeDesc = nodes[proof_id_u64];
                                             match next_cursor < frame.child_total {
                                                 true -> {
                                                     let next_child: u32 = regular_child_at(p, child_lists, next_cursor);
@@ -2185,8 +2187,10 @@ machine unwind_loop(
                                             ),
                                         _ -> {
                                             let p: ProofNodeDesc = nodes[frame.proof_id as u64];
-                                            match (p.child0 as u64) >= nodes.length || (p.conclusion as u64) >= props.length {
-                                                true ->
+                                            let child0_u64: u64 = p.child0 as u64;
+                                            let conc_u64: u64 = p.conclusion as u64;
+                                            match child0_u64 < nodes.length && conc_u64 < props.length {
+                                                false ->
                                                     fail_outcome(
                                                         ELAB_ERR_POOL_OVERFLOW,
                                                         steps,
@@ -2196,9 +2200,9 @@ machine unwind_loop(
                                                         restored_depth,
                                                         restored_roster
                                                     ),
-                                                _ -> {
-                                                    let body: ProofNodeDesc = nodes[p.child0 as u64];
-                                                    let goal: PropDesc = props[p.conclusion as u64];
+                                                true -> {
+                                                    let body: ProofNodeDesc = nodes[child0_u64];
+                                                    let goal: PropDesc = props[conc_u64];
                                                     match !props_equal_ok(
                                                             props,
                                                             prop_lists,
@@ -2582,9 +2586,12 @@ machine unwind_loop(
                                                 },
                                                 _ -> {
                                                     let bound_var: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_VAR, a: 0u32, b: 0u32, c: 0u32 });
-                                                    match bound_var == INVALID_TERM || frame.case_prop_start >= INVALID_TERM || frame.case_branch_start >= INVALID_TERM
-                                                            || frame.case_len < 2u32 || next_scope >= 18446744073709551615u64 {
-                                                        true ->
+                                                    let case_prop_start: u32 = frame.case_prop_start;
+                                                    let case_branch_start: u32 = frame.case_branch_start;
+                                                    let case_len: u32 = frame.case_len;
+                                                    match bound_var != INVALID_TERM && case_prop_start < INVALID_TERM && case_branch_start < INVALID_TERM
+                                                            && case_len >= 2u32 && next_scope < 18446744073709551615u64 {
+                                                        false ->
                                                             fail_outcome(
                                                                 ELAB_ERR_POOL_OVERFLOW,
                                                                 steps,
@@ -2594,7 +2601,7 @@ machine unwind_loop(
                                                                 restored_depth,
                                                                 restored_roster
                                                             ),
-                                                        _ -> {
+                                                        true -> {
                                                             let sc1: ScopeSnapshot = ScopeSnapshot {
                                                                 depth: restored_depth,
                                                                 roster_len: restored_roster,
@@ -2611,13 +2618,13 @@ machine unwind_loop(
                                                                 ev2: INVALID_TERM,
                                                                 uses_local: false,
                                                                 scope: sc1,
-                                                                case_prop_start: frame.case_prop_start,
-                                                                case_branch_start: frame.case_branch_start,
-                                                                case_len: frame.case_len,
+                                                                case_prop_start: case_prop_start,
+                                                                case_branch_start: case_branch_start,
+                                                                case_len: case_len,
                                                                 scrutinee: frame.scrutinee,
                                                                 conclusion_ty: frame.conclusion_ty,
                                                                 first_ty: frame.first_ty,
-                                                                rest_ty: frame.case_prop_start + 1u32,
+                                                                rest_ty: case_prop_start + 1u32,
                                                                 zero_term: zero_lam,
                                                                 nested: true
                                                             };
@@ -2646,9 +2653,9 @@ machine unwind_loop(
                                                                 eq_stack_b,
                                                                 true,
                                                                 INVALID_NODE,
-                                                                frame.case_prop_start + 1u32,
-                                                                frame.case_branch_start + 1u32,
-                                                                frame.case_len - 1u32,
+                                                                case_prop_start + 1u32,
+                                                                case_branch_start + 1u32,
+                                                                case_len - 1u32,
                                                                 bound_var,
                                                                 frame.conclusion_ty,
                                                                 pending_len,

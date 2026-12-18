@@ -675,10 +675,12 @@ machine branch_and_bound_loop(
                                                 true -> ORACLE_ERR_BUDGET,
                                                 _ -> {
                                                     $remaining_budget = $remaining_budget - step_cost;
-                                                    match !ch.has_bytes || ch.bytes < ws.minimum[class_index] {
-                                                        true -> ORACLE_ERR_UNKNOWN_BYTES,
-                                                        _ -> {
-                                                            let extra: u64 = (ch.bytes - ws.minimum[class_index]) as u64;
+                                                    let ch_bytes: u32 = ch.bytes;
+                                                    let min_bytes: u32 = ws.minimum[class_index];
+                                                    match ch.has_bytes && ch_bytes >= min_bytes {
+                                                        false -> ORACLE_ERR_UNKNOWN_BYTES,
+                                                        true -> {
+                                                            let extra: u64 = (ch_bytes - min_bytes) as u64;
                                                             mutable next_bound: u64 = sat_add_u64(frame.lower_bound, extra);
                                                             demand_choice_children_loop(
                                                                 child_edges,
@@ -1255,11 +1257,12 @@ machine scan_choice_children_reach_u32(
                     let child: u64 = child_u32 as u64;
                     match child >= class_count {
                         true -> ORACLE_ERR_INVALID_GRAPH,
-                        false ->
-                            match $pending_len >= pending.length || incoming[child] == ORACLE_MAX_U32 {
-                                true -> ORACLE_ERR_GRAPH_LIMIT,
-                                false -> {
-                                    incoming[child] = incoming[child] + 1u32;
+                        false -> {
+                            let cur_inc: u32 = incoming[child];
+                            match $pending_len < pending.length && cur_inc < ORACLE_MAX_U32 {
+                                false -> ORACLE_ERR_GRAPH_LIMIT,
+                                true -> {
+                                    incoming[child] = cur_inc + 1u32;
                                     pending[$pending_len] = child_u32;
                                     $pending_len = $pending_len + 1u64;
                                     scan_choice_children_reach_u32(
@@ -1274,6 +1277,7 @@ machine scan_choice_children_reach_u32(
                                     )
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1988,10 +1992,12 @@ machine branch_and_bound_u32_loop(
                                                 true -> ORACLE_ERR_BUDGET,
                                                 false -> {
                                                     $remaining_budget = $remaining_budget - step_cost;
-                                                    match !ch.has_bytes || ch.bytes < minimum[class_index] {
-                                                        true -> ORACLE_ERR_UNKNOWN_BYTES,
-                                                        false -> {
-                                                            let extra: u64 = (ch.bytes - minimum[class_index]) as u64;
+                                                    let ch_bytes: u32 = ch.bytes;
+                                                    let min_bytes: u32 = minimum[class_index];
+                                                    match ch.has_bytes && ch_bytes >= min_bytes {
+                                                        false -> ORACLE_ERR_UNKNOWN_BYTES,
+                                                        true -> {
+                                                            let extra: u64 = (ch_bytes - min_bytes) as u64;
                                                             mutable next_bound: u64 = sat_add_u64(frame.lower_bound, extra);
                                                             demand_choice_children_u32_loop(
                                                                 child_edges,

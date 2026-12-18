@@ -193,26 +193,33 @@ public machine fnv_table_insert(
     parent_decl: u32,
     value_id: u32
 ) -> FnvInsertResult {
-    match value_id == FNV_EMPTY_VALUE || !is_power_of_two_u64(buckets.length) || buckets.length > 4294967295u64 || !(span_len <= source_pool.length
-            && span_start <= source_pool.length - span_len) {
-        true -> FnvInsertResult {
+    let cap: u64 = buckets.length;
+    match value_id != FNV_EMPTY_VALUE && cap >= 2u64 && cap <= 4294967295u64 && is_power_of_two_u64(cap) && span_len <= source_pool.length {
+        false -> FnvInsertResult {
                 status: FNV_STATUS_INVALID,
                 value_id: FNV_EMPTY_VALUE,
                 bucket_index: 0u64
             },
-        false -> {
-            let cap: u64 = buckets.length;
-            let mask: u64 = cap - 1u64;
-            let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_len, parent_decl) & mask;
-            match start_bucket < cap {
-                true -> probe_insert(state, buckets, dirty_buckets, source_pool, span_start, span_len, parent_decl, value_id, mask, start_bucket, cap),
+        true ->
+            match span_start <= source_pool.length - span_len {
                 false -> FnvInsertResult {
                         status: FNV_STATUS_INVALID,
                         value_id: FNV_EMPTY_VALUE,
                         bucket_index: 0u64
+                    },
+                true -> {
+                    let mask: u64 = cap - 1u64;
+                    let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_len, parent_decl) & mask;
+                    match start_bucket < cap {
+                        true -> probe_insert(state, buckets, dirty_buckets, source_pool, span_start, span_len, parent_decl, value_id, mask, start_bucket, cap),
+                        false -> FnvInsertResult {
+                                status: FNV_STATUS_INVALID,
+                                value_id: FNV_EMPTY_VALUE,
+                                bucket_index: 0u64
+                            }
                     }
+                }
             }
-        }
     }
 
     machine exceeds_load_threshold(

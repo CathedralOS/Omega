@@ -1668,10 +1668,11 @@ machine finalize_tclasses_loop(
                                                             },
                                                         false -> true
                                                     };
-                                                    match !post_ok || form_start > PREG_MAX_ITEMS || ws.gen_form_count < form_start || ws.gen_form_count > PREG_MAX_ITEMS {
-                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
-                                                        false -> {
-                                                            let form_len: u64 = ws.gen_form_count - form_start;
+                                                    let form_count: u64 = ws.gen_form_count;
+                                                    match post_ok && form_start <= PREG_MAX_ITEMS && form_count >= form_start && form_count <= PREG_MAX_ITEMS {
+                                                        false -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                        true -> {
+                                                            let form_len: u64 = form_count - form_start;
                                                             ws.gen_form_starts[tc_idx] = form_start as u32;
                                                             ws.gen_form_lens[tc_idx] = form_len as u32;
                                                             ws.gen_picks[tc_idx] = match cls_term.kind == PTERM_SCALAR && ws.tclasses[tc_idx].has_winner {

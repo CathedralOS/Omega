@@ -425,9 +425,10 @@ machine fold_fragments_range_loop(
         false -> cursor == target_size,
         true -> {
             let loc: PlacementLocation = locs[start + idx];
-            match !loc.is_register || loc.value_byte_offset != cursor || loc.byte_size < 1u64 || loc.byte_size > 8u64 || loc.byte_size > target_size - cursor {
-                true -> false,
-                _ -> fold_fragments_range_loop(locs, start, count, idx + 1u64, cursor + loc.byte_size, target_size)
+            let byte_size: u64 = loc.byte_size;
+            match loc.is_register && loc.value_byte_offset == cursor && byte_size >= 1u64 && byte_size <= 8u64 && byte_size <= target_size - cursor {
+                false -> false,
+                true -> fold_fragments_range_loop(locs, start, count, idx + 1u64, cursor + byte_size, target_size)
             }
         }
     }
@@ -1577,9 +1578,10 @@ machine validate_payloads_range_loop(
                     },
                 _ -> {
                     let lf: LayoutCaseField = layout_fields[layout_start + found.non_erased_ordinal];
-                    match found.scalar_type != p.scalar_type || lf.shape_size != p.shape_size || p.param_scalar_type != p.scalar_type || lf.byte_offset > U32_MAX - base_offset
-                            || lf.shape_size > U32_MAX - (base_offset + lf.byte_offset) {
-                        true ->
+                    let byte_offset: u64 = lf.byte_offset;
+                    let shape_size: u64 = lf.shape_size;
+                    match found.scalar_type == p.scalar_type && shape_size == p.shape_size && p.param_scalar_type == p.scalar_type && byte_offset <= U32_MAX - base_offset {
+                        false ->
                             CaseLoweringSummary {
                                 error: ERR_PAYLOAD_MISMATCH,
                                 edge_clones_skipped: 0u64,
@@ -1587,23 +1589,34 @@ machine validate_payloads_range_loop(
                                 total_payloads: 0u64,
                                 payload_offset_checksum: 0u64
                             },
-                        _ -> {
-                            let field_off: u64 = base_offset + lf.byte_offset;
-                            validate_payloads_range_loop(
-                                declared_fields,
-                                decl_start,
-                                decl_count,
-                                layout_fields,
-                                layout_start,
-                                layout_count,
-                                payloads,
-                                payload_start,
-                                payload_count,
-                                base_offset,
-                                idx + 1u64,
-                                checksum ^ field_off
-                            )
-                        }
+                        true ->
+                            match shape_size <= U32_MAX - (base_offset + byte_offset) {
+                                false ->
+                                    CaseLoweringSummary {
+                                        error: ERR_PAYLOAD_MISMATCH,
+                                        edge_clones_skipped: 0u64,
+                                        all_edges_trivial: false,
+                                        total_payloads: 0u64,
+                                        payload_offset_checksum: 0u64
+                                    },
+                                true -> {
+                                    let field_off: u64 = base_offset + byte_offset;
+                                    validate_payloads_range_loop(
+                                        declared_fields,
+                                        decl_start,
+                                        decl_count,
+                                        layout_fields,
+                                        layout_start,
+                                        layout_count,
+                                        payloads,
+                                        payload_start,
+                                        payload_count,
+                                        base_offset,
+                                        idx + 1u64,
+                                        checksum ^ field_off
+                                    )
+                                }
+                            }
                     }
                 }
             }

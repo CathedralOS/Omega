@@ -679,10 +679,11 @@ machine width_build_domains_loop(
                                                 },
                                                 _ -> true
                                             };
-                                            match !absent_ok || $states_len > 4294967295u64 {
-                                                true -> false,
-                                                _ -> {
-                                                    domain_offsets[next_cls] = $states_len as u32;
+                                            let cur_states_len: u64 = $states_len;
+                                            match absent_ok && cur_states_len <= 4294967295u64 {
+                                                false -> false,
+                                                true -> {
+                                                    domain_offsets[next_cls] = cur_states_len as u32;
                                                     width_build_domains_loop(
                                                         class_count,
                                                         class_offsets,

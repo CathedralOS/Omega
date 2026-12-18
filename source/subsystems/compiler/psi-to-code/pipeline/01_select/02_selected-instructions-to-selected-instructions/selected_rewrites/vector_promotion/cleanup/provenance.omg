@@ -349,21 +349,28 @@ machine gather_ops_rev(
     terminates by rem
     reaches none
 {
-    match rem == 0u64 {
+    transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
             let idx: u64 = rem - 1u64;
             let sp: SpanRange = spans[idx];
-            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
-                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
-                false -> {
-                    copy_u64_slice(pool, sp.start, sp.len, out, written, 0u64);
-                    let next_written: u64 = written + sp.len;
-                    let next_prefix: u64 = match prefix == 0u64 && sp.len > 0u64 {
-                        true -> sp.len,
-                        false -> prefix
-                    };
-                    gather_ops_rev(pool, spans, idx, out, next_written, next_prefix)
+            let sp_start: u64 = sp.start;
+            let sp_len: u64 = sp.len;
+            transition (sp_start <= pool.length) {
+                false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                true -> {
+                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                        false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                        true -> {
+                            copy_u64_slice(pool, sp_start, sp_len, out, written, 0u64);
+                            let next_written: u64 = written + sp_len;
+                            let next_prefix: u64 = match prefix == 0u64 && sp_len > 0u64 {
+                                true -> sp_len,
+                                false -> prefix
+                            };
+                            gather_ops_rev(pool, spans, idx, out, next_written, next_prefix)
+                        }
+                    }
                 }
             }
         }
@@ -695,21 +702,28 @@ machine gather_work_rev(
     terminates by rem
     reaches none
 {
-    match rem == 0u64 {
+    transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
             let idx: u64 = rem - 1u64;
             let sp: SpanRange = spans[idx];
-            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
-                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
-                false -> {
-                    copy_work_slice(pool, sp.start, sp.len, out, written, 0u64);
-                    let next_written: u64 = written + sp.len;
-                    let next_prefix: u64 = match prefix == 0u64 && sp.len > 0u64 {
-                        true -> sp.len,
-                        false -> prefix
-                    };
-                    gather_work_rev(pool, spans, idx, out, next_written, next_prefix)
+            let sp_start: u64 = sp.start;
+            let sp_len: u64 = sp.len;
+            transition (sp_start <= pool.length) {
+                false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                true -> {
+                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                        false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                        true -> {
+                            copy_work_slice(pool, sp_start, sp_len, out, written, 0u64);
+                            let next_written: u64 = written + sp_len;
+                            let next_prefix: u64 = match prefix == 0u64 && sp_len > 0u64 {
+                                true -> sp_len,
+                                false -> prefix
+                            };
+                            gather_work_rev(pool, spans, idx, out, next_written, next_prefix)
+                        }
+                    }
                 }
             }
         }
@@ -1069,16 +1083,23 @@ machine gather_inlined_obl_rev(
     terminates by rem
     reaches none
 {
-    match rem == 0u64 {
+    transition (rem == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: 0u64 },
         false -> {
             let idx: u64 = rem - 1u64;
             let sp: SpanRange = spans[idx];
-            match sp.start > pool.length || sp.len > pool.length - sp.start || sp.len > out.length - written {
-                true -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
-                false -> {
-                    copy_inlined_obl_slice(pool, sp.start, sp.len, out, written, 0u64);
-                    gather_inlined_obl_rev(pool, spans, idx, out, written + sp.len)
+            let sp_start: u64 = sp.start;
+            let sp_len: u64 = sp.len;
+            transition (sp_start <= pool.length) {
+                false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                true -> {
+                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                        false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
+                        true -> {
+                            copy_inlined_obl_slice(pool, sp_start, sp_len, out, written, 0u64);
+                            gather_inlined_obl_rev(pool, spans, idx, out, written + sp_len)
+                        }
+                    }
                 }
             }
         }

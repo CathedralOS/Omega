@@ -1185,13 +1185,15 @@ machine rebuild_bottom_up_slice(
                                             }
                                         }
                                     },
-                                2u8 ->
-                                    match t.a >= idx || t.b >= idx {
-                                        true -> false,
-                                        _ -> {
-                                            let na: u32 = mapped[t.a as u64];
-                                            let nb: u32 = mapped[t.b as u64];
-                                            let rebuilt: u32 = match na == t.a && nb == t.b {
+                                2u8 -> {
+                                    let ta: u32 = t.a;
+                                    let tb: u32 = t.b;
+                                    match ta < idx && tb < idx {
+                                        false -> false,
+                                        true -> {
+                                            let na: u32 = mapped[ta as u64];
+                                            let nb: u32 = mapped[tb as u64];
+                                            let rebuilt: u32 = match na == ta && nb == tb {
                                                 true -> idx,
                                                 _ -> eval_intern_slice(h, terms, EvalTerm { kind: t.kind, a: na, b: nb, c: t.c, val: t.val })
                                             };
@@ -1203,15 +1205,19 @@ machine rebuild_bottom_up_slice(
                                                 }
                                             }
                                         }
-                                    },
-                                _ ->
-                                    match t.a >= idx || t.b >= idx || t.c >= idx {
-                                        true -> false,
-                                        _ -> {
-                                            let na: u32 = mapped[t.a as u64];
-                                            let nb: u32 = mapped[t.b as u64];
-                                            let nc: u32 = mapped[t.c as u64];
-                                            let rebuilt: u32 = match na == t.a && nb == t.b && nc == t.c {
+                                    }
+                                },
+                                _ -> {
+                                    let ta: u32 = t.a;
+                                    let tb: u32 = t.b;
+                                    let tc: u32 = t.c;
+                                    match ta < idx && tb < idx && tc < idx {
+                                        false -> false,
+                                        true -> {
+                                            let na: u32 = mapped[ta as u64];
+                                            let nb: u32 = mapped[tb as u64];
+                                            let nc: u32 = mapped[tc as u64];
+                                            let rebuilt: u32 = match na == ta && nb == tb && nc == tc {
                                                 true -> idx,
                                                 _ -> eval_intern_slice(h, terms, EvalTerm { kind: t.kind, a: na, b: nb, c: nc, val: t.val })
                                             };
@@ -1224,6 +1230,7 @@ machine rebuild_bottom_up_slice(
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }

@@ -320,14 +320,18 @@ machine egraph_queue_node(
 )
     reaches none
 {
-    match id >= 32u32 || g.queued[id as u64] || g.q_tail >= 128u32 {
-        true -> {},
-        _ -> {
-            g.queued[id as u64] = true;
-            let tail: u32 = g.q_tail;
-            g.pending_queue[tail as u64] = id;
-            g.q_tail = tail + 1u32;
-        }
+    match id < 32u32 {
+        false -> {},
+        true ->
+            match !g.queued[id as u64] && g.q_tail < 128u32 {
+                false -> {},
+                true -> {
+                    g.queued[id as u64] = true;
+                    let tail: u32 = g.q_tail;
+                    g.pending_queue[tail as u64] = id;
+                    g.q_tail = tail + 1u32;
+                }
+            }
     }
 }
 
@@ -426,48 +430,52 @@ public machine egraph_join(
         _ -> {
             let ra: u32 = egraph_root(g, a);
             let rb: u32 = egraph_root(g, b);
-            match ra == rb || ra >= 32u32 || rb >= 32u32 || g.values[ra as u64].format != g.values[rb as u64].format {
-                true -> {},
-                _ -> {
-                    let edge_idx: u32 = g.edge_count;
-                    g.proof_edges[edge_idx as u64] = ProofEdge { left: a, right: b, reason: reason, extra: extra };
-                    g.edge_count = edge_idx + 1u32;
-                    add_adj_edge(g, a, b, edge_idx);
-                    add_adj_edge(g, b, a, edge_idx);
-
-                    let swap: bool = g.sizes[ra as u64] < g.sizes[rb as u64];
-                    let left: u32 = match swap {
-                        true -> rb,
-                        _ -> ra
-                    };
-                    let right: u32 = match swap {
-                        true -> ra,
-                        _ -> rb
-                    };
-                    g.parents[right as u64] = left;
-                    g.sizes[left as u64] = g.sizes[left as u64] +% g.sizes[right as u64];
-
-                    let gains_lit: bool = !g.has_literal[left as u64] && g.has_literal[right as u64];
-                    let gains_rep: bool = !g.represented[left as u64] && g.represented[right as u64];
-                    match gains_lit {
+            match ra != rb && ra < 32u32 && rb < 32u32 {
+                false -> {},
+                true ->
+                    match g.values[ra as u64].format == g.values[rb as u64].format {
+                        false -> {},
                         true -> {
-                            g.has_literal[left as u64] = true;
-                            g.lit_bits[left as u64] = g.lit_bits[right as u64];
-                            g.lit_node[left as u64] = g.lit_node[right as u64];
-                        },
-                        _ -> {}
-                    };
-                    g.represented[left as u64] = g.represented[left as u64] || g.represented[right as u64];
+                            let edge_idx: u32 = g.edge_count;
+                            g.proof_edges[edge_idx as u64] = ProofEdge { left: a, right: b, reason: reason, extra: extra };
+                            g.edge_count = edge_idx + 1u32;
+                            add_adj_edge(g, a, b, edge_idx);
+                            add_adj_edge(g, b, a, edge_idx);
 
-                    let left_users: u32 = g.user_heads[left as u64];
-                    match gains_lit || gains_rep {
-                        true -> queue_users_loop(g, left_users),
-                        _ -> {}
-                    };
-                    let right_users: u32 = g.user_heads[right as u64];
-                    g.user_heads[right as u64] = INVALID_U32;
-                    move_users_loop(g, left, right_users);
-                }
+                            let swap: bool = g.sizes[ra as u64] < g.sizes[rb as u64];
+                            let left: u32 = match swap {
+                                true -> rb,
+                                _ -> ra
+                            };
+                            let right: u32 = match swap {
+                                true -> ra,
+                                _ -> rb
+                            };
+                            g.parents[right as u64] = left;
+                            g.sizes[left as u64] = g.sizes[left as u64] +% g.sizes[right as u64];
+
+                            let gains_lit: bool = !g.has_literal[left as u64] && g.has_literal[right as u64];
+                            let gains_rep: bool = !g.represented[left as u64] && g.represented[right as u64];
+                            match gains_lit {
+                                true -> {
+                                    g.has_literal[left as u64] = true;
+                                    g.lit_bits[left as u64] = g.lit_bits[right as u64];
+                                    g.lit_node[left as u64] = g.lit_node[right as u64];
+                                },
+                                _ -> {}
+                            };
+                            g.represented[left as u64] = g.represented[left as u64] || g.represented[right as u64];
+
+                            let left_users: u32 = g.user_heads[left as u64];
+                            match gains_lit || gains_rep {
+                                true -> queue_users_loop(g, left_users),
+                                _ -> {}
+                            };
+                            let right_users: u32 = g.user_heads[right as u64];
+                            g.user_heads[right as u64] = INVALID_U32;
+                            move_users_loop(g, left, right_users);
+                        }
+                    }
             }
         }
     }
