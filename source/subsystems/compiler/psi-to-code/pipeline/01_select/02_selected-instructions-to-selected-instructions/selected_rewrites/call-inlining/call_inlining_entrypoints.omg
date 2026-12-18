@@ -145,3 +145,55 @@ public machine ci_classify_float_minmax_diamond_slices(
 {
     |cfg|::classify_float_minmax_diamond_slices(header, true_arm_args, false_arm_args)
 }
+
+public machine ci_compute_bottom_up_order_flat_into(
+    functions: @[|bsp|::FlatFunctionCallGraphRow],
+    body_call_pool: @[u64],
+    machine_entries: @mutable [|bsp|::MachineIndexEntry],
+    edge_offsets: @mutable [u64],
+    edge_targets: @mutable [u64],
+    has_self_loop: @mutable [bool],
+    discovery_index: @mutable [u64],
+    lowlink: @mutable [u64],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_stack: @mutable [|bsp|::TarjanDfsFrame],
+    order: @mutable [u64],
+    in_cycle: @mutable [bool],
+    call_counts: @mutable [u64]
+) -> |bsp|::BottomUpOrderSliceSummary {
+    |bsp|::compute_bottom_up_order_flat_into(
+        functions,
+        body_call_pool,
+        machine_entries,
+        edge_offsets,
+        edge_targets,
+        has_self_loop,
+        discovery_index,
+        lowlink,
+        on_stack,
+        tarjan_stack,
+        dfs_stack,
+        order,
+        in_cycle,
+        call_counts
+    )
+}
+
+public machine ci_is_baseline_simd_candidate_slices(
+    caller: @|bsp|::BaselineSimdFunctionHeader,
+    caller_local_slot_byte_sizes: @[u64],
+    caller_structural_param_byte_sizes: @[u64],
+    callee: @|bsp|::BaselineSimdFunctionHeader,
+    callee_local_slot_byte_sizes: @[u64],
+    callee_structural_param_byte_sizes: @[u64]
+) -> bool {
+    |bsp|::is_baseline_simd_candidate_slices(
+        caller,
+        caller_local_slot_byte_sizes,
+        caller_structural_param_byte_sizes,
+        callee,
+        callee_local_slot_byte_sizes,
+        callee_structural_param_byte_sizes
+    )
+}

@@ -1984,3 +1984,205 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         }
     }
 }
+
+public machine test_unbounded_bottom_up_order_and_baseline_simd()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Flat call-graph bottom-up Tarjan order on 20 functions (> MAX_FUNCTIONS=16)
+    // where function 0 makes 12 body calls (to 1..12, > MAX_CALLS_PER_FUNCTION=8),
+    // and functions 18 <-> 19 form a mutual recursion cycle.
+    mutable funcs: [|bsp|::FlatFunctionCallGraphRow; 20];
+    build_20_flat_funcs(@mutable funcs[..], 0u64);
+    let call_pool: [u64; 14] = [
+        101u64,
+        102u64,
+        103u64,
+        104u64,
+        105u64,
+        106u64,
+        107u64,
+        108u64,
+        109u64,
+        110u64,
+        111u64,
+        112u64,
+        119u64,
+        118u64
+    ];
+    mutable entries: [|bsp|::MachineIndexEntry; 20];
+    mutable edge_offsets: [u64; 21];
+    mutable edge_targets: [u64; 32];
+    mutable has_self_loop: [bool; 20];
+    mutable disc: [u64; 20];
+    mutable low: [u64; 20];
+    mutable on_stack: [bool; 20];
+    mutable t_stack: [u64; 20];
+    mutable dfs_stack: [|bsp|::TarjanDfsFrame; 20];
+    mutable order: [u64; 20];
+    mutable in_cycle: [bool; 20];
+    mutable call_counts: [u64; 20];
+
+    let sum_ok: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(
+        @funcs[..],
+        @call_pool[..],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(!sum_ok.overflow && sum_ok.function_count == 20u64);
+    require_true(!in_cycle[0] && !in_cycle[12] && in_cycle[18] && in_cycle[19]);
+    require_true(call_counts[0] == 0u64 && call_counts[1] == 1u64 && call_counts[12] == 1u64 && call_counts[18] == 1u64 && call_counts[19] == 1u64);
+    // Function 0 must appear AFTER all 12 of its callees (1..12) in bottom-up order.
+    let pos0: u64 = find_in_order(@order[..], 0u64, 0u64);
+    let pos12: u64 = find_in_order(@order[..], 12u64, 0u64);
+    require_true(pos12 < pos0 && pos0 < 20u64);
+
+    // Negative twin: out-of-bounds body_call_pool span fails closed with overflow=true and all in_cycle=true.
+    funcs[0].body_call_count = 30u64;
+    let sum_bad: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(
+        @funcs[..],
+        @call_pool[..],
+        @mutable entries[..],
+        @mutable edge_offsets[..],
+        @mutable edge_targets[..],
+        @mutable has_self_loop[..],
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable t_stack[..],
+        @mutable dfs_stack[..],
+        @mutable order[..],
+        @mutable in_cycle[..],
+        @mutable call_counts[..]
+    );
+    require_true(sum_bad.overflow && sum_bad.function_count == 0u64 && in_cycle[0] && in_cycle[19]);
+
+    // 2. Baseline SIMD candidate with 14 slots/params (> MAX_SLOTS=8), vector carrier at index 12.
+    let caller_hdr: |bsp|::BaselineSimdFunctionHeader = |bsp|::BaselineSimdFunctionHeader {
+        call_count: 1u64,
+        normalized_foreign_call_count: 0u64,
+        boundary_settlement_count: 0u64,
+        total_instructions: 80u64,
+        block_count: 4u64,
+        has_packed_op: false,
+        has_register_access: false
+    };
+    let callee_hdr: |bsp|::BaselineSimdFunctionHeader = |bsp|::BaselineSimdFunctionHeader {
+        call_count: 0u64,
+        normalized_foreign_call_count: 0u64,
+        boundary_settlement_count: 0u64,
+        total_instructions: 16u64,
+        block_count: 2u64,
+        has_packed_op: false,
+        has_register_access: false
+    };
+    let scalar14: [u64; 14] = [
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64
+    ];
+    mutable vec14: [u64; 14] = [
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        8u64,
+        32u64,
+        8u64
+    ];
+    require_true(|cie|::ci_is_baseline_simd_candidate_slices(@caller_hdr, @scalar14[..], @scalar14[..], @callee_hdr, @vec14[..], @scalar14[..]));
+    // Caller-side vector carrier beyond index 8 also qualifies tiny helper callee
+    require_true(|cie|::ci_is_baseline_simd_candidate_slices(@caller_hdr, @scalar14[..], @vec14[..], @callee_hdr, @scalar14[..], @scalar14[..]));
+    // Negative twin: replacing the 32-byte vector carrier with 8-byte scalar rejects candidate
+    vec14[12] = 8u64;
+    require_true(!|cie|::ci_is_baseline_simd_candidate_slices(@caller_hdr, @scalar14[..], @vec14[..], @callee_hdr, @scalar14[..], @scalar14[..]));
+
+    machine build_20_flat_funcs(
+        funcs: @mutable [|bsp|::FlatFunctionCallGraphRow],
+        idx: u64
+    )
+        requires funcs.length == 20u64 && idx <= 20u64
+        terminates by 20u64 - idx
+    {
+        transition idx < 20u64 {
+            false -> {},
+            true -> {
+                let off: u64 = match idx == 0u64 {
+                    true -> 0u64,
+                    false ->
+                        match idx == 18u64 {
+                            true -> 12u64,
+                            false ->
+                                match idx == 19u64 {
+                                    true -> 13u64,
+                                    false -> 0u64
+                                }
+                        }
+                };
+                let cnt: u64 = match idx == 0u64 {
+                    true -> 12u64,
+                    false ->
+                        match idx == 18u64 || idx == 19u64 {
+                            true -> 1u64,
+                            false -> 0u64
+                        }
+                };
+                funcs[idx] = |bsp|::FlatFunctionCallGraphRow {
+                    machine_id: 100u64 + idx,
+                    body_call_offset: off,
+                    body_call_count: cnt,
+                    tail_call_target: 0u64,
+                    has_tail_call_target: false
+                };
+                build_20_flat_funcs(funcs, idx + 1u64)
+            }
+        }
+    }
+
+    machine find_in_order(
+        order: @[u64],
+        target: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= order.length
+        ensures result <= order.length
+        terminates by order.length - idx
+    {
+        transition idx < order.length {
+            false -> order.length,
+            true ->
+                match order[idx] == target {
+                    true -> idx,
+                    false -> find_in_order(order, target, idx + 1u64)
+                }
+        }
+    }
+}

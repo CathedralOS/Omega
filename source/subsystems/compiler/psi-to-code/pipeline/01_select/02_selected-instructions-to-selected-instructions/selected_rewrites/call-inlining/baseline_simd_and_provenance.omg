@@ -44,6 +44,14 @@ public data MachineIndex [copy] {
     entries: [MachineIndexEntry; 16];
 }
 
+public data FlatFunctionCallGraphRow [copy] {
+    machine_id: u64;
+    body_call_offset: u64;
+    body_call_count: u64;
+    tail_call_target: u64;
+    has_tail_call_target: bool;
+}
+
 public data FunctionCallGraphRow [copy] {
     machine_id: u64;
     body_call_count: u64;
@@ -57,6 +65,16 @@ public data BottomUpOrderResult [copy] {
     order: [u64; 16];
     in_cycle: [bool; 16];
     call_counts: [u64; 16];
+}
+
+public data BaselineSimdFunctionHeader [copy] {
+    call_count: u64;
+    normalized_foreign_call_count: u64;
+    boundary_settlement_count: u64;
+    total_instructions: u64;
+    block_count: u64;
+    has_packed_op: bool;
+    has_register_access: bool;
 }
 
 public data BaselineSimdFunctionProfile [copy] {
@@ -189,6 +207,44 @@ machine populate_machine_index_loop(
         },
         _ -> {}
     }
+}
+
+machine populate_machine_index_flat_loop(
+    functions: @[FlatFunctionCallGraphRow],
+    fill_index: u64,
+    entries: @mutable [MachineIndexEntry]
+)
+    requires fill_index <= functions.length && functions.length <= entries.length
+    terminates by functions.length - fill_index
+{
+    transition fill_index < functions.length {
+        true -> {
+            entries[fill_index] = MachineIndexEntry {
+                machine_id: functions[fill_index].machine_id,
+                function_index: fill_index
+            };
+            populate_machine_index_flat_loop(functions, fill_index + 1u64, entries)
+        },
+        _ -> {}
+    }
+}
+
+public machine build_machine_index_flat_into(
+    functions: @[FlatFunctionCallGraphRow],
+    entries: @mutable [MachineIndexEntry]
+) -> u64
+    requires functions.length <= entries.length
+    ensures result == functions.length
+{
+    let count: u64 = functions.length;
+    populate_machine_index_flat_loop(functions, 0u64, entries);
+    match count > 1u64 && !machine_entries_sorted_loop(entries, 0u64, count) {
+        true -> {
+            sort_machine_entries_loop(entries, 1u64, count);
+        },
+        _ -> {}
+    };
+    count
 }
 
 public machine build_machine_index_into(
@@ -445,6 +501,79 @@ machine collect_body_calls_loop(
             )
         },
         _ -> edge_len
+    }
+}
+
+machine build_csr_graph_flat_loop(
+    functions: @[FlatFunctionCallGraphRow],
+    body_call_pool: @[u64],
+    machine_entries: @[MachineIndexEntry],
+    caller_index: u64,
+    edge_len: u64,
+    edge_offsets: @mutable [u64],
+    edge_targets: @mutable [u64],
+    has_self_loop: @mutable [bool],
+    call_counts: @mutable [u64],
+    edge_overflow: @mutable bool
+) -> u64
+    requires caller_index <= functions.length && functions.length <= machine_entries.length
+    requires functions.length < edge_offsets.length
+    requires functions.length <= has_self_loop.length && functions.length <= call_counts.length
+    requires edge_len <= edge_targets.length
+    ensures result <= edge_targets.length
+    terminates by functions.length - caller_index
+{
+    transition caller_index < functions.length {
+        false -> edge_len,
+        true -> {
+            let row: FlatFunctionCallGraphRow = functions[caller_index];
+            transition row.body_call_offset <= body_call_pool.length && row.body_call_count <= body_call_pool.length - row.body_call_offset {
+                false -> {
+                    $edge_overflow = true;
+                    edge_len
+                },
+                true -> {
+                    let after_body: u64 = collect_body_calls_loop(
+                        caller_index,
+                        @body_call_pool[row.body_call_offset..row.body_call_offset + row.body_call_count],
+                        row.body_call_count,
+                        0u64,
+                        machine_entries,
+                        functions.length,
+                        edge_len,
+                        edge_len,
+                        edge_targets,
+                        has_self_loop,
+                        call_counts,
+                        edge_overflow
+                    );
+                    let after_tail: u64 = match row.has_tail_call_target {
+                        true -> {
+                            let tail_target: u64 = lookup_machine_function_in_slice(machine_entries, functions.length, row.tail_call_target);
+                            match tail_target < functions.length {
+                                true ->
+                                    record_call_edge(caller_index, tail_target, edge_len, after_body, edge_targets, has_self_loop, call_counts, edge_overflow),
+                                _ -> after_body
+                            }
+                        },
+                        _ -> after_body
+                    };
+                    edge_offsets[caller_index + 1u64] = after_tail;
+                    build_csr_graph_flat_loop(
+                        functions,
+                        body_call_pool,
+                        machine_entries,
+                        caller_index + 1u64,
+                        after_tail,
+                        edge_offsets,
+                        edge_targets,
+                        has_self_loop,
+                        call_counts,
+                        edge_overflow
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -914,6 +1043,131 @@ machine sat_add_u64(
     }
 }
 
+machine finish_bottom_up_tarjan(
+    function_count: u64,
+    total_edges: u64,
+    edge_overflow: bool,
+    edge_offsets: @[u64],
+    edge_targets: @[u64],
+    has_self_loop: @[bool],
+    discovery_index: @mutable [u64],
+    lowlink: @mutable [u64],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_stack: @mutable [TarjanDfsFrame],
+    order: @mutable [u64],
+    in_cycle: @mutable [bool]
+) -> BottomUpOrderSliceSummary
+    requires function_count < edge_offsets.length
+        && function_count <= has_self_loop.length
+        && function_count <= discovery_index.length
+        && function_count <= lowlink.length
+        && function_count <= on_stack.length
+        && function_count <= tarjan_stack.length
+        && function_count <= dfs_stack.length
+        && function_count <= order.length
+        && function_count <= in_cycle.length
+{
+    match edge_overflow {
+        true -> {
+            set_bool_prefix(in_cycle, 0u64, function_count, true);
+            BottomUpOrderSliceSummary { function_count: 0u64, overflow: true }
+        },
+        false -> {
+            let node_budget: u64 = sat_add_u64(sat_add_u64(function_count, function_count), function_count);
+            let step_budget: u64 = sat_add_u64(sat_add_u64(node_budget, total_edges), 1u64);
+            let final_order_len: u64 = tarjan_dfs_loop(
+                function_count,
+                edge_offsets,
+                edge_targets,
+                has_self_loop,
+                0u64,
+                0u64,
+                discovery_index,
+                lowlink,
+                on_stack,
+                tarjan_stack,
+                0u64,
+                dfs_stack,
+                0u64,
+                order,
+                0u64,
+                in_cycle,
+                step_budget
+            );
+            match final_order_len == function_count {
+                true -> BottomUpOrderSliceSummary { function_count: function_count, overflow: false },
+                false -> {
+                    set_bool_prefix(in_cycle, 0u64, function_count, true);
+                    BottomUpOrderSliceSummary { function_count: 0u64, overflow: true }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_bottom_up_order_flat_into(
+    functions: @[FlatFunctionCallGraphRow],
+    body_call_pool: @[u64],
+    machine_entries: @mutable [MachineIndexEntry],
+    edge_offsets: @mutable [u64],
+    edge_targets: @mutable [u64],
+    has_self_loop: @mutable [bool],
+    discovery_index: @mutable [u64],
+    lowlink: @mutable [u64],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_stack: @mutable [TarjanDfsFrame],
+    order: @mutable [u64],
+    in_cycle: @mutable [bool],
+    call_counts: @mutable [u64]
+) -> BottomUpOrderSliceSummary {
+    let function_count: u64 = functions.length;
+    let capacity_ok: bool = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
+        && function_count <= discovery_index.length && function_count <= lowlink.length && function_count <= on_stack.length && function_count <= tarjan_stack.length
+        && function_count <= dfs_stack.length && function_count <= order.length && function_count <= in_cycle.length && function_count <= call_counts.length;
+    match capacity_ok {
+        false -> BottomUpOrderSliceSummary { function_count: 0u64, overflow: true },
+        true -> {
+            _ = build_machine_index_flat_into(functions, machine_entries);
+            edge_offsets[0] = 0u64;
+            clear_bool_prefix(has_self_loop, 0u64, function_count);
+            clear_u64_prefix(call_counts, 0u64, function_count);
+            clear_bool_prefix(on_stack, 0u64, function_count);
+            clear_bool_prefix(in_cycle, 0u64, function_count);
+            fill_unvisited_loop(discovery_index, 0u64, function_count);
+            mutable edge_overflow: bool = false;
+            let total_edges: u64 = build_csr_graph_flat_loop(
+                functions,
+                body_call_pool,
+                machine_entries,
+                0u64,
+                0u64,
+                edge_offsets,
+                edge_targets,
+                has_self_loop,
+                call_counts,
+                @mutable edge_overflow
+            );
+            finish_bottom_up_tarjan(
+                function_count,
+                total_edges,
+                edge_overflow,
+                edge_offsets,
+                edge_targets,
+                has_self_loop,
+                discovery_index,
+                lowlink,
+                on_stack,
+                tarjan_stack,
+                dfs_stack,
+                order,
+                in_cycle
+            )
+        }
+    }
+}
+
 public machine compute_bottom_up_order_into(
     functions: @[FunctionCallGraphRow],
     machine_entries: @mutable [MachineIndexEntry],
@@ -955,42 +1209,21 @@ public machine compute_bottom_up_order_into(
                 call_counts,
                 @mutable edge_overflow
             );
-            match edge_overflow {
-                true -> {
-                    set_bool_prefix(in_cycle, 0, function_count, true);
-                    BottomUpOrderSliceSummary { function_count: 0, overflow: true }
-                },
-                false -> {
-                    let node_budget: u64 = sat_add_u64(sat_add_u64(function_count, function_count), function_count);
-                    let step_budget: u64 = sat_add_u64(sat_add_u64(node_budget, total_edges), 1);
-                    let final_order_len: u64 = tarjan_dfs_loop(
-                        function_count,
-                        edge_offsets,
-                        edge_targets,
-                        has_self_loop,
-                        0,
-                        0,
-                        discovery_index,
-                        lowlink,
-                        on_stack,
-                        tarjan_stack,
-                        0,
-                        dfs_stack,
-                        0,
-                        order,
-                        0,
-                        in_cycle,
-                        step_budget
-                    );
-                    match final_order_len == function_count {
-                        true -> BottomUpOrderSliceSummary { function_count: function_count, overflow: false },
-                        false -> {
-                            set_bool_prefix(in_cycle, 0, function_count, true);
-                            BottomUpOrderSliceSummary { function_count: 0, overflow: true }
-                        }
-                    }
-                }
-            }
+            finish_bottom_up_tarjan(
+                function_count,
+                total_edges,
+                edge_overflow,
+                edge_offsets,
+                edge_targets,
+                has_self_loop,
+                discovery_index,
+                lowlink,
+                on_stack,
+                tarjan_stack,
+                dfs_stack,
+                order,
+                in_cycle
+            )
         }
     }
 }
@@ -1057,45 +1290,82 @@ machine has_vector_size_loop(
     }
 }
 
-machine function_has_packed_or_asm(
-    profile: @BaselineSimdFunctionProfile
+machine header_has_packed_or_asm(
+    header: @BaselineSimdFunctionHeader
 ) -> bool {
-    profile.has_packed_op || profile.has_register_access
+    header.has_packed_op || header.has_register_access
 }
 
-machine function_has_vector_carrier(
-    profile: @BaselineSimdFunctionProfile
+machine slices_have_vector_carrier(
+    local_slot_byte_sizes: @[u64],
+    structural_param_byte_sizes: @[u64]
 ) -> bool {
-    let slot_count: u64 = match profile.local_slot_count <= MAX_SLOTS {
-        true -> profile.local_slot_count,
-        _ -> MAX_SLOTS
-    };
-    let param_count: u64 = match profile.structural_param_count <= MAX_SLOTS {
-        true -> profile.structural_param_count,
-        _ -> MAX_SLOTS
-    };
-    has_vector_size_loop(@profile.local_slot_byte_sizes[..], slot_count, 0) || has_vector_size_loop(@profile.structural_param_byte_sizes[..], param_count, 0)
+    has_vector_size_loop(local_slot_byte_sizes, local_slot_byte_sizes.length, 0u64) || has_vector_size_loop(
+        structural_param_byte_sizes,
+        structural_param_byte_sizes.length,
+        0u64
+    )
+}
+
+public machine is_baseline_simd_candidate_slices(
+    caller: @BaselineSimdFunctionHeader,
+    caller_local_slot_byte_sizes: @[u64],
+    caller_structural_param_byte_sizes: @[u64],
+    callee: @BaselineSimdFunctionHeader,
+    callee_local_slot_byte_sizes: @[u64],
+    callee_structural_param_byte_sizes: @[u64]
+) -> bool {
+    match callee.call_count > 0u64 || callee.normalized_foreign_call_count > 0u64 || callee.boundary_settlement_count > 0u64 {
+        true -> false,
+        _ ->
+            match callee.total_instructions > BASELINE_SIMD_LEAF_INSTRUCTIONS || callee.block_count > BASELINE_SIMD_LEAF_BLOCKS {
+                true -> false,
+                _ ->
+                    match header_has_packed_or_asm(callee) || slices_have_vector_carrier(callee_local_slot_byte_sizes, callee_structural_param_byte_sizes) {
+                        true -> true,
+                        _ ->
+                            // Check cheap callee size bounds before scanning caller slots/params.
+                            callee.total_instructions <= TINY_SIMD_HELPER_INSTRUCTIONS && callee.block_count <= TINY_SIMD_HELPER_BLOCKS && (header_has_packed_or_asm(caller)
+                                || slices_have_vector_carrier(caller_local_slot_byte_sizes, caller_structural_param_byte_sizes))
+                    }
+            }
+    }
 }
 
 public machine is_baseline_simd_candidate(
     caller: @BaselineSimdFunctionProfile,
     callee: @BaselineSimdFunctionProfile
 ) -> bool {
-    match callee.local_slot_count > MAX_SLOTS || callee.structural_param_count > MAX_SLOTS || caller.local_slot_count > MAX_SLOTS || caller.structural_param_count > MAX_SLOTS
-            || callee.call_count > 0 || callee.normalized_foreign_call_count > 0 || callee.boundary_settlement_count > 0 {
+    transition callee.local_slot_count > MAX_SLOTS || callee.structural_param_count > MAX_SLOTS || caller.local_slot_count > MAX_SLOTS || caller.structural_param_count > MAX_SLOTS {
         true -> false,
-        _ ->
-            match callee.total_instructions > BASELINE_SIMD_LEAF_INSTRUCTIONS || callee.block_count > BASELINE_SIMD_LEAF_BLOCKS {
-                true -> false,
-                _ ->
-                    match function_has_packed_or_asm(callee) || function_has_vector_carrier(callee) {
-                        true -> true,
-                        _ ->
-                            // Check cheap callee size bounds before scanning caller slots/params.
-                            callee.total_instructions <= TINY_SIMD_HELPER_INSTRUCTIONS && callee.block_count <= TINY_SIMD_HELPER_BLOCKS && (function_has_packed_or_asm(caller)
-                                || function_has_vector_carrier(caller))
-                    }
-            }
+        _ -> {
+            let caller_hdr: BaselineSimdFunctionHeader = BaselineSimdFunctionHeader {
+                call_count: caller.call_count,
+                normalized_foreign_call_count: caller.normalized_foreign_call_count,
+                boundary_settlement_count: caller.boundary_settlement_count,
+                total_instructions: caller.total_instructions,
+                block_count: caller.block_count,
+                has_packed_op: caller.has_packed_op,
+                has_register_access: caller.has_register_access
+            };
+            let callee_hdr: BaselineSimdFunctionHeader = BaselineSimdFunctionHeader {
+                call_count: callee.call_count,
+                normalized_foreign_call_count: callee.normalized_foreign_call_count,
+                boundary_settlement_count: callee.boundary_settlement_count,
+                total_instructions: callee.total_instructions,
+                block_count: callee.block_count,
+                has_packed_op: callee.has_packed_op,
+                has_register_access: callee.has_register_access
+            };
+            is_baseline_simd_candidate_slices(
+                @caller_hdr,
+                @caller.local_slot_byte_sizes[0u64..caller.local_slot_count],
+                @caller.structural_param_byte_sizes[0u64..caller.structural_param_count],
+                @callee_hdr,
+                @callee.local_slot_byte_sizes[0u64..callee.local_slot_count],
+                @callee.structural_param_byte_sizes[0u64..callee.structural_param_count]
+            )
+        }
     }
 }
 
