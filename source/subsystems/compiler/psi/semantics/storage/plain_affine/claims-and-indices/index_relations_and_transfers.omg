@@ -657,27 +657,41 @@ machine append_atoms_from_pairs(
 
 machine lookup_atom_id(
     atoms: @[Atom],
-    lo: u64,
-    hi: u64,
-    remaining: u64,
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
     target: Atom
 ) -> u32
-    requires lo <= hi
-    requires hi <= atoms.length
-    requires hi <= 4294967295u64
-    terminates by remaining
+    requires low_index <= upper_bound
+    requires upper_bound <= atoms.length
+    requires upper_bound <= 4294967295u64
+    requires remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    transition (lo < hi && remaining > 0u64) {
-        false -> lo as u32,
+    transition remaining_span > 0u64 {
+        false -> low_index as u32,
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cmp: i64 = atom_cmp(atoms[mid], target);
-            transition (cmp < 0i64) {
-                true -> lookup_atom_id(atoms, mid + 1u64, hi, remaining - 1u64, target),
-                false -> {
-                    transition (cmp > 0i64) {
-                        true -> lookup_atom_id(atoms, lo, mid, remaining - 1u64, target),
-                        false -> mid as u32
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index as u32,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let cmp: i64 = atom_cmp(atoms[mid], target);
+                    transition cmp < 0i64 {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> lookup_atom_id(atoms, next_low, upper_bound, next_span, target),
+                                false -> low_index as u32
+                            }
+                        },
+                        false -> {
+                            transition cmp > 0i64 {
+                                true -> lookup_atom_id(atoms, low_index, upper_bound, half_span, target),
+                                false -> mid as u32
+                            }
+                        }
                     }
                 }
             }
@@ -1136,35 +1150,47 @@ machine csr_contains(
         true -> {
             let start: u64 = out_offsets[src];
             let end: u64 = out_offsets[src + 1u64];
-            transition (start <= end && end <= pairs.length) {
+            transition (start <= end && end <= pairs.length && start <= pairs.length && end - start <= pairs.length - start) {
                 false -> false,
-                true -> binary_search_target(pairs, start, end, end - start, target_id)
+                true -> binary_search_target(pairs, start, end - start, target_id)
             }
         }
     }
 
     machine binary_search_target(
         edges: @[TermPair],
-        lo: u64,
-        hi: u64,
-        remaining: u64,
+        low_index: u64,
+        remaining_span: u64,
         target: u32
     ) -> bool
-        requires lo <= hi
-        requires hi <= edges.length
-        terminates by remaining
+        requires low_index <= edges.length
+        requires remaining_span <= edges.length - low_index
+        terminates by remaining_span
     {
-        transition (lo < hi && remaining > 0u64) {
+        transition remaining_span > 0u64 {
             false -> false,
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let candidate: u32 = edges[mid].right_id;
-                transition (candidate == target) {
-                    true -> true,
-                    false -> {
-                        transition (candidate < target) {
-                            true -> binary_search_target(edges, mid + 1u64, hi, remaining - 1u64, target),
-                            false -> binary_search_target(edges, lo, mid, remaining - 1u64, target)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < edges.length - low_index {
+                    false -> false,
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let candidate: u32 = edges[mid].right_id;
+                        transition candidate == target {
+                            true -> true,
+                            false -> {
+                                transition candidate < target {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        let next_span: u64 = remaining_span - half_span - 1u64;
+                                        transition next_low <= edges.length && next_span <= edges.length - next_low && next_span < remaining_span {
+                                            true -> binary_search_target(edges, next_low, next_span, target),
+                                            false -> false
+                                        }
+                                    },
+                                    false -> binary_search_target(edges, low_index, half_span, target)
+                                }
+                            }
                         }
                     }
                 }

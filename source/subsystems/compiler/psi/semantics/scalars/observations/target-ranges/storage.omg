@@ -181,24 +181,36 @@ machine compact_sorted_unique_u64(
 machine contains_sorted_u64_loop(
     arr: @[u64],
     low_index: u64,
-    high_index: u64,
-    target: u64,
-    steps_remaining: u64
+    remaining_span: u64,
+    target: u64
 ) -> bool
-    requires low_index <= high_index && high_index <= arr.length
-    terminates by steps_remaining
+    requires low_index <= arr.length && remaining_span <= arr.length - low_index
+    terminates by remaining_span
 {
-    transition low_index < high_index && steps_remaining > 0u64 {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let mid_value: u64 = arr[mid_index];
-            match mid_value == target {
-                true -> true,
-                false ->
-                    match mid_value < target {
-                        true -> contains_sorted_u64_loop(arr, mid_index + 1u64, high_index, target, steps_remaining - 1u64),
-                        false -> contains_sorted_u64_loop(arr, low_index, mid_index, target, steps_remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < arr.length - low_index {
+                false -> false,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let mid_value: u64 = arr[mid_index];
+                    match mid_value == target {
+                        true -> true,
+                        false ->
+                            match mid_value < target {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= arr.length && next_span <= arr.length - next_low && next_span < remaining_span {
+                                        true -> contains_sorted_u64_loop(arr, next_low, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> contains_sorted_u64_loop(arr, low_index, half_span, target)
+                            }
                     }
+                }
             }
         },
         false -> false
@@ -234,7 +246,7 @@ machine push_unique_term(
                             PushTermResult { ok: true, out_len: compacted + 1u64 }
                         },
                         false ->
-                            match contains_sorted_u64_loop(@out[..], 0u64, compacted, term, 64u64) {
+                            match contains_sorted_u64_loop(@out[..], 0u64, compacted, term) {
                                 true -> PushTermResult { ok: true, out_len: compacted },
                                 false -> PushTermResult { ok: false, out_len: compacted }
                             }
