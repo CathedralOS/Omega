@@ -1,0 +1,127 @@
+// Minimum degree two. Zero keys are unused slots, zero links denote leaves.
+// Each separator owns the link immediately to its right.
+public data Entry [copy] {
+    key: u64;
+    value: u64;
+    right: u64;
+}
+public data Page [copy] {
+    first: u64;
+    low: Entry;
+    middle: Entry;
+    high: Entry;
+}
+
+public machine blank(
+) -> Entry {
+    Entry { key: 0, value: 0, right: 0 }
+}
+public machine single(
+    first: u64,
+    entry: Entry
+) -> Page {
+    Page { first: first, low: entry, middle: blank(), high: blank() }
+}
+public machine full(
+    page: @Page
+) -> bool {
+    page.high.key != 0
+}
+public machine spare(
+    page: @Page
+) -> bool {
+    page.middle.key != 0
+}
+public machine last(
+    page: @Page
+) -> Entry {
+    transition {
+        full(page) -> page.high,
+        spare(page) -> page.middle,
+        _ -> page.low
+    }
+}
+public machine position(
+    page: @Page,
+    key: u64
+) -> u64 {
+    transition {
+        page.low.key == 0 || key <= page.low.key -> 0,
+        page.middle.key == 0 || key <= page.middle.key -> 1,
+        page.high.key == 0 || key <= page.high.key -> 2,
+        _ -> 3
+    }
+}
+public machine at_slot(
+    page: @Page,
+    slot: u64
+) -> Entry {
+    transition slot {
+        0 -> page.low,
+        1 -> page.middle,
+        2 -> page.high,
+        _ -> blank()
+    }
+}
+public machine child(
+    page: @Page,
+    slot: u64
+) -> u64 {
+    transition slot {
+        0 -> page.first,
+        1 -> page.low.right,
+        2 -> page.middle.right,
+        _ -> page.high.right
+    }
+}
+public machine replace(
+    page: @mutable Page,
+    slot: u64,
+    entry: Entry
+) {
+    page.low = match slot == 0 {
+        true -> entry,
+        _ -> page.low
+    };
+    page.middle = match slot == 1 {
+        true -> entry,
+        _ -> page.middle
+    };
+    page.high = match slot == 2 {
+        true -> entry,
+        _ -> page.high
+    };
+}
+public machine insert(
+    page: @mutable Page,
+    slot: u64,
+    entry: Entry
+) {
+    page.high = match slot < 2 {
+        true -> page.middle,
+        _ -> entry
+    };
+    page.middle = match slot {
+        0 -> page.low,
+        1 -> entry,
+        _ -> page.middle
+    };
+    page.low = match slot == 0 {
+        true -> entry,
+        _ -> page.low
+    };
+}
+public machine remove(
+    page: @mutable Page,
+    slot: u64
+) {
+    page.low = match slot == 0 {
+        true -> page.middle,
+        _ -> page.low
+    };
+    page.middle = match slot < 2 {
+        true -> page.high,
+        _ -> page.middle
+    };
+    page.high = blank();
+}

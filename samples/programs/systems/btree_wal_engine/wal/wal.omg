@@ -1,0 +1,102 @@
+use {omega}/language/core/numeric/numeric_conversion.omg;
+
+// Every complete frame commits a single operation. The sequence byte
+// binds the frame to its position, including across a torn write.
+public data Log {
+    frames: [[u8; 8]; 64];
+    count: u64;
+}
+public data Record [copy] {
+    kind: u64;
+    key: u64;
+    value: u64;
+}
+
+machine byte(
+    value: u64
+) -> u8 {
+    |numeric_conversion|::narrow_u64_to_u8_wrapping(value)
+}
+machine word(
+    low: u8,
+    high: u8
+) -> u64 {
+    (low as u64) + (high as u64) * 256
+}
+
+// Fletcher-16 on the six header and payload bytes.
+machine checksum(
+    frame: @[u8; 8]
+) -> u64 {
+    transition {
+        _ -> fold(frame, 0, 0, 0)
+    }
+    machine fold(
+        frame: @[u8; 8],
+        offset: u64,
+        sum: u64,
+        weighted: u64
+    ) -> u64
+        terminates by offset -> Nat::IncreasingTo(6)
+        requires offset < 6 && sum < 255 && weighted < 255
+    {
+        let next: u64 = (sum + (frame[offset] as u64)) % 255;
+        let total: u64 = (weighted + next) % 255;
+        transition offset < 5 {
+            true -> fold(frame, offset + 1, next, total),
+            _ -> next + total * 256
+        }
+    }
+}
+machine valid(
+    record: Record
+) -> bool {
+    record.key > 0 && record.key <= 255 && ((record.kind == 1 && record.value > 0 && record.value <= 65535) || (record.kind == 2 && record.value == 0))
+}
+public machine append(
+    log: @mutable Log,
+    record: Record
+) -> bool {
+    transition log.count < 64 && valid(record) {
+        true -> encode(log, log.count, record),
+        _ -> false
+    }
+    machine encode(
+        log: @mutable Log,
+        sequence: u64,
+        record: Record
+    ) -> bool
+        requires sequence < 64
+    {
+        mutable frame: [u8; 8] = [
+            183,
+            byte(sequence),
+            byte(record.kind),
+            byte(record.key),
+            byte(record.value),
+            byte(record.value / 256),
+            0,
+            0
+        ];
+        let digest: u64 = checksum(@frame);
+        frame[6] = byte(digest);
+        frame[7] = byte(digest / 256);
+        log.frames[sequence] = frame;
+        log.count = sequence + 1;
+        true
+    }
+}
+public machine decode(
+    frame: @[u8; 8],
+    sequence: u64
+) -> Record {
+    let record: Record = Record {
+        kind: frame[2] as u64,
+        key: frame[3] as u64,
+        value: word(frame[4], frame[5])
+    };
+    transition frame[0] == 183 && (frame[1] as u64) == sequence && valid(record) && checksum(frame) == word(frame[6], frame[7]) {
+        true -> record,
+        _ -> Record { kind: 0, key: 0, value: 0 }
+    }
+}
