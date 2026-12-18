@@ -1467,32 +1467,138 @@ machine csr_order_cmp(
     }
 }
 
-machine csr_insert_order_loop(
+machine csr_order_less(
+    offsets: @[u64],
+    segments: @[|cr|::PathSeg],
+    path_count: u64,
+    left_idx: u64,
+    right_idx: u64,
+    broad_first: bool
+) -> bool
+    requires path_count < offsets.length
+{
+    let cmp: i64 = csr_order_cmp(offsets, segments, path_count, left_idx, right_idx, broad_first);
+    match cmp != 0i64 {
+        true -> cmp < 0i64,
+        false -> left_idx < right_idx
+    }
+}
+
+machine csr_order_is_sorted_loop(
+    offsets: @[u64],
+    segments: @[|cr|::PathSeg],
+    path_count: u64,
+    order: @[u64],
+    order_len: u64,
+    idx: u64,
+    broad_first: bool
+) -> bool
+    requires path_count < offsets.length
+    requires order_len <= order.length
+    requires idx <= order_len
+    terminates by order_len - idx
+{
+    transition idx >= order_len {
+        true -> true,
+        false ->
+            match idx > 0u64 && csr_order_less(offsets, segments, path_count, order[idx], order[idx - 1u64], broad_first) {
+                true -> false,
+                false -> csr_order_is_sorted_loop(offsets, segments, path_count, order, order_len, idx + 1u64, broad_first)
+            }
+    }
+}
+
+machine csr_order_sift_down(
     offsets: @[u64],
     segments: @[|cr|::PathSeg],
     path_count: u64,
     order: @mutable [u64],
-    pos: u64,
+    root: u64,
+    heap_len: u64,
+    broad_first: bool,
+    steps_remaining: u64
+)
+    requires path_count < offsets.length
+    requires heap_len <= order.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match csr_order_less(offsets, segments, path_count, order[root], order[left], broad_first) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match csr_order_less(offsets, segments, path_count, order[best_left], order[right], broad_first) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: u64 = order[root];
+                    order[root] = order[best];
+                    order[best] = tmp;
+                    csr_order_sift_down(offsets, segments, path_count, order, best, heap_len, broad_first, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine csr_order_heapify_loop(
+    offsets: @[u64],
+    segments: @[|cr|::PathSeg],
+    path_count: u64,
+    order: @mutable [u64],
+    idx: u64,
+    order_len: u64,
     broad_first: bool
 )
     requires path_count < offsets.length
-    requires pos < order.length
-    terminates by pos
+    requires order_len <= order.length && idx <= order_len
+    terminates by idx
 {
-    transition (pos == 0u64) {
-        true -> {},
-        false -> {
-            let prev: u64 = order[pos - 1u64];
-            let cur: u64 = order[pos];
-            transition (csr_order_cmp(offsets, segments, path_count, prev, cur, broad_first) > 0i64) {
-                false -> {},
-                true -> {
-                    order[pos - 1u64] = cur;
-                    order[pos] = prev;
-                    csr_insert_order_loop(offsets, segments, path_count, order, pos - 1u64, broad_first)
-                }
-            }
-        }
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            csr_order_sift_down(offsets, segments, path_count, order, parent, order_len, broad_first, 64u64);
+            csr_order_heapify_loop(offsets, segments, path_count, order, parent, order_len, broad_first)
+        },
+        false -> {}
+    }
+}
+
+machine csr_order_extract_loop(
+    offsets: @[u64],
+    segments: @[|cr|::PathSeg],
+    path_count: u64,
+    order: @mutable [u64],
+    end: u64,
+    broad_first: bool
+)
+    requires path_count < offsets.length
+    requires end <= order.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = tmp;
+            csr_order_sift_down(offsets, segments, path_count, order, 0u64, last, broad_first, 64u64);
+            csr_order_extract_loop(offsets, segments, path_count, order, last, broad_first)
+        },
+        false -> {}
     }
 }
 
@@ -1502,20 +1608,19 @@ machine csr_sort_order_loop(
     path_count: u64,
     order: @mutable [u64],
     order_len: u64,
-    idx: u64,
+    _idx: u64,
     broad_first: bool
 )
     requires path_count < offsets.length
     requires order_len <= order.length
-    requires idx <= order_len
-    terminates by order_len - idx
+    requires _idx <= order_len
 {
-    transition (idx == order_len) {
-        true -> {},
-        false -> {
-            csr_insert_order_loop(offsets, segments, path_count, order, idx, broad_first);
-            csr_sort_order_loop(offsets, segments, path_count, order, order_len, idx + 1u64, broad_first)
-        }
+    match order_len > 1u64 && !csr_order_is_sorted_loop(offsets, segments, path_count, order, order_len, 1u64, broad_first) {
+        true -> {
+            csr_order_heapify_loop(offsets, segments, path_count, order, order_len / 2u64, order_len, broad_first);
+            csr_order_extract_loop(offsets, segments, path_count, order, order_len, broad_first);
+        },
+        false -> {}
     }
 }
 
