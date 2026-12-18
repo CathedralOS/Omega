@@ -701,6 +701,8 @@ fn read_process_resource_stats() -> ProcessResourceStats {
 
 fn print_process_stats(started: Instant, source_bytes: u64) {
     let elapsed_secs = started.elapsed().as_secs_f64();
+    #[cfg(feature = "allocation-stats")]
+    let allocations = crate::allocation_stats::requests();
     let res = read_process_resource_stats();
     let mut line = String::new();
     let push_sep = |buf: &mut String| {
@@ -727,6 +729,11 @@ fn print_process_stats(started: Instant, source_bytes: u64) {
     if let Some(majflt) = res.major_faults {
         push_sep(&mut line);
         let _ = write!(line, "major_faults={majflt}");
+    }
+    #[cfg(feature = "allocation-stats")]
+    {
+        push_sep(&mut line);
+        let _ = write!(line, "allocation_requests={allocations}");
     }
     if !line.is_empty() {
         eprintln!("Process stats: {line}");

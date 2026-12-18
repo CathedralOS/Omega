@@ -43,6 +43,10 @@ use arguments::{InspectTerminalArguments, Invocation};
 use package_manager::PackageCommand;
 use std::process::ExitCode;
 
+#[cfg(feature = "allocation-stats")]
+mod allocation_stats;
+
+#[cfg(not(feature = "allocation-stats"))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

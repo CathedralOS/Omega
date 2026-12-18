@@ -62,6 +62,7 @@ fn usage() -> &'static str {
 usage: cargo xtask bench <subcommand> [options]
 
 subcommands:
+  stats         Run build --stats for --only <root.omg> (--runs defaults to 1)
   suite         Run compiler throughput benchmarks (suite/v1) via tools/bench/build.omg
   apps          Run real-application compiler benchmarks from tools/bench/apps.json
   pillars       Run the 5 real-application benchmark pillars and emit pillar JSONs
@@ -388,6 +389,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         2u8
     })?;
     let command_result = match subcommand {
+        "stats" => run_stats(&root, &bench_args),
         "suite" => run_suite(&root, &bench_args).map(|_| ()),
         "apps" => run_apps(&root, &bench_args).map(|_| ()),
         "pillars" => run_pillars(&root, &bench_args).map(|_| ()),
@@ -572,6 +574,31 @@ fn host_artifact_store_base() -> Option<PathBuf> {
     {
         None
     }
+}
+
+fn run_stats(root: &Path, args: &BenchArgs) -> Result<(), String> {
+    let source = args.only.as_deref().ok_or("expected --only <root.omg>")?;
+    let omega = resolve_omega(root, args.omega.as_deref())?;
+    let output = args
+        .out_dir
+        .as_deref()
+        .unwrap_or(Path::new("build/bench-out"));
+    for run in 1..=args.runs.unwrap_or(1) {
+        let mut command = Command::new(&omega);
+        command
+            .current_dir(root)
+            .args(["build", "--stats", "--build-dir"])
+            .arg(output.join(format!("stats-{run}")));
+        if let Some(target) = &args.target {
+            command.arg("--target").arg(target);
+        }
+        eprintln!("bench stats run {run} for {source}");
+        run_status(
+            command.arg(resolve_path(root, Path::new(source))),
+            "omega build --stats",
+        )?;
+    }
+    Ok(())
 }
 
 fn run_suite(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
