@@ -209,27 +209,34 @@ machine lower_bound(
     pairs: @[VersionPair],
     file: u64,
     name: u64,
-    first: u64,
-    end: u64,
-    remaining: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires first <= end && end <= pairs.length
-    terminates by remaining
+    requires low_index <= upper_bound && upper_bound <= pairs.length && remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    transition {
-        first == end -> first,
-        remaining == 0 -> MAX_PAIRS + 1,
-        _ -> {
-            let middle: u64 = first + (end - first) / 2;
-            match middle >= first && middle < end {
+    transition remaining_span == 0 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 true -> {
+                    let middle: u64 = low_index + half_span;
                     let pair: VersionPair = pairs[middle];
                     match (pair.file as u64) < file || ((pair.file as u64) == file && (pair.name as u64) < name) {
-                        true -> lower_bound(pairs, file, name, middle + 1, end, remaining - 1),
-                        false -> lower_bound(pairs, file, name, first, middle, remaining - 1)
+                        true -> {
+                            let next_low: u64 = middle + 1;
+                            let next_span: u64 = remaining_span - half_span - 1;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> lower_bound(pairs, file, name, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> lower_bound(pairs, file, name, low_index, upper_bound, half_span)
                     }
                 },
-                false -> MAX_PAIRS + 1
+                false -> low_index
             }
         }
     }
@@ -282,7 +289,7 @@ machine collect(
                                         true -> count,
                                         false -> sort_and_dedup_pairs(pairs, count)
                                     };
-                                    let slot: u64 = lower_bound(@pairs[..], request.object.start, request.version.start, 0, compacted, 16);
+                                    let slot: u64 = lower_bound(@pairs[..], request.object.start, request.version.start, 0, compacted, compacted);
                                     transition {
                                         slot < compacted && pair_eq(pairs[slot], cand) -> collect(strings, requests, pairs, index + 1, compacted, true),
                                         slot > compacted || compacted >= pairs.length || compacted >= MAX_PAIRS -> MAX_PAIRS + 1,
@@ -339,7 +346,7 @@ machine assign(
         false -> true,
         true -> {
             let request: |imports|::ElfImportRequest = requests[index];
-            let slot: u64 = lower_bound(pairs, request.object.start, request.version.start, 0, pairs.length, 15);
+            let slot: u64 = lower_bound(pairs, request.object.start, request.version.start, 0, pairs.length, pairs.length);
             transition {
                 request.version.len == 0 -> {
                     versions[index + 1] = 1;
