@@ -535,43 +535,18 @@ impl Selector<'_> {
         }
     }
 
-    fn trap_if_out_of_narrow(
-        &mut self,
-        value: Register,
-        is_signed: bool,
-        min_val: i64,
-        max_val: i64,
-    ) {
+    fn trap_if_out_of_narrow(&mut self, value: Register, bits: u8, is_signed: bool) {
         let ok = self.label();
         if is_signed {
-            self.constant(SECOND, min_val);
-            let check_hi = self.label();
-            self.emit(
-                Operation::Branch(Condition::GreaterEqual, check_hi),
-                NONE,
-                value,
-                SECOND,
-            );
-            self.simple(Operation::Trap);
-            self.simple(Operation::Label(check_hi));
-            self.constant(SECOND, max_val);
-            self.emit(
-                Operation::Branch(Condition::GreaterEqual, ok),
-                NONE,
-                SECOND,
-                value,
-            );
-            self.simple(Operation::Trap);
+            let shift = 64 - bits;
+            self.unary(Operation::ShiftLeft(shift), SECOND, value);
+            self.unary(Operation::ShiftRight(shift, true), SECOND, SECOND);
+            self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, value);
         } else {
-            self.constant(SECOND, max_val);
-            self.emit(
-                Operation::Branch(Condition::GreaterEqualUnsigned, ok),
-                NONE,
-                SECOND,
-                value,
-            );
-            self.simple(Operation::Trap);
+            self.unary(Operation::ShiftRight(bits, false), SECOND, value);
+            self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, NONE);
         }
+        self.simple(Operation::Trap);
         self.simple(Operation::Label(ok));
     }
 
@@ -582,12 +557,12 @@ impl Selector<'_> {
         left: Register,
         right: Register,
     ) -> Result<(), String> {
-        let (is_signed, bits, min_val, max_val) = carrier_bounds(form.carrier);
+        let (is_signed, bits, min_val, _max_val) = carrier_bounds(form.carrier);
         match form.operation {
             TrappingOperation::Add => {
                 self.emit(Operation::Binary(Alu::Add), TEMP, left, right);
                 if bits < 64 {
-                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                    self.trap_if_out_of_narrow(TEMP, bits, is_signed);
                 } else if is_signed {
                     self.emit(Operation::Binary(Alu::Xor), SECOND, left, TEMP);
                     self.emit(Operation::Binary(Alu::Xor), THIRD, right, TEMP);
@@ -617,7 +592,7 @@ impl Selector<'_> {
             TrappingOperation::Subtract => {
                 self.emit(Operation::Binary(Alu::Sub), TEMP, left, right);
                 if bits < 64 {
-                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                    self.trap_if_out_of_narrow(TEMP, bits, is_signed);
                 } else if is_signed {
                     self.emit(Operation::Binary(Alu::Xor), SECOND, left, right);
                     self.emit(Operation::Binary(Alu::Xor), THIRD, left, TEMP);
@@ -647,7 +622,7 @@ impl Selector<'_> {
             TrappingOperation::Multiply => {
                 self.emit(Operation::Binary(Alu::Mul), TEMP, left, right);
                 if bits < 64 {
-                    self.trap_if_out_of_narrow(TEMP, is_signed, min_val, max_val);
+                    self.trap_if_out_of_narrow(TEMP, bits, is_signed);
                 } else if is_signed {
                     self.emit(Operation::Binary(Alu::Mulh), SECOND, left, right);
                     self.unary(Operation::ShiftRight(63, true), THIRD, TEMP);
@@ -744,13 +719,14 @@ impl Selector<'_> {
         source: SaturatingCarrier,
         operand: Register,
     ) -> Result<(), String> {
-        let (_, _, dst_min, dst_max) = carrier_bounds(form.carrier);
+        let (dst_signed, dst_bits, _, _) = carrier_bounds(form.carrier);
         let (check_signed_narrow, check_non_neg, check_unsigned_max) =
             trapping_convert_checks(source, form.carrier);
         if check_signed_narrow {
-            self.trap_if_out_of_narrow(operand, true, dst_min, dst_max);
+            self.trap_if_out_of_narrow(operand, dst_bits, true);
         }
-        if check_non_neg {
+        // When `check_unsigned_max` is active, `(operand >>u shift) == 0` already rejects negatives.
+        if check_non_neg && !check_unsigned_max {
             let non_neg = self.label();
             self.emit(
                 Operation::Branch(Condition::GreaterEqual, non_neg),
@@ -763,13 +739,18 @@ impl Selector<'_> {
         }
         if check_unsigned_max {
             let ok = self.label();
-            self.constant(SECOND, dst_max);
-            self.emit(
-                Operation::Branch(Condition::GreaterEqualUnsigned, ok),
-                NONE,
-                SECOND,
-                operand,
-            );
+            if dst_signed && dst_bits == 64 {
+                self.emit(
+                    Operation::Branch(Condition::GreaterEqual, ok),
+                    NONE,
+                    operand,
+                    NONE,
+                );
+            } else {
+                let shift = if dst_signed { dst_bits - 1 } else { dst_bits };
+                self.unary(Operation::ShiftRight(shift, false), SECOND, operand);
+                self.emit(Operation::Branch(Condition::Equal, ok), NONE, SECOND, NONE);
+            }
             self.simple(Operation::Trap);
             self.simple(Operation::Label(ok));
         }
@@ -793,53 +774,76 @@ impl Selector<'_> {
         }
         match operation {
             ScalarBitOperation::LeadingZeros => {
-                // Shift operand left so MSB is at bit 63, then count leading 0 bits up to `bits`.
+                // O(log W) binary search: move MSB to bit 63, fast-path zero, then bisect.
+                let done = self.label();
                 if bits < 64 {
                     self.unary(Operation::ShiftLeft((64 - bits) as u8), TEMP, operand);
                 } else {
                     self.copy(TEMP, operand);
                 }
+                self.constant(SECOND, i64::from(bits));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
                 self.constant(SECOND, 0);
-                self.constant(THIRD, i64::from(bits));
-                let loop_head = self.label();
-                let done = self.label();
-                self.simple(Operation::Label(loop_head));
-                self.emit(
-                    Operation::Branch(Condition::Equal, done),
-                    NONE,
-                    SECOND,
-                    THIRD,
-                );
-                self.emit(Operation::Branch(Condition::Less, done), NONE, TEMP, NONE);
-                self.unary(Operation::ShiftLeft(1), TEMP, TEMP);
-                self.unary(Operation::AddImmediate(1), SECOND, SECOND);
-                self.simple(Operation::Jump(loop_head));
+                for (width, check_shift) in [(32u16, 32u8), (16, 48), (8, 56), (4, 60), (2, 62)] {
+                    if bits > width {
+                        let skip = self.label();
+                        self.unary(Operation::ShiftRight(check_shift, false), THIRD, TEMP);
+                        self.emit(
+                            Operation::Branch(Condition::NotEqual, skip),
+                            NONE,
+                            THIRD,
+                            NONE,
+                        );
+                        self.unary(Operation::AddImmediate(i64::from(width)), SECOND, SECOND);
+                        self.unary(Operation::ShiftLeft(width as u8), TEMP, TEMP);
+                        self.simple(Operation::Label(skip));
+                    }
+                }
+                if bits > 1 {
+                    self.emit(Operation::Branch(Condition::Less, done), NONE, TEMP, NONE);
+                    self.unary(Operation::AddImmediate(1), SECOND, SECOND);
+                }
                 self.simple(Operation::Label(done));
                 self.copy(destination, SECOND);
             }
             ScalarBitOperation::TrailingZeros => {
-                self.copy(TEMP, operand);
-                self.constant(SECOND, 0);
-                self.constant(THIRD, i64::from(bits));
-                let loop_head = self.label();
+                // O(log W) binary search: mask to `bits`, fast-path zero, then bisect.
                 let done = self.label();
-                self.simple(Operation::Label(loop_head));
-                self.emit(
-                    Operation::Branch(Condition::Equal, done),
-                    NONE,
-                    SECOND,
-                    THIRD,
-                );
-                self.unary(Operation::AndImmediate(1), AUX, TEMP);
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, done),
-                    NONE,
-                    AUX,
-                    NONE,
-                );
-                self.unary(Operation::ShiftRight(1, false), TEMP, TEMP);
-                self.unary(Operation::AddImmediate(1), SECOND, SECOND);
-                self.simple(Operation::Jump(loop_head));
+                if bits < 64 {
+                    let shift = (64 - bits) as u8;
+                    self.unary(Operation::ShiftLeft(shift), TEMP, operand);
+                    self.unary(Operation::ShiftRight(shift, false), TEMP, TEMP);
+                } else {
+                    self.copy(TEMP, operand);
+                }
+                self.constant(SECOND, i64::from(bits));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
+                self.constant(SECOND, 0);
+                for (width, check_shift) in [(32u16, 32u8), (16, 48), (8, 56), (4, 60), (2, 62)] {
+                    if bits > width {
+                        let skip = self.label();
+                        self.unary(Operation::ShiftLeft(check_shift), THIRD, TEMP);
+                        self.emit(
+                            Operation::Branch(Condition::NotEqual, skip),
+                            NONE,
+                            THIRD,
+                            NONE,
+                        );
+                        self.unary(Operation::AddImmediate(i64::from(width)), SECOND, SECOND);
+                        self.unary(Operation::ShiftRight(width as u8, false), TEMP, TEMP);
+                        self.simple(Operation::Label(skip));
+                    }
+                }
+                if bits > 1 {
+                    self.unary(Operation::AndImmediate(1), THIRD, TEMP);
+                    self.emit(
+                        Operation::Branch(Condition::NotEqual, done),
+                        NONE,
+                        THIRD,
+                        NONE,
+                    );
+                    self.unary(Operation::AddImmediate(1), SECOND, SECOND);
+                }
                 self.simple(Operation::Label(done));
                 self.copy(destination, SECOND);
             }
@@ -974,5 +978,236 @@ mod tests {
             trapping_convert_checks(SaturatingCarrier::U32, SaturatingCarrier::U16),
             (false, false, true)
         );
+    }
+
+    fn eval_selected(code: &[Selected], input_val: i64) -> Result<i64, &'static str> {
+        let src_v = ValueId::new(1).unwrap();
+        let dst_v = ValueId::new(2).unwrap();
+        let mut regs = [0i64; 32];
+        let mut v_dst = 0i64;
+        let read = |r: Register, regs: &[i64; 32], dst_val: i64| -> i64 {
+            match r {
+                Fixed(0) => 0,
+                Fixed(n) => regs[n as usize],
+                Value(v) if v == src_v => input_val,
+                Value(v) if v == dst_v => dst_val,
+                _ => panic!("unexpected read {r:?}"),
+            }
+        };
+        let mut pc = 0usize;
+        while pc < code.len() {
+            let inst = code[pc];
+            let mut next_pc = pc + 1;
+            let write = |r: Register, val: i64, regs: &mut [i64; 32], v_dst: &mut i64| match r {
+                Fixed(0) => {}
+                Fixed(n) => regs[n as usize] = val,
+                Value(v) if v == dst_v => *v_dst = val,
+                _ => panic!("unexpected write {r:?}"),
+            };
+            match inst.operation {
+                Operation::Label(_) => {}
+                Operation::Trap => return Err("trap"),
+                Operation::Constant(c) => write(inst.destination, c, &mut regs, &mut v_dst),
+                Operation::AddImmediate(imm) => {
+                    let v = read(inst.left, &regs, v_dst).wrapping_add(imm);
+                    write(inst.destination, v, &mut regs, &mut v_dst);
+                }
+                Operation::AndImmediate(imm) => {
+                    let v = read(inst.left, &regs, v_dst) & i64::from(imm);
+                    write(inst.destination, v, &mut regs, &mut v_dst);
+                }
+                Operation::ShiftLeft(sh) => {
+                    let v = ((read(inst.left, &regs, v_dst) as u64) << sh) as i64;
+                    write(inst.destination, v, &mut regs, &mut v_dst);
+                }
+                Operation::ShiftRight(sh, signed) => {
+                    let l = read(inst.left, &regs, v_dst);
+                    let v = if signed {
+                        l >> sh
+                    } else {
+                        ((l as u64) >> sh) as i64
+                    };
+                    write(inst.destination, v, &mut regs, &mut v_dst);
+                }
+                Operation::Branch(cond, label) => {
+                    let l = read(inst.left, &regs, v_dst);
+                    let r = read(inst.right, &regs, v_dst);
+                    let take = match cond {
+                        Condition::Equal => l == r,
+                        Condition::NotEqual => l != r,
+                        Condition::Less => l < r,
+                        Condition::GreaterEqual => l >= r,
+                        Condition::LessUnsigned => (l as u64) < (r as u64),
+                        Condition::GreaterEqualUnsigned => (l as u64) >= (r as u64),
+                    };
+                    if take {
+                        next_pc = code
+                            .iter()
+                            .position(|i| i.operation == Operation::Label(label))
+                            .expect("branch target");
+                    }
+                }
+                other => panic!("unexpected op {other:?}"),
+            }
+            pc = next_pc;
+        }
+        Ok(v_dst)
+    }
+
+    #[test]
+    fn shift_range_traps_and_log_bit_counts_match_rust_semantics() {
+        use semantic_vocabulary::ClosedIntegerType;
+        let machine = MachineId::new(1).unwrap();
+        let src = Value(ValueId::new(1).unwrap());
+        let dst = Value(ValueId::new(2).unwrap());
+
+        fn make_selector<'a>(machine: MachineId, data: &'a mut Vec<Vec<u8>>) -> Selector<'a> {
+            Selector {
+                machine,
+                code: Vec::new(),
+                locals: Vec::new(),
+                local_layouts: Vec::new(),
+                sret_slot: None,
+                parallel_scalar_slots: Vec::new(),
+                parallel_structural_slots: Vec::new(),
+                float_values: Vec::new(),
+                value_types: Vec::new(),
+                resolver: None,
+                layouts: None,
+                data,
+                label_count: 0,
+            }
+        }
+
+        // 1. Trapping conversions: i32->u8, u64->i64, i32->i16, u16->i16.
+        for (src_c, dst_c, samples) in [
+            (
+                SaturatingCarrier::I32,
+                SaturatingCarrier::U8,
+                vec![
+                    (-1i64, false),
+                    (0, true),
+                    (255, true),
+                    (256, false),
+                    (i32::MIN as i64, false),
+                ],
+            ),
+            (
+                SaturatingCarrier::U64,
+                SaturatingCarrier::I64,
+                vec![(0, true), (i64::MAX, true), (i64::MIN, false), (-1, false)],
+            ),
+            (
+                SaturatingCarrier::I32,
+                SaturatingCarrier::I16,
+                vec![
+                    (-32769, false),
+                    (-32768, true),
+                    (0, true),
+                    (32767, true),
+                    (32768, false),
+                ],
+            ),
+            (
+                SaturatingCarrier::U16,
+                SaturatingCarrier::I16,
+                vec![(0, true), (32767, true), (32768, false), (65535, false)],
+            ),
+        ] {
+            let mut data = Vec::new();
+            let mut sel = make_selector(machine, &mut data);
+            let form = TrappingForm {
+                carrier: dst_c,
+                operation: TrappingOperation::Convert {
+                    source: if carrier_bounds(src_c).0 {
+                        IntegerSign::Signed
+                    } else {
+                        IntegerSign::Unsigned
+                    },
+                },
+            };
+            sel.trapping_convert(dst, form, src_c, src).unwrap();
+            assert!(
+                sel.code
+                    .iter()
+                    .filter(|i| matches!(i.operation, Operation::Trap))
+                    .count()
+                    <= 1
+            );
+            for (input, should_pass) in samples {
+                let res = eval_selected(&sel.code, input);
+                assert_eq!(res.is_ok(), should_pass, "{src_c:?}->{dst_c:?} on {input}");
+                if should_pass {
+                    assert_eq!(res.unwrap(), input);
+                }
+            }
+        }
+
+        // 2. O(log W) LeadingZeros & TrailingZeros across widths 1, 8, 16, 32, 64.
+        for bits in [1u16, 8, 16, 32, 64] {
+            let ty = ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+            );
+            let mask: u64 = if bits == 64 {
+                u64::MAX
+            } else {
+                (1u64 << bits) - 1
+            };
+            let mut samples = vec![0u64, 1, mask, 1u64 << (bits - 1)];
+            if bits >= 8 {
+                samples.extend([0x10, 0x80, 0x55]);
+            }
+            if bits >= 32 {
+                samples.extend([0x0001_0000, 0x8000_0000]);
+            }
+            if bits == 64 {
+                samples.extend([1u64 << 32, 1u64 << 62, 0x0000_0001_0000_0000]);
+            }
+            let mut data = Vec::new();
+            let mut clz_sel = make_selector(machine, &mut data);
+            clz_sel
+                .bit_op(dst, ty, ScalarBitOperation::LeadingZeros, src)
+                .unwrap();
+            assert!(
+                !clz_sel
+                    .code
+                    .iter()
+                    .any(|i| matches!(i.operation, Operation::Jump(_)))
+            );
+            let mut data2 = Vec::new();
+            let mut ctz_sel = make_selector(machine, &mut data2);
+            ctz_sel
+                .bit_op(dst, ty, ScalarBitOperation::TrailingZeros, src)
+                .unwrap();
+            assert!(
+                !ctz_sel
+                    .code
+                    .iter()
+                    .any(|i| matches!(i.operation, Operation::Jump(_)))
+            );
+            for raw in samples {
+                let masked = raw & mask;
+                let expected_clz = if masked == 0 {
+                    i64::from(bits)
+                } else {
+                    i64::from((masked << (64 - bits)).leading_zeros())
+                };
+                let expected_ctz = if masked == 0 {
+                    i64::from(bits)
+                } else {
+                    i64::from(masked.trailing_zeros())
+                };
+                assert_eq!(
+                    eval_selected(&clz_sel.code, masked as i64).unwrap(),
+                    expected_clz,
+                    "clz{bits}({masked:#x})"
+                );
+                assert_eq!(
+                    eval_selected(&ctz_sel.code, masked as i64).unwrap(),
+                    expected_ctz,
+                    "ctz{bits}({masked:#x})"
+                );
+            }
+        }
     }
 }
