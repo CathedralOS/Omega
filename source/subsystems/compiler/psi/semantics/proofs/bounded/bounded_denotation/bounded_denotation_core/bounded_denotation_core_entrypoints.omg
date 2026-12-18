@@ -38,6 +38,75 @@ public machine bdc_hash_logical(
     |bdc_lbd|::hash_logical(kind, children)
 }
 
+public machine bdc_denote_logical_dag_into(
+    atom_ids: @mutable [u32],
+    atom_keys: @mutable [u32],
+    key_pool: @mutable [u32],
+    logical_entries: @mutable [|bdc_lbd|::LogicalEntry],
+    logical_buckets: @mutable [u32],
+    term_present: @mutable [bool],
+    term_handles: @mutable [u32],
+    counts: @mutable |bdc_lbd|::LogicalTableCounts,
+    nodes: @[|bdc_lbd|::LogicalPropNode],
+    edges: @[u32],
+    root_node: u32,
+    next_term_id: u32,
+    budget: u64,
+    work_is_close: @mutable [bool],
+    work_arg0: @mutable [u32],
+    work_arg1: @mutable [u32],
+    val_keys: @mutable [u32],
+    val_terms: @mutable [u32]
+) -> |bdc_lbd|::LogicalDenoteResult {
+    |bdc_lbd|::denote_logical_dag_into(
+        atom_ids,
+        atom_keys,
+        key_pool,
+        logical_entries,
+        logical_buckets,
+        term_present,
+        term_handles,
+        counts,
+        nodes,
+        edges,
+        root_node,
+        next_term_id,
+        budget,
+        work_is_close,
+        work_arg0,
+        work_arg1,
+        val_keys,
+        val_terms
+    )
+}
+
+public machine bdc_boolean_eval_into(
+    nodes: @[|bdc_lbd|::BoolTermNode],
+    decls: @[|bdc_lbd|::BoolDeclSpec],
+    two_handle: u32,
+    term: u32,
+    budget: u64,
+    cont_kind: @mutable [u8],
+    cont_a: @mutable [u32],
+    cont_b: @mutable [u32]
+) -> |bdc_lbd|::BooleanEvalResult {
+    |bdc_lbd|::boolean_eval_into(nodes, decls, two_handle, term, budget, cont_kind, cont_a, cont_b)
+}
+
+public machine bdc_first_boolean_atom_into(
+    nodes: @[|bdc_lbd|::BoolTermNode],
+    decls: @[|bdc_lbd|::BoolDeclSpec],
+    two_handle: u32,
+    term: u32,
+    budget: u64,
+    stack: @mutable [u32],
+    cont_kind: @mutable [u8],
+    cont_a: @mutable [u32],
+    cont_b: @mutable [u32]
+) -> |bdc_lbd|::FirstAtomResult {
+    |bdc_lbd|::first_boolean_atom_into(nodes, decls, two_handle, term, budget, stack, cont_kind, cont_a, cont_b)
+}
+
 public machine bdc_pick_two_split_atom(
     ctx: @[|bdc_tr|::CtxBoolEq],
     goal_atom: u64,
