@@ -1,0 +1,172 @@
+data Inner [copy] {
+    case Clear;
+    case Set(word: u64);
+}
+
+data Packet [copy] {
+    case Empty;
+    case Byte(byte: u8);
+    case Real(number: f64);
+    case Odd(bytes: [u8; 7]);
+    case Wide(words: [u64; 16]);
+    case Nested(inner: Inner);
+    case End;
+}
+
+machine real_from_bits(
+    bits: u64
+) -> f64 {
+    let number: @f64 = @bits as @f64;
+    $number
+}
+
+machine packet(
+    selector: u64,
+    stamp: u64
+) -> Packet {
+    match selector {
+        0u64 -> Packet::Empty,
+        1u64 -> Packet::Byte { byte: (stamp & 255u64) as u8 },
+        2u64 -> Packet::Real { number: real_from_bits(0x8000000000000000u64) },
+        3u64 -> Packet::Odd { bytes: [255, 1, 128, 0, 85, 170, (stamp & 255u64) as u8] },
+        4u64 ->
+            Packet::Wide {
+                words: [
+                    stamp,
+                    0x0123456789abcdefu64,
+                    2,
+                    3,
+                    4,
+                    5,
+                    6,
+                    7,
+                    8,
+                    9,
+                    10,
+                    11,
+                    12,
+                    13,
+                    0xfedcba9876543210u64,
+                    stamp ^ 0xffffffffffffffffu64
+                ]
+            },
+        5u64 -> Packet::Nested { inner: Inner::Clear },
+        6u64 -> Packet::Nested { inner: Inner::Set { word: stamp ^ 0x8000000000000000u64 } },
+        7u64 -> Packet::Real { number: real_from_bits(0x7ff8000000000042u64) },
+        _ -> Packet::End
+    }
+}
+
+machine replace(
+    slot: @mutable Packet,
+    incoming: Packet
+) -> Packet {
+    let saved: Packet = $slot;
+    $slot = incoming;
+    saved
+}
+
+machine observe(
+    value: Packet
+)
+    reaches |process_authority|::StandardOutput
+{
+    transition value {
+        Packet::Empty -> emit_hex_u64(0),
+        Packet::Byte { byte } -> {
+            emit_hex_u64(1);
+            emit_hex_u64(byte as u64);
+        },
+        Packet::Real { number } -> {
+            emit_hex_u64(2);
+            emit_hex_u64(bits_f64_to_u64(number));
+        },
+        Packet::Odd { bytes } -> {
+            emit_hex_u64(3);
+            emit_hex_u64(bytes[0] as u64);
+            emit_hex_u64(bytes[1] as u64);
+            emit_hex_u64(bytes[2] as u64);
+            emit_hex_u64(bytes[3] as u64);
+            emit_hex_u64(bytes[4] as u64);
+            emit_hex_u64(bytes[5] as u64);
+            emit_hex_u64(bytes[6] as u64);
+        },
+        Packet::Wide { words } -> {
+            emit_hex_u64(4);
+            emit_words(@words[..], 0u64);
+        },
+        Packet::Nested { inner } -> {
+            emit_hex_u64(5);
+            transition inner {
+                Inner::Clear -> emit_hex_u64(0),
+                Inner::Set { word } -> {
+                    emit_hex_u64(1);
+                    emit_hex_u64(word);
+                }
+            }
+        },
+        Packet::End -> emit_hex_u64(6)
+    }
+
+    machine emit_words(
+        words: @[u64],
+        index: u64
+    )
+        requires index <= words.length
+        reaches |process_authority|::StandardOutput
+        terminates by words.length - index
+    {
+        transition index == words.length {
+            true -> {},
+            false -> {
+                emit_hex_u64(words[index]);
+                emit_words(words, index + 1u64)
+            }
+        }
+    }
+}
+
+machine switch_both(
+    local: @mutable Packet,
+    slots: @mutable [Packet],
+    incoming: Packet
+)
+    requires slots.length == 3u64
+    reaches |process_authority|::StandardOutput
+{
+    let previous: Packet = replace(@mutable slots[1], incoming);
+    let saved: Packet = replace(local, incoming);
+    observe(saved);
+    observe(previous);
+    observe($local);
+    observe(slots[1]);
+    observe(slots[0]);
+    observe(slots[2]);
+}
+
+public machine main()
+    reaches |process_authority|::StandardOutput
+{
+    mutable local: Packet = Packet::Empty;
+    mutable slots: [Packet; 3] = [packet(1, 254), Packet::End, packet(6, 253)];
+    drive(@mutable local, @mutable slots[..], 0u64);
+
+    machine drive(
+        local: @mutable Packet,
+        slots: @mutable [Packet],
+        step: u64
+    )
+        requires slots.length == 3u64 && step <= 81u64
+        reaches |process_authority|::StandardOutput
+        terminates by 81u64 - step
+    {
+        transition step == 81u64 {
+            true -> {},
+            false -> {
+                switch_both(local, slots, packet(step / 9u64, step));
+                switch_both(local, slots, packet(step % 9u64, step + 128u64));
+                drive(local, slots, step + 1u64)
+            }
+        }
+    }
+}

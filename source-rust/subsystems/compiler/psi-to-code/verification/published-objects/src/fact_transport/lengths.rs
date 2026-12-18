@@ -1,4 +1,4 @@
-// Verifies that whole-view byte-sequence length reuse across blocks (including eliminated loop parameters) preserves the original descriptor identity.
+// Verifies that whole-view byte and element length reuse across blocks (including eliminated loop parameters) preserves the original descriptor identity.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -26,13 +26,18 @@ pub(super) fn collect<'parameter>(
     if machine.entry != entry.id {
         return;
     }
+    let sources = LengthSources {
+        module,
+        machine,
+        function,
+        descriptor: std::cell::OnceCell::new(),
+    };
     let mut lengths = Vec::new();
-    for instruction in &entry.instructions {
-        let Some((place, value, original)) = read(machine, entry.id, instruction) else {
+    for (position, instruction) in entry.instructions.iter().enumerate() {
+        let Some((place, value)) = sources.read(entry.id, position, instruction) else {
             continue;
         };
-        if original == place
-            && !lengths.iter().any(|&(previous, _)| previous == place)
+        if !lengths.iter().any(|&(previous, _)| previous == place)
             && machine.structural_parameters.iter().any(|root| {
                 root.place == place
                     && parameters.clone().any(|lowered| lowered == root)
@@ -41,11 +46,6 @@ pub(super) fn collect<'parameter>(
                         root.access,
                         StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
                     )
-                    && module
-                        .structural_type(root.structural_type)
-                        .is_some_and(|declaration| {
-                            declaration.shape.is_borrowed_view_byte_sequence()
-                        })
             })
         {
             lengths.push((place, value));
@@ -55,51 +55,105 @@ pub(super) fn collect<'parameter>(
         return;
     }
     super::sort_if_needed(&mut lengths);
-    let descriptor = std::cell::OnceCell::new();
     for block in &function.blocks {
         if block.id == entry.id {
             continue;
         }
-        let reads = block.instructions.iter().filter_map(|instruction| {
-            let (place, value, original) = read(machine, block.id, instruction)?;
-            if place != original
-                && *descriptor.get_or_init(|| eliminated(machine, function))
-                    != Some((place, original))
-            {
-                return None;
-            }
-            Some((place, value))
-        });
+        let reads = block
+            .instructions
+            .iter()
+            .enumerate()
+            .filter_map(|(position, instruction)| sources.read(block.id, position, instruction));
         super::record_parameter_lengths(machine.id, &lengths, reads, forwarded);
     }
 }
 
-fn read(
-    machine: &TerminalMachine,
-    block: BlockId,
-    instruction: &LegalizedScalarInstruction,
-) -> Option<(PlaceId, ValueId, PlaceId)> {
-    let (place, value) = super::whole_byte_length(instruction)?;
-    let operation = machine
-        .block(&block)?
-        .operations
-        .iter()
-        .find(|operation| operation.id == instruction.operation)?;
-    let OperationKind::ByteSequenceLength { source } = &operation.kind else {
-        return None;
-    };
-    let expected = operation.result.as_scalar()?;
-    (source.path.is_empty()
-        && source.access == StructuralAccess::SharedBorrow
-        && expected.id == value
-        && expected.scalar_type == instruction.result?.scalar_type.as_checking())
-    .then_some((place, value, source.place))
+struct LengthSources<'body> {
+    module: &'body TerminalModule,
+    machine: &'body TerminalMachine,
+    function: &'body LegalizedScalarFunction,
+    descriptor: std::cell::OnceCell<Option<Descriptor<'body>>>,
 }
 
-fn eliminated(
-    machine: &TerminalMachine,
+impl LengthSources<'_> {
+    fn read(
+        &self,
+        block: BlockId,
+        position: usize,
+        instruction: &LegalizedScalarInstruction,
+    ) -> Option<(PlaceId, ValueId)> {
+        use legalized_operations::LegalizedScalarInstructionKind as Instruction;
+        let elements = matches!(instruction.kind, Instruction::ElementViewLength { .. });
+        let (observed, value) = if elements {
+            super::entry_lengths::observed_length(instruction, true)?
+        } else {
+            super::whole_byte_length(instruction)?
+        };
+        let operations = &self.machine.block(&block)?.operations;
+        let index = operations
+            .iter()
+            .position(|row| row.id == instruction.operation)?;
+        let operation = &operations[index];
+        let original = match (&operation.kind, elements) {
+            (OperationKind::ByteSequenceLength { source }, false)
+            | (OperationKind::ElementViewLength { source }, true) => source,
+            _ => return None,
+        };
+        let expected = operation.result.as_scalar()?;
+        if !original.path.is_empty()
+            || original.access != StructuralAccess::SharedBorrow
+            || expected.id != value
+            || expected.scalar_type != instruction.result?.scalar_type.as_checking()
+        {
+            return None;
+        }
+
+        let parameter = |place| {
+            self.machine
+                .structural_parameters
+                .iter()
+                .find(|root| root.place == place)
+        };
+        let root = if original.place == observed
+            && let Some(root) = parameter(observed)
+        {
+            root
+        } else {
+            if block == self.function.entry_block {
+                return None;
+            }
+            let descriptor = self
+                .descriptor
+                .get_or_init(|| eliminated(self.machine, self.function))
+                .as_ref()?;
+            if original.place == observed {
+                // A copied descriptor must precede this read in both programs.
+                let prior = &self.function.block(block)?.instructions[..position];
+                if !operations[..index]
+                    .iter()
+                    .any(|row| descriptor.shared_copy(row, prior) == Some(observed))
+                {
+                    return None;
+                }
+            } else if descriptor.root != observed || descriptor.parameter.place != original.place {
+                return None;
+            }
+            parameter(descriptor.root)?
+        };
+        let shape = &self.module.structural_type(root.structural_type)?.shape;
+        if elements {
+            super::entry_lengths::matching_length(shape, instruction)?;
+        } else if !shape.is_borrowed_view_byte_sequence() {
+            return None;
+        }
+        Some((root.place, value))
+    }
+}
+
+fn eliminated<'body>(
+    machine: &'body TerminalMachine,
     function: &LegalizedScalarFunction,
-) -> Option<(PlaceId, PlaceId)> {
+) -> Option<Descriptor<'body>> {
     if machine.blocks.len() != function.blocks.len() {
         return None;
     }
@@ -139,7 +193,7 @@ fn eliminated(
     };
     descriptor
         .preserved(machine, function)
-        .then_some((root.place, parameter.place))
+        .then_some(descriptor)
 }
 
 struct Descriptor<'a> {
@@ -149,6 +203,58 @@ struct Descriptor<'a> {
 }
 
 impl Descriptor<'_> {
+    // Tail calls may pass a fresh shared descriptor and retire its home on
+    // the backedge. Prove the copy in both representations before following it.
+    fn shared_copy(
+        &self,
+        operation: &terminal_psi::Operation,
+        instructions: &[LegalizedScalarInstruction],
+    ) -> Option<PlaceId> {
+        use abstract_operations::StructuralCopyPath;
+        use legalized_operations::LegalizedScalarInstructionKind as Instruction;
+        let OperationKind::StructuralLeafCopy { source, path } = &operation.kind else {
+            return None;
+        };
+        let output = operation.result.as_structural()?;
+        if self.parameter.access != StructuralAccess::SharedBorrow
+            || *source != self.parameter.place
+            || !path.is_empty()
+            || self.tracks(output.place)
+            || output.structural_type != self.parameter.structural_type
+            || output.multiplicity != self.parameter.multiplicity
+            || !output.is_unrestricted_plain()
+            || !output.additional_input_qualifications.is_empty()
+            || !output.qualification_establishments.is_empty()
+        {
+            return None;
+        }
+        let mut rows = instructions
+            .iter()
+            .filter(|row| row.operation == operation.id);
+        let (Some(row), None) = (rows.next(), rows.next()) else {
+            return None;
+        };
+        let Instruction::StructuralLeafCopy {
+            result,
+            source,
+            path: StructuralCopyPath::Ordinary(path),
+            byte_offset: 0,
+            shape,
+            indices,
+        } = &row.kind
+        else {
+            return None;
+        };
+        (row.result.is_none()
+            && row.ownership.is_empty()
+            && result == output
+            && *source == self.root
+            && path.is_empty()
+            && indices.is_empty()
+            && *shape == calling_conventions::ValueShape::integer(16, 8))
+        .then_some(output.place)
+    }
+
     fn tracks(&self, place: PlaceId) -> bool {
         place == self.root || place == self.parameter.place
     }
@@ -182,11 +288,18 @@ impl Descriptor<'_> {
             {
                 return false;
             }
+            let mut copy = None;
             for operation in &block.operations {
+                if let Some(place) = self.shared_copy(operation, &lowered.instructions) {
+                    if copy.replace(place).is_some() {
+                        return false;
+                    }
+                    continue;
+                }
                 if operation
                     .result
                     .as_structural()
-                    .is_some_and(|output| self.tracks(output.place))
+                    .is_some_and(|output| self.tracks(output.place) || Some(output.place) == copy)
                 {
                     return false;
                 }
@@ -202,7 +315,7 @@ impl Descriptor<'_> {
                             | StructuralStorageUse::ObservedField { root, .. } => root,
                             StructuralStorageUse::Type(_) => return,
                         };
-                        touches |= self.tracks(root);
+                        touches |= self.tracks(root) || Some(root) == copy;
                     },
                 );
                 // Only whole-view length/read/write operations preserve descriptor
@@ -210,6 +323,10 @@ impl Descriptor<'_> {
                 if touches
                     && !matches!(&operation.kind,
                         OperationKind::ByteSequenceLength {source} | OperationKind::ByteSequenceRead {source,..} | OperationKind::ByteSequenceWrite {destination:source,..} if source.path.is_empty()
+                    )
+                    && !matches!(&operation.kind,
+                        OperationKind::ElementViewLength { source } | OperationKind::ElementViewRead { source, .. }
+                        if source.path.is_empty() && source.access == StructuralAccess::SharedBorrow
                     )
                 {
                     return false;
@@ -242,6 +359,9 @@ impl Descriptor<'_> {
                 return false;
             }
             if !incoming {
+                if copy.is_some() {
+                    return false;
+                }
                 if block
                     .terminator
                     .storage_uses()
@@ -264,8 +384,7 @@ impl Descriptor<'_> {
             let Exit::Jump { successor, .. } = &lowered.terminator else {
                 return false;
             };
-            if !cleanup_actions.is_empty()
-                || !successor.cleanup_calls.is_empty()
+            if !successor.cleanup_calls.is_empty()
                 || successor.edge != *edge
                 || !successor.structural_bindings.is_empty()
             {
@@ -274,7 +393,17 @@ impl Descriptor<'_> {
             let [argument] = structural_arguments.as_slice() else {
                 return false;
             };
-            if !self.transfer(entry, argument) {
+            if let Some(place) = copy {
+                if entry
+                    || argument.place != place
+                    || !argument.path.is_empty()
+                    || argument.access != StructuralAccess::SharedBorrow
+                    || cleanup_actions.as_slice()
+                        != [terminal_psi::TerminalAffineCleanupAction::RetireHome(place)]
+                {
+                    return false;
+                }
+            } else if !cleanup_actions.is_empty() || !self.transfer(entry, argument) {
                 return false;
             }
             established |= entry;
@@ -449,6 +578,47 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         bindings(&module, &function),
         [(machine, value(2), value(1))]
     );
+    // Both representations must identify the same kind of descriptor read.
+    let mut elements = module.clone();
+    elements.types.structural_types.last_mut().unwrap().shape = StructuralTypeShape::ElementView {
+        element: StructuralTypeId::new(2).unwrap(),
+        access: None,
+    };
+    let mut lowered = function.clone();
+    assert!(bindings(&elements, &lowered).is_empty());
+    for (index, block) in elements.machines[0].blocks.iter_mut().enumerate() {
+        block.operations[0].kind = OperationKind::ElementViewLength {
+            source: read(parameter(index as u64 + 1).place),
+        };
+        lowered.blocks[index].instructions[0].kind = Instruction::ElementViewLength {
+            source: read(root.place),
+            indices: vec![],
+            length_byte_offset: 8,
+        };
+    }
+    assert_eq!(
+        bindings(&elements, &lowered),
+        [(machine, value(2), value(1))]
+    );
+    assert!(bindings(&elements, &function).is_empty());
+    assert!(bindings(&module, &lowered).is_empty());
+    for index in [0, 1] {
+        let mut changed = lowered.clone();
+        let Instruction::ElementViewLength {
+            length_byte_offset, ..
+        } = &mut changed.blocks[index].instructions[0].kind
+        else {
+            unreachable!()
+        };
+        *length_byte_offset = 0;
+        assert!(bindings(&elements, &changed).is_empty());
+        let mut changed = elements.clone();
+        changed.machines[0].blocks[index].operations[0].kind = OperationKind::ByteSequenceLength {
+            source: read(root.place),
+        };
+        assert!(bindings(&changed, &lowered).is_empty());
+    }
+    check_shared_backedge_copy(elements, lowered);
     let mut direct = module.clone();
     let OperationKind::ByteSequenceLength { source } =
         &mut direct.machines[0].blocks[1].operations[0].kind
@@ -544,4 +714,118 @@ fn eliminated_slice_parameter_requires_matching_original_and_lowered_edges() {
         bindings(&module, &function).is_empty(),
         "both reads used the pointer word as a length"
     );
+}
+
+#[cfg(test)]
+fn check_shared_backedge_copy(mut module: TerminalModule, mut function: LegalizedScalarFunction) {
+    use legalized_operations::LegalizedScalarInstructionKind as Instruction;
+    use semantic_vocabulary::OperationId;
+    use terminal_psi::{OperationResult, StructuralOperationResult, TerminalAffineCleanupAction};
+
+    let body = &mut module.machines[0];
+    let shared = StructuralAccess::SharedBorrow;
+    body.contract.structural_parameters[0].access = shared;
+    let root = body.contract.structural_parameters[0].clone();
+    let temporary = PlaceId::new(3).unwrap();
+    for block in &mut body.blocks {
+        let Terminator::Jump {
+            structural_arguments,
+            ..
+        } = &mut block.terminator
+        else {
+            unreachable!()
+        };
+        structural_arguments[0].access = shared;
+    }
+    let header = &mut body.blocks[1];
+    header.structural_parameters[0].access = shared;
+    let Terminator::Jump {
+        structural_arguments,
+        cleanup_actions,
+        ..
+    } = &mut header.terminator
+    else {
+        unreachable!()
+    };
+    structural_arguments[0].place = temporary;
+    cleanup_actions.push(TerminalAffineCleanupAction::RetireHome(temporary));
+    let result = StructuralOperationResult {
+        place: temporary,
+        structural_type: root.structural_type,
+        multiplicity: root.multiplicity,
+        qualifications: vec![],
+        projected_qualifications: vec![],
+        additional_input_qualifications: vec![],
+        qualification_establishments: vec![],
+        claims: vec![],
+    };
+    let mut copy = header.operations[0].clone();
+    copy.id = OperationId::new(3).unwrap();
+    copy.result = OperationResult::Structural(Box::new(result.clone()));
+    copy.kind = OperationKind::StructuralLeafCopy {
+        source: header.structural_parameters[0].place,
+        path: vec![],
+    };
+    let temporary_read = StructuralArgument {
+        place: temporary,
+        path: vec![],
+        access: shared,
+    };
+    header.operations[0].kind = OperationKind::ElementViewLength {
+        source: temporary_read.clone(),
+    };
+    let instructions = &mut function.blocks[1].instructions;
+    let mut lowered_copy = instructions[0].clone();
+    lowered_copy.operation = copy.id;
+    lowered_copy.result = None;
+    lowered_copy.kind = Instruction::StructuralLeafCopy {
+        source: root.place,
+        result,
+        path: abstract_operations::StructuralCopyPath::Ordinary(vec![]),
+        byte_offset: 0,
+        shape: calling_conventions::ValueShape::integer(16, 8),
+        indices: vec![],
+    };
+    instructions[0].kind = Instruction::ElementViewLength {
+        source: temporary_read,
+        indices: vec![],
+        length_byte_offset: 8,
+    };
+    header.operations.insert(0, copy);
+    instructions.insert(0, lowered_copy);
+
+    let forwarded = |original: &TerminalModule, lowered: &LegalizedScalarFunction| {
+        let mut inputs = vec![];
+        collect(original, lowered, std::iter::once(&root), &mut inputs);
+        inputs
+    };
+    assert_eq!(forwarded(&module, &function).len(), 1);
+    for mutation in 0..4 {
+        let mut changed = function.clone();
+        let rows = &mut changed.blocks[1].instructions;
+        let Instruction::StructuralLeafCopy {
+            source,
+            byte_offset,
+            shape,
+            ..
+        } = &mut rows[0].kind
+        else {
+            unreachable!()
+        };
+        match mutation {
+            0 => *source = temporary,
+            1 => *byte_offset = 8,
+            2 => shape.byte_size = 8,
+            _ => rows.swap(0, 1),
+        }
+        assert!(forwarded(&module, &changed).is_empty());
+    }
+    let Terminator::Jump {
+        cleanup_actions, ..
+    } = &mut module.machines[0].blocks[1].terminator
+    else {
+        unreachable!()
+    };
+    cleanup_actions[0] = TerminalAffineCleanupAction::RetireHome(root.place);
+    assert!(forwarded(&module, &function).is_empty());
 }

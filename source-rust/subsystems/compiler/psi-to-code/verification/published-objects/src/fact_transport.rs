@@ -914,16 +914,15 @@ fn collect_field_reads(
     }
 }
 
-/// A borrowed byte parameter carries one fixed extent for the invocation.
-/// Byte writes change its contents only. A whole-view length in the entry
-/// block dominates later reads, even when a loop changes its scalar cursor.
-/// Block parameters, local descriptors and projections can change identity.
 fn whole_byte_length(
     row: &legalized_operations::LegalizedScalarInstruction,
 ) -> Option<(semantic_vocabulary::PlaceId, ValueId)> {
     entry_lengths::observed_length(row, false)
 }
 
+/// A whole-view length in the entry block dominates later observations.
+/// Check the original descriptor and any eliminated loop transfers before
+/// treating a reused register as evidence for a later operand.
 fn collect_parameter_lengths(
     module: &TerminalModule,
     function: &legalized_operations::LegalizedScalarFunction,
@@ -937,8 +936,7 @@ fn collect_parameter_lengths(
         .iter()
         .map(|row| &row.semantic)
         .filter(|parameter| {
-            entry_lengths::fixed_shape(module, contract, parameter.place)
-                .is_some_and(|shape| shape.is_borrowed_view_byte_sequence())
+            entry_lengths::fixed_shape(module, contract, parameter.place).is_some()
         });
     lengths::collect(module, function, parameters, forwarded);
 }

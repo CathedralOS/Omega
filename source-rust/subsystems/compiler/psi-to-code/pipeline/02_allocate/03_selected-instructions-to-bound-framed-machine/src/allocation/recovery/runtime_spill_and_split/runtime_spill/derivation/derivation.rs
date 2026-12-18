@@ -252,6 +252,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
     pub hoisted_loop_reloads: Vec<HoistedLoopReload>,
     pub victim: VirtualRegister,
     pub lineage: VictimLineage,
+    pub reload_provenance: selected_instructions::SelectedInstructionProvenance,
     pub address_scalar_type: ScalarType,
     pub definitions: Vec<StorageDefinition>,
     pub self_pass_edges: Vec<SelfPassBackEdge>,
@@ -561,6 +562,18 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         reuse_slots,
         excluded_slots,
     });
+    // A scalar ValueId belongs to its defining machine. Recreate just the
+    // inline context on reloads, without duplicating work or proof obligations.
+    let mut reload_provenance = selected_instructions::SelectedInstructionProvenance::default();
+    if let selected_instructions::VirtualRegisterOrigin::InstructionResult { instruction, .. } =
+        scanned.victim.origin
+        && let Some(definition) = function.blocks[scanned.block_index].instruction(instruction)
+        && let Some(owner) = definition.provenance.inlined_machine()
+    {
+        reload_provenance.set_inlined_machine(owner);
+        reload_provenance
+            .set_inlined_call_chain(definition.provenance.inlined_call_chain().to_vec());
+    }
     Ok(RuntimeSpillDerivation {
         block_count: function.blocks.len(),
         use_blocks: scanned.use_blocks,
@@ -576,6 +589,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         hoisted_loop_reloads: call_boundary.hoisted_loop_reloads,
         victim: scanned.victim.clone(),
         lineage: scanned.lineage,
+        reload_provenance,
         address_scalar_type: ScalarType::Integer(unsigned),
         definitions: scanned.definitions,
         self_pass_edges: scanned.self_pass_edges,

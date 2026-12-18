@@ -1,5 +1,8 @@
 // Deterministic 3-way differential optimizer equivalence torture suite.
 //
+// The case-switch matrix also checks complete traces against a Rust oracle
+// under all three optimization profiles.
+//
 // Generates 120 distinct, gnarly Omega programs across 10 orthogonal stress
 // families (12 deterministic seeds per family) exercising:
 // - Complex CFGs (nested diamonds, early returns, dense jump tables, match chains)
@@ -75,16 +78,8 @@ impl SeededGenerator {
     }
 }
 
-/// Shared zero-dependency stdout hex emitter and 64-bit mixing helper prepended
-/// to every generated program. Using `OutStream::write` with `StandardOutput`
-/// works identically in `omega run` (Psi) and native builds on Windows, Linux,
-/// and macOS without pulling in `omega-language-system`.
 const PROGRAM_PRELUDE: &str = r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-
-boundary trait OutStream {
-    machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput;
-}
 
 machine mix_digest(acc: u64, sample: u64) -> u64 {
     let wrapped_acc: u64 in |numeric_policy|::Wrapping = acc as + |numeric_policy|::Wrapping;
@@ -156,7 +151,7 @@ machine emit_hex_u64(value: u64) reaches |process_authority|::StandardOutput {
         let shift_bits: u64 = nibble_index * 4u64;
         let table_index: u64 = (current >> shift_bits) & 15u64;
         let digit_byte: u8 = table[table_index];
-        _ = OutStream::write(1i32, @digit_byte, 1u32);
+        _ = OutStream::write(1i32, @digit_byte, 1);
         emit_loop(current, nibble_index, table)
     }
 }
@@ -266,12 +261,22 @@ fn host_out_stream_binding(host: TargetProfile) -> &'static str {
 
 fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimization]) -> String {
     let target_name = host.target_name();
+    let system = match host {
+        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
+            r#"
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);"#
+        }
+        _ => "",
+    };
     let binding = host_out_stream_binding(host);
     let mut text = format!(
         "use {{omega}}/language/core/process/external_binding.omg as native;\n\
+         use {{omega}}/build/dependency.omg;\n\
          use main.omg as app;\n\n\
          machine build(builder: @mutable BuildPlan) {{\n\
-             builder.product = BuildProduct::Application {{ name: \"{name}\" }};\n\
+             builder.product = BuildProduct::Application {{ name: \"{name}\" }};{system}\n\
              Build::bind(builder, {target_name}::ProgramEntry, |app|::main);\n\
              Build::bind_native::<|app|::OutStream::write>(builder, {target_name}, {binding});\n"
     );
@@ -286,7 +291,7 @@ fn render_build_file(name: &str, host: TargetProfile, optimizations: &[Optimizat
     text
 }
 
-fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
+fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected: Option<&str>) {
     let host = TargetProfile::host();
     let case_name = format!("{family}_{seed_index:02}");
     let scratch = TemporaryDirectory::create(&format!("diff-opt-{case_name}"), false)
@@ -302,7 +307,8 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
     let build_noopt = render_build_file(&case_name, host, &[]);
     let build_fullopt = render_build_file(&case_name, host, &full_opts);
 
-    std::fs::write(root.join("main.omg"), main_source).expect("write main.omg");
+    let main_source = format!("{}\n{main_source}", output_declaration(host));
+    std::fs::write(root.join("main.omg"), &main_source).expect("write main.omg");
     std::fs::write(root.join("build_noopt.omg"), &build_noopt).expect("write build_noopt.omg");
     std::fs::write(root.join("build_fullopt.omg"), &build_fullopt)
         .expect("write build_fullopt.omg");
@@ -311,7 +317,7 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
 
     // Leg 1: Unoptimized Psi reference execution via `omega run`.
     let psi_output = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(["run", "build_noopt.omg"])
+        .args(["run", "--outputs", "psi_output", "build_noopt.omg"])
         .current_dir(root)
         .env("OMEGA_LIBRARY_ROOT", &library_root)
         .stdin(Stdio::null())
@@ -324,11 +330,25 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
         String::from_utf8_lossy(&psi_output.stderr),
         String::from_utf8_lossy(&psi_output.stdout),
     );
-    let psi_stdout = String::from_utf8(psi_output.stdout.clone()).expect("Psi stdout utf8");
-    assert!(
-        psi_stdout.trim().len() == 16,
-        "[{case_name}] expected 16-hex-digit Psi digest, got {psi_stdout:?}\nsource:\n{main_source}"
+    let outputs = root.join("psi_output");
+    assert_eq!(
+        std::fs::read_to_string(outputs.join("termination.tsv")).unwrap(),
+        "psi\treturn\n",
+        "{case_name}: Psi termination"
     );
+    assert!(
+        std::fs::read(outputs.join("stderr")).unwrap().is_empty(),
+        "{case_name}: unexpected Psi stderr"
+    );
+    let psi_stdout = std::fs::read_to_string(outputs.join("stdout")).unwrap();
+    if let Some(trace) = expected {
+        assert_case_trace("Psi", trace, &psi_stdout);
+    } else {
+        assert!(
+            psi_stdout.trim().len() == 16,
+            "[{case_name}] expected 16-hex-digit Psi digest, got {psi_stdout:?}\nsource:\n{main_source}"
+        );
+    }
 
     let every_validator = StageValidatorRequest::from_exact_names(std::iter::empty::<&str>(), true)
         .expect("every-validator request");
@@ -404,6 +424,10 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str) {
         String::from_utf8_lossy(&fullopt_run.stderr)
     );
 
+    if let Some(trace) = expected {
+        assert_case_trace("Native(--no-opt)", trace, &noopt_stdout);
+        assert_case_trace("Native(full-opt)", trace, &fullopt_stdout);
+    }
     assert_eq!(
         psi_stdout, noopt_stdout,
         "[{case_name}] MISMATCH Psi vs Native(--no-opt)!\nPsi:            {psi_stdout:?}\nNative(--no-opt): {noopt_stdout:?}\nNative(full-opt): {fullopt_stdout:?}\nsource:\n{main_source}"
@@ -1324,7 +1348,7 @@ public machine main() reaches |process_authority|::StandardOutput {{
 fn run_family(family_name: &str, generator: fn(usize) -> String) {
     for seed_index in 0..SEEDS_PER_FAMILY {
         let source = generator(seed_index);
-        verify_three_way(family_name, seed_index, &source);
+        verify_three_way(family_name, seed_index, &source, None);
     }
 }
 
@@ -1400,4 +1424,111 @@ fn diff_opt_family_8_mixed_float_int_simd() {
 #[test]
 fn diff_opt_family_9_kitchen_sink_chaos() {
     run_family("kitchen_sink_chaos", generate_kitchen_sink_chaos);
+}
+
+// Record each active tag and payload word separately. Inactive bytes and
+// padding have no specified value and must never affect a later observation.
+fn packet_trace(selector: u64, stamp: u64) -> String {
+    let words = match selector {
+        0 => vec![0],
+        1 => vec![1, stamp],
+        2 => vec![2, (-0.0_f64).to_bits()],
+        3 => vec![3, 255, 1, 128, 0, 85, 170, stamp],
+        4 => vec![
+            4,
+            stamp,
+            0x0123_4567_89ab_cdef,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            0xfedc_ba98_7654_3210,
+            !stamp,
+        ],
+        5 => vec![5, 0],
+        6 => vec![5, 1, stamp | (1 << 63)],
+        7 => vec![2, 0x7ff8_0000_0000_0042],
+        8 => vec![6],
+        _ => unreachable!(),
+    };
+    let mut trace = String::new();
+    for word in words {
+        write!(trace, "{word:016x}").unwrap();
+    }
+    trace
+}
+
+#[test]
+fn case_switch_preserves_saved_values_and_adjacent_elements() {
+    let source = format!(
+        "{PROGRAM_PRELUDE}\n{}",
+        include_str!("../../fixtures/optimizations/run/case_switch/main.omg")
+    );
+    let guards = packet_trace(1, 254) + &packet_trace(6, 253);
+    let mut local = packet_trace(0, 0);
+    let mut element = packet_trace(8, 0);
+    let mut expected = String::new();
+    // Cover every ordered pair, including equal tags with distinct payloads.
+    for first in 0..9 {
+        for second in 0..9 {
+            let stamp = first * 9 + second;
+            for incoming in [
+                packet_trace(first, stamp),
+                packet_trace(second, stamp + 128),
+            ] {
+                write!(expected, "{local}{element}{incoming}{incoming}{guards}").unwrap();
+                local.clone_from(&incoming);
+                element = incoming;
+            }
+        }
+    }
+    for profile_index in 0..3 {
+        verify_three_way("case_switch", profile_index, &source, Some(&expected));
+    }
+}
+
+// Keep failures readable even when a single wrong tag shifts the entire trace.
+fn assert_case_trace(engine: &str, expected: &str, actual: &str) {
+    for (index, (wanted, observed)) in expected
+        .as_bytes()
+        .chunks(16)
+        .zip(actual.as_bytes().chunks(16))
+        .enumerate()
+    {
+        assert_eq!(wanted, observed, "{engine} case trace word {index}");
+    }
+    assert_eq!(actual.len(), expected.len(), "{engine} case trace length");
+}
+
+// Linux write is a syscall with an explicit calling policy. POSIX size_t and
+// ssize_t are 64-bit on these hosts, while the Windows CRT uses 32-bit types.
+fn output_declaration(host: TargetProfile) -> String {
+    let linux_policy = match host {
+        TargetProfile::LinuxX64 => Some("LinuxX86ByteViewCalling"),
+        TargetProfile::LinuxArm64 => Some("LinuxArm64ByteViewCalling"),
+        _ => None,
+    };
+    let declaration = match linux_policy {
+        Some(policy) => format!(
+            "use {{system}}/calling.omg as abi;\n\
+             use {{system}}/families/posix/byte_view_calling.omg as byte_views;\n\
+             boundary trait OutStream: |abi|::Calling<|byte_views|::{policy}>"
+        ),
+        None => "boundary trait OutStream".to_owned(),
+    };
+    let (count, result) = match host {
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => ("u32", "i32"),
+        _ => ("u64", "i64"),
+    };
+    format!(
+        "{declaration} {{\n    machine write(fd: i32, byte: @u8, count: {count}) -> {result} reaches |process_authority|::StandardOutput;\n}}"
+    )
 }
