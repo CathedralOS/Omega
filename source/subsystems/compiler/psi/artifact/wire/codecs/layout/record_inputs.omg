@@ -20,6 +20,9 @@ public data Projection [copy] {
 }
 
 public data Input [copy] {
+    // Proof and frame checks always see the owner in place. A stored
+    // projection already has a pointer bound to this reference local.
+    via: u64;
     projection: Projection;
     primitive: |places|::ScalarTypeWire;
     // Nonempty scalar arrays have an extent and no flattened record

@@ -264,6 +264,7 @@ public data Place [copy] {
     referent: u64;
     access: u8;
     origin: u64;
+    projection: |inputs|::Projection;
     // Record arrays flatten one field range per element. Scalar arrays
     // use their argument spans without allocating field slots.
     record_element: u64;
@@ -1924,6 +1925,25 @@ machine owns_root(
     |sets|::contains (locals.roots, place)
 }
 
+// An open reference can cross a straight jump only if cleanup
+// preserves both its current root and any owned backing root.
+public machine keeps_loan(
+    locals: @Locals,
+    roots: |sets|::PlaceSet
+) -> bool {
+    let place: u64 = locals.open_reference;
+    transition {
+        place == 0 || place > locals.slots.length || !|sets|::contains (roots, place) -> false,
+        _ -> {
+            let home: Place = locals.slots[place - 1];
+            home.live && home.referent != 0 && home.origin != 0 && home.origin <= locals.slots.length && (!owns_root(locals, home.origin) || |sets|::contains (
+                roots,
+                home.origin
+            ))
+        }
+    }
+}
+
 public machine finish_reference(
     locals: @mutable Locals,
     place: u64,
@@ -1947,7 +1967,7 @@ public machine finish_reference(
             let home: Place = locals.slots[place - 1];
             transition {
                 home.referent == 0 || !home.live -> false,
-                returning && (home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
+                returning && (home.projection.position != 0 || home.origin == 0 || home.origin > |sets|::CAPACITY) -> false,
                 _ -> {
                     match returning {
                         true -> {
@@ -2348,7 +2368,16 @@ public machine transfer(
             transition {
                 !value.live || !target.live || value.storage != target.storage || target.multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
                 value.case_count != 0 && !bind_case(locals, destination, value.selected_case) -> false,
+                value.referent != 0 && (locals.open_reference != source || value.origin == 0 || value.origin == source) -> false,
                 _ -> {
+                    match value.referent != 0 {
+                        true -> {
+                            locals.slots[destination - 1].origin = value.origin;
+                            locals.slots[destination - 1].projection = value.projection;
+                            locals.open_reference = destination;
+                        },
+                        false -> {}
+                    };
                     consume(locals, source);
                     true
                 }
