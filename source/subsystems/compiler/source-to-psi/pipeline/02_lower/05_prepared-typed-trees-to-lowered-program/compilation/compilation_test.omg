@@ -1230,11 +1230,11 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
     mutable m_stack: [u64; 140];
     mutable m_visited: [bool; 140];
     fill_bool_slice_step(@mutable m_visited[..], true, 0u64);
-    require_true(!|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
+    require_true(!|comp_ep|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
 
     // Fail-closed negative twin: undersized visited scratch must return true.
     mutable small_visited: [bool; 100];
-    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable small_visited[..]));
+    require_true(|comp_ep|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable small_visited[..]));
 
     // Flip leaf to SCALAR_VALUE -> must report true even with dirty visited scratch.
     nodes[0u64] = |idt|::ScalarTermNode {
@@ -1246,7 +1246,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
         arg_count: 0u64
     };
     fill_bool_slice_step(@mutable m_visited[..], true, 0u64);
-    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
+    require_true(|comp_ep|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
 
     // 2. flatten_identity_slice beyond old 64-slot cap with dirty remap_present.
     mutable in_values: [|idt|::ClauseValue; 72];
@@ -1272,7 +1272,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
         right: 0u64,
         is_float_meaning: false
     };
-    let flat_big: |idt|::FlattenResult = |idt|::flatten_identity_slice(
+    let flat_big: |idt|::FlattenResult = |comp_ep|::flatten_identity_slice(
         @in_values[..],
         @in_args[..],
         @nodes[..],
@@ -1298,7 +1298,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
 
     // Fail-closed negative twin: undersized remap_present rejects 72-slot span.
     mutable small_remap_present: [bool; 64];
-    let flat_too_small: |idt|::FlattenResult = |idt|::flatten_identity_slice(
+    let flat_too_small: |idt|::FlattenResult = |comp_ep|::flatten_identity_slice(
         @in_values[..],
         @in_args[..],
         @nodes[..],
@@ -1326,7 +1326,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
         left_scalar: 39u64,
         right_scalar: 0u64
     };
-    let flat_deep: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
+    let flat_deep: |idt|::FlattenResult = |comp_ep|::identity_from_proposition_slice(
         prop_deep_scalar,
         @in_values[..],
         @in_args[..],
@@ -1350,7 +1350,7 @@ public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
 
     // Fail-closed negative twin: 32-frame scalar stack rejects 40-deep scalar term.
     mutable small_scalar_frames: [u64; 32];
-    let flat_deep_small: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
+    let flat_deep_small: |idt|::FlattenResult = |comp_ep|::identity_from_proposition_slice(
         prop_deep_scalar,
         @in_values[..],
         @in_args[..],
@@ -1413,7 +1413,7 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
 
     // Fail-closed negative twin: undersized named_scalars (35 < 36) must fail closed without dropping.
     mutable small_named: [u64; 35];
-    let bad_law: |idt|::BuildLawOut = |idt|::build_law_over_values_slice(
+    let bad_law: |idt|::BuildLawOut = |comp_ep|::build_law_over_values_slice(
         big_contract,
         @structural_params[..],
         @scalar_params[..],
@@ -1436,7 +1436,7 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
     // Positive test with dirty boolean scratch pre-filled to true.
     fill_bool_slice_step(@mutable mentioned_flags[..], true, 0u64);
     fill_bool_slice_step(@mutable formal_present[..], true, 0u64);
-    let ok_law: |idt|::BuildLawOut = |idt|::build_law_over_values_slice(
+    let ok_law: |idt|::BuildLawOut = |comp_ep|::build_law_over_values_slice(
         big_contract,
         @structural_params[..],
         @scalar_params[..],
@@ -1538,7 +1538,7 @@ public machine test_identity_tables_unbounded_slice_laws_and_table()
     mutable tmp_domains: [|idt|::ClauseCarrier; 24];
     mutable scratch_values: [|idt|::ClauseValue; 8];
 
-    let tbl: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
+    let tbl: |idt|::TableBuildResult = |comp_ep|::build_identity_table_of_form_slice(
         10u64,
         0u64,
         @bindings[..],
