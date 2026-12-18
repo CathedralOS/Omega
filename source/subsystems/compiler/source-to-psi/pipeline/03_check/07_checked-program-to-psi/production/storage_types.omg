@@ -194,6 +194,62 @@ public data Name [copy] {
     owner: |resolved_table|::FileOwner;
 }
 
+// An inherited body is declared by the trait's file. Its trait is a
+// type-level owner, not an enclosing machine in the callable path.
+public machine push_machine_path(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length -> Name { .. },
+        resolved.symbol_kind[slot] != |resolved_table|::KIND_STATE -> push_declaration_path(resolved, symbol, input),
+        _ -> {
+            let parent: u32 = resolved.symbol_parent[slot];
+            let owner: u64 = (parent as u64) -| 1;
+            transition {
+                parent == 0 || parent > resolved.symbol_count || owner >= resolved.symbol_kind.length || owner >= resolved.symbol_parent.length -> Name { .. },
+                resolved.symbol_kind[owner] != |resolved_table|::KIND_TRAIT -> push_declaration_path(resolved, symbol, input),
+                slot >= resolved.machine_overloads.length || !resolved.machine_overloads[slot].has_body -> Name { .. },
+                resolved.symbol_parent[owner] > resolved.symbol_count -> Name { .. },
+                _ -> file_name(resolved, symbol, |resolved_table|::declaration_file(resolved, resolved.symbol_parent[owner]), input)
+            }
+        }
+    }
+}
+
+machine file_name(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    source: |resolved_table|::ModuleFile,
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    transition {
+        source.filename == 0 -> push_name(resolved, symbol, "root::", input),
+        _ -> {
+            let file: Name = push_interned(resolved, source.filename, "", input);
+            transition file.len == 0 {
+                true -> file,
+                false -> {
+                    let tail: Name = push_name(resolved, symbol, "::", input);
+                    transition tail.len == 0 {
+                        true -> tail,
+                        false ->
+                            Name {
+                                start: file.start,
+                                len: input.name_len -| file.start,
+                                product_path: source.owner in |resolved_table|::FileOwner::Package,
+                                owner: source.owner,
+                                ..
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine declaration_key(
     path: Name,
     fallback: [u8; 32]
@@ -276,29 +332,7 @@ public machine push_declaration_path(
         source: |resolved_table|::ModuleFile,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> Name {
-        transition {
-            source.filename == 0 -> push_name(resolved, symbol, "root::", input),
-            _ -> {
-                let file: Name = push_interned(resolved, source.filename, "", input);
-                transition file.len == 0 {
-                    true -> file,
-                    false -> {
-                        let tail: Name = push_name(resolved, symbol, "::", input);
-                        transition tail.len == 0 {
-                            true -> tail,
-                            false ->
-                                Name {
-                                    start: file.start,
-                                    len: input.name_len -| file.start,
-                                    product_path: source.owner in |resolved_table|::FileOwner::Package,
-                                    owner: source.owner,
-                                    ..
-                                }
-                        }
-                    }
-                }
-            }
-        }
+        file_name(resolved, symbol, source, input)
     }
 
     machine append(
@@ -396,6 +430,15 @@ machine application_name(
         integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
+    }
+
+    machine outer_name(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        source: |resolved_table|::ModuleFile,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name {
+        file_name(resolved, symbol, source, input)
     }
 
     machine append(
