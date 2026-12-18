@@ -931,9 +931,9 @@ machine emit_indexed_load_by_width(
                     }
             }
     };
-    transition key == 0u32 {
-        true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
-        false -> {
+    transition key != 0u32 && width <= 8u32 {
+        false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
+        true -> {
             let out: u32 = pl_alloc_vreg(st);
             let s: u8 = pl_push_inst(
                 st,

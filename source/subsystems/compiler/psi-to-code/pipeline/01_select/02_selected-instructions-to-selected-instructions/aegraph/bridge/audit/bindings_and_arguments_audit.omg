@@ -1231,11 +1231,11 @@ machine carrier_bounds_descend_loop(
                                                             };
                                                             unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, leaf_res)
                                                         },
-                                                        false ->
-                                                            match site.read_count != 1u8 || (site.read0 as u64) >= registers.length {
-                                                                true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
-                                                                false -> {
-                                                                    let parent_reg_id: u32 = site.read0;
+                                                        false -> {
+                                                            let parent_reg_id: u32 = site.read0;
+                                                            match site.read_count == 1u8 && (parent_reg_id as u64) < registers.length {
+                                                                false -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
+                                                                true -> {
                                                                     let parent_reg: BindingRegister = registers[parent_reg_id as u64];
                                                                     match parent_reg.class_id != register.class_id || parent_reg_id == source_reg {
                                                                         true -> unwind_carrier_frames_loop(@ws.carrier_frames[..], frame_count, none_res),
@@ -1359,6 +1359,7 @@ machine carrier_bounds_descend_loop(
                                                                     }
                                                                 }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }

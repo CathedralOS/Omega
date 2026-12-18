@@ -498,7 +498,7 @@ public machine decode_scalar_bytes(
     match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
         true -> invalid_decode_result(),
         false ->
-            match storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL {
+            match storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && bytes.length >= 1u64 {
                 true -> {
                     let b: u8 = bytes[0u64];
                     match b == 0u8 || b == 1u8 {
@@ -529,7 +529,7 @@ public machine decode_scalar_bytes(
                                 },
                                 false ->
                                     match storage.kind == CODEC_SCALAR_INT && logical.kind == CODEC_SCALAR_INT && !logical.is_address && logical.bit_width >= storage.bit_width
-                                            && storage.bit_width >= 8u16 && storage.bit_width <= 128u16 {
+                                            && storage.bit_width >= 8u16 && storage.bit_width <= 128u16 && bytes.length <= 16u64 {
                                         false -> invalid_decode_result(),
                                         true -> {
                                             mutable padded: [u8; 16] = zero_value::<[u8; 16]>();

@@ -519,17 +519,17 @@ machine storage_names_loop(
     ensures result.count <= behind.length
     terminates by 4097u64 * (behind.length - behind_count) + pending_count
 {
-    match pending_count == 0u64 {
+    transition (pending_count == 0u64) {
         true -> CollectStorageNamesResult { ok: true, count: behind_count },
-        false ->
-            match steps >= max_steps {
+        false -> {
+            transition (steps >= max_steps) {
                 true -> CollectStorageNamesResult { ok: false, count: behind_count },
                 false -> {
                     let next_pending_count: u64 = pending_count - 1u64;
                     let cur: BlockPlacePair = pending[next_pending_count];
-                    match behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur) {
-                        true ->
-                            match behind_count < behind.length {
+                    transition (behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur)) {
+                        true -> {
+                            transition (behind_count < behind.length) {
                                 false -> CollectStorageNamesResult { ok: false, count: behind_count },
                                 true -> {
                                     behind[behind_count] = cur;
@@ -543,7 +543,7 @@ machine storage_names_loop(
                                         pending,
                                         next_pending_count
                                     );
-                                    match enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count {
+                                    transition (enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count) {
                                         true ->
                                             storage_names_loop(
                                                 places,
@@ -559,19 +559,20 @@ machine storage_names_loop(
                                         false -> CollectStorageNamesResult { ok: false, count: behind_count + 1u64 }
                                     }
                                 }
-                            },
+                            }
+                        },
                         false -> {
                             let pos: u64 = pair_lower_bound(behind, 0u64, behind_count, cur);
                             let exists: bool = match pos < behind_count && pos < behind.length {
                                 true -> pair_eq(behind[pos], cur),
                                 false -> false
                             };
-                            match exists {
+                            transition (exists) {
                                 true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps + 1u64, max_steps),
-                                false ->
-                                    match behind_count == behind.length || pos > behind_count {
-                                        true -> CollectStorageNamesResult { ok: false, count: behind_count },
-                                        false -> {
+                                false -> {
+                                    transition (behind_count < behind.length && pos <= behind_count) {
+                                        false -> CollectStorageNamesResult { ok: false, count: behind_count },
+                                        true -> {
                                             pair_shift_right(behind, pos, behind_count);
                                             behind[pos] = cur;
                                             let enq: EnqueuePredsResult = enqueue_preds_loop(
@@ -584,7 +585,7 @@ machine storage_names_loop(
                                                 pending,
                                                 next_pending_count
                                             );
-                                            match enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count {
+                                            transition (enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count) {
                                                 true ->
                                                     storage_names_loop(
                                                         places,
@@ -601,11 +602,13 @@ machine storage_names_loop(
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }
 

@@ -646,12 +646,13 @@ machine schedule_dfs_loop(
                                                 cur_fcount,
                                                 dom_steps
                                             );
-                                            match cur_fcount >= frontier_nodes.length || cur_fcount >= 4294967294u64 || bucket_len[bucket] == SCHED_NONE_U32 {
-                                                true -> SCHED_ERR_GRAPH_LIMIT,
-                                                false -> {
+                                            let cur_blen: u32 = bucket_len[bucket];
+                                            match cur_fcount < frontier_nodes.length && cur_fcount < 4294967294u64 && cur_blen < SCHED_NONE_U32 {
+                                                false -> SCHED_ERR_GRAPH_LIMIT,
+                                                true -> {
                                                     frontier_nodes[cur_fcount] = ScheduleFrontierNode { state: frame.state, next: bucket_head[bucket] };
                                                     bucket_head[bucket] = cur_fcount as u32;
-                                                    bucket_len[bucket] = bucket_len[bucket] + 1u32;
+                                                    bucket_len[bucket] = cur_blen + 1u32;
                                                     $frontier_count = cur_fcount + 1u64;
                                                     match (frame.state.pending & (external_mask ^ 65535u16)) == 0u16 {
                                                         true -> {

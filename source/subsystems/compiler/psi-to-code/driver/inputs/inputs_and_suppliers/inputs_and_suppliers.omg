@@ -543,38 +543,50 @@ public machine verify_supplier_dag_closure(
                                                                             true -> {
                                                                                 result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
                                                                             },
-                                                                            false ->
-                                                                                match open_count >= open_buf.length || node.dependency_count > 4u64
-                                                                                        || $stack_count_ref >= stack_buf.length || node.dependency_count >(stack_buf.length - 1u64) - $stack_count_ref {
-                                                                                    true -> {
+                                                                            false -> {
+                                                                                let dep_ids: @[u64] = @node.dependency_ids[..];
+                                                                                let dep_count: u64 = node.dependency_count;
+                                                                                match open_count < open_buf.length && dep_count <= dep_ids.length
+                                                                                        && $stack_count_ref < stack_buf.length {
+                                                                                    false -> {
                                                                                         result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
                                                                                     },
-                                                                                    false -> {
-                                                                                        open_buf[open_count] = frame.package_id;
-                                                                                        $open_count_ref = open_count + 1u64;
-                                                                                        push_frame(
-                                                                                            SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
-                                                                                            stack_buf,
-                                                                                            stack_count_ref
-                                                                                        );
-                                                                                        push_dependency_frames(
-                                                                                            @node.dependency_ids[..],
-                                                                                            node.dependency_count,
-                                                                                            0u64,
-                                                                                            stack_buf,
-                                                                                            stack_count_ref
-                                                                                        );
-                                                                                        step_dfs(
-                                                                                            nodes,
-                                                                                            stack_buf,
-                                                                                            stack_count_ref,
-                                                                                            open_buf,
-                                                                                            open_count_ref,
-                                                                                            result,
-                                                                                            remaining_steps - 1u64
-                                                                                        )
-                                                                                    }
+                                                                                    true ->
+                                                                                        match dep_count <= (stack_buf.length - 1u64) - $stack_count_ref {
+                                                                                            false -> {
+                                                                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+                                                                                            },
+                                                                                            true -> {
+                                                                                                open_buf[open_count] = frame.package_id;
+                                                                                                $open_count_ref = open_count + 1u64;
+                                                                                                push_frame(
+                                                                                                    SupplierVisitFrame {
+                                                                                                        is_finish: true,
+                                                                                                        package_id: frame.package_id
+                                                                                                    },
+                                                                                                    stack_buf,
+                                                                                                    stack_count_ref
+                                                                                                );
+                                                                                                push_dependency_frames(
+                                                                                                    dep_ids,
+                                                                                                    dep_count,
+                                                                                                    0u64,
+                                                                                                    stack_buf,
+                                                                                                    stack_count_ref
+                                                                                                );
+                                                                                                step_dfs(
+                                                                                                    nodes,
+                                                                                                    stack_buf,
+                                                                                                    stack_count_ref,
+                                                                                                    open_buf,
+                                                                                                    open_count_ref,
+                                                                                                    result,
+                                                                                                    remaining_steps - 1u64
+                                                                                                )
+                                                                                            }
+                                                                                        }
                                                                                 }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
