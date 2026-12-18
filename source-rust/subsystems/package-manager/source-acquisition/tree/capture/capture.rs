@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 pub(crate) use traversal_observations::{
-    CapturedLocalEntry, CapturedLocalEntryKind, CapturedLocalTree, SourceTreePolicy,
+    CapturedLocalEntry, CapturedLocalEntryKind, CapturedLocalTree, FileBytes, SourceTreePolicy,
 };
 
 use super::ResolvedLocalSource;

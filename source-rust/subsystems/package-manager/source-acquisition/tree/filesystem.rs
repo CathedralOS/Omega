@@ -131,11 +131,12 @@ pub(crate) fn read_capability_file_bounded(
         name,
         display_path,
         None,
+        None,
         |_len| Ok(remaining),
         limit,
         &mut chunk,
     )?;
-    Ok((bytes, executable))
+    Ok((bytes.to_vec(), executable))
 }
 
 /// Open a regular file without following symlinks, reserve its byte budget from
@@ -146,10 +147,18 @@ pub(crate) fn read_capability_file_observed(
     name: &OsStr,
     display_path: &Path,
     expected_opening: Option<&platform_custody::capability::fs::Metadata>,
+    reads: Option<&crate::source_acquisition::capture::reads::SourceReads>,
     reserve_budget: impl FnOnce(u64) -> Result<u64, SourceResolveError>,
     limit: u64,
     chunk: &mut [u8],
-) -> Result<(platform_custody::capability::fs::Metadata, Vec<u8>, bool), SourceResolveError> {
+) -> Result<
+    (
+        platform_custody::capability::fs::Metadata,
+        super::capture::FileBytes,
+        bool,
+    ),
+    SourceResolveError,
+> {
     let mut options = CapabilityOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No);
     let mut file = match directory.open_with(name, &options) {
@@ -169,9 +178,29 @@ pub(crate) fn read_capability_file_observed(
         });
     }
     let remaining = reserve_budget(metadata.len())?;
-    let bytes =
-        read_opened_file_bounded(&mut file, &metadata, display_path, remaining, limit, chunk)?;
-    record_source_file_read("tree_capture", display_path, bytes.len() as u64);
+    use super::capture::FileBytes;
+    let reads = reads.filter(|_| display_path.extension().is_some_and(|ext| ext == "omg"));
+    let retained = reads.and_then(|reads| reads.lookup(display_path, &metadata));
+    let missing = retained.is_none();
+    let bytes = if let Some(text) = retained {
+        if metadata.len() > remaining {
+            return Err(SourceResolveError::TooManyBytes { limit });
+        }
+        let completed = file.metadata().at(display_path)?;
+        require_unchanged_source_file(&metadata, &completed, display_path)?;
+        FileBytes::Text(text)
+    } else {
+        let bytes =
+            read_opened_file_bounded(&mut file, &metadata, display_path, remaining, limit, chunk)?;
+        record_source_file_read("tree_capture", display_path, bytes.len() as u64);
+        if reads.is_some()
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            FileBytes::Text(text.into())
+        } else {
+            FileBytes::Owned(bytes)
+        }
+    };
     let final_entry = match directory.symlink_metadata(name) {
         Ok(entry) => entry,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -180,6 +209,10 @@ pub(crate) fn read_capability_file_observed(
         Err(error) => return Err(io_error(display_path, error)),
     };
     require_unchanged_source_file(&metadata, &final_entry, display_path)?;
+
+    if missing && let (Some(reads), FileBytes::Text(text)) = (reads, &bytes) {
+        reads.retain(display_path, &metadata, text);
+    }
     let executable = capability_metadata_is_executable(&metadata);
     Ok((metadata, bytes, executable))
 }

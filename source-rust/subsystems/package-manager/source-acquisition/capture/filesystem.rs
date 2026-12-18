@@ -556,7 +556,17 @@ impl SourceFileSystem {
                 Ok(tree.file_bytes(&relative)? == expected)
             }
             SourcePath::Physical(path) => {
-                let bytes = std::fs::read(path.as_ref())?;
+                use std::io::Read;
+                let mut file = std::fs::File::open(path.as_ref())?;
+                if let Some(reads) = super::reads::current()
+                    && let Ok(metadata) =
+                        platform_custody::capability::fs::Metadata::from_file(&file)
+                    && let Some(text) = reads.lookup(path.as_ref(), &metadata)
+                {
+                    return Ok(text.as_bytes() == expected);
+                }
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
                 super::read_accounting::record_source_file_read(
                     "frontend_load",
                     path.as_ref(),

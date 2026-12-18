@@ -6,11 +6,12 @@ use super::RetainedSourceParse;
 use super::parsed_files::{EncodedSyntaxPayload, RetainedParseSummary};
 use crate::driver::core_store;
 use record_storage::RecordLimits;
+#[cfg(test)]
 use source_files::SourceOrigin;
 use std::sync::{Arc, Mutex};
 
 const PARSE_MAGIC: &[u8; 8] = b"OMGPSE04";
-const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v1";
+const KEY_DOMAIN: &[u8] = b"omega-toolchain-parse-key-v2";
 const SUMMARY_DOMAIN: &[u8] = b"omega-toolchain-parse-summary-v1";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-toolchain-parse-payload-v1";
 const SOURCE_DOMAIN: &[u8] = b"omega-toolchain-parse-source-v1";
@@ -28,17 +29,6 @@ pub(crate) fn clear_in_process_parses() {
     if let Ok(mut entries) = RETAINED_PARSES.lock() {
         *entries = Vec::new();
     }
-}
-
-fn parse_key_with_identities(compiler_id: &str, toolchain_id: &str, source: &str) -> [u8; 32] {
-    core_store::hash_domain(
-        KEY_DOMAIN,
-        &[
-            compiler_id.as_bytes(),
-            toolchain_id.as_bytes(),
-            source.as_bytes(),
-        ],
-    )
 }
 
 fn lookup_retained_parse(
@@ -77,22 +67,37 @@ fn insert_retained_parse_sorted(
     }
 }
 
-struct ParseRequest<'source> {
-    slot: usize,
-    key: [u8; 32],
-    source: &'source str,
+// Retain both digests across misses. The summary authenticates the exact
+// source digest, and the v2 cache key binds it to the compiler and library.
+pub(super) struct ParseRequest<'source> {
+    pub slot: usize,
+    key: Option<[u8; 32]>,
+    digest: [u8; 32],
+    source: &'source Arc<str>,
+}
+
+impl<'source> ParseRequest<'source> {
+    pub(super) fn new(slot: usize, source: &'source Arc<str>) -> Self {
+        let digest = core_store::hash_domain(SOURCE_DOMAIN, &[source.as_bytes()]);
+        Self {
+            slot,
+            key: None,
+            digest,
+            source,
+        }
+    }
 }
 
 fn decode_requested_parses(
-    requests: Vec<ParseRequest<'_>>,
+    requests: &[ParseRequest<'_>],
     raw_entries: Vec<Option<Vec<u8>>>,
 ) -> Vec<(usize, RetainedParseSlot)> {
-    let decode = |(request, raw): (ParseRequest<'_>, Option<Vec<u8>>)| {
-        let unit = decode_parse_entry(&raw?, request.source)?;
+    let decode = |(request, raw): (&ParseRequest<'_>, Option<Vec<u8>>)| {
+        let unit = decode_parse_entry(&raw?, request)?;
         Some((
             request.slot,
             RetainedParseSlot {
-                key: request.key,
+                key: request.key?,
                 unit: Arc::new(unit),
             },
         ))
@@ -100,13 +105,13 @@ fn decode_requested_parses(
     if requests.len() > 1 && worker_budget::current_workers() > 1 {
         use worker_budget::prelude::*;
         requests
-            .into_par_iter()
+            .par_iter()
             .zip(raw_entries.into_par_iter())
             .filter_map(decode)
             .collect()
     } else {
         requests
-            .into_iter()
+            .iter()
             .zip(raw_entries)
             .filter_map(decode)
             .collect()
@@ -114,35 +119,28 @@ fn decode_requested_parses(
 }
 
 pub(super) fn load_retained_parses(
-    requests: &[(usize, Option<SourceOrigin>, &str)],
+    disk_needed: &mut Vec<ParseRequest<'_>>,
     units: &mut [Option<Arc<RetainedSourceParse>>],
 ) {
-    let has_toolchain = requests.iter().any(|&(slot, origin, _)| {
-        origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none()
-    });
-    if !has_toolchain {
-        return;
-    }
-    let compiler_id = core_store::compiler_binary_identity();
-    let Some(toolchain_id) = core_store::toolchain_identity() else {
+    let compiler = core_store::compiler_binary_identity();
+    let Some(toolchain) = core_store::toolchain_identity() else {
         return;
     };
-    let mut disk_needed: Vec<_> = requests
-        .iter()
-        .filter(|&&(slot, origin, _)| {
-            origin.is_some_and(SourceOrigin::is_toolchain) && units[slot].is_none()
-        })
-        .map(|&(slot, _, source)| ParseRequest {
-            slot,
-            key: parse_key_with_identities(compiler_id, &toolchain_id, source),
-            source,
-        })
-        .collect();
+    for request in disk_needed.iter_mut() {
+        request.key = Some(core_store::hash_domain(
+            KEY_DOMAIN,
+            &[compiler.as_bytes(), toolchain.as_bytes(), &request.digest],
+        ));
+    }
 
     // Keep misses in request order. A poisoned lock leaves every request for disk.
     if let Ok(entries) = RETAINED_PARSES.lock() {
         disk_needed.retain(|request| {
-            if let Some(unit) = lookup_retained_parse(&entries, &request.key, request.source) {
+            if let Some(unit) = lookup_retained_parse(
+                &entries,
+                request.key.as_ref().expect("keyed request"),
+                request.source,
+            ) {
                 units[request.slot] = Some(unit);
                 false
             } else {
@@ -159,7 +157,7 @@ pub(super) fn load_retained_parses(
     };
     let key_hexes: Vec<String> = disk_needed
         .iter()
-        .map(|request| core_store::format_hex_digest(&request.key))
+        .map(|request| core_store::format_hex_digest(request.key.as_ref().expect("keyed request")))
         .collect();
     let raw_entries = backend.read_entries("parses", &key_hexes, MAXIMUM_PARSE_ENTRY_BYTES);
     let loaded = decode_requested_parses(disk_needed, raw_entries);
@@ -176,39 +174,24 @@ pub(super) fn load_retained_parses(
 }
 
 pub(super) fn store_retained_parses(
-    items: &[(Option<SourceOrigin>, &str, &Arc<RetainedSourceParse>)],
+    requests: &[ParseRequest<'_>],
+    units: &[Option<Arc<RetainedSourceParse>>],
 ) {
-    let has_toolchain = items
-        .iter()
-        .any(|&(origin, _, _)| origin.is_some_and(SourceOrigin::is_toolchain));
-    if !has_toolchain {
-        return;
-    }
-    let compiler_id = core_store::compiler_binary_identity();
-    let Some(toolchain_id) = core_store::toolchain_identity() else {
-        return;
-    };
-    let keyed: Vec<([u8; 32], &Arc<RetainedSourceParse>)> = items
-        .iter()
-        .filter(|&&(origin, _, _)| origin.is_some_and(SourceOrigin::is_toolchain))
-        .map(|&(_, source, unit)| {
-            (
-                parse_key_with_identities(compiler_id, &toolchain_id, source),
-                unit,
-            )
-        })
-        .collect();
     if let Ok(mut guard) = RETAINED_PARSES.lock() {
-        for &(key, unit) in &keyed {
-            insert_retained_parse_sorted(&mut guard, key, unit);
+        for request in requests {
+            if let (Some(key), Some(unit)) = (request.key, &units[request.slot]) {
+                insert_retained_parse_sorted(&mut guard, key, unit);
+            }
         }
     }
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let mut batch = Vec::with_capacity(keyed.len());
-    for (key, unit) in keyed {
-        if let Some(bytes) = encode_parse_entry(unit) {
+    let mut batch = Vec::with_capacity(requests.len());
+    for request in requests {
+        if let (Some(key), Some(unit)) = (request.key, &units[request.slot])
+            && let Some(bytes) = encode_parse_entry(unit, request.digest)
+        {
             batch.push((core_store::format_hex_digest(&key), bytes));
         }
     }
@@ -224,9 +207,8 @@ fn parse_record_limits() -> RecordLimits {
     }
 }
 
-fn encode_parse_entry(unit: &RetainedSourceParse) -> Option<Vec<u8>> {
+fn encode_parse_entry(unit: &RetainedSourceParse, source_digest: [u8; 32]) -> Option<Vec<u8>> {
     let summary = unit.compute_summary()?;
-    let source_digest = core_store::hash_domain(SOURCE_DOMAIN, &[unit.source().as_bytes()]);
     let summary_bytes =
         record_storage::encode(&(source_digest, summary), parse_record_limits()).ok()?;
     let summary_digest = core_store::hash_domain(SUMMARY_DOMAIN, &[&summary_bytes]);
@@ -248,7 +230,7 @@ fn encode_parse_entry(unit: &RetainedSourceParse) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn decode_parse_entry(bytes: &[u8], expected_source: &str) -> Option<RetainedSourceParse> {
+fn decode_parse_entry(bytes: &[u8], request: &ParseRequest<'_>) -> Option<RetainedSourceParse> {
     let prefix_len = PARSE_MAGIC.len() + 32 + 4;
     if bytes.len() < prefix_len || &bytes[..PARSE_MAGIC.len()] != PARSE_MAGIC {
         return None;
@@ -268,16 +250,14 @@ fn decode_parse_entry(bytes: &[u8], expected_source: &str) -> Option<RetainedSou
     }
     let (stored_source_digest, summary): ([u8; 32], RetainedParseSummary) =
         record_storage::decode(summary_bytes, parse_record_limits()).ok()?;
-    let expected_source_digest =
-        core_store::hash_domain(SOURCE_DOMAIN, &[expected_source.as_bytes()]);
-    if stored_source_digest != expected_source_digest {
+    if stored_source_digest != request.digest {
         return None;
     }
     let mut syntax_digest = [0u8; 32];
     syntax_digest.copy_from_slice(&bytes[summary_end..syntax_digest_end]);
     let syntax_bytes: Arc<[u8]> = Arc::from(&bytes[syntax_digest_end..]);
     Some(RetainedSourceParse::from_summary_and_encoded(
-        Arc::from(expected_source),
+        Arc::clone(request.source),
         summary,
         EncodedSyntaxPayload {
             digest: syntax_digest,
@@ -363,24 +343,27 @@ mod tests {
     #[test]
     fn decoded_hits_keep_request_order_across_misses_and_source_mismatches() {
         let source = "data Item {}";
-        let bytes = encode_parse_entry(&parse_sample(source)).unwrap();
+        let text = Arc::from(source);
+        let other = Arc::from("data Else {}");
+        let bytes =
+            encode_parse_entry(&parse_sample(source), ParseRequest::new(0, &text).digest).unwrap();
         for workers in [1, 4] {
             let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
             let hits = budget.run(|| {
-                let requests = [(7, source), (3, source), (4, "data Else {}"), (2, source)].map(
-                    |(slot, source)| ParseRequest {
-                        slot,
-                        key: [slot as u8; 32],
-                        source,
-                    },
-                );
+                let requests =
+                    [(7, &text), (3, &text), (4, &other), (2, &text)].map(|(slot, source)| {
+                        ParseRequest {
+                            key: Some([slot as u8; 32]),
+                            ..ParseRequest::new(slot, source)
+                        }
+                    });
                 let raw = vec![
                     Some(bytes.clone()),
                     None,
                     Some(bytes.clone()),
                     Some(bytes.clone()),
                 ];
-                decode_requested_parses(requests.into(), raw)
+                decode_requested_parses(&requests, raw)
             });
             assert_eq!(hits.len(), 2);
             for ((slot, entry), expected) in hits.iter().zip([7, 2]) {
@@ -395,8 +378,10 @@ mod tests {
     fn parse_entry_rejects_tampered_bytes_and_source_mismatch() {
         let source = "use values.omg; machine id(x: u64) -> u64 { |values|::id(x) }";
         let unit = parse_sample(source);
-        let bytes = encode_parse_entry(&unit).expect("encode");
-        let loaded = decode_parse_entry(&bytes, source).expect("decode valid entry");
+        let request = ParseRequest::new(0, unit.source());
+        let bytes = encode_parse_entry(&unit, request.digest).expect("encode");
+        let loaded = decode_parse_entry(&bytes, &request).expect("decode valid entry");
+        assert!(Arc::ptr_eq(loaded.source(), unit.source()));
         let import = &loaded.summary().unwrap().imports[0];
         assert!(import.requires_build_binding());
         assert!(!import.used_in_declaration_query(DependencyScope::Product));
@@ -412,11 +397,14 @@ mod tests {
 
         let mut previous = bytes.clone();
         previous[..PARSE_MAGIC.len()].copy_from_slice(b"OMGPSE03");
-        assert!(decode_parse_entry(&previous, source).is_none());
+        assert!(decode_parse_entry(&previous, &request).is_none());
         assert!(
             decode_parse_entry(
                 &bytes,
-                "use values.omg; machine id(x: u64) -> u64 { |values|::id(x + 1) }"
+                &ParseRequest::new(
+                    0,
+                    &Arc::from("use values.omg; machine id(x: u64) -> u64 { |values|::id(x + 1) }")
+                )
             )
             .is_none()
         );
@@ -424,12 +412,12 @@ mod tests {
         let mut tampered_summary = bytes.clone();
         let summary_byte = PARSE_MAGIC.len() + 32 + 4;
         tampered_summary[summary_byte] ^= 0xff;
-        assert!(decode_parse_entry(&tampered_summary, source).is_none());
+        assert!(decode_parse_entry(&tampered_summary, &request).is_none());
 
         let mut tampered_syntax = bytes;
         let last = tampered_syntax.len() - 1;
         tampered_syntax[last] ^= 0xff;
-        let deferred = decode_parse_entry(&tampered_syntax, source)
+        let deferred = decode_parse_entry(&tampered_syntax, &request)
             .expect("summary still valid before syntax materialization");
         assert!(deferred.parsed_unit().is_err());
     }

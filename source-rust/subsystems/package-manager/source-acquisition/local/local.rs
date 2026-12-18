@@ -83,6 +83,8 @@ pub fn capture_selected_local_source_input(
         SourceTreePolicy::LocalPackage,
         selected,
     )?;
+    use crate::source_acquisition::tree::capture::FileBytes;
+    let mut views = Vec::new();
     let mut entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
         let node = match entry.kind {
@@ -91,7 +93,13 @@ pub fn capture_selected_local_source_input(
             }
             CapturedLocalEntryKind::File { bytes, executable } => {
                 crate::source_acquisition::capture::CapturedSourceNode::File {
-                    bytes: Arc::from(bytes),
+                    bytes: match bytes {
+                        FileBytes::Owned(bytes) => bytes.into(),
+                        FileBytes::Text(text) => {
+                            views.push((entry.relative_path.clone(), text.clone()));
+                            text.into()
+                        }
+                    },
                     executable,
                 }
             }
@@ -107,6 +115,9 @@ pub fn capture_selected_local_source_input(
         crate::source_acquisition::capture::CapturedSourceTree::new(entries).map_err(|error| {
             crate::source_acquisition::tree::filesystem::io_error(&requested_root, error)
         })?;
+    for (path, text) in views {
+        tree.retain_text(&path, text);
+    }
     Ok(CapturedLocalSource {
         requested_root,
         normalized: captured.normalized,
@@ -195,7 +206,15 @@ pub fn capture_verified_package_source_snapshot(
             kind: match entry.kind {
                 CapturedLocalEntryKind::Directory => VerifiedPackageSourceEntryKind::Directory,
                 CapturedLocalEntryKind::File { bytes, executable } => {
-                    VerifiedPackageSourceEntryKind::File { bytes, executable }
+                    VerifiedPackageSourceEntryKind::File {
+                        bytes: match bytes {
+                            crate::source_acquisition::tree::capture::FileBytes::Owned(bytes) => {
+                                bytes
+                            }
+                            shared => shared.to_vec(),
+                        },
+                        executable,
+                    }
                 }
                 CapturedLocalEntryKind::Symlink { target_bytes } => {
                     VerifiedPackageSourceEntryKind::Symlink { target_bytes }

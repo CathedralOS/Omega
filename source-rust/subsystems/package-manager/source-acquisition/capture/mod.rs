@@ -2,6 +2,7 @@
 
 mod filesystem;
 pub mod read_accounting;
+pub mod reads;
 mod tree;
 
 pub use filesystem::SourceFileSystem;

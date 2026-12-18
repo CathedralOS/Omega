@@ -24,9 +24,32 @@ pub(crate) struct CapturedLocalEntry {
 }
 
 #[derive(Debug)]
+pub(crate) enum FileBytes {
+    Owned(Vec<u8>),
+    Text(std::sync::Arc<str>),
+}
+
+impl std::ops::Deref for FileBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Text(text) => text.as_bytes(),
+        }
+    }
+}
+
+impl From<Vec<u8>> for FileBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Owned(bytes)
+    }
+}
+
+#[derive(Debug)]
 pub(crate) enum CapturedLocalEntryKind {
     Directory,
-    File { bytes: Vec<u8>, executable: bool },
+    File { bytes: FileBytes, executable: bool },
     Symlink { target_bytes: Vec<u8> },
 }
 

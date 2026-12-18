@@ -345,6 +345,15 @@ impl CapturedSourceTree {
         }
     }
 
+    pub(crate) fn retain_text(&self, path: &Path, text: Arc<str>) {
+        let index = self.get_index(path).expect("selected file");
+        let CapturedSourceNode::File { bytes, .. } = &self.entries[index].1 else {
+            unreachable!()
+        };
+        assert!(std::ptr::eq(bytes.as_ref(), text.as_bytes()));
+        let _ = self.utf8_views[index].set(Some(text));
+    }
+
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {
         let index = if let Some(index) = self.resolve_direct_index(path) {
             index
