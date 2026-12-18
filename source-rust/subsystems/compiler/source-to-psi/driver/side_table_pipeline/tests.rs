@@ -1899,8 +1899,7 @@ fn qualified_record_array_keeps_issued_elements_through_a_stored_borrow() {
         &format!("{family}/invalid_local/main.omg"),
         &library,
     )
-    .err()
-    .expect("the owner still holds an exclusive borrow");
+    .expect_err("the owner still holds an exclusive borrow");
     assert!(
         errors
             .iter()
@@ -1922,8 +1921,7 @@ fn returned_mutable_slice_preserves_extent_across_a_local_write() {
         &format!("{family}/invalid_local/main.omg"),
         &library,
     )
-    .err()
-    .expect("the lower bound does not cover index two");
+    .expect_err("the lower bound does not cover index two");
     assert!(
         errors
             .iter()
