@@ -66,12 +66,25 @@ public data DirectorySlot [copy] {
     is_tree: bool;
 }
 
+public data DirectoryTableHeader [copy] {
+    len: u64;
+    fast_append_hits: u64;
+    fast_parent_hits: u64;
+    binary_search_hits: u64;
+}
+
 public data DirectoryTable [copy] {
     slots: [DirectorySlot; 8];
     len: u64;
     fast_append_hits: u64;
     fast_parent_hits: u64;
     binary_search_hits: u64;
+}
+
+public data SliceInsertOutcome [copy] {
+    err: u64;
+    header: DirectoryTableHeader;
+    found_index: u64;
 }
 
 public data InsertOutcome [copy] {
@@ -107,84 +120,44 @@ machine ascii_lower(
 machine inc_counter(
     v: u64
 ) -> u64 {
-    transition (v < 1000000u64) {
-        true -> {
-            v + 1u64
-        },
+    transition (v < 18446744073709551615u64) {
+        true -> v + 1u64,
         false -> v
     }
 }
 
-machine all_hex_in_slice64(
-    buf: @[u8; 64],
-    idx: u64,
-    end: u64
+machine all_hex_slice_loop(
+    buf: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= end
-    terminates by end - idx
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
-    transition (idx == end) {
+    transition (idx == buf.length) {
         true -> true,
         false -> {
-            transition (idx < 64u64) {
-                true -> {
-                    transition (is_ascii_hex(buf[idx])) {
-                        true -> all_hex_in_slice64(buf, idx + 1u64, end),
-                        false -> false
-                    }
-                },
+            transition (is_ascii_hex(buf[idx])) {
+                true -> all_hex_slice_loop(buf, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-machine all_hex_in_slice80(
-    buf: @[u8; 80],
-    start: u64,
-    idx: u64,
-    len: u64
-) -> bool
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx == len) {
-        true -> true,
-        false -> {
-            transition (start <= 80u64 && idx < 80u64) {
-                true -> {
-                    let pos: u64 = start + idx;
-                    transition (pos < 80u64) {
-                        true -> {
-                            transition (is_ascii_hex(buf[pos])) {
-                                true -> all_hex_in_slice80(buf, start, idx + 1u64, len),
-                                false -> false
-                            }
-                        },
-                        false -> false
-                    }
-                },
-                false -> false
-            }
-        }
-    }
-}
-
-machine classify_oid64(
-    buf: @[u8; 64],
-    len: u64
+public machine classify_oid_slice(
+    buf: @[u8]
 ) -> u64 {
-    transition (len == 40u64) {
+    transition (buf.length == 40u64) {
         true -> {
-            transition (all_hex_in_slice64(buf, 0u64, 40u64)) {
+            transition (all_hex_slice_loop(buf, 0u64)) {
                 true -> ALG_SHA1,
                 false -> ALG_INVALID
             }
         },
         false -> {
-            transition (len == 64u64) {
+            transition (buf.length == 64u64) {
                 true -> {
-                    transition (all_hex_in_slice64(buf, 0u64, 64u64)) {
+                    transition (all_hex_slice_loop(buf, 0u64)) {
                         true -> ALG_SHA256,
                         false -> ALG_INVALID
                     }
@@ -195,73 +168,39 @@ machine classify_oid64(
     }
 }
 
-machine classify_oid80(
-    buf: @[u8; 80],
-    start: u64,
-    len: u64
-) -> u64 {
-    transition (len == 40u64) {
-        true -> {
-            transition (all_hex_in_slice80(buf, start, 0u64, 40u64)) {
-                true -> ALG_SHA1,
-                false -> ALG_INVALID
-            }
-        },
-        false -> {
-            transition (len == 64u64) {
-                true -> {
-                    transition (all_hex_in_slice80(buf, start, 0u64, 64u64)) {
-                        true -> ALG_SHA256,
-                        false -> ALG_INVALID
-                    }
-                },
-                false -> ALG_INVALID
-            }
-        }
-    }
-}
-
-machine eq_ignore_ascii_case_loop(
-    a: @[u8; 64],
-    b: @[u8; 64],
-    idx: u64,
-    len: u64
+machine eq_ignore_ascii_case_slice_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= len
-    terminates by len - idx
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
 {
-    transition (idx == len) {
+    transition (idx == a.length) {
         true -> true,
         false -> {
-            transition (idx < 64u64) {
-                true -> {
-                    transition (ascii_lower(a[idx]) == ascii_lower(b[idx])) {
-                        true -> eq_ignore_ascii_case_loop(a, b, idx + 1u64, len),
-                        false -> false
-                    }
-                },
+            transition (ascii_lower(a[idx]) == ascii_lower(b[idx])) {
+                true -> eq_ignore_ascii_case_slice_loop(a, b, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-// 1:1 port of `verify_exact_git_revision`.
-public machine verify_exact_git_revision(
-    requested_rev: @[u8; 64],
-    requested_len: u64,
-    selected_commit: @[u8; 64],
-    selected_len: u64
+// 1:1 port of `verify_exact_git_revision` over arbitrary byte slices.
+public machine verify_exact_git_revision_slice(
+    requested_rev: @[u8],
+    selected_commit: @[u8]
 ) -> u64 {
-    let req_alg: u64 = classify_oid64(requested_rev, requested_len);
+    let req_alg: u64 = classify_oid_slice(requested_rev);
     transition (req_alg == ALG_INVALID) {
         // Non-OID refs (branches, tags) are not exact OID requests.
         true -> AUTH_OK,
         false -> {
-            transition (requested_len != selected_len) {
+            transition (requested_rev.length != selected_commit.length) {
                 true -> REV_ERR_MISMATCH,
                 false -> {
-                    transition (eq_ignore_ascii_case_loop(requested_rev, selected_commit, 0u64, requested_len)) {
+                    transition (eq_ignore_ascii_case_slice_loop(requested_rev, selected_commit, 0u64)) {
                         true -> AUTH_OK,
                         false -> REV_ERR_MISMATCH
                     }
@@ -271,30 +210,53 @@ public machine verify_exact_git_revision(
     }
 }
 
-machine find_newline_loop(
-    payload: @[u8; 80],
-    len: u64,
-    idx: u64
-) -> u64
-    requires idx <= len
-    terminates by len - idx
-{
-    transition (idx >= len || idx >= 80u64) {
-        true -> len,
+// 1:1 port of `verify_exact_git_revision` (legacy fixed-64 wrapper).
+public machine verify_exact_git_revision(
+    requested_rev: @[u8; 64],
+    requested_len: u64,
+    selected_commit: @[u8; 64],
+    selected_len: u64
+) -> u64 {
+    transition (requested_len != 40u64 && requested_len != 64u64) {
+        true -> AUTH_OK,
         false -> {
-            transition (payload[idx] == 10u8) {
-                true -> idx,
-                false -> find_newline_loop(payload, len, idx + 1u64)
+            transition (selected_len > 64u64) {
+                true -> {
+                    transition (classify_oid_slice(@requested_rev[0u64..requested_len]) == ALG_INVALID) {
+                        true -> AUTH_OK,
+                        false -> REV_ERR_MISMATCH
+                    }
+                },
+                false -> verify_exact_git_revision_slice(@requested_rev[0u64..requested_len], @selected_commit[0u64..selected_len])
             }
         }
     }
 }
 
-machine has_tree_prefix(
-    payload: @[u8; 80],
+machine find_newline_slice_loop(
+    payload: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= payload.length
+    ensures result <= payload.length
+    terminates by payload.length - idx
+{
+    transition (idx >= payload.length) {
+        true -> payload.length,
+        false -> {
+            transition (payload[idx] == 10u8) {
+                true -> idx,
+                false -> find_newline_slice_loop(payload, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_tree_prefix_slice(
+    payload: @[u8],
     line_len: u64
 ) -> bool {
-    transition (line_len >= 5u64) {
+    transition (line_len >= 5u64 && line_len <= payload.length) {
         true -> {
             payload[0u64] == 116u8 // 't'
                 && payload[1u64] == 114u8 // 'r'
@@ -306,48 +268,34 @@ machine has_tree_prefix(
     }
 }
 
-machine eq_exact_80_64_loop(
-    a: @[u8; 80],
-    a_start: u64,
-    b: @[u8; 64],
-    idx: u64,
-    len: u64
+machine eq_exact_slice_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
 ) -> bool
-    requires idx <= len
-    terminates by len - idx
+    requires a.length == b.length && idx <= a.length
+    terminates by a.length - idx
 {
-    transition (idx == len) {
+    transition (idx == a.length) {
         true -> true,
         false -> {
-            transition (a_start <= 80u64 && idx < 64u64) {
-                true -> {
-                    let a_pos: u64 = a_start + idx;
-                    transition (a_pos < 80u64) {
-                        true -> {
-                            transition (a[a_pos] == b[idx]) {
-                                true -> eq_exact_80_64_loop(a, a_start, b, idx + 1u64, len),
-                                false -> false
-                            }
-                        },
-                        false -> false
-                    }
-                },
+            transition (a[idx] == b[idx]) {
+                true -> eq_exact_slice_loop(a, b, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-machine check_reported_tree_alg(
+machine check_reported_tree_alg_slice(
     has_reported_tree: bool,
-    reported_tree: @[u8; 64],
-    reported_tree_len: u64,
+    reported_tree: @[u8],
     commit_alg: u64
 ) -> u64 {
     transition (has_reported_tree) {
         false -> AUTH_OK,
         true -> {
-            let rep_alg: u64 = classify_oid64(reported_tree, reported_tree_len);
+            let rep_alg: u64 = classify_oid_slice(reported_tree);
             transition (rep_alg == ALG_INVALID) {
                 true -> COMMIT_ERR_REPORTED_TREE_INVALID,
                 false -> {
@@ -361,23 +309,108 @@ machine check_reported_tree_alg(
     }
 }
 
-machine check_matches_reported_tree(
+machine check_matches_reported_tree_slice(
     has_reported_tree: bool,
-    payload: @[u8; 80],
-    oid_start: u64,
-    oid_len: u64,
-    reported_tree: @[u8; 64],
-    reported_tree_len: u64
+    tree_oid: @[u8],
+    reported_tree: @[u8]
 ) -> bool {
     transition (has_reported_tree) {
         false -> true,
         true -> {
-            oid_len == reported_tree_len && eq_exact_80_64_loop(payload, oid_start, reported_tree, 0u64, oid_len)
+            transition (tree_oid.length == reported_tree.length) {
+                true -> eq_exact_slice_loop(tree_oid, reported_tree, 0u64),
+                false -> false
+            }
         }
     }
 }
 
-// 1:1 port of the header parsing and algorithm/edge checks in `authenticate_git_commit_payload`.
+// 1:1 port of the header parsing and algorithm/edge checks in `authenticate_git_commit_payload`
+// over arbitrary commit payload byte slices.
+public machine validate_commit_payload_header_slice(
+    commit_oid: @[u8],
+    has_reported_tree: bool,
+    reported_tree: @[u8],
+    payload: @[u8]
+) -> CommitHeaderResult {
+    let alg: u64 = classify_oid_slice(commit_oid);
+    transition (alg == ALG_INVALID) {
+        true -> CommitHeaderResult {
+                err: COMMIT_ERR_INVALID_COMMIT_OID,
+                algorithm: ALG_INVALID,
+                tree_oid_start: 0u64,
+                tree_oid_len: 0u64
+            },
+        false -> {
+            let reported_check_err: u64 = check_reported_tree_alg_slice(has_reported_tree, reported_tree, alg);
+            transition (reported_check_err != AUTH_OK) {
+                true -> CommitHeaderResult {
+                        err: reported_check_err,
+                        algorithm: alg,
+                        tree_oid_start: 0u64,
+                        tree_oid_len: 0u64
+                    },
+                false -> {
+                    let first_line_len: u64 = find_newline_slice_loop(payload, 0u64);
+                    transition (first_line_len >= 5u64 && has_tree_prefix_slice(payload, first_line_len)) {
+                        false -> CommitHeaderResult {
+                                err: COMMIT_ERR_MISSING_TREE_PREFIX,
+                                algorithm: alg,
+                                tree_oid_start: 0u64,
+                                tree_oid_len: 0u64
+                            },
+                        true -> {
+                            let oid_start: u64 = 5u64;
+                            let oid_len: u64 = first_line_len - 5u64;
+                            let tree_slice: @[u8] = @payload[oid_start..first_line_len];
+                            let tree_alg: u64 = classify_oid_slice(tree_slice);
+                            transition (tree_alg == ALG_INVALID) {
+                                true -> CommitHeaderResult {
+                                        err: COMMIT_ERR_INVALID_TREE_OID,
+                                        algorithm: alg,
+                                        tree_oid_start: 0u64,
+                                        tree_oid_len: 0u64
+                                    },
+                                false -> {
+                                    transition (tree_alg != alg) {
+                                        true ->
+                                            CommitHeaderResult {
+                                                err: COMMIT_ERR_TREE_ALG_MISMATCH,
+                                                algorithm: alg,
+                                                tree_oid_start: 0u64,
+                                                tree_oid_len: 0u64
+                                            },
+                                        false -> {
+                                            let matches_reported: bool = check_matches_reported_tree_slice(has_reported_tree, tree_slice, reported_tree);
+                                            transition (matches_reported) {
+                                                true -> CommitHeaderResult {
+                                                        err: AUTH_OK,
+                                                        algorithm: alg,
+                                                        tree_oid_start: oid_start,
+                                                        tree_oid_len: oid_len
+                                                    },
+                                                false ->
+                                                    CommitHeaderResult {
+                                                        err: COMMIT_ERR_REPORTED_TREE_MISMATCH,
+                                                        algorithm: alg,
+                                                        tree_oid_start: 0u64,
+                                                        tree_oid_len: 0u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the header parsing and algorithm/edge checks in `authenticate_git_commit_payload`
+// (legacy fixed-64/80 wrapper).
 public machine validate_commit_payload_header(
     commit_oid: @[u8; 64],
     commit_len: u64,
@@ -387,8 +420,7 @@ public machine validate_commit_payload_header(
     payload: @[u8; 80],
     raw_payload_len: u64
 ) -> CommitHeaderResult {
-    let alg: u64 = classify_oid64(commit_oid, commit_len);
-    transition (alg == ALG_INVALID) {
+    transition (commit_len > 64u64) {
         true -> CommitHeaderResult {
                 err: COMMIT_ERR_INVALID_COMMIT_OID,
                 algorithm: ALG_INVALID,
@@ -396,81 +428,41 @@ public machine validate_commit_payload_header(
                 tree_oid_len: 0u64
             },
         false -> {
-            transition (raw_payload_len > 80u64) {
+            let alg: u64 = classify_oid_slice(@commit_oid[0u64..commit_len]);
+            transition (alg == ALG_INVALID) {
                 true -> CommitHeaderResult {
-                        err: COMMIT_ERR_INVALID_TREE_OID,
-                        algorithm: alg,
+                        err: COMMIT_ERR_INVALID_COMMIT_OID,
+                        algorithm: ALG_INVALID,
                         tree_oid_start: 0u64,
                         tree_oid_len: 0u64
                     },
                 false -> {
-                    let reported_check_err: u64 = check_reported_tree_alg(has_reported_tree, reported_tree, reported_tree_len, alg);
-                    transition (reported_check_err != AUTH_OK) {
+                    transition (raw_payload_len > 80u64) {
                         true -> CommitHeaderResult {
-                                err: reported_check_err,
+                                err: COMMIT_ERR_INVALID_TREE_OID,
                                 algorithm: alg,
                                 tree_oid_start: 0u64,
                                 tree_oid_len: 0u64
                             },
                         false -> {
-                            let first_line_len: u64 = find_newline_loop(payload, raw_payload_len, 0u64);
-                            transition (first_line_len >= 5u64 && has_tree_prefix(payload, first_line_len)) {
-                                false -> CommitHeaderResult {
-                                        err: COMMIT_ERR_MISSING_TREE_PREFIX,
+                            transition (has_reported_tree && reported_tree_len > 64u64) {
+                                true -> CommitHeaderResult {
+                                        err: COMMIT_ERR_REPORTED_TREE_INVALID,
                                         algorithm: alg,
                                         tree_oid_start: 0u64,
                                         tree_oid_len: 0u64
                                     },
-                                true -> {
-                                    let oid_start: u64 = 5u64;
-                                    let oid_len: u64 = first_line_len - 5u64;
-                                    let tree_alg: u64 = classify_oid80(payload, oid_start, oid_len);
-                                    transition (tree_alg == ALG_INVALID) {
-                                        true ->
-                                            CommitHeaderResult {
-                                                err: COMMIT_ERR_INVALID_TREE_OID,
-                                                algorithm: alg,
-                                                tree_oid_start: 0u64,
-                                                tree_oid_len: 0u64
-                                            },
-                                        false -> {
-                                            transition (tree_alg != alg) {
-                                                true ->
-                                                    CommitHeaderResult {
-                                                        err: COMMIT_ERR_TREE_ALG_MISMATCH,
-                                                        algorithm: alg,
-                                                        tree_oid_start: 0u64,
-                                                        tree_oid_len: 0u64
-                                                    },
-                                                false -> {
-                                                    let matches_reported: bool = check_matches_reported_tree(
-                                                        has_reported_tree,
-                                                        payload,
-                                                        oid_start,
-                                                        oid_len,
-                                                        reported_tree,
-                                                        reported_tree_len
-                                                    );
-                                                    transition (matches_reported) {
-                                                        true ->
-                                                            CommitHeaderResult {
-                                                                err: AUTH_OK,
-                                                                algorithm: alg,
-                                                                tree_oid_start: oid_start,
-                                                                tree_oid_len: oid_len
-                                                            },
-                                                        false ->
-                                                            CommitHeaderResult {
-                                                                err: COMMIT_ERR_REPORTED_TREE_MISMATCH,
-                                                                algorithm: alg,
-                                                                tree_oid_start: 0u64,
-                                                                tree_oid_len: 0u64
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                false -> {
+                                    let rep_len: u64 = match has_reported_tree {
+                                        true -> reported_tree_len,
+                                        false -> 0u64
+                                    };
+                                    validate_commit_payload_header_slice(
+                                        @commit_oid[0u64..commit_len],
+                                        has_reported_tree,
+                                        @reported_tree[0u64..rep_len],
+                                        @payload[0u64..raw_payload_len]
+                                    )
                                 }
                             }
                         }
@@ -521,6 +513,16 @@ public machine git_tree_entry_wire_bytes(
     }
 }
 
+public machine empty_directory_header(
+) -> DirectoryTableHeader {
+    DirectoryTableHeader {
+        len: 0u64,
+        fast_append_hits: 0u64,
+        fast_parent_hits: 0u64,
+        binary_search_hits: 0u64
+    }
+}
+
 public machine empty_directory_table(
 ) -> DirectoryTable {
     let empty_slot: DirectorySlot = DirectorySlot { key: 0u64, is_tree: false };
@@ -542,94 +544,97 @@ public machine empty_directory_table(
     }
 }
 
-// Binary search returning lower bound index in [0..len].
-machine lower_bound_loop(
-    slots: @[DirectorySlot; 8],
+// Binary search returning lower bound index in [0..hi].
+machine lower_bound_slice_loop(
+    slots: @[DirectorySlot],
     key: u64,
     lo: u64,
     hi: u64
 ) -> u64
-    requires lo <= hi
+    requires lo <= hi && hi <= slots.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition (lo >= hi) {
         true -> lo,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition (mid < 8u64) {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            transition (half < span) {
+                false -> lo,
                 true -> {
+                    let mid: u64 = lo + half;
                     let mid_key: u64 = slots[mid].key;
                     transition (mid_key < key) {
                         true -> {
-                            transition (mid < hi && hi - (mid + 1u64) < hi - lo) {
-                                true -> lower_bound_loop(slots, key, mid + 1u64, hi),
+                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                                true -> lower_bound_slice_loop(slots, key, mid + 1u64, hi),
                                 false -> lo
                             }
                         },
                         false -> {
-                            transition (mid >= lo && mid - lo < hi - lo) {
-                                true -> lower_bound_loop(slots, key, lo, mid),
+                            transition (mid >= lo && mid - lo < span) {
+                                true -> lower_bound_slice_loop(slots, key, lo, mid),
                                 false -> lo
                             }
                         }
                     }
-                },
-                false -> lo
+                }
             }
         }
     }
 }
 
-machine shift_right_loop(
-    slots: @mutable [DirectorySlot; 8],
+machine shift_right_slice_loop(
+    slots: @mutable [DirectorySlot],
     pos: u64,
     cur: u64
 )
-    terminates by cur
+    requires pos <= cur && cur < slots.length
+    terminates by cur - pos
 {
-    transition (cur > pos && cur < 8u64) {
+    transition (cur > pos) {
         true -> {
             let prev: u64 = cur - 1u64;
             slots[cur] = slots[prev];
-            shift_right_loop(slots, pos, prev)
+            shift_right_slice_loop(slots, pos, prev)
         },
         false -> {}
     }
 }
 
-machine directory_slots_valid_step(
-    slots: @[DirectorySlot; 8],
+machine directory_slots_valid_slice_step(
+    slots: @[DirectorySlot],
     len: u64,
     idx: u64
 ) -> bool
-    requires len <= 8u64
-    requires idx >= 1u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires len <= slots.length && idx >= 1u64 && idx <= len
+    terminates by len - idx
 {
-    transition idx < len && idx < 8u64 {
+    transition idx < len {
         false -> true,
         true -> {
             transition slots[idx - 1u64].key < slots[idx].key {
                 false -> false,
-                true -> directory_slots_valid_step(slots, len, idx + 1u64)
+                true -> directory_slots_valid_slice_step(slots, len, idx + 1u64)
             }
         }
     }
 }
 
-machine directory_table_valid_sorted(
-    table: @DirectoryTable
+machine directory_slots_valid_sorted_slice(
+    slots: @[DirectorySlot],
+    len: u64
 ) -> bool {
-    transition table.len > 8u64 {
+    transition len > slots.length {
         true -> false,
         false -> {
-            transition table.len == 0u64 {
+            transition len == 0u64 {
                 true -> true,
                 false -> {
-                    transition table.slots[0u64].key == 0u64 {
+                    transition slots[0u64].key == 0u64 {
                         true -> false,
-                        false -> directory_slots_valid_step(@table.slots, table.len, 1u64)
+                        false -> directory_slots_valid_slice_step(slots, len, 1u64)
                     }
                 }
             }
@@ -637,119 +642,118 @@ machine directory_table_valid_sorted(
     }
 }
 
-machine table_can_fast_append(
-    table: @DirectoryTable,
+machine slice_can_fast_append(
+    slots: @[DirectorySlot],
+    len: u64,
     key: u64
 ) -> bool {
-    transition (table.len > 8u64) {
+    transition (len > slots.length) {
         true -> false,
         false -> {
-            transition (table.len == 0u64) {
+            transition (len == 0u64) {
                 true -> true,
                 false -> {
-                    let last_idx: u64 = table.len - 1u64;
-                    table.slots[last_idx].key < key
+                    let last_idx: u64 = len - 1u64;
+                    slots[last_idx].key < key
                 }
             }
         }
     }
 }
 
-machine slot_matches_key(
-    slots: @[DirectorySlot; 8],
+machine slot_matches_key_slice(
+    slots: @[DirectorySlot],
     len: u64,
     pos: u64,
     key: u64
 ) -> bool {
-    transition (pos < len && pos < 8u64) {
-        true -> {
-            slots[pos].key == key
-        },
+    transition (len <= slots.length && pos < len) {
+        true -> slots[pos].key == key,
         false -> false
     }
 }
 
-machine table_last_matches(
-    table: @DirectoryTable,
+machine slice_last_matches(
+    slots: @[DirectorySlot],
+    len: u64,
     key: u64
 ) -> bool {
-    transition (table.len > 0u64 && table.len <= 8u64) {
+    transition (len > 0u64 && len <= slots.length) {
         true -> {
-            let last_idx: u64 = table.len - 1u64;
-            table.slots[last_idx].key == key
+            let last_idx: u64 = len - 1u64;
+            slots[last_idx].key == key
         },
         false -> false
     }
 }
 
-// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry`,
-// preserving sorted order with the O(1) ascending-append fast path.
-public machine insert_directory_entry(
-    table: DirectoryTable,
+// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry` over arbitrary slices,
+// preserving sorted order with the O(1) ascending-append fast path and O(log N) binary search.
+public machine insert_directory_entry_in_slice(
+    slots: @mutable [DirectorySlot],
+    header: DirectoryTableHeader,
     key: u64,
     is_tree: bool
-) -> InsertOutcome {
+) -> SliceInsertOutcome {
     transition (key == 0u64) {
-        true -> InsertOutcome { err: INSERT_ERR_EMPTY_ENTRY, table: table, found_index: 0u64 },
+        true -> SliceInsertOutcome {
+                err: INSERT_ERR_EMPTY_ENTRY,
+                header: header,
+                found_index: 0u64
+            },
         false -> {
-            transition (table.len >= 8u64) {
-                true -> InsertOutcome {
+            transition (header.len >= slots.length) {
+                true -> SliceInsertOutcome {
                         err: INSERT_ERR_CAPACITY_FULL,
-                        table: table,
+                        header: header,
                         found_index: 0u64
                     },
                 false -> {
-                    transition (!directory_table_valid_sorted(@table)) {
-                        true -> InsertOutcome {
+                    transition (!directory_slots_valid_sorted_slice(@slots[..], header.len)) {
+                        true -> SliceInsertOutcome {
                                 err: INSERT_ERR_DUPLICATE_ENTRY,
-                                table: table,
+                                header: header,
                                 found_index: 0u64
                             },
                         false -> {
-                            let can_fast_append: bool = table_can_fast_append(@table, key);
+                            let can_fast_append: bool = slice_can_fast_append(@slots[..], header.len, key);
                             transition (can_fast_append) {
                                 true -> {
-                                    mutable next_slots: [DirectorySlot; 8] = table.slots;
-                                    let idx: u64 = table.len & 7u64;
-                                    next_slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
-                                    let updated: DirectoryTable = DirectoryTable {
-                                        slots: next_slots,
-                                        len: table.len + 1u64,
-                                        fast_append_hits: inc_counter(table.fast_append_hits),
-                                        fast_parent_hits: table.fast_parent_hits,
-                                        binary_search_hits: table.binary_search_hits
+                                    let idx: u64 = header.len;
+                                    slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
+                                    let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                        len: header.len + 1u64,
+                                        fast_append_hits: inc_counter(header.fast_append_hits),
+                                        fast_parent_hits: header.fast_parent_hits,
+                                        binary_search_hits: header.binary_search_hits
                                     };
-                                    InsertOutcome { err: AUTH_OK, table: updated, found_index: idx }
+                                    SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: idx }
                                 },
                                 false -> {
-                                    let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len);
-                                    let is_dup: bool = slot_matches_key(@table.slots, table.len, pos, key);
+                                    let pos: u64 = lower_bound_slice_loop(@slots[..], key, 0u64, header.len);
+                                    let is_dup: bool = slot_matches_key_slice(@slots[..], header.len, pos, key);
                                     transition (is_dup) {
                                         true ->
-                                            InsertOutcome {
+                                            SliceInsertOutcome {
                                                 err: INSERT_ERR_DUPLICATE_ENTRY,
-                                                table: DirectoryTable {
-                                                    slots: table.slots,
-                                                    len: table.len,
-                                                    fast_append_hits: table.fast_append_hits,
-                                                    fast_parent_hits: table.fast_parent_hits,
-                                                    binary_search_hits: inc_counter(table.binary_search_hits)
+                                                header: DirectoryTableHeader {
+                                                    len: header.len,
+                                                    fast_append_hits: header.fast_append_hits,
+                                                    fast_parent_hits: header.fast_parent_hits,
+                                                    binary_search_hits: inc_counter(header.binary_search_hits)
                                                 },
                                                 found_index: pos
                                             },
                                         false -> {
-                                            mutable next_slots: [DirectorySlot; 8] = table.slots;
-                                            shift_right_loop(@mutable next_slots, pos, table.len);
-                                            let clamped_pos: u64 = pos & 7u64;
-                                            next_slots[clamped_pos] = DirectorySlot { key: key, is_tree: is_tree };
-                                            let updated: DirectoryTable = DirectoryTable {
-                                                slots: next_slots,
-                                                len: table.len + 1u64,
-                                                fast_append_hits: table.fast_append_hits,
-                                                fast_parent_hits: table.fast_parent_hits,
-                                                binary_search_hits: inc_counter(table.binary_search_hits)
+                                            shift_right_slice_loop(slots, pos, header.len);
+                                            slots[pos] = DirectorySlot { key: key, is_tree: is_tree };
+                                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                                len: header.len + 1u64,
+                                                fast_append_hits: header.fast_append_hits,
+                                                fast_parent_hits: header.fast_parent_hits,
+                                                binary_search_hits: inc_counter(header.binary_search_hits)
                                             };
-                                            InsertOutcome { err: AUTH_OK, table: updated, found_index: clamped_pos }
+                                            SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos }
                                         }
                                     }
                                 }
@@ -762,69 +766,96 @@ public machine insert_directory_entry(
     }
 }
 
-// 1:1 port of parent-component descent in `insert_authenticated_git_entry`,
-// using the O(1) last-entry fast path before binary search and enforcing
-// missing-parent, out-of-range table length, and blob-traversal refusals.
-public machine resolve_parent_directory(
+// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry` (legacy fixed-8 wrapper).
+public machine insert_directory_entry(
     table: DirectoryTable,
-    parent_key: u64
+    key: u64,
+    is_tree: bool
 ) -> InsertOutcome {
-    transition (table.len > 8u64) {
-        true -> InsertOutcome {
+    mutable next_slots: [DirectorySlot; 8] = table.slots;
+    let hdr: DirectoryTableHeader = DirectoryTableHeader {
+        len: table.len,
+        fast_append_hits: table.fast_append_hits,
+        fast_parent_hits: table.fast_parent_hits,
+        binary_search_hits: table.binary_search_hits
+    };
+    let out: SliceInsertOutcome = insert_directory_entry_in_slice(@mutable next_slots[..], hdr, key, is_tree);
+    InsertOutcome {
+        err: out.err,
+        table: DirectoryTable {
+            slots: next_slots,
+            len: out.header.len,
+            fast_append_hits: out.header.fast_append_hits,
+            fast_parent_hits: out.header.fast_parent_hits,
+            binary_search_hits: out.header.binary_search_hits
+        },
+        found_index: out.found_index
+    }
+}
+
+// 1:1 port of parent-component descent in `insert_authenticated_git_entry` over arbitrary slices,
+// using the O(1) last-entry fast path before O(log N) binary search.
+public machine resolve_parent_directory_in_slice(
+    slots: @[DirectorySlot],
+    header: DirectoryTableHeader,
+    parent_key: u64
+) -> SliceInsertOutcome
+    ensures result.err != AUTH_OK || result.found_index < slots.length
+{
+    transition (header.len > slots.length) {
+        true -> SliceInsertOutcome {
                 err: INSERT_ERR_CAPACITY_FULL,
-                table: table,
+                header: header,
                 found_index: 0u64
             },
         false -> {
-            transition (!directory_table_valid_sorted(@table)) {
-                true -> InsertOutcome {
+            transition (!directory_slots_valid_sorted_slice(slots, header.len)) {
+                true -> SliceInsertOutcome {
                         err: INSERT_ERR_MISSING_PARENT_TREE,
-                        table: table,
+                        header: header,
                         found_index: 0u64
                     },
                 false -> {
-                    let hit_last: bool = table_last_matches(@table, parent_key);
-                    transition (hit_last && table.len > 0u64) {
+                    let hit_last: bool = slice_last_matches(slots, header.len, parent_key);
+                    transition (hit_last && header.len > 0u64) {
                         true -> {
-                            let last_idx: u64 = table.len - 1u64;
-                            let updated: DirectoryTable = DirectoryTable {
-                                slots: table.slots,
-                                len: table.len,
-                                fast_append_hits: table.fast_append_hits,
-                                fast_parent_hits: inc_counter(table.fast_parent_hits),
-                                binary_search_hits: table.binary_search_hits
+                            let last_idx: u64 = header.len - 1u64;
+                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                len: header.len,
+                                fast_append_hits: header.fast_append_hits,
+                                fast_parent_hits: inc_counter(header.fast_parent_hits),
+                                binary_search_hits: header.binary_search_hits
                             };
-                            transition (table.slots[last_idx].is_tree) {
-                                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
-                                false -> InsertOutcome {
+                            transition (slots[last_idx].is_tree) {
+                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
+                                false -> SliceInsertOutcome {
                                         err: INSERT_ERR_TRAVERSES_BLOB,
-                                        table: updated,
+                                        header: updated,
                                         found_index: last_idx
                                     }
                             }
                         },
                         false -> {
-                            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
-                            let updated: DirectoryTable = DirectoryTable {
-                                slots: table.slots,
-                                len: table.len,
-                                fast_append_hits: table.fast_append_hits,
-                                fast_parent_hits: table.fast_parent_hits,
-                                binary_search_hits: inc_counter(table.binary_search_hits)
+                            let pos: u64 = lower_bound_slice_loop(slots, parent_key, 0u64, header.len);
+                            let updated: DirectoryTableHeader = DirectoryTableHeader {
+                                len: header.len,
+                                fast_append_hits: header.fast_append_hits,
+                                fast_parent_hits: header.fast_parent_hits,
+                                binary_search_hits: inc_counter(header.binary_search_hits)
                             };
-                            let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
-                            transition (found && pos < 8u64) {
-                                false -> InsertOutcome {
+                            let found: bool = slot_matches_key_slice(slots, header.len, pos, parent_key);
+                            transition (found && pos < slots.length) {
+                                false -> SliceInsertOutcome {
                                         err: INSERT_ERR_MISSING_PARENT_TREE,
-                                        table: updated,
+                                        header: updated,
                                         found_index: 0u64
                                     },
                                 true -> {
-                                    transition (table.slots[pos].is_tree) {
-                                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
-                                        false -> InsertOutcome {
+                                    transition (slots[pos].is_tree) {
+                                        true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: pos },
+                                        false -> SliceInsertOutcome {
                                                 err: INSERT_ERR_TRAVERSES_BLOB,
-                                                table: updated,
+                                                header: updated,
                                                 found_index: pos
                                             }
                                     }
@@ -835,6 +866,31 @@ public machine resolve_parent_directory(
                 }
             }
         }
+    }
+}
+
+// 1:1 port of parent-component descent in `insert_authenticated_git_entry` (legacy fixed-8 wrapper).
+public machine resolve_parent_directory(
+    table: DirectoryTable,
+    parent_key: u64
+) -> InsertOutcome {
+    let hdr: DirectoryTableHeader = DirectoryTableHeader {
+        len: table.len,
+        fast_append_hits: table.fast_append_hits,
+        fast_parent_hits: table.fast_parent_hits,
+        binary_search_hits: table.binary_search_hits
+    };
+    let out: SliceInsertOutcome = resolve_parent_directory_in_slice(@table.slots[..], hdr, parent_key);
+    InsertOutcome {
+        err: out.err,
+        table: DirectoryTable {
+            slots: table.slots,
+            len: out.header.len,
+            fast_append_hits: out.header.fast_append_hits,
+            fast_parent_hits: out.header.fast_parent_hits,
+            binary_search_hits: out.header.binary_search_hits
+        },
+        found_index: out.found_index
     }
 }
 
