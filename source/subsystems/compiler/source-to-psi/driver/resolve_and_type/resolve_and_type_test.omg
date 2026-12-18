@@ -240,16 +240,22 @@ public machine test_resolve_and_type_slices_exceed_legacy_root_and_package_caps(
 
     mutable order48: [|resolve_mod|::SymbolHandleRecord; 48];
     mutable slots96: [|resolve_mod|::SymbolHandleRecord; 96];
-    let count40: u64 = |resolve_mod|::expand_file_cohesive_batch_with_scratch(@seed[..], @pending40[..], @mutable order48[..], @mutable slots96[..]);
+    let count40: u64 = |rte|::rt_expand_file_cohesive_batch_with_scratch(@seed[..], @pending40[..], @mutable order48[..], @mutable slots96[..]);
     require_true(count40 == 40u64 && order48[0u64].slot_index == 50u64 && order48[39u64].slot_index == 89u64);
 
     // Additional inserts deduplicate at slot >= 64 and handle slot collisions with a distinct generation.
     mutable count_ref: u64 = count40;
-    require_true(!|resolve_mod|::completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], pending40[39u64].handle));
+    require_true(!|rte|::rt_completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], pending40[39u64].handle));
     let collide_gen2: |resolve_mod|::SymbolHandleRecord = |resolve_mod|::SymbolHandleRecord { valid: true, slot_index: 89u64, generation: 2u64 };
-    require_true(|resolve_mod|::completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], collide_gen2));
-    require_true(!|resolve_mod|::completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], collide_gen2));
+    require_true(|rte|::rt_completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], collide_gen2));
+    require_true(!|rte|::rt_completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], collide_gen2));
     require_true(count_ref == 41u64);
+
+    // Reset clears count and slot table so previously seen handle inserts fresh again.
+    |rte|::rt_completed_roots_reset_slices(@mutable count_ref, @mutable slots96[..]);
+    require_true(count_ref == 0u64 && !slots96[89u64].valid);
+    require_true(|rte|::rt_completed_roots_insert_slices(@mutable order48[..], @mutable count_ref, @mutable slots96[..], collide_gen2));
+    require_true(count_ref == 1u64);
 
     // Legacy 32-root table caps at 32.
     mutable legacy_tbl: |resolve_mod|::CompletedRootTable;
@@ -260,14 +266,14 @@ public machine test_resolve_and_type_slices_exceed_legacy_root_and_package_caps(
     mutable entries25: [|resolve_mod|::SourcePartitionEntry; 25];
     init_root_pkgs_25_loop(@mutable entries25[..], 0u64);
     mutable root_pkgs24: [u64; 24];
-    let ok24: |resolve_mod|::BasePartitionOutcome = |resolve_mod|::classify_base_partition_with_scratch(@entries25[..], @mutable root_pkgs24[..]);
+    let ok24: |resolve_mod|::BasePartitionOutcome = |rte|::rt_classify_base_partition_with_scratch(@entries25[..], @mutable root_pkgs24[..]);
     require_true(ok24.ok && ok24.summary.has_base && ok24.summary.has_user);
     require_true(ok24.summary.base_file_count == 1u64 && ok24.summary.user_file_count == 24u64);
 
     // Undersized 16-package scratch and empty scratch fail closed (ok == false) instead of misclassifying root packages as base.
     mutable short_pkgs16: [u64; 16];
-    let ov16: |resolve_mod|::BasePartitionOutcome = |resolve_mod|::classify_base_partition_with_scratch(@entries25[..], @mutable short_pkgs16[..]);
+    let ov16: |resolve_mod|::BasePartitionOutcome = |rte|::rt_classify_base_partition_with_scratch(@entries25[..], @mutable short_pkgs16[..]);
     require_true(!ov16.ok && ov16.summary.base_file_count == 0u64 && ov16.summary.user_file_count == 0u64);
     mutable empty_pkgs: [u64; 0];
-    require_true(!|resolve_mod|::classify_base_partition_with_scratch(@entries25[..], @mutable empty_pkgs[..]).ok);
+    require_true(!|rte|::rt_classify_base_partition_with_scratch(@entries25[..], @mutable empty_pkgs[..]).ok);
 }
