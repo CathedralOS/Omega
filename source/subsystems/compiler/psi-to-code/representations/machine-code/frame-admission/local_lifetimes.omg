@@ -230,34 +230,35 @@ machine sort_accesses(
     machine sift_down(
         accesses: @mutable [LocalAccess],
         heap_len: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_len <= accesses.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_len - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < accesses.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < accesses.length && access_comes_before(
-                                accesses[left_child],
-                                accesses[right_child]
-                            ) {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match access_comes_before(accesses[left_child], accesses[right_child]) {
                             true -> right_child,
                             false -> left_child
-                        };
-                        match largest_child < heap_len && largest_child < accesses.length && access_comes_before(accesses[root_index], accesses[largest_child]) {
-                            true -> {
-                                let tmp: LocalAccess = accesses[root_index];
-                                accesses[root_index] = accesses[largest_child];
-                                accesses[largest_child] = tmp;
-                                sift_down(accesses, heap_len, largest_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && access_comes_before(
+                        accesses[root_index],
+                        accesses[largest_child]
+                    ) {
+                    true -> {
+                        let tmp: LocalAccess = accesses[root_index];
+                        accesses[root_index] = accesses[largest_child];
+                        accesses[largest_child] = tmp;
+                        sift_down(accesses, heap_len, largest_child)
                     },
                     false -> {}
                 }
@@ -277,7 +278,7 @@ machine sort_accesses(
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down(accesses, count, node_index, count);
+                sift_down(accesses, count, node_index);
                 build_heap(accesses, count, node_index)
             },
             false -> {}
@@ -297,7 +298,7 @@ machine sort_accesses(
                 let top_item: LocalAccess = accesses[0u64];
                 accesses[0u64] = accesses[last_index];
                 accesses[last_index] = top_item;
-                sift_down(accesses, last_index, 0u64, last_index);
+                sift_down(accesses, last_index, 0u64);
                 extract_heap(accesses, last_index)
             },
             false -> {}
@@ -322,31 +323,32 @@ machine sort_boundaries_u32(
     machine sift_down(
         values: @mutable [u32],
         heap_len: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_len <= values.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_len - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < values.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < values.length && values[right_child] > values[left_child] {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match values[right_child] > values[left_child] {
                             true -> right_child,
                             false -> left_child
-                        };
-                        match largest_child < heap_len && largest_child < values.length && values[largest_child] > values[root_index] {
-                            true -> {
-                                let tmp: u32 = values[root_index];
-                                values[root_index] = values[largest_child];
-                                values[largest_child] = tmp;
-                                sift_down(values, heap_len, largest_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+                    true -> {
+                        let tmp: u32 = values[root_index];
+                        values[root_index] = values[largest_child];
+                        values[largest_child] = tmp;
+                        sift_down(values, heap_len, largest_child)
                     },
                     false -> {}
                 }
@@ -366,7 +368,7 @@ machine sort_boundaries_u32(
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down(values, count, node_index, count);
+                sift_down(values, count, node_index);
                 build_heap(values, count, node_index)
             },
             false -> {}
@@ -386,7 +388,7 @@ machine sort_boundaries_u32(
                 let top_val: u32 = values[0u64];
                 values[0u64] = values[last_index];
                 values[last_index] = top_val;
-                sift_down(values, last_index, 0u64, last_index);
+                sift_down(values, last_index, 0u64);
                 extract_heap(values, last_index)
             },
             false -> {}
@@ -462,34 +464,35 @@ machine sort_occupied_ranges(
     machine sift_down(
         ranges: @mutable [OccupiedRange],
         heap_len: u64,
-        root_index: u64,
-        steps_remaining: u64
+        root_index: u64
     )
         requires heap_len <= ranges.length && root_index < heap_len
-        terminates by steps_remaining
+        terminates by heap_len - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let tail_count: u64 = heap_len - root_index;
+        transition tail_count > root_index + 1u64 {
             true -> {
-                let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < ranges.length {
+                let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                let left_child: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < ranges.length && range_comes_before(
-                                ranges[left_child],
-                                ranges[right_child]
-                            ) {
+                        let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                        match range_comes_before(ranges[left_child], ranges[right_child]) {
                             true -> right_child,
                             false -> left_child
-                        };
-                        match largest_child < heap_len && largest_child < ranges.length && range_comes_before(ranges[root_index], ranges[largest_child]) {
-                            true -> {
-                                let tmp: OccupiedRange = ranges[root_index];
-                                ranges[root_index] = ranges[largest_child];
-                                ranges[largest_child] = tmp;
-                                sift_down(ranges, heap_len, largest_child, steps_remaining - 1u64)
-                            },
-                            false -> {}
                         }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && range_comes_before(
+                        ranges[root_index],
+                        ranges[largest_child]
+                    ) {
+                    true -> {
+                        let tmp: OccupiedRange = ranges[root_index];
+                        ranges[root_index] = ranges[largest_child];
+                        ranges[largest_child] = tmp;
+                        sift_down(ranges, heap_len, largest_child)
                     },
                     false -> {}
                 }
@@ -509,7 +512,7 @@ machine sort_occupied_ranges(
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
-                sift_down(ranges, count, node_index, count);
+                sift_down(ranges, count, node_index);
                 build_heap(ranges, count, node_index)
             },
             false -> {}
@@ -529,7 +532,7 @@ machine sort_occupied_ranges(
                 let top_range: OccupiedRange = ranges[0u64];
                 ranges[0u64] = ranges[last_index];
                 ranges[last_index] = top_range;
-                sift_down(ranges, last_index, 0u64, last_index);
+                sift_down(ranges, last_index, 0u64);
                 extract_heap(ranges, last_index)
             },
             false -> {}
@@ -2905,26 +2908,32 @@ public machine color_uniform_intervals_csr(
         slot_count: u64,
         candidates: @mutable [u64],
         start: u64,
-        end: u64,
-        remaining: u64
+        end: u64
     )
-        requires slot_count <= starts.length && end <= candidates.length && end <= 1000000u64 && start < end
-        terminates by remaining
+        requires slot_count <= starts.length && end <= candidates.length && start < end
+        terminates by end - start
     {
-        let left: u64 = start * 2u64 + 1u64;
-        transition left < end && remaining > 0u64 {
+        let tail_count: u64 = end - start;
+        transition tail_count > start + 1u64 {
             true -> {
-                let right: u64 = left + 1u64;
-                let best: u64 = match right < end && cand_lt(starts, slot_count, candidates[left], candidates[right]) {
-                    true -> right,
+                let rem_after_left: u64 = tail_count - (start + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match cand_lt(starts, slot_count, candidates[left], candidates[right]) {
+                            true -> right,
+                            false -> left
+                        }
+                    },
                     false -> left
                 };
-                match cand_lt(starts, slot_count, candidates[start], candidates[best]) {
+                transition best > start && end - best < end - start && cand_lt(starts, slot_count, candidates[start], candidates[best]) {
                     true -> {
                         let tmp: u64 = candidates[start];
                         candidates[start] = candidates[best];
                         candidates[best] = tmp;
-                        sift_down_cands(starts, slot_count, candidates, best, end, remaining - 1u64)
+                        sift_down_cands(starts, slot_count, candidates, best, end)
                     },
                     false -> {}
                 }
@@ -2940,12 +2949,12 @@ public machine color_uniform_intervals_csr(
         len: u64,
         cur: u64
     )
-        requires slot_count <= starts.length && len <= candidates.length && len <= 1000000u64 && cur <= len
+        requires slot_count <= starts.length && len <= candidates.length && cur <= len
         terminates by cur
     {
         transition cur > 0u64 {
             true -> {
-                sift_down_cands(starts, slot_count, candidates, cur - 1u64, len, 24u64);
+                sift_down_cands(starts, slot_count, candidates, cur - 1u64, len);
                 build_cand_heap(starts, slot_count, candidates, len, cur - 1u64)
             },
             false -> {}
@@ -2958,7 +2967,7 @@ public machine color_uniform_intervals_csr(
         candidates: @mutable [u64],
         end: u64
     )
-        requires slot_count <= starts.length && end <= candidates.length && end <= 1000000u64
+        requires slot_count <= starts.length && end <= candidates.length
         terminates by end
     {
         transition end > 1u64 {
@@ -2967,7 +2976,7 @@ public machine color_uniform_intervals_csr(
                 let tmp: u64 = candidates[0u64];
                 candidates[0u64] = candidates[last];
                 candidates[last] = tmp;
-                sift_down_cands(starts, slot_count, candidates, 0u64, last, 24u64);
+                sift_down_cands(starts, slot_count, candidates, 0u64, last);
                 drain_cand_heap(starts, slot_count, candidates, last)
             },
             false -> {}
@@ -2980,7 +2989,7 @@ public machine color_uniform_intervals_csr(
         candidates: @mutable [u64],
         len: u64
     )
-        requires slot_count <= starts.length && len <= candidates.length && len <= 1000000u64
+        requires slot_count <= starts.length && len <= candidates.length
     {
         build_cand_heap(starts, slot_count, candidates, len, len / 2u64);
         drain_cand_heap(starts, slot_count, candidates, len);
@@ -2998,16 +3007,15 @@ public machine color_uniform_intervals_csr(
     machine min_heap_sift_up(
         heap_last_use: @mutable [u64],
         heap_home_slot: @mutable [u64],
-        idx: u64,
-        remaining: u64
+        idx: u64
     )
         requires idx < heap_last_use.length && idx < heap_home_slot.length
-        terminates by remaining
+        terminates by idx
     {
-        transition idx > 0u64 && remaining > 0u64 {
+        transition idx > 0u64 {
             true -> {
                 let parent: u64 = (idx - 1u64) / 2u64;
-                match min_heap_lt(heap_last_use[idx], heap_home_slot[idx], heap_last_use[parent], heap_home_slot[parent]) {
+                transition parent < idx && min_heap_lt(heap_last_use[idx], heap_home_slot[idx], heap_last_use[parent], heap_home_slot[parent]) {
                     true -> {
                         let tmp_l: u64 = heap_last_use[parent];
                         let tmp_h: u64 = heap_home_slot[parent];
@@ -3015,7 +3023,7 @@ public machine color_uniform_intervals_csr(
                         heap_home_slot[parent] = heap_home_slot[idx];
                         heap_last_use[idx] = tmp_l;
                         heap_home_slot[idx] = tmp_h;
-                        min_heap_sift_up(heap_last_use, heap_home_slot, parent, remaining - 1u64)
+                        min_heap_sift_up(heap_last_use, heap_home_slot, parent)
                     },
                     false -> {}
                 }
@@ -3028,26 +3036,32 @@ public machine color_uniform_intervals_csr(
         heap_last_use: @mutable [u64],
         heap_home_slot: @mutable [u64],
         heap_len: u64,
-        idx: u64,
-        remaining: u64
+        idx: u64
     )
-        requires heap_len <= heap_last_use.length && heap_len <= heap_home_slot.length && heap_len <= 1000000u64 && idx < heap_len
-        terminates by remaining
+        requires heap_len <= heap_last_use.length && heap_len <= heap_home_slot.length && idx < heap_len
+        terminates by heap_len - idx
     {
-        let left: u64 = idx * 2u64 + 1u64;
-        transition left < heap_len && remaining > 0u64 {
+        let tail_count: u64 = heap_len - idx;
+        transition tail_count > idx + 1u64 {
             true -> {
-                let right: u64 = left + 1u64;
-                let smallest: u64 = match right < heap_len && min_heap_lt(
-                        heap_last_use[right],
-                        heap_home_slot[right],
-                        heap_last_use[left],
-                        heap_home_slot[left]
-                    ) {
-                    true -> right,
+                let rem_after_left: u64 = tail_count - (idx + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let smallest: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match min_heap_lt(heap_last_use[right], heap_home_slot[right], heap_last_use[left], heap_home_slot[left]) {
+                            true -> right,
+                            false -> left
+                        }
+                    },
                     false -> left
                 };
-                match min_heap_lt(heap_last_use[smallest], heap_home_slot[smallest], heap_last_use[idx], heap_home_slot[idx]) {
+                transition smallest > idx && heap_len - smallest < heap_len - idx && min_heap_lt(
+                        heap_last_use[smallest],
+                        heap_home_slot[smallest],
+                        heap_last_use[idx],
+                        heap_home_slot[idx]
+                    ) {
                     true -> {
                         let tmp_l: u64 = heap_last_use[idx];
                         let tmp_h: u64 = heap_home_slot[idx];
@@ -3055,7 +3069,7 @@ public machine color_uniform_intervals_csr(
                         heap_home_slot[idx] = heap_home_slot[smallest];
                         heap_last_use[smallest] = tmp_l;
                         heap_home_slot[smallest] = tmp_h;
-                        min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, smallest, remaining - 1u64)
+                        min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, smallest)
                     },
                     false -> {}
                 }
@@ -3096,7 +3110,7 @@ public machine color_uniform_intervals_csr(
                                 let home: u64 = heap_home_slot[0u64];
                                 backing[slot] = home;
                                 heap_last_use[0u64] = en;
-                                min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, 0u64, 24u64);
+                                min_heap_sift_down(heap_last_use, heap_home_slot, heap_len, 0u64);
                                 sweep_min_heap(
                                     starts,
                                     ends,
@@ -3114,7 +3128,7 @@ public machine color_uniform_intervals_csr(
                             false -> {
                                 heap_last_use[heap_len] = en;
                                 heap_home_slot[heap_len] = slot;
-                                min_heap_sift_up(heap_last_use, heap_home_slot, heap_len, 24u64);
+                                min_heap_sift_up(heap_last_use, heap_home_slot, heap_len);
                                 sweep_min_heap(
                                     starts,
                                     ends,
@@ -3314,26 +3328,32 @@ public machine color_local_storage_overlays_csr(
         slot_count: u64,
         candidates: @mutable [u64],
         start: u64,
-        end: u64,
-        remaining: u64
+        end: u64
     )
-        requires slot_count <= slots.length && end <= candidates.length && end <= 1000000u64 && start < end
-        terminates by remaining
+        requires slot_count <= slots.length && end <= candidates.length && start < end
+        terminates by end - start
     {
-        let left: u64 = start * 2u64 + 1u64;
-        transition left < end && remaining > 0u64 {
+        let tail_count: u64 = end - start;
+        transition tail_count > start + 1u64 {
             true -> {
-                let right: u64 = left + 1u64;
-                let best: u64 = match right < end && general_cand_lt(slots, slot_count, candidates[left], candidates[right]) {
-                    true -> right,
+                let rem_after_left: u64 = tail_count - (start + 1u64);
+                let left: u64 = end - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = end - (rem_after_left - 1u64);
+                        match general_cand_lt(slots, slot_count, candidates[left], candidates[right]) {
+                            true -> right,
+                            false -> left
+                        }
+                    },
                     false -> left
                 };
-                match general_cand_lt(slots, slot_count, candidates[start], candidates[best]) {
+                transition best > start && end - best < end - start && general_cand_lt(slots, slot_count, candidates[start], candidates[best]) {
                     true -> {
                         let tmp: u64 = candidates[start];
                         candidates[start] = candidates[best];
                         candidates[best] = tmp;
-                        sift_down_general_cands(slots, slot_count, candidates, best, end, remaining - 1u64)
+                        sift_down_general_cands(slots, slot_count, candidates, best, end)
                     },
                     false -> {}
                 }
@@ -3349,12 +3369,12 @@ public machine color_local_storage_overlays_csr(
         len: u64,
         cur: u64
     )
-        requires slot_count <= slots.length && len <= candidates.length && len <= 1000000u64 && cur <= len
+        requires slot_count <= slots.length && len <= candidates.length && cur <= len
         terminates by cur
     {
         transition cur > 0u64 {
             true -> {
-                sift_down_general_cands(slots, slot_count, candidates, cur - 1u64, len, 24u64);
+                sift_down_general_cands(slots, slot_count, candidates, cur - 1u64, len);
                 build_general_cand_heap(slots, slot_count, candidates, len, cur - 1u64)
             },
             false -> {}
@@ -3367,7 +3387,7 @@ public machine color_local_storage_overlays_csr(
         candidates: @mutable [u64],
         end: u64
     )
-        requires slot_count <= slots.length && end <= candidates.length && end <= 1000000u64
+        requires slot_count <= slots.length && end <= candidates.length
         terminates by end
     {
         transition end > 1u64 {
@@ -3376,7 +3396,7 @@ public machine color_local_storage_overlays_csr(
                 let tmp: u64 = candidates[0u64];
                 candidates[0u64] = candidates[last];
                 candidates[last] = tmp;
-                sift_down_general_cands(slots, slot_count, candidates, 0u64, last, 24u64);
+                sift_down_general_cands(slots, slot_count, candidates, 0u64, last);
                 drain_general_cand_heap(slots, slot_count, candidates, last)
             },
             false -> {}
@@ -3389,7 +3409,7 @@ public machine color_local_storage_overlays_csr(
         candidates: @mutable [u64],
         len: u64
     )
-        requires slot_count <= slots.length && len <= candidates.length && len <= 1000000u64
+        requires slot_count <= slots.length && len <= candidates.length
     {
         build_general_cand_heap(slots, slot_count, candidates, len, len / 2u64);
         drain_general_cand_heap(slots, slot_count, candidates, len);

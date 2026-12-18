@@ -908,35 +908,36 @@ machine outgoing_span_lt(
 machine sift_down_outgoing_by_id(
     entries: @mutable [OutgoingArgumentSpan],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
     reaches none
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < entries.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && outgoing_slot_id_lt(
-                            entries[left_child],
-                            entries[right_child]
-                        ) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match outgoing_slot_id_lt(entries[left_child], entries[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < entries.length && outgoing_slot_id_lt(entries[root_index], entries[largest_child]) {
-                        true -> {
-                            let tmp: OutgoingArgumentSpan = entries[root_index];
-                            entries[root_index] = entries[largest_child];
-                            entries[largest_child] = tmp;
-                            sift_down_outgoing_by_id(entries, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && outgoing_slot_id_lt(
+                    entries[root_index],
+                    entries[largest_child]
+                ) {
+                true -> {
+                    let tmp: OutgoingArgumentSpan = entries[root_index];
+                    entries[root_index] = entries[largest_child];
+                    entries[largest_child] = tmp;
+                    sift_down_outgoing_by_id(entries, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -957,7 +958,7 @@ machine build_outgoing_by_id_heap(
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_outgoing_by_id(entries, entry_count, node_index, entry_count);
+            sift_down_outgoing_by_id(entries, entry_count, node_index);
             build_outgoing_by_id_heap(entries, entry_count, node_index)
         },
         false -> {}
@@ -978,7 +979,7 @@ machine extract_outgoing_by_id_heap(
             let top_entry: OutgoingArgumentSpan = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
-            sift_down_outgoing_by_id(entries, last_index, 0u64, last_index);
+            sift_down_outgoing_by_id(entries, last_index, 0u64);
             extract_outgoing_by_id_heap(entries, last_index)
         },
         false -> {}
@@ -1024,35 +1025,36 @@ machine has_duplicate_outgoing_id_loop(
 machine sift_down_outgoing_by_span(
     entries: @mutable [OutgoingArgumentSpan],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
     reaches none
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < entries.length {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < entries.length && outgoing_span_lt(
-                            entries[left_child],
-                            entries[right_child]
-                        ) {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match outgoing_span_lt(entries[left_child], entries[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < entries.length && outgoing_span_lt(entries[root_index], entries[largest_child]) {
-                        true -> {
-                            let tmp: OutgoingArgumentSpan = entries[root_index];
-                            entries[root_index] = entries[largest_child];
-                            entries[largest_child] = tmp;
-                            sift_down_outgoing_by_span(entries, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && outgoing_span_lt(
+                    entries[root_index],
+                    entries[largest_child]
+                ) {
+                true -> {
+                    let tmp: OutgoingArgumentSpan = entries[root_index];
+                    entries[root_index] = entries[largest_child];
+                    entries[largest_child] = tmp;
+                    sift_down_outgoing_by_span(entries, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1073,7 +1075,7 @@ machine build_outgoing_by_span_heap(
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_outgoing_by_span(entries, entry_count, node_index, entry_count);
+            sift_down_outgoing_by_span(entries, entry_count, node_index);
             build_outgoing_by_span_heap(entries, entry_count, node_index)
         },
         false -> {}
@@ -1094,7 +1096,7 @@ machine extract_outgoing_by_span_heap(
             let top_entry: OutgoingArgumentSpan = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
-            sift_down_outgoing_by_span(entries, last_index, 0u64, last_index);
+            sift_down_outgoing_by_span(entries, last_index, 0u64);
             extract_outgoing_by_span_heap(entries, last_index)
         },
         false -> {}
