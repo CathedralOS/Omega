@@ -75,3 +75,75 @@ public machine cd_decode_component_description(
 ) -> u8 {
     |wf|::decode_component_description(bytes, out)
 }
+
+public machine cd_encode_component_description_slices(
+    header: @|r|::ComponentDescriptionHeader,
+    artifact_bytes: @[u8],
+    text_pool: @[u8],
+    service_ids: @[u64],
+    req_spans: @[|r|::ByteSpan],
+    imports: @[|r|::ImportSlot],
+    exports: @[|r|::ExportSurface],
+    entries: @[|r|::ComponentEntry],
+    outgoing: @[|r|::OutgoingAuthority],
+    service_bounds: @[|r|::InstallationServiceBound],
+    custody: @[|r|::CustodyConstraint],
+    providers: @[|r|::RetainedProvider],
+    obligations: @[|r|::InstallationObligation],
+    assumptions: @[[u8; 32]],
+    out: @mutable [u8]
+) -> |wf|::EncodeResult {
+    |wf|::encode_component_description_slices(
+        header,
+        artifact_bytes,
+        text_pool,
+        service_ids,
+        req_spans,
+        imports,
+        exports,
+        entries,
+        outgoing,
+        service_bounds,
+        custody,
+        providers,
+        obligations,
+        assumptions,
+        out
+    )
+}
+
+public machine cd_decode_component_description_slices(
+    bytes: @[u8],
+    out_header: @mutable |r|::ComponentDescriptionHeader,
+    out_artifact_bytes: @mutable [u8],
+    out_text_pool: @mutable [u8],
+    out_service_ids: @mutable [u64],
+    out_req_spans: @mutable [|r|::ByteSpan],
+    out_imports: @mutable [|r|::ImportSlot],
+    out_exports: @mutable [|r|::ExportSurface],
+    out_entries: @mutable [|r|::ComponentEntry],
+    out_outgoing: @mutable [|r|::OutgoingAuthority],
+    out_service_bounds: @mutable [|r|::InstallationServiceBound],
+    out_custody: @mutable [|r|::CustodyConstraint],
+    out_providers: @mutable [|r|::RetainedProvider],
+    out_obligations: @mutable [|r|::InstallationObligation],
+    out_assumptions: @mutable [[u8; 32]]
+) -> u8 {
+    |wf|::decode_component_description_slices(
+        bytes,
+        out_header,
+        out_artifact_bytes,
+        out_text_pool,
+        out_service_ids,
+        out_req_spans,
+        out_imports,
+        out_exports,
+        out_entries,
+        out_outgoing,
+        out_service_bounds,
+        out_custody,
+        out_providers,
+        out_obligations,
+        out_assumptions
+    )
+}

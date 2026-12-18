@@ -159,6 +159,78 @@ public data ComponentDescription [copy] {
     realization_identity: [u8; 32];
 }
 
+// Scalar/count header for caller-slice-backed component descriptions without
+// fixed CAP_ROSTER / CAP_TEXT_POOL / CAP_ARTIFACT_BYTES / CAP_SERVICE_IDS / CAP_REQ_SPANS caps.
+public data ComponentDescriptionHeader [copy] {
+    schema: u32;
+    frontier: u8;
+    artifact_len: u64;
+    text_len: u64;
+    service_id_count: u64;
+    req_span_count: u64;
+    import_count: u64;
+    export_count: u64;
+    entry_count: u64;
+    outgoing_count: u64;
+    service_bound_count: u64;
+    custody_count: u64;
+    provider_count: u64;
+    provider_closure_digest: [u8; 32];
+    obligation_count: u64;
+    assumption_count: u64;
+    has_realization_identity: bool;
+    realization_identity: [u8; 32];
+}
+
+public machine header_from_description(
+    description: @ComponentDescription
+) -> ComponentDescriptionHeader {
+    ComponentDescriptionHeader {
+        schema: description.schema,
+        frontier: description.frontier,
+        artifact_len: description.artifact_len,
+        text_len: description.text_len,
+        service_id_count: description.service_id_count,
+        req_span_count: description.req_span_count,
+        import_count: description.import_count,
+        export_count: description.export_count,
+        entry_count: description.entry_count,
+        outgoing_count: description.outgoing_count,
+        service_bound_count: description.service_bound_count,
+        custody_count: description.custody_count,
+        provider_count: description.provider_count,
+        provider_closure_digest: description.provider_closure_digest,
+        obligation_count: description.obligation_count,
+        assumption_count: description.assumption_count,
+        has_realization_identity: description.has_realization_identity,
+        realization_identity: description.realization_identity
+    }
+}
+
+public machine apply_header_to_description(
+    header: @ComponentDescriptionHeader,
+    description: @mutable ComponentDescription
+) {
+    description.schema = header.schema;
+    description.frontier = header.frontier;
+    description.artifact_len = header.artifact_len;
+    description.text_len = header.text_len;
+    description.service_id_count = header.service_id_count;
+    description.req_span_count = header.req_span_count;
+    description.import_count = header.import_count;
+    description.export_count = header.export_count;
+    description.entry_count = header.entry_count;
+    description.outgoing_count = header.outgoing_count;
+    description.service_bound_count = header.service_bound_count;
+    description.custody_count = header.custody_count;
+    description.provider_count = header.provider_count;
+    description.provider_closure_digest = header.provider_closure_digest;
+    description.obligation_count = header.obligation_count;
+    description.assumption_count = header.assumption_count;
+    description.has_realization_identity = header.has_realization_identity;
+    description.realization_identity = header.realization_identity;
+}
+
 public machine frontier_tag_valid(
     tag: u8
 ) -> bool {
@@ -201,12 +273,19 @@ public machine outgoing_evidence_tag_valid(
     tag <= OUT_EV_ASSUMPTION_BOUND
 }
 
+public machine span_in_bounds_slice(
+    pool_length: u64,
+    span: ByteSpan
+) -> bool {
+    let start: u64 = span.start as u64;
+    let length: u64 = span.len as u64;
+    start <= pool_length && length <= pool_length - start
+}
+
 public machine span_in_bounds(
     sp: ByteSpan
 ) -> bool {
-    let s: u64 = sp.start as u64;
-    let l: u64 = sp.len as u64;
-    s <= CAP_TEXT_POOL && l <= CAP_TEXT_POOL - s
+    span_in_bounds_slice(CAP_TEXT_POOL, sp)
 }
 
 public data InternBytesResult [copy] {
@@ -219,42 +298,53 @@ public data SpanCmpResult [copy] {
     ordering: i8;
 }
 
-public machine desc_intern_bytes_checked(
-    desc: @mutable ComponentDescription,
-    src: @[u8]
+public machine intern_bytes_slice_checked(
+    text_pool: @mutable [u8],
+    text_len: @mutable u64,
+    source: @[u8]
 ) -> InternBytesResult {
-    let start: u64 = desc.text_len;
-    let len: u64 = src.length;
-    match start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start {
+    let start: u64 = $text_len;
+    let length: u64 = source.length;
+    match start <= text_pool.length && length <= text_pool.length - start && start <= 4294967295u64 && length <= 4294967295u64 {
         true -> {
-            copy_loop(desc, start, src, len, 0u64);
-            desc.text_len = start + len;
+            copy_slice_loop(text_pool, start, source, length, 0u64);
+            $text_len = start + length;
             InternBytesResult {
                 ok: true,
-                span: ByteSpan { start: start as u32, len: len as u32 }
+                span: ByteSpan { start: start as u32, len: length as u32 }
             }
         },
         _ -> InternBytesResult { ok: false, span: ByteSpan { start: 0u32, len: 0u32 } }
     }
 
-    machine copy_loop(
-        desc: @mutable ComponentDescription,
+    machine copy_slice_loop(
+        text_pool: @mutable [u8],
         start: u64,
-        src: @[u8],
-        len: u64,
-        i: u64
+        source: @[u8],
+        length: u64,
+        byte_index: u64
     )
-        requires start <= CAP_TEXT_POOL && len <= CAP_TEXT_POOL - start && len <= src.length && i <= len
-        terminates by len - i
+        requires start <= text_pool.length && length <= text_pool.length - start && length <= source.length && byte_index <= length
+        terminates by length - byte_index
     {
-        match i < len {
+        match byte_index < length {
             true -> {
-                desc.text_pool[start + i] = src[i];
-                copy_loop(desc, start, src, len, i + 1u64)
+                text_pool[start + byte_index] = source[byte_index];
+                copy_slice_loop(text_pool, start, source, length, byte_index + 1u64)
             },
             _ -> {}
         }
     }
+}
+
+public machine desc_intern_bytes_checked(
+    desc: @mutable ComponentDescription,
+    src: @[u8]
+) -> InternBytesResult {
+    mutable next_text_len: u64 = desc.text_len;
+    let result: InternBytesResult = intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_len, src);
+    desc.text_len = next_text_len;
+    result
 }
 
 public machine desc_intern_bytes(
@@ -264,6 +354,73 @@ public machine desc_intern_bytes(
     desc_intern_bytes_checked(desc, src).span
 }
 
+public machine span_cmp_checked_slice(
+    pool: @[u8],
+    left_span: ByteSpan,
+    right_span: ByteSpan
+) -> SpanCmpResult {
+    let left_start: u64 = left_span.start as u64;
+    let left_length: u64 = left_span.len as u64;
+    let right_start: u64 = right_span.start as u64;
+    let right_length: u64 = right_span.len as u64;
+    match left_start <= pool.length && left_length <= pool.length - left_start && right_start <= pool.length && right_length <= pool.length - right_start {
+        true -> SpanCmpResult {
+                ok: true,
+                ordering: cmp_slice_loop(pool, left_start, left_length, right_start, right_length, 0u64)
+            },
+        _ -> SpanCmpResult { ok: false, ordering: 0i8 }
+    }
+
+    machine cmp_slice_loop(
+        pool: @[u8],
+        left_start: u64,
+        left_length: u64,
+        right_start: u64,
+        right_length: u64,
+        byte_index: u64
+    ) -> i8
+        requires left_start <= pool.length
+            && left_length <= pool.length - left_start
+            && right_start <= pool.length
+            && right_length <= pool.length - right_start
+            && byte_index <= left_length
+            && byte_index <= right_length
+        terminates by left_length - byte_index
+    {
+        match byte_index < left_length && byte_index < right_length {
+            true -> {
+                let left_byte: u8 = pool[left_start + byte_index];
+                let right_byte: u8 = pool[right_start + byte_index];
+                match left_byte < right_byte {
+                    true -> -1i8,
+                    _ ->
+                        match left_byte > right_byte {
+                            true -> 1i8,
+                            _ -> cmp_slice_loop(pool, left_start, left_length, right_start, right_length, byte_index + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match left_length < right_length {
+                    true -> -1i8,
+                    _ ->
+                        match left_length > right_length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+public machine span_cmp_slice(
+    pool: @[u8],
+    left_span: ByteSpan,
+    right_span: ByteSpan
+) -> i8 {
+    span_cmp_checked_slice(pool, left_span, right_span).ordering
+}
+
 public machine span_cmp_checked(
     pool: @[u8],
     a: ByteSpan,
@@ -271,56 +428,7 @@ public machine span_cmp_checked(
 ) -> SpanCmpResult
     requires pool.length == CAP_TEXT_POOL
 {
-    let a_s: u64 = a.start as u64;
-    let a_l: u64 = a.len as u64;
-    let b_s: u64 = b.start as u64;
-    let b_l: u64 = b.len as u64;
-    match a_s <= CAP_TEXT_POOL && a_l <= CAP_TEXT_POOL - a_s && b_s <= CAP_TEXT_POOL && b_l <= CAP_TEXT_POOL - b_s {
-        true -> SpanCmpResult { ok: true, ordering: cmp_loop(pool, a_s, a_l, b_s, b_l, 0u64) },
-        _ -> SpanCmpResult { ok: false, ordering: 0i8 }
-    }
-
-    machine cmp_loop(
-        pool: @[u8],
-        a_s: u64,
-        a_l: u64,
-        b_s: u64,
-        b_l: u64,
-        i: u64
-    ) -> i8
-        requires pool.length == CAP_TEXT_POOL
-            && a_s <= CAP_TEXT_POOL
-            && a_l <= CAP_TEXT_POOL - a_s
-            && b_s <= CAP_TEXT_POOL
-            && b_l <= CAP_TEXT_POOL - b_s
-            && i <= a_l
-            && i <= b_l
-        terminates by a_l - i
-    {
-        match i < a_l && i < b_l {
-            true -> {
-                let ca: u8 = pool[a_s + i];
-                let cb: u8 = pool[b_s + i];
-                match ca < cb {
-                    true -> -1i8,
-                    _ ->
-                        match ca > cb {
-                            true -> 1i8,
-                            _ -> cmp_loop(pool, a_s, a_l, b_s, b_l, i + 1u64)
-                        }
-                }
-            },
-            _ ->
-                match a_l < b_l {
-                    true -> -1i8,
-                    _ ->
-                        match a_l > b_l {
-                            true -> 1i8,
-                            _ -> 0i8
-                        }
-                }
-        }
-    }
+    span_cmp_checked_slice(pool, a, b)
 }
 
 public machine span_cmp(
@@ -330,7 +438,7 @@ public machine span_cmp(
 ) -> i8
     requires pool.length == CAP_TEXT_POOL
 {
-    span_cmp_checked(pool, a, b).ordering
+    span_cmp_checked_slice(pool, a, b).ordering
 }
 
 public machine digest32_cmp(
