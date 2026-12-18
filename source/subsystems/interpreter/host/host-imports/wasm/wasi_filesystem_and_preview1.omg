@@ -475,36 +475,42 @@ public machine pack_wasi_readdir_entry(
     reaches none
 {
     let total_length: u64 = output_buffer.length;
-    let tail: @mutable [u8] = @mutable output_buffer[current_length..total_length];
-    match tail.length < 24u64 {
+    match total_length - current_length < 24u64 {
         true -> WasiReaddirPackResult { new_length: current_length, truncated: true },
         false -> {
-            write_little_endian_u64_window(@mutable tail[0u64..8u64], next_cookie);
-            write_little_endian_u64_window(@mutable tail[8u64..16u64], next_cookie);
-            write_little_endian_u32_window(@mutable tail[16u64..20u64], name_bytes.length as u32);
-            tail[20u64] = wasi_filetype;
-            tail[21u64] = 0u8;
-            tail[22u64] = 0u8;
-            tail[23u64] = 0u8;
-
-            let tail_length: u64 = tail.length;
-            let name_destination: @mutable [u8] = @mutable tail[24u64..tail_length];
-            let name_capacity: u64 = name_destination.length;
+            let name_offset: u64 = current_length + 24u64;
+            let name_capacity: u64 = total_length - name_offset;
             let bytes_to_copy: u64 = match name_bytes.length <= name_capacity {
                 true -> name_bytes.length,
                 false -> name_capacity
             };
-            copy_bytes(name_bytes, name_destination, 0u64, bytes_to_copy);
-            let with_header: u64 = current_length + 24u64;
-            let final_length: u64 = match bytes_to_copy <= U64_MAXIMUM - with_header {
-                true -> with_header + bytes_to_copy,
-                false -> total_length
-            };
+            write_header(@mutable output_buffer[current_length..name_offset], next_cookie, name_bytes.length as u32, wasi_filetype);
+            copy_bytes(name_bytes, @mutable output_buffer[name_offset..total_length], 0u64, bytes_to_copy);
             WasiReaddirPackResult {
-                new_length: final_length,
+                new_length: match bytes_to_copy <= U64_MAXIMUM - name_offset {
+                    true -> name_offset + bytes_to_copy,
+                    false -> total_length
+                },
                 truncated: name_bytes.length > name_capacity
             }
         }
+    }
+
+    machine write_header(
+        header: @mutable [u8],
+        cookie: u64,
+        name_length: u32,
+        filetype: u8
+    )
+        requires header.length == 24u64
+    {
+        write_little_endian_u64_window(@mutable header[0u64..8u64], cookie);
+        write_little_endian_u64_window(@mutable header[8u64..16u64], cookie);
+        write_little_endian_u32_window(@mutable header[16u64..20u64], name_length);
+        header[20u64] = filetype;
+        header[21u64] = 0u8;
+        header[22u64] = 0u8;
+        header[23u64] = 0u8;
     }
 
     machine copy_bytes(

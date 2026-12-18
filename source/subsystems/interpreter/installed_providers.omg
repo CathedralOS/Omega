@@ -6,8 +6,11 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
-use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema;
 use {wire}/record_views.omg as views;
+
+// The public provider catalog stores the Psi wire composition byte.
+// See source-rust/subsystems/compiler/psi/artifact/wire/encoding.md.
+const FUSED_COMPOSITION: u8 = 1u8;
 
 public machine install(
     semantic: @[u8],
@@ -147,7 +150,7 @@ machine selection(
             transition {
                 row.schema_application != application || !|views|::view_bytes_equal(semantic, name, target) ->
                     selection(semantic, target, rows, application, index + 1, found),
-                found != rows.length || row.composition_mode != |schema|::TAG_COMPOSITION_FUSED -> rows.length,
+                found != rows.length || row.composition_mode != FUSED_COMPOSITION -> rows.length,
                 _ -> selection(semantic, target, rows, application, index + 1, index)
             }
         }
