@@ -842,3 +842,123 @@ public machine test_wired_all_storage_and_arrival_inputs_entrypoints()
     let miss: |pli|::OptPrimitiveLocal = |saie|::sai_find_primitive_local(@empty_cands[..], 99u64);
     assert_true(!miss.found);
 }
+
+machine fill_300_origin_chain_nodes(
+    nodes: @mutable [|soi|::OriginNodeFacts],
+    node_index: u64
+)
+    requires nodes.length == 300u64 && node_index <= 300u64
+    terminates by 300u64 - node_index
+{
+    transition node_index < 300u64 {
+        false -> {},
+        true -> {
+            let is_leaf: bool = node_index == 299u64;
+            let is_even: bool = (node_index % 2u64) == 0u64;
+            nodes[node_index] = |soi|::OriginNodeFacts {
+                is_origin: is_leaf,
+                is_storage_origin: is_leaf,
+                has_unknown_storage: false,
+                has_scalar_width: is_even,
+                scalar_width_bytes: match is_even {
+                    true -> 8u64,
+                    false -> 0u64
+                }
+            };
+            fill_300_origin_chain_nodes(nodes, node_index + 1u64)
+        }
+    }
+}
+
+machine fill_300_origin_chain_deps(
+    deps: @mutable [|soi|::OriginDependency],
+    edge_index: u64
+)
+    requires deps.length == 300u64 && edge_index <= 299u64
+    terminates by 299u64 - edge_index
+{
+    transition edge_index < 299u64 {
+        false -> {
+            // Extra scalar-width-only edge 0 -> 299 (ignored by forward DFS).
+            deps[299u64] = |soi|::OriginDependency {
+                parent_node: 0u64,
+                child_node: 299u64,
+                is_scalar_width_edge: true
+            };
+        },
+        true -> {
+            deps[edge_index] = |soi|::OriginDependency {
+                parent_node: edge_index,
+                child_node: edge_index + 1u64,
+                is_scalar_width_edge: false
+            };
+            fill_300_origin_chain_deps(deps, edge_index + 1u64)
+        }
+    }
+}
+
+public machine test_origin_inventory_and_scalar_resolution_above_256_nodes()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // 300-node chain (> legacy 256 cap): 0 -> 1 -> ... -> 299 (origin + storage origin).
+    // Even nodes (0, 2, ..., 298) carry 8-byte scalar widths (150 widths = 1200 bytes).
+    mutable nodes: [|soi|::OriginNodeFacts; 300];
+    mutable deps: [|soi|::OriginDependency; 300];
+    fill_300_origin_chain_nodes(@mutable nodes[..], 0u64);
+    fill_300_origin_chain_deps(@mutable deps[..], 0u64);
+
+    mutable offsets: [u64; 301];
+    mutable edges_csr: [u64; 300];
+    mutable flags: [bool; 300];
+    mutable worklist: [u64; 300];
+    // Poison scratch slots to verify dirty-scratch safety.
+    offsets[0u64] = 999u64;
+    flags[0u64] = true;
+    worklist[0u64] = 299u64;
+
+    // Positive twin: CSR BFS validates all 300 nodes reaching origin 299.
+    assert_true(|saie|::sai_validate_origin_inventory_csr_bfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable flags[..],
+        @mutable worklist[..]
+    ));
+
+    // Positive twin: CSR DFS resolves all 150 scalar widths (1200 bytes) + 1 storage origin.
+    let ok_res: |soi|::ScalarOriginResolution = |saie|::sai_resolve_scalar_storage_origins_csr_dfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable flags[..],
+        @mutable worklist[..]
+    );
+    assert_true(ok_res.resolved && !ok_res.unknown_storage_hit && ok_res.width_count == 150u64 && ok_res.source_count == 1u64 && ok_res.total_width_bytes == 1200u64);
+
+    // Negative twin 1: removing origin status from node 299 fails reverse-BFS validation.
+    nodes[299u64].is_origin = false;
+    assert_true(!|saie|::sai_validate_origin_inventory_csr_bfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable flags[..],
+        @mutable worklist[..]
+    ));
+
+    // Negative twin 2: marking node 299 as unknown storage fails forward-DFS resolution closed.
+    nodes[299u64].is_origin = true;
+    nodes[299u64].has_unknown_storage = true;
+    let bad_res: |soi|::ScalarOriginResolution = |saie|::sai_resolve_scalar_storage_origins_csr_dfs(
+        @nodes[..],
+        @deps[..],
+        @mutable offsets[..],
+        @mutable edges_csr[..],
+        @mutable flags[..],
+        @mutable worklist[..]
+    );
+    assert_true(!bad_res.resolved && bad_res.unknown_storage_hit);
+}
