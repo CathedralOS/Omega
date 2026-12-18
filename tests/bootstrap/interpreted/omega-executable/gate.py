@@ -3,30 +3,30 @@
 # Every customer entry the harness may select is bound: the packed D closure
 # plus exactly one of these gate-local files forms the evaluated customer.
 ENTRY_IDENTITIES = {
-    "main.epsilon": (1773,
-                     "b00055a485ceea91c7a9da3d2f67300781cd2b26f0622d6f06b4605b74d58610"),
+    "main.epsilon": (1769,
+                     "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
     "main_ocreq.epsilon": (12706,
                            "55d3dc3b0e69e1b8bbf51192859bd30652c4902063f26b86a6a01cf4bf0d25c7"),
-    "matrix/controls.epsilon": (3565,
-                           "4cfbf5e948782e914c31b30655cf78ca79bb9353024261b61402b1bb0f6c6fac"),
-    "matrix/controls_b.epsilon": (2830,
-                           "92beaa488636420bc7596f7415384839c3701c30d4bdbcdbe033b8c9166a3f07"),
-    "matrix/controls_c.epsilon": (2860,
-                           "4e23cb403427b9e96c395315e7a1f9d167214669c0fce07faf66f92478b84399"),
-    "matrix/controls_d.epsilon": (2878,
-                           "a75723d53d4366d8eba8b86ee9ce6401b01c82418cadb5f5fae64c1e2353dd08"),
-    "matrix/controls_e.epsilon": (2821,
-                           "9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690"),
-    "matrix/controls_f.epsilon": (4491,
-                           "cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7"),
-    "matrix/controls_g.epsilon": (3201,
-                           "74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a"),
-    "matrix/controls_h.epsilon": (8390,
-                           "3b751d84fc3c60a1fe10b6c3377ab89f1e1cbdb7338b8e4cced79f6f2f06144d"),
-    "matrix/controls_i.epsilon": (3780,
-                           "8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a"),
-    "matrix/controls_j.epsilon": (5607,
-                           "5a003291395b9138a33b0dd491f5fbed88966b9ebdc7aa823a800c5ec5f952f2"),
+    "matrix/controls.epsilon": (3561,
+                           "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
+    "matrix/controls_b.epsilon": (2826,
+                           "8da1f66e08d53eac3626ce4b32054b468d863b74ae98b10c3d677a210f9f861a"),
+    "matrix/controls_c.epsilon": (2856,
+                           "4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6"),
+    "matrix/controls_d.epsilon": (2874,
+                           "2c9f887ad27ec4c44f711a421832cd1a8a606ea62c3f6c187b4bf00ca4d815ed"),
+    "matrix/controls_e.epsilon": (2817,
+                           "3b849f35037467ec06a520029857d9d1ff0b6a69153259297cecbf70f5cbe148"),
+    "matrix/controls_f.epsilon": (4487,
+                           "5b8cf40774b4363385833c5ab60526706df1453aee003d0fbe766fa8610d7d59"),
+    "matrix/controls_g.epsilon": (3197,
+                           "2f509f0301fa358fd524c9aea1ec4a02d9e2a449fec9db82e43427ee23167c5b"),
+    "matrix/controls_h.epsilon": (8386,
+                           "bd9b4b859b445bb85aaf1b6bf39869c3756d6e6096478c1644ed7dc4629a2444"),
+    "matrix/controls_i.epsilon": (3776,
+                           "9949699e2cbe09335c8b71887f7ca97e86233f4474e542c5963fcd600381fc66"),
+    "matrix/controls_j.epsilon": (5603,
+                           "aab5a0d89d66eb2cebabffc5d9b6d29dfabbe5a6151402a37329f02347a8dade"),
 }
 
 import argparse
@@ -103,7 +103,7 @@ def main():
     require_identity("D", compiler, 4386945, "db636a962b16ebeb1cabefd2da1ebf92850f740ee86ec753e57d1aba7814139e")
     subject = epsilon + adapter
     support = (directory / "support.bin").read_bytes()
-    request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 1, len(subject))
+    request = (b"DCREQ\x01\x00\x00" + struct.pack("<II", 2, len(subject))
                + subject + support)
     # The controls matrix splits across ten customers, so each part ends by
     # republishing the same successful tape and carries the same expected
