@@ -197,3 +197,151 @@ public machine ci_is_baseline_simd_candidate_slices(
         callee_structural_param_byte_sizes
     )
 }
+
+public machine ci_build_machine_index_flat_into(
+    functions: @[|bsp|::FlatFunctionCallGraphRow],
+    entries: @mutable [|bsp|::MachineIndexEntry]
+) -> u64
+    requires functions.length <= entries.length
+    ensures result == functions.length
+{
+    |bsp|::build_machine_index_flat_into(functions, entries)
+}
+
+public machine ci_build_machine_index_into(
+    functions: @[|bsp|::FunctionCallGraphRow],
+    entries: @mutable [|bsp|::MachineIndexEntry]
+) -> u64
+    requires functions.length <= entries.length
+    ensures result == functions.length
+{
+    |bsp|::build_machine_index_into(functions, entries)
+}
+
+public machine ci_lookup_machine_function_in_slice(
+    entries: @[|bsp|::MachineIndexEntry],
+    entry_count: u64,
+    target_machine_id: u64
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+{
+    |bsp|::lookup_machine_function_in_slice(entries, entry_count, target_machine_id)
+}
+
+public machine ci_compute_bottom_up_order_into(
+    functions: @[|bsp|::FunctionCallGraphRow],
+    machine_entries: @mutable [|bsp|::MachineIndexEntry],
+    edge_offsets: @mutable [u64],
+    edge_targets: @mutable [u64],
+    has_self_loop: @mutable [bool],
+    discovery_index: @mutable [u64],
+    lowlink: @mutable [u64],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u64],
+    dfs_stack: @mutable [|bsp|::TarjanDfsFrame],
+    order: @mutable [u64],
+    in_cycle: @mutable [bool],
+    call_counts: @mutable [u64]
+) -> |bsp|::BottomUpOrderSliceSummary {
+    |bsp|::compute_bottom_up_order_into(
+        functions,
+        machine_entries,
+        edge_offsets,
+        edge_targets,
+        has_self_loop,
+        discovery_index,
+        lowlink,
+        on_stack,
+        tarjan_stack,
+        dfs_stack,
+        order,
+        in_cycle,
+        call_counts
+    )
+}
+
+public machine ci_split_call_site_provenance_into(
+    call_operation_id: u64,
+    has_tail_return_edge: bool,
+    tail_return_edge_id: u64,
+    edges: @[u64],
+    obligation_count: u64,
+    inlined_obligation_count: u64,
+    work: @[|bsp|::WorkSettlementRow],
+    out_entry_edges: @mutable [u64],
+    out_entry_work: @mutable [|bsp|::WorkSettlementRow],
+    out_tail_exit_work: @mutable [|bsp|::WorkSettlementRow]
+) -> |bsp|::SplitCallProvenanceSliceSummary {
+    |bsp|::split_call_site_provenance_into(
+        call_operation_id,
+        has_tail_return_edge,
+        tail_return_edge_id,
+        edges,
+        obligation_count,
+        inlined_obligation_count,
+        work,
+        out_entry_edges,
+        out_entry_work,
+        out_tail_exit_work
+    )
+}
+
+public machine ci_compute_callee_cycles_csr(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    pred_counts_out: @mutable [u64]
+) -> u64
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
+{
+    |elig|::compute_callee_cycles_csr(block_count, succ_offsets, succ_targets, pred_counts_out)
+}
+
+public machine ci_cancel_float_bit_roundtrips_block_into(
+    insts: @[|cfg|::RoundtripInstRow],
+    def_counts: @[u64],
+    reg_classes: @[u64],
+    in_settlement_block: bool,
+    has_f32_to_bits: @mutable [bool],
+    f32_to_bits_val: @mutable [u64],
+    has_bits_to_f32: @mutable [bool],
+    bits_to_f32_val: @mutable [u64],
+    has_f64_to_bits: @mutable [bool],
+    f64_to_bits_val: @mutable [u64],
+    has_bits_to_f64: @mutable [bool],
+    bits_to_f64_val: @mutable [u64],
+    aliased_dst_vregs: @mutable [u64],
+    aliased_target_vregs: @mutable [u64]
+) -> |cfg|::RoundtripSliceResult {
+    |cfg|::cancel_float_bit_roundtrips_block_into(
+        insts,
+        def_counts,
+        reg_classes,
+        in_settlement_block,
+        has_f32_to_bits,
+        f32_to_bits_val,
+        has_bits_to_f32,
+        bits_to_f32_val,
+        has_f64_to_bits,
+        f64_to_bits_val,
+        has_bits_to_f64,
+        bits_to_f64_val,
+        aliased_dst_vregs,
+        aliased_target_vregs
+    )
+}
+
+public machine ci_analyze_callee_cycles_with_scratch(
+    blocks: @[|ip|::CfgBlock],
+    count: u64,
+    out_preds: @mutable [u64],
+    out_in_cycle: @mutable [bool],
+    visited: @mutable [bool],
+    queue: @mutable [u64]
+) -> bool
+    requires count <=
+    blocks.length && count <= out_preds.length && count <= out_in_cycle.length
+{
+    |ip|::analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, visited, queue)
+}
