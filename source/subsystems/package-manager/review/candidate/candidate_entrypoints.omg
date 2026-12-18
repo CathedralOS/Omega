@@ -191,3 +191,64 @@ public machine cand_is_eligible_bundled_review_context(
         is_bundled_resolution
     )
 }
+
+public machine cand_verify_selected_source_custody_slice(
+    entries: @[|rs|::SourceCustodyEntry],
+    count: u64,
+    compiling_package: u32,
+    scope_packages: @[u32],
+    phase: u8
+) -> |rs|::CustodyVerifyResult {
+    |rs|::verify_selected_source_custody_slice(entries, count, compiling_package, scope_packages, phase)
+}
+
+public machine cand_retained_review_lookup_slice(
+    slots: @[|brs|::RetainedReviewSlot],
+    count: u64,
+    key: @[u8; 32]
+) -> |brs|::RetainedLookupResult
+    reaches none
+{
+    |brs|::retained_review_lookup_slice(slots, count, key)
+}
+
+public machine cand_retained_review_insert_slice(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    count: u64,
+    slot: |brs|::RetainedReviewSlot
+) -> |brs|::RetainedInsertResult
+    reaches none
+{
+    |brs|::retained_review_insert_slice(slots, count, slot)
+}
+
+public machine cand_semantic_bindings_by_consumer_into(
+    custody_entries: @[|rs|::SourceCustodyEntry],
+    custody_count: u64,
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    roster: @[|sb|::OccurrenceRosterEntry],
+    inputs: @[|sb|::ConsumerScopedSemanticBindingReviewInput],
+    out_groups: @mutable [|sb|::ConsumerBindingGroup]
+) -> |sb|::SemanticBindingsSliceResult {
+    |sb|::semantic_bindings_by_consumer_into(
+        custody_entries,
+        custody_count,
+        target_profile_id,
+        has_execution_profile,
+        execution_profile_id,
+        roster,
+        inputs,
+        out_groups
+    )
+}
+
+public machine cand_candidate_semantic_binding_inputs_slice(
+    reviews: @[|rs|::CompilerIssuedPackageReview],
+    review_count: u64,
+    root_package_id: u32,
+    out: @mutable [|sb|::ConsumerScopedSemanticBindingReviewInput]
+) -> |sb|::CandidateInputsResult {
+    |sb|::candidate_semantic_binding_inputs_slice(reviews, review_count, root_package_id, out)
+}

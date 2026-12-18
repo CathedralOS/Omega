@@ -1579,3 +1579,187 @@ public machine test_candidate_occurrences_entrypoints(
     let empty_rec: |occ|::DependencyHandoffRecord = zero_value::<|occ|::DependencyHandoffRecord>();
     assert_true(|ce|::cand_validate_dependency_build_handoff(1u64, |occ|::OCC_PURPOSE_BUILD, 10u64, empty_rec) in |occ|::HandoffCheckVerdict::MissingBuildHandoff);
 }
+
+machine fill_unbounded_candidate_fixtures(
+    entries: @mutable [|rs|::SourceCustodyEntry],
+    scope: @mutable [u32],
+    roster: @mutable [|sb|::OccurrenceRosterEntry],
+    reviews: @mutable [|rs|::CompilerIssuedPackageReview],
+    idx: u64,
+    count: u64
+)
+    requires count <= entries.length && count <= scope.length && count <= roster.length && count <= reviews.length && count <= 100u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            // Descending package ids 40..1 so consumer binary-search insertion shifting is exercised.
+            let pkg_id: u32 = (count - idx) as u32;
+            entries[idx] = |rs|::SourceCustodyEntry {
+                package_id: pkg_id,
+                has_captured_source: false,
+                snapshot_valid: true,
+                selection_evidence_valid: true
+            };
+            scope[idx] = pkg_id;
+            roster[idx] = |sb|::OccurrenceRosterEntry { package_id: pkg_id, purpose: |rs|::PURPOSE_PRODUCT };
+            mutable rev: |rs|::CompilerIssuedPackageReview = |rs|::CompilerIssuedPackageReview {
+                package_id: pkg_id,
+                context: |rs|::PackageCheckedContext {
+                    purpose: |rs|::PURPOSE_PRODUCT,
+                    target_id: 10u32,
+                    has_build_execution_profile: false,
+                    build_execution_profile_id: 0u32
+                },
+                policy_commitment: cand_make_digest32((idx + 1u64) as u8),
+                candidate_count: 1u64,
+                ..
+            };
+            rev.candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+                binding: |rs|::SemanticBindingEntry {
+                    role: |rs|::ROLE_CONSOLE,
+                    provider_id: 1u32,
+                    permission_count: 2u32,
+                    permission_hash: 777u64
+                },
+                has_settled_permissions: false,
+                settled_permission_count: 0u32,
+                settled_permission_hash: 0u64
+            };
+            reviews[idx] = rev;
+            fill_unbounded_candidate_fixtures(entries, scope, roster, reviews, idx + 1u64, count)
+        }
+    }
+}
+
+machine insert_descending_retained_slots(
+    slots: @mutable [|brs|::RetainedReviewSlot],
+    cur_count: u64,
+    step: u64,
+    total: u64
+) -> |brs|::RetainedInsertResult
+    requires total <= slots.length && total <= 100u64 && cur_count <= total && step <= total
+    terminates by total - step
+{
+    transition step < total {
+        false -> |brs|::RetainedInsertResult { status: |brs|::REVIEW_STORE_OK, count: cur_count },
+        true -> {
+            let tag: u8 = (total - step) as u8;
+            let res: |brs|::RetainedInsertResult = |ce|::cand_retained_review_insert_slice(
+                slots,
+                cur_count,
+                |brs|::RetainedReviewSlot {
+                    key: cand_make_digest32(tag),
+                    record_handle: 1000u64 + (tag as u64),
+                    policy_bytes: 64u64,
+                    policy_commitment: cand_make_digest32(tag)
+                }
+            );
+            transition res.status == |brs|::REVIEW_STORE_OK && res.count <= total {
+                true -> insert_descending_retained_slots(slots, res.count, step + 1u64, total),
+                false -> res
+            }
+        }
+    }
+}
+
+public machine test_unbounded_candidate_custody_store_and_bindings_slices(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    let _ok_buf: bool = bufs.closure.entries.length > 0u64;
+    assert_true(_ok_buf);
+
+    // 1. 40 packages (> MAX_CUSTODY_ENTRIES = 32, > MAX_REVIEWS = 32, > MAX_CONSUMERS = 32).
+    mutable entries: [|rs|::SourceCustodyEntry; 40];
+    mutable scope: [u32; 40];
+    mutable roster: [|sb|::OccurrenceRosterEntry; 40];
+    mutable reviews: [|rs|::CompilerIssuedPackageReview; 40];
+    fill_unbounded_candidate_fixtures(@mutable entries[..], @mutable scope[..], @mutable roster[..], @mutable reviews[..], 0u64, 40u64);
+
+    // Custody verification across 40 entries succeeds; corrupting entry 39 fails closed.
+    let cust_ok: |rs|::CustodyVerifyResult = |ce|::cand_verify_selected_source_custody_slice(
+        @entries[..],
+        40u64,
+        1u32,
+        @scope[..],
+        |rs|::PHASE_AFTER_COMPILATION
+    );
+    assert_true(cust_ok.status == |rs|::CUSTODY_OK);
+    entries[39u64].snapshot_valid = false;
+    let cust_bad: |rs|::CustodyVerifyResult = |ce|::cand_verify_selected_source_custody_slice(
+        @entries[..],
+        40u64,
+        1u32,
+        @scope[..],
+        |rs|::PHASE_AFTER_COMPILATION
+    );
+    assert_true(cust_bad.status == |rs|::CUSTODY_ERR_SOURCE_SNAPSHOT && cust_bad.source_package == 1u32);
+    entries[39u64].snapshot_valid = true;
+
+    // 2. 40 reviews -> 40 candidate inputs -> 40 consumer binding groups (sorted 1..40).
+    mutable cand_inputs: [|sb|::ConsumerScopedSemanticBindingReviewInput; 40];
+    let in_ok: |sb|::CandidateInputsResult = |ce|::cand_candidate_semantic_binding_inputs_slice(@reviews[..], 40u64, 1u32, @mutable cand_inputs[..]);
+    assert_true(in_ok.status == |sb|::BIND_OK && in_ok.count == 40u64);
+    // Root package (1u32, at index 39) retains permission_count == 2; non-root (40u32, at index 0) is cleared to 0.
+    assert_true(cand_inputs[39u64].binding.permission_count == 2u32);
+    assert_true(cand_inputs[0u64].binding.permission_count == 0u32);
+
+    mutable out_groups: [|sb|::ConsumerBindingGroup; 40];
+    let grp_ok: |sb|::SemanticBindingsSliceResult = |ce|::cand_semantic_bindings_by_consumer_into(
+        @entries[..],
+        40u64,
+        10u32,
+        false,
+        0u32,
+        @roster[..],
+        @cand_inputs[..],
+        @mutable out_groups[..]
+    );
+    assert_true(grp_ok.status == |sb|::BIND_OK && grp_ok.group_count == 40u64);
+    assert_true(out_groups[0u64].consumer == 1u32 && out_groups[39u64].consumer == 40u32);
+
+    // Negative twin: undersized out_groups (32 < 40) fails closed with BIND_ERR_CAPACITY.
+    mutable short_groups: [|sb|::ConsumerBindingGroup; 32];
+    let grp_short: |sb|::SemanticBindingsSliceResult = |ce|::cand_semantic_bindings_by_consumer_into(
+        @entries[..],
+        40u64,
+        10u32,
+        false,
+        0u32,
+        @roster[..],
+        @cand_inputs[..],
+        @mutable short_groups[..]
+    );
+    assert_true(grp_short.status == |sb|::BIND_ERR_CAPACITY && grp_short.group_count == 0u64);
+
+    // 3. 40 descending retained review store slots (> MAX_RETAINED_REVIEWS = 32).
+    mutable store_slots: [|brs|::RetainedReviewSlot; 40];
+    let ins_ok: |brs|::RetainedInsertResult = insert_descending_retained_slots(@mutable store_slots[..], 0u64, 0u64, 40u64);
+    assert_true(ins_ok.status == |brs|::REVIEW_STORE_OK && ins_ok.count == 40u64);
+    let k1: [u8; 32] = cand_make_digest32(1u8);
+    let k25: [u8; 32] = cand_make_digest32(25u8);
+    let k40: [u8; 32] = cand_make_digest32(40u8);
+    let l1: |brs|::RetainedLookupResult = |ce|::cand_retained_review_lookup_slice(@store_slots[..], 40u64, @k1);
+    let l25: |brs|::RetainedLookupResult = |ce|::cand_retained_review_lookup_slice(@store_slots[..], 40u64, @k25);
+    let l40: |brs|::RetainedLookupResult = |ce|::cand_retained_review_lookup_slice(@store_slots[..], 40u64, @k40);
+    assert_true(l1.found && l1.slot_index == 0u64 && l1.record_handle == 1001u64);
+    assert_true(l25.found && l25.slot_index == 24u64 && l25.record_handle == 1025u64);
+    assert_true(l40.found && l40.slot_index == 39u64 && l40.record_handle == 1040u64);
+
+    // Negative twin: inserting a 41st key into full 40-slot slice fails closed with REVIEW_STORE_ERR_CAPACITY.
+    let full_ins: |brs|::RetainedInsertResult = |ce|::cand_retained_review_insert_slice(
+        @mutable store_slots[..],
+        40u64,
+        |brs|::RetainedReviewSlot {
+            key: cand_make_digest32(99u8),
+            record_handle: 9999u64,
+            policy_bytes: 64u64,
+            policy_commitment: cand_make_digest32(99u8)
+        }
+    );
+    assert_true(full_ins.status == |brs|::REVIEW_STORE_ERR_CAPACITY && full_ins.count == 40u64);
+}
