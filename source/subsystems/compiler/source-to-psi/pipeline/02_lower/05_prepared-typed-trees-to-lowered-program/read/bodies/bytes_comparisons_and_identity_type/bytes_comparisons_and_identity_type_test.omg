@@ -384,33 +384,57 @@ public machine test_unbounded_match_arms_and_wide_identity_type_args()
 {
     // 1. 90-arm match expression (> old 64-slot stack cap) with match target at arm 89.
     let math_nodes: [|bc|::ClauseExprRow; 4] = [
-        |bc|::ClauseExprRow { kind: |bc|::EXPR_OTHER, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
-        |bc|::ClauseExprRow { kind: |bc|::EXPR_EMBED_OR_INT_MATH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
-        |bc|::ClauseExprRow { kind: |bc|::EXPR_BINARY_DIVIDE, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 },
-        |bc|::ClauseExprRow { kind: |bc|::EXPR_MATCH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 90u64 }
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_OTHER,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_EMBED_OR_INT_MATH,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_BINARY_DIVIDE,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_MATCH,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 90u64
+        }
     ];
     mutable arms: [u64; 90];
     fill_u64_const_loop(@mutable arms[..], 0u64, 0u64);
     arms[89u64] = 1u64;
 
     mutable wide_stack: [u64; 96];
-    let m_ok: |bc|::ClassifyResult = |bc|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    let m_ok: |bc|::ClassifyResult = |entry|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
     require_ok(m_ok.matched && m_ok.used_stack && !m_ok.overflow);
 
     // Negative twin: undersized 64-slot stack fails closed with overflow = true.
-    let m_ovf: |bc|::ClassifyResult = |bc|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
+    let m_ovf: |bc|::ClassifyResult = |entry|::classify_mathematical_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
     require_ok(m_ovf.overflow && m_ovf.used_stack && !m_ovf.matched);
 
     // Rational classifier over 90 arms with EXPR_BINARY_DIVIDE at arm 89.
     arms[89u64] = 2u64;
-    let r_ok: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    let r_ok: |bc|::ClassifyResult = |entry|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
     require_ok(r_ok.matched && r_ok.used_stack && !r_ok.overflow);
-    let r_ovf: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
+    let r_ovf: |bc|::ClassifyResult = |entry|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[0u64..64u64]);
     require_ok(r_ovf.overflow && r_ovf.used_stack && !r_ovf.matched);
 
     // Clearing arm 89 returns matched = false, overflow = false.
     arms[89u64] = 0u64;
-    let r_none: |bc|::ClassifyResult = |bc|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
+    let r_none: |bc|::ClassifyResult = |entry|::classify_rational_expr_with_scratch(@math_nodes[..], @arms[..], 3u64, @mutable wide_stack[..]);
     require_ok(!r_none.matched && r_none.used_stack && !r_none.overflow);
 
     // 2. Generic identity type application with 24 type arguments (> old 16-slot stack cap).
@@ -463,7 +487,7 @@ public machine test_unbounded_match_arms_and_wide_identity_type_args()
     let empty_sel: [|it|::SelectionSpanRow; 0] = [];
     mutable id_stack: [u64; 32];
 
-    let wide_id: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application_with_scratch(
+    let wide_id: |it|::IdentityTypeCheckResult = |entry|::check_identity_type_application_with_scratch(
         @refs[..],
         @arg_refs[..],
         0u64,
@@ -479,7 +503,7 @@ public machine test_unbounded_match_arms_and_wide_identity_type_args()
 
     // Negative twin 1: unsupported type arg at index 0 (pushed last in reverse!) is caught as STATUS_UNSERVED.
     arg_refs[0u64] = 2u64;
-    let wide_bad_arg: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application_with_scratch(
+    let wide_bad_arg: |it|::IdentityTypeCheckResult = |entry|::check_identity_type_application_with_scratch(
         @refs[..],
         @arg_refs[..],
         0u64,
@@ -508,4 +532,3 @@ public machine test_unbounded_match_arms_and_wide_identity_type_args()
     );
     require_ok(legacy_ovf.status == |bc|::STATUS_FOREIGN && legacy_ovf.used_stack);
 }
-

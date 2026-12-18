@@ -17,6 +17,39 @@ public machine classify_rational_expr(
     |bc|::classify_rational_expr(nodes, arms, root_idx)
 }
 
+public machine classify_mathematical_expr_with_scratch(
+    nodes: @[|bc|::ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64,
+    stack: @mutable [u64]
+) -> |bc|::ClassifyResult {
+    |bc|::classify_mathematical_expr_with_scratch(nodes, arms, root_idx, stack)
+}
+
+public machine classify_rational_expr_with_scratch(
+    nodes: @[|bc|::ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64,
+    stack: @mutable [u64]
+) -> |bc|::ClassifyResult {
+    |bc|::classify_rational_expr_with_scratch(nodes, arms, root_idx, stack)
+}
+
+public machine check_identity_type_application_with_scratch(
+    refs: @[|it|::TypeRefRow],
+    arg_refs: @[u64],
+    root_idx: u64,
+    scope_syms: @[u64],
+    bindings: @[|it|::BindingRow],
+    call_source_id: u64,
+    call_end: u64,
+    head_end: u64,
+    selections: @[|it|::SelectionSpanRow],
+    stack: @mutable [u64]
+) -> |it|::IdentityTypeCheckResult {
+    |it|::check_identity_type_application_with_scratch(refs, arg_refs, root_idx, scope_syms, bindings, call_source_id, call_end, head_end, selections, stack)
+}
+
 public machine identity_template_should_substitute(
     applied: bool,
     authored_is_named: bool,
