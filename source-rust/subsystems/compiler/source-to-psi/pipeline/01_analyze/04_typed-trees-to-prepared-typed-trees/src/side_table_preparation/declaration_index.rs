@@ -1,0 +1,619 @@
+use super::*;
+
+// =============================================================================
+// Shared borrowed context structs for Stage 04 preparation helpers
+// =============================================================================
+
+#[derive(Clone, Copy)]
+pub(super) struct PreparationInputs<'a> {
+    pub(super) syntax: &'a SyntaxTrees,
+    pub(super) dense_index: &'a DenseSyntaxIndex,
+    pub(super) resolved: &'a ResolvedSideTable,
+    pub(super) typed: &'a TypedSideTable,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct IndexedPreparationInputs<'a> {
+    pub(super) syntax: &'a SyntaxTrees,
+    pub(super) dense_index: &'a DenseSyntaxIndex,
+    pub(super) resolved: &'a ResolvedSideTable,
+    pub(super) typed: &'a TypedSideTable,
+    pub(super) index: &'a DeclarationIndex,
+}
+
+impl<'a> PreparationInputs<'a> {
+    pub(super) fn with_index(self, index: &'a DeclarationIndex) -> IndexedPreparationInputs<'a> {
+        IndexedPreparationInputs {
+            syntax: self.syntax,
+            dense_index: self.dense_index,
+            resolved: self.resolved,
+            typed: self.typed,
+            index,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ConstEvalContext<'a> {
+    pub(super) require_const: bool,
+    pub(super) owner_symbol_id: u32,
+    pub(super) spec_const_env: &'a [(SymbolId, ConstValueId)],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ConstDiagnosticSite {
+    pub(super) span_start: u64,
+    pub(super) span_end: u64,
+    pub(super) owner_symbol_id: u32,
+    pub(super) require_const: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BinaryConstOperation {
+    pub(super) operator: BinaryOperator,
+    pub(super) policy: ArithmeticDomain,
+    pub(super) negation: bool,
+    pub(super) bit_width: Option<u32>,
+    pub(super) untyped_division: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StaticCallArguments<'a> {
+    pub(super) arguments: &'a [StaticMachineArgument],
+    pub(super) call_slot: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ActiveSpecializationScope<'a> {
+    pub(super) caller_type_params: &'a [TypeParameter],
+    pub(super) active_spec_args: &'a [u32],
+    pub(super) spec_const_env: &'a [(SymbolId, ConstValueId)],
+    pub(super) owner_symbol_id: u32,
+}
+
+// =============================================================================
+// Read-only declaration index (flat sorted Vecs, zero HashMap/BTreeMap)
+// =============================================================================
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ConstDeclRecord {
+    pub(super) symbol_id: u32,
+    pub(super) initializer: ExpressionHandle,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum MachineBodySource {
+    RootItem(ItemHandle),
+    TraitDefault {
+        trait_item: ItemHandle,
+        signature: syntax_trees::item::StateSignatureHandle,
+        header: usize,
+    },
+    ConformanceMember {
+        conformance_item: ItemHandle,
+        member_index: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct MachineTemplateRecord {
+    pub(super) symbol_id: u32,
+    pub(super) declaration_index: u32,
+    pub(super) body_source: MachineBodySource,
+    pub(super) is_nested: bool,
+    pub(super) is_bodyless: bool,
+    pub(super) generic_param_count: usize,
+    pub(super) enclosing_generic_param_count: usize,
+    pub(super) enclosing_type_params_start: u32,
+    pub(super) enclosing_type_params_len: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ConformanceMethodRecord {
+    pub(super) method_symbol_id: u32,
+    pub(super) conformance_symbol_id: u32,
+    pub(super) receiver_type_id: u32,
+    pub(super) conformance_item: ItemHandle,
+    pub(super) member_index: usize,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct DeclarationIndex {
+    pub(super) consts: Vec<ConstDeclRecord>,
+    pub(super) machines: Vec<MachineTemplateRecord>,
+    pub(super) default_headers: Vec<Machine>,
+    pub(super) enclosing_type_params: Vec<TypeParameter>,
+    pub(super) conformance_methods: Vec<ConformanceMethodRecord>,
+    pub(super) data_items: Vec<(u32, ItemHandle)>,
+    pub(super) trait_items: Vec<(u32, ItemHandle)>,
+    pub(super) fixed_array_extent_calls: Vec<ExpressionHandle>,
+    pub(super) atomic_type_symbols: Vec<u32>,
+}
+
+/// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
+/// that do not carry their own root `ItemHandle` symbol.
+#[inline]
+pub(super) fn synthesized_conformance_method_symbol(
+    conformance_symbol_id: u32,
+    member_index: usize,
+) -> u32 {
+    prepared_source::side_table::encode_conformance_method_symbol(
+        conformance_symbol_id,
+        member_index,
+    )
+}
+
+pub(super) fn conformance_member_machine(
+    syntax: &SyntaxTrees,
+    conformance_item: ItemHandle,
+    member_index: usize,
+) -> Option<&Machine> {
+    let Item::Conformance(conformance) = syntax.items.item(conformance_item) else {
+        return None;
+    };
+    let member = syntax
+        .items
+        .conformance_members(conformance.members)
+        .get(member_index)?;
+    match member {
+        ConformanceMember::Machine(machine)
+        | ConformanceMember::TraitDefault { machine, .. }
+        | ConformanceMember::Synthesized(machine) => Some(machine),
+        ConformanceMember::Selection { .. } => None,
+    }
+}
+
+impl DeclarationIndex {
+    pub(super) fn build(
+        syntax: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        typed: &TypedSideTable,
+    ) -> Self {
+        let inputs = PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        };
+        let mut index = Self::default();
+        for &item_handle in &syntax.roots.items {
+            index.index_item(inputs, item_handle, false, 0, &[]);
+        }
+        for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
+            match node {
+                TypeReferenceNode::Named(ident) => {
+                    if is_builtin_atomic_type_name(ident.as_str(syntax))
+                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                    {
+                        index.atomic_type_symbols.push(symbol.raw());
+                    }
+                }
+                TypeReferenceNode::Generic { base_name, .. } => {
+                    if is_builtin_atomic_type_name(base_name.as_str(syntax))
+                        && let Some(symbol) = resolved.type_symbol(dense_index, type_ref_handle)
+                    {
+                        index.atomic_type_symbols.push(symbol.raw());
+                    }
+                }
+                TypeReferenceNode::FixedArray {
+                    length: FixedArrayLength::Expression(length),
+                    ..
+                } => {
+                    if let TypeReferenceNode::ConstExpression(expression) =
+                        syntax.type_references.type_reference(*length)
+                        && matches!(
+                            syntax.expressions.expression(*expression),
+                            ExpressionNode::Call(_)
+                        )
+                    {
+                        index.fixed_array_extent_calls.push(*expression);
+                    }
+                }
+                _ => {}
+            }
+        }
+        index
+            .trait_items
+            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
+        for call in &typed.trait_default_calls {
+            let symbol_id = synthesized_conformance_method_symbol(
+                call.conformance_symbol,
+                call.member_index as usize,
+            );
+            if prepared_source::side_table::decode_conformance_method_symbol(symbol_id)
+                != Some((call.conformance_symbol, call.member_index as usize))
+                || index
+                    .machines
+                    .iter()
+                    .any(|template| template.symbol_id == symbol_id)
+            {
+                continue;
+            }
+            let Some(application) = typed.type_pool.row(call.trait_application) else {
+                continue;
+            };
+            let Some(trait_item) = index.trait_by_symbol(application.data_first) else {
+                continue;
+            };
+            let Item::Trait(definition) = syntax.items.item(trait_item) else {
+                continue;
+            };
+            let Some(&signature) = syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(call.signature_index as usize)
+            else {
+                continue;
+            };
+            let declaration = syntax.items.state_signature(signature);
+            let Some(body) = declaration.default_body else {
+                continue;
+            };
+            let Some(declaration_index) = dense_index.item_slot(trait_item) else {
+                continue;
+            };
+            let header = index.default_headers.len();
+            index.default_headers.push(Machine {
+                name: declaration.name.clone(),
+                type_parameters: declaration.type_parameters,
+                conformance_bounds: declaration.conformance_bounds.clone(),
+                nested_machines: body.nested_machines,
+                ..Machine::default()
+            });
+            let trait_params = syntax.items.type_parameters(definition.type_parameters);
+            let method_params = syntax.items.type_parameters(declaration.type_parameters);
+            index.machines.push(MachineTemplateRecord {
+                symbol_id,
+                declaration_index,
+                body_source: MachineBodySource::TraitDefault {
+                    trait_item,
+                    signature,
+                    header,
+                },
+                is_nested: true,
+                is_bodyless: false,
+                generic_param_count: trait_params.len() + method_params.len(),
+                enclosing_generic_param_count: 0,
+                enclosing_type_params_start: 0,
+                enclosing_type_params_len: 0,
+            });
+            if !body.nested_machines.is_empty() {
+                let mut enclosing = Vec::with_capacity(trait_params.len() + method_params.len());
+                enclosing.extend_from_slice(trait_params);
+                enclosing.extend_from_slice(method_params);
+                for nested in body.nested_machines.handles() {
+                    index.index_item(inputs, nested, true, enclosing.len(), &enclosing);
+                }
+            }
+        }
+        index.consts.sort_unstable_by_key(|record| record.symbol_id);
+        index
+            .machines
+            .sort_unstable_by_key(|record| record.symbol_id);
+        index.conformance_methods.sort_unstable_by_key(|record| {
+            (
+                record.receiver_type_id,
+                record.conformance_symbol_id,
+                record.member_index,
+            )
+        });
+        index
+            .data_items
+            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
+        index.atomic_type_symbols.sort_unstable();
+        index.atomic_type_symbols.dedup();
+        index
+    }
+
+    pub(super) fn index_item(
+        &mut self,
+        inputs: PreparationInputs<'_>,
+        item_handle: ItemHandle,
+        is_nested: bool,
+        enclosing_generic_param_count: usize,
+        enclosing_params: &[TypeParameter],
+    ) {
+        let PreparationInputs {
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+        } = inputs;
+        let Some(item_slot) = dense_index.item_slot(item_handle) else {
+            return;
+        };
+        let symbol_id = resolved
+            .item_symbol(dense_index, item_handle)
+            .map_or(NONE_SENTINEL, |symbol| symbol.raw());
+
+        match syntax.items.item(item_handle) {
+            Item::Data(_) => {
+                if symbol_id != NONE_SENTINEL {
+                    self.data_items.push((symbol_id, item_handle));
+                }
+            }
+            Item::Trait(_) => {
+                if symbol_id != NONE_SENTINEL {
+                    self.trait_items.push((symbol_id, item_handle));
+                }
+            }
+            Item::Const(constant) => {
+                if symbol_id != NONE_SENTINEL {
+                    self.consts.push(ConstDeclRecord {
+                        symbol_id,
+                        initializer: constant.value(),
+                    });
+                }
+            }
+            Item::Machine(machine) => {
+                let own_params = syntax.items.type_parameters(machine.type_parameters);
+                let generic_param_count = own_params.len();
+                if symbol_id != NONE_SENTINEL {
+                    let enclosing_type_params_start = self.enclosing_type_params.len() as u32;
+                    let enclosing_type_params_len = enclosing_params.len() as u32;
+                    if !enclosing_params.is_empty() {
+                        self.enclosing_type_params
+                            .extend_from_slice(enclosing_params);
+                    }
+                    self.machines.push(MachineTemplateRecord {
+                        symbol_id,
+                        declaration_index: item_slot,
+                        body_source: MachineBodySource::RootItem(item_handle),
+                        is_nested,
+                        is_bodyless: machine.bodyless || machine.boundary,
+                        generic_param_count,
+                        enclosing_generic_param_count,
+                        enclosing_type_params_start,
+                        enclosing_type_params_len,
+                    });
+                }
+                if !machine.nested_machines.is_empty() {
+                    let child_enclosing = enclosing_generic_param_count + generic_param_count;
+                    let mut child_params =
+                        Vec::with_capacity(enclosing_params.len() + own_params.len());
+                    child_params.extend_from_slice(enclosing_params);
+                    child_params.extend_from_slice(own_params);
+                    for nested_handle in machine.nested_machines.handles() {
+                        self.index_item(
+                            inputs,
+                            nested_handle,
+                            true,
+                            child_enclosing,
+                            &child_params,
+                        );
+                    }
+                }
+            }
+            Item::Conformance(conformance) => {
+                if symbol_id == NONE_SENTINEL {
+                    return;
+                }
+                let receiver_type_id = syntax
+                    .type_references
+                    .type_reference_handles(conformance.trait_arguments)
+                    .first()
+                    .and_then(|&type_ref| dense_index.type_reference_slot(type_ref))
+                    .and_then(|slot| typed.type_reference_type(slot))
+                    .map_or(NONE_SENTINEL, |type_id| type_id.raw());
+                let conf_params = syntax.items.type_parameters(conformance.type_parameters);
+                let conformance_type_param_count = conf_params.len();
+
+                for (member_index, member) in syntax
+                    .items
+                    .conformance_members(conformance.members)
+                    .iter()
+                    .enumerate()
+                {
+                    let machine = match member {
+                        ConformanceMember::Machine(machine)
+                        | ConformanceMember::TraitDefault { machine, .. }
+                        | ConformanceMember::Synthesized(machine) => machine,
+                        ConformanceMember::Selection { .. } => continue,
+                    };
+                    let method_symbol_id = resolved
+                        .conformance_member_symbol(symbol_id, member_index)
+                        .map_or_else(
+                            || synthesized_conformance_method_symbol(symbol_id, member_index),
+                            |member| member.raw(),
+                        );
+                    let method_params = syntax.items.type_parameters(machine.type_parameters);
+                    let method_param_count = method_params.len();
+                    self.machines.push(MachineTemplateRecord {
+                        symbol_id: method_symbol_id,
+                        declaration_index: item_slot,
+                        body_source: MachineBodySource::ConformanceMember {
+                            conformance_item: item_handle,
+                            member_index,
+                        },
+                        is_nested: true,
+                        is_bodyless: machine.bodyless || machine.boundary,
+                        generic_param_count: conformance_type_param_count + method_param_count,
+                        enclosing_generic_param_count: 0,
+                        enclosing_type_params_start: 0,
+                        enclosing_type_params_len: 0,
+                    });
+                    if !machine.nested_machines.is_empty() {
+                        let child_enclosing = conformance_type_param_count + method_param_count;
+                        let mut child_params =
+                            Vec::with_capacity(conf_params.len() + method_params.len());
+                        child_params.extend_from_slice(conf_params);
+                        child_params.extend_from_slice(method_params);
+                        for nested_handle in machine.nested_machines.handles() {
+                            self.index_item(
+                                inputs,
+                                nested_handle,
+                                true,
+                                child_enclosing,
+                                &child_params,
+                            );
+                        }
+                    }
+                    self.conformance_methods.push(ConformanceMethodRecord {
+                        method_symbol_id,
+                        conformance_symbol_id: symbol_id,
+                        receiver_type_id,
+                        conformance_item: item_handle,
+                        member_index,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(super) fn trait_by_symbol(&self, symbol_id: u32) -> Option<ItemHandle> {
+        let position = self
+            .trait_items
+            .binary_search_by_key(&symbol_id, |&(id, _)| id)
+            .ok()?;
+        Some(self.trait_items[position].1)
+    }
+
+    #[inline]
+    pub(super) fn data_items_for_symbol(&self, symbol_id: u32) -> &[(u32, ItemHandle)] {
+        let start = self.data_items.partition_point(|&(id, _)| id < symbol_id);
+        let end = self.data_items.partition_point(|&(id, _)| id <= symbol_id);
+        &self.data_items[start..end]
+    }
+
+    #[inline]
+    pub(super) fn is_atomic_type_symbol(&self, symbol_id: u32) -> bool {
+        symbol_id != NONE_SENTINEL && self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
+    }
+
+    #[inline]
+    pub(super) fn const_by_symbol(&self, symbol_id: u32) -> Option<ConstDeclRecord> {
+        let position = self
+            .consts
+            .binary_search_by_key(&symbol_id, |record| record.symbol_id)
+            .ok()?;
+        Some(self.consts[position])
+    }
+
+    #[inline]
+    pub(super) fn machine_by_symbol(&self, symbol_id: u32) -> Option<MachineTemplateRecord> {
+        let position = self
+            .machines
+            .binary_search_by_key(&symbol_id, |record| record.symbol_id)
+            .ok()?;
+        Some(self.machines[position])
+    }
+
+    pub(super) fn find_conformance_method(
+        &self,
+        syntax: &SyntaxTrees,
+        receiver_type_id: u32,
+        method_name: &str,
+    ) -> Option<MachineTemplateRecord> {
+        if receiver_type_id == NONE_SENTINEL || method_name.is_empty() {
+            return None;
+        }
+        let start = self
+            .conformance_methods
+            .partition_point(|record| record.receiver_type_id < receiver_type_id);
+        let end = self
+            .conformance_methods
+            .partition_point(|record| record.receiver_type_id <= receiver_type_id);
+        for record in &self.conformance_methods[start..end] {
+            if let Some(machine) =
+                conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                && machine.name.as_str(syntax) == method_name
+            {
+                return self.machine_by_symbol(record.method_symbol_id);
+            }
+        }
+        None
+    }
+
+    pub(super) fn find_conformance_method_by_name(
+        &self,
+        syntax: &SyntaxTrees,
+        conformance_name: &str,
+        method_name: &str,
+    ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if conformance_name.is_empty() || method_name.is_empty() {
+            return None;
+        }
+        for record in &self.conformance_methods {
+            let Item::Conformance(conformance) = syntax.items.item(record.conformance_item) else {
+                continue;
+            };
+            let alias_matches = conformance
+                .alias
+                .as_ref()
+                .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
+            if alias_matches
+                && let Some(machine) =
+                    conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                && machine.name.as_str(syntax) == method_name
+                && let Some(template) = self.machine_by_symbol(record.method_symbol_id)
+            {
+                return Some((template, record.conformance_item));
+            }
+        }
+        None
+    }
+
+    pub(super) fn find_conformance_method_for_argument(
+        &self,
+        syntax: &SyntaxTrees,
+        typed: &TypedSideTable,
+        raw_tag: u32,
+        method_name: &str,
+    ) -> Option<(MachineTemplateRecord, ItemHandle)> {
+        if let Some(descriptor) =
+            TypeId::new(raw_tag).and_then(|argument| typed.type_pool.row(argument))
+            && matches!(descriptor.kind, TypeKind::Data | TypeKind::GenericInstance)
+        {
+            let member = self.conformance_methods.iter().find(|record| {
+                record.conformance_symbol_id == descriptor.data_first
+                    && conformance_member_machine(
+                        syntax,
+                        record.conformance_item,
+                        record.member_index,
+                    )
+                    .is_some_and(|machine| machine.name.as_str(syntax) == method_name)
+            })?;
+            return Some((
+                self.machine_by_symbol(member.method_symbol_id)?,
+                member.conformance_item,
+            ));
+        }
+        let selected = prepared_source::side_table::decode_spec_symbol(raw_tag)?;
+        let mut members = self.conformance_methods.iter().filter(|record| {
+            record.conformance_symbol_id == selected
+                && conformance_member_machine(syntax, record.conformance_item, record.member_index)
+                    .is_some_and(|machine| machine.name.as_str(syntax) == method_name)
+        });
+        let member = members.next()?;
+        if members.next().is_some() {
+            return None;
+        }
+        Some((
+            self.machine_by_symbol(member.method_symbol_id)?,
+            member.conformance_item,
+        ))
+    }
+
+    pub(super) fn machine_syntax<'a>(
+        &'a self,
+        syntax: &'a SyntaxTrees,
+        record: MachineTemplateRecord,
+    ) -> Option<&'a Machine> {
+        match record.body_source {
+            MachineBodySource::TraitDefault { header, .. } => self.default_headers.get(header),
+            MachineBodySource::RootItem(item_handle) => {
+                let Item::Machine(machine) = syntax.items.item(item_handle) else {
+                    return None;
+                };
+                Some(machine)
+            }
+            MachineBodySource::ConformanceMember {
+                conformance_item,
+                member_index,
+            } => conformance_member_machine(syntax, conformance_item, member_index),
+        }
+    }
+}
