@@ -5,6 +5,7 @@ use {backend_target}/target_profile.omg;
 use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
 use {bound_framed_machine}/entries.omg as bound_entries;
 use {bound_framed_machine}/issuer.omg as bound_issuer;
+use {frame_application}/frame_application.omg as frame_app;
 use {native_image_elf}/static_executable.omg as image_elf;
 use {image_pe}/emit_pe.omg as image_pe;
 use {image_pe}/headers.omg as pe_headers;
@@ -694,6 +695,151 @@ public machine test_stage04_aarch64_probed_multipage_frame(
     require_true(epilogue_add == 0x91400bffu32);
 }
 
+public machine test_stage04_unbounded_slice_emission_above_caps(
+    test_state: @mutable EmitTestWorkspace
+)
+    crashes? Trap
+{
+    let model_id: [u8; 32] = sample_digest(0x41u8);
+    let empty_activations: [|bound_entries|::BoundFixedActivationCall; 0] = [];
+    let empty_homes: [|structural_validation|::IncomingHomeRow; 0] = [];
+    let empty_data: [u8; 0] = [];
+    let x86_slots: [|emit_stage|::BoundFrameSlotSpec; 1] = [|emit_stage|::BoundFrameSlotSpec { view_id: |frame_code|::X86_VIEW_RBX, offset_bytes: 16u64, size_bytes: 8u64 }];
+
+    // 121 body instructions (> MAX_EMIT_BODY_INSTRUCTIONS=16):
+    // 120 x 10-byte `movabs rax, imm64` (= 1200 bytes > MAX_EMIT_BODY_BYTES=512) + 1 `ret`
+    // -> > 1200 assembled .text bytes (> MAX_EMIT_TEXT_BYTES=1024).
+    mutable body121: [|emit_stage|::BoundBodyInstruction; 121];
+    fill_121_x86_body(@mutable body121[..], 0u64);
+
+    mutable frame_slots: [|frame_code|::FrameSlotSpec; 4];
+    mutable prologue_bytes: [u8; 256];
+    mutable epilogue_bytes: [u8; 256];
+    mutable body_prefix_bytes: [u8; 1600];
+    mutable frame_rows: [|frame_app|::InstructionRow; 128];
+    mutable frame_widths: [u64; 128];
+    mutable frame_row_offsets: [u64; 128];
+    mutable assembled_text: [u8; 2048];
+    mutable macho_sig_scratch: [u8; 64];
+
+    let req: |emit_stage|::Stage04EmitRequest = |emit_stage|::Stage04EmitRequest {
+        target_architecture: |target_profile|::ARCH_X86_64,
+        object_format: |target_profile|::FMT_ELF,
+        bound_body: sealed_bound_body(24u32, 1u32),
+        model_identity: model_id,
+        canonical_model_identity: model_id,
+        committed_frame_bytes: 24u64,
+        probe_interval_bytes: 4096u64,
+        probe_touches: 0u32,
+        bss_size: 16u64,
+        bss_alignment: 16u64,
+        evidence_scope_tag: |artifact_emission|::SCOPE_UNOPTIMIZED_COMPLETE,
+        pe_subsystem: |emit_stage|::PE_SUBSYSTEM_CONSOLE,
+        pe_stack_reserve: |image_pe|::WINDOWS_LOADER_STACK_RESERVE
+    };
+
+    let ok_res: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_into(
+        req,
+        @empty_activations[..],
+        @x86_slots[..],
+        @body121[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable frame_slots[..],
+        @mutable prologue_bytes[..],
+        @mutable epilogue_bytes[..],
+        @mutable body_prefix_bytes[..],
+        @mutable frame_rows[..],
+        @mutable frame_widths[..],
+        @mutable frame_row_offsets[..],
+        @mutable assembled_text[..],
+        @mutable test_state.emit_workspace.macho_sha_state,
+        @mutable macho_sig_scratch[..],
+        @mutable test_state.output_image[..]
+    );
+    require_true(ok_res.status == |emit_stage|::EMIT_OK);
+    require_true(ok_res.body_byte_count == 1201u64);
+    require_true(ok_res.unpadded_text_bytes > 1201u64 && ok_res.padded_text_bytes > 1201u64);
+    require_true(byte_at(@test_state.output_image[..], 0u64, 0u64) == 0x7fu8);
+    require_true(byte_at(@test_state.output_image[..], 0u64, 1u64) == 69u8);
+    require_true(byte_at(@test_state.output_image[..], 0u64, 2u64) == 76u8);
+    require_true(byte_at(@test_state.output_image[..], 0u64, 3u64) == 70u8);
+
+    // Negative twin 1: frame_rows slice shorter than body_instructions fails closed with EMIT_ERR_CAPACITY.
+    mutable short_rows: [|frame_app|::InstructionRow; 16];
+    let cap_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_into(
+        req,
+        @empty_activations[..],
+        @x86_slots[..],
+        @body121[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable frame_slots[..],
+        @mutable prologue_bytes[..],
+        @mutable epilogue_bytes[..],
+        @mutable body_prefix_bytes[..],
+        @mutable short_rows[..],
+        @mutable frame_widths[..],
+        @mutable frame_row_offsets[..],
+        @mutable assembled_text[..],
+        @mutable test_state.emit_workspace.macho_sha_state,
+        @mutable macho_sig_scratch[..],
+        @mutable test_state.output_image[..]
+    );
+    require_true(cap_err.status == |emit_stage|::EMIT_ERR_CAPACITY);
+
+    // Negative twin 2: assembled_text buffer shorter than padded_text_bytes fails closed with EMIT_ERR_TEXT_ASSEMBLY.
+    mutable short_text: [u8; 512];
+    let text_err: |emit_stage|::Stage04EmittedImageResult = |emit_stage|::emit_bound_framed_image_into(
+        req,
+        @empty_activations[..],
+        @x86_slots[..],
+        @body121[..],
+        @empty_homes[..],
+        @empty_data[..],
+        @mutable frame_slots[..],
+        @mutable prologue_bytes[..],
+        @mutable epilogue_bytes[..],
+        @mutable body_prefix_bytes[..],
+        @mutable frame_rows[..],
+        @mutable frame_widths[..],
+        @mutable frame_row_offsets[..],
+        @mutable short_text[..],
+        @mutable test_state.emit_workspace.macho_sha_state,
+        @mutable macho_sig_scratch[..],
+        @mutable test_state.output_image[..]
+    );
+    require_true(text_err.status == |emit_stage|::EMIT_ERR_TEXT_ASSEMBLY);
+
+    machine fill_121_x86_body(
+        insts: @mutable [|emit_stage|::BoundBodyInstruction],
+        idx: u64
+    )
+        requires insts.length == 121u64 && idx <= 121u64
+        terminates by 121u64 - idx
+    {
+        transition idx < 121u64 {
+            false -> {},
+            true -> {
+                insts[idx] = match idx == 120u64 {
+                    true -> |emit_stage|::BoundBodyInstruction {
+                            opcode: |emit_stage|::BODY_OP_RETURN,
+                            destination_view_id: 0u16,
+                            immediate_value: 0u64
+                        },
+                    false ->
+                        |emit_stage|::BoundBodyInstruction {
+                            opcode: |emit_stage|::BODY_OP_LOAD_CONST_U64,
+                            destination_view_id: |frame_code|::X86_VIEW_RAX,
+                            immediate_value: 0x1122334455667700u64 + idx
+                        }
+                };
+                fill_121_x86_body(insts, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_emit_image_cases(
     test_state: @mutable EmitTestWorkspace
@@ -704,4 +850,5 @@ public machine test_emit_image_cases(
     test_stage04_emits_elf64_pe32_and_macho_images(test_state);
     with_emit_workspace::<test_stage04_negative_twins_fail_closed>();
     with_emit_workspace::<test_stage04_aarch64_probed_multipage_frame>();
+    with_emit_workspace::<test_stage04_unbounded_slice_emission_above_caps>();
 }
