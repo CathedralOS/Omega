@@ -1,5 +1,5 @@
 use arrival_memberships.omg as am;
-use block_bindings_entrypoints.omg as entry;
+use block_bindings.omg as entry;
 use block_cleanup.omg as bc;
 
 public trait BlockBindingsTests {

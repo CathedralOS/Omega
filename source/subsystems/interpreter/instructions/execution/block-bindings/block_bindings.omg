@@ -1,6 +1,8 @@
-// Unified package entrypoint for `interpreter/instructions/execution/block-bindings`:
-// wires block-arrival qualification memberships and block cleanup frontier
-// settlement behind one surface.
+// Package entry point for `interpreter_block_bindings`.
+//
+// Directory map:
+// - `arrival_memberships.omg`: block-arrival qualification memberships.
+// - `block_cleanup.omg`: block cleanup frontier settlement.
 
 use arrival_memberships.omg as am;
 use block_cleanup.omg as bc;

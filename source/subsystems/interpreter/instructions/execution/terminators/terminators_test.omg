@@ -6,7 +6,7 @@ use cleanup_delta.omg as cd;
 use return_completion.omg as rc;
 use structural_return.omg as sr;
 use terminator_dispatch.omg as td;
-use terminators_entrypoints.omg as entry;
+use terminators.omg as entry;
 
 public trait InterpreterTerminatorsTests {
     machine run()
