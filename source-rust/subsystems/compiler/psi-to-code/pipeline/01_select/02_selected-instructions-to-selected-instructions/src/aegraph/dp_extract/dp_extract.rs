@@ -25,7 +25,7 @@
   - Calibrated per-ISA latency + reciprocal-throughput tables:
       - `AArch64` (Apple M4 / Arm Neoverse V2): 24 GPR / 24 Vec128 budget,
         1-cycle ALU / shifted-ALU / `csel`, 3-cycle `mul`/`madd`/`msub`,
-        2-cycle vector integer ALU, 3-cycle vector `mla`/`mls`, 4-cycle `fmla`.
+        2-cycle vector integer ALU, 3-cycle vector `mla`/`mls` and `fmla`.
       - `X86_64` (AMD Zen 4 / Intel Skylake): 12 GPR / 14 Vec128 budget,
         1-cycle ALU / 3-op `lea`, 3-cycle `imul`, 2-cycle `cmov`,
         2–3-cycle vector ALU, 4-cycle `vfmadd`.
@@ -95,15 +95,17 @@ pub(crate) struct IsaCostTable {
 
 impl IsaCostTable {
     /// Calibrated for **Apple M4 / Arm Neoverse V2/N2** (AArch64) using the
-    /// empirical hardware cost calibrator (`src/aegraph/cost_calibrator.rs`):
+    /// host calibrator (`src/aegraph/bytes/cost_calibrator.rs`) and the
+    /// integer NEON chains in `wiki/benchmarks/simd_unroll_m4.md`.
     /// - Measured on Apple M4 (~3.94 GHz P-core, 1-cyc `add` = 0.254 ns):
     ///   - `alu`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
     ///   - `shift_bitwise`: 1.00 cyc lat / 0.25 cyc rcp-tput (`1/1 q4`)
     ///   - `mul`: 3.00 cyc lat / 0.40 cyc rcp-tput (`3/2 q4`, 2 int mul pipes)
     ///   - `madd`/`msub`: 3 cyc fused lat (beats `mul`+`add` = 4) / 0.54 cyc rcp-tput (`3/2 q4`)
     ///   - `select` (`csel`): 1.00 cyc lat / 0.53 cyc rcp-tput (`1/2 q4`)
-    ///   - `simd_int_alu` (`add.8h`): 1.28–2 cyc lat / 0.25 cyc rcp-tput (`2/1 q4`, 4 NEON pipes)
-    ///   - `simd_int_mul` (`mul.8h`): 3.04 cyc lat (`3/2 q4`), `mla`/`mls` = 3 cyc (beats `mul`+`add` = 5)
+    ///   - Integer `add.4s` and `add.8h` use 2 cycles of latency and 1 quarter cycle of issue.
+    ///   - Integer `mul` and `mla` use 3 cycles of latency and 1 quarter cycle of issue.
+    ///     We use the same estimate for `mls`.
     ///   - `simd_fp_alu` (`fadd.4s`): 2.26 cyc lat / 0.38 cyc rcp-tput (`2/2 q4`)
     ///   - `simd_fp_fma` (`fmla.4s`): 3.28 cyc lat / 0.48 cyc rcp-tput (`3/2 q4`)
     ///   - L1D stack spill+reload round-trip: 6.22 cyc (`gpr_spill = 6`, `vec_spill = 7`)
