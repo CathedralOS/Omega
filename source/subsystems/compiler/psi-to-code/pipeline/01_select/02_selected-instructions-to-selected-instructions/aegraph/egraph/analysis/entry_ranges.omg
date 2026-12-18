@@ -5,7 +5,7 @@ use {compiler_checked_output}/counts.omg as output;
 // instruction selection's entry convention has established that value; a copy
 // cannot normalize a raw register.
 
-use egraph.omg as eg;
+use graph/egraph_store.omg as eg;
 
 public const VREG_ORIGIN_ENTRY_PARAMETER: u8 = 0u8;
 public const VREG_ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;

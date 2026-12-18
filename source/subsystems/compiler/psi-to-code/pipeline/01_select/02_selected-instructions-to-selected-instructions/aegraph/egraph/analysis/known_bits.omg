@@ -1,7 +1,7 @@
 // Scalar facts shared by every runtime value of an e-class.
-use enode.omg as en;
+use graph/enode.omg as en;
 
-use egraph.omg as eg;
+use graph/egraph_store.omg as eg;
 public data KnownBits [copy] {
     known_zeros: u64;
     known_ones: u64;

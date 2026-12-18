@@ -1,10 +1,10 @@
 use {compiler_checked_output}/counts.omg as output;
-use enode.omg as en;
-use egraph.omg as eg;
-use known_bits.omg as kb;
-use entry_ranges.omg as er;
-use admission.omg as adm;
-use egraph_entrypoints.omg as ege;
+use graph/enode.omg as en;
+use graph/egraph_store.omg as eg;
+use analysis/known_bits.omg as kb;
+use analysis/entry_ranges.omg as er;
+use analysis/admission.omg as adm;
+use egraph.omg as ege;
 
 public data TestBufs {
     nodes: [|en|::ENode; 32];
