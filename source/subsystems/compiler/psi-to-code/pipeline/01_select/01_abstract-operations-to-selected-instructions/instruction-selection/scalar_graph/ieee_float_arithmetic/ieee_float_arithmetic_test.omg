@@ -885,3 +885,137 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
     );
     require_true(count_zero == 0u64);
 }
+
+machine fill_80_unsorted_float_intervals(
+    intervals: @mutable [|ifa|::IntraBlockFloatInterval],
+    i: u64
+)
+    requires intervals.length == 80u64 && i <= 80u64
+    terminates by 80u64 - i
+{
+    transition (i < 80u64) {
+        false -> {},
+        true -> {
+            // Scramble def_index with deterministic ties (4 intervals per bucket) and
+            // overlapping 20-inst spans, plus ineligible entries every 10th slot.
+            let bucket: u64 = ((79u64 - i) * 7u64) % 20u64;
+            let start_u32: u32 = (bucket * 12u64) as u32;
+            intervals[i] = |ifa|::IntraBlockFloatInterval {
+                value_id: (500u64 + i) as u32,
+                def_index: start_u32,
+                last_use_index: start_u32 + 20u32,
+                eligible: (i % 10u64) != 9u64
+            };
+            fill_80_unsorted_float_intervals(intervals, i + 1u64)
+        }
+    }
+}
+
+machine u32_slices_match(
+    a: @[u32],
+    b: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= a.length && count <= b.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> true,
+        true ->
+            match a[idx] == b[idx] {
+                true -> u32_slices_match(a, b, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // 1. 80 unsorted intervals (> 64 cap) with def_index ties, ineligible rows, and overlaps:
+    //    heapsort-backed selector matches reference `_with_scratch` 1:1.
+    mutable intervals: [|ifa|::IntraBlockFloatInterval; 80];
+    fill_80_unsorted_float_intervals(@mutable intervals[..], 0u64);
+    mutable order_scratch: [u64; 80];
+    mutable visited: [bool; 80];
+    mutable pressure_heap: [u64; 260];
+    mutable pressure_ref: [u64; 260];
+    mutable selected_heap: [u32; 80];
+    mutable selected_ref: [u32; 80];
+
+    let n_heap: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+        @intervals[..],
+        260u64,
+        3u64,
+        @mutable order_scratch[..],
+        @mutable pressure_heap[..],
+        @mutable selected_heap[..]
+    );
+    let n_ref: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
+        @intervals[..],
+        260u64,
+        3u64,
+        @mutable visited[..],
+        @mutable pressure_ref[..],
+        @mutable selected_ref[..]
+    );
+    require_true(n_heap > 0u64 && n_heap < 72u64 && n_heap == n_ref);
+    require_true(u32_slices_match(@selected_heap[..], @selected_ref[..], n_heap, 0u64));
+
+    // 2. Fast path (`eligible_count <= pressure_cap`) skips pressure_scratch completely
+    //    (leaving sentinel untouched) while still rejecting OOB intervals.
+    let small_intervals: [|ifa|::IntraBlockFloatInterval; 4] = [
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 20u32,
+            def_index: 5u32,
+            last_use_index: 8u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 10u32,
+            def_index: 1u32,
+            last_use_index: 9u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 30u32,
+            def_index: 2u32,
+            last_use_index: 12u32,
+            eligible: true
+        },
+        |ifa|::IntraBlockFloatInterval {
+            value_id: 40u32,
+            def_index: 0u32,
+            last_use_index: 3u32,
+            eligible: false
+        }
+    ];
+    mutable small_order: [u64; 4];
+    mutable dirty_pressure: [u64; 10];
+    dirty_pressure[0u64] = 999u64;
+    dirty_pressure[5u64] = 999u64;
+    mutable small_selected: [u32; 4];
+    let n_fast: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+        @small_intervals[..],
+        10u64,
+        4u64,
+        @mutable small_order[..],
+        @mutable dirty_pressure[..],
+        @mutable small_selected[..]
+    );
+    require_true(n_fast == 2u64 && small_selected[0u64] == 10u32 && small_selected[1u64] == 20u32);
+    require_true(dirty_pressure[0u64] == 999u64 && dirty_pressure[5u64] == 999u64);
+
+    // 3. Zero pressure_cap negative twin returns 0 immediately.
+    let n_zero: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+        @intervals[..],
+        260u64,
+        0u64,
+        @mutable order_scratch[..],
+        @mutable pressure_heap[..],
+        @mutable selected_heap[..]
+    );
+    require_true(n_zero == 0u64);
+}

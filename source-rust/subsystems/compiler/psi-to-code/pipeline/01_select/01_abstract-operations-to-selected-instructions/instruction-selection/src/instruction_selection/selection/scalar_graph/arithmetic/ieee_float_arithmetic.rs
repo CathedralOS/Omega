@@ -868,20 +868,26 @@ impl ScalarFloatPlan {
                         run_end += 1;
                     }
                     let block_len = source.blocks[block_u32 as usize].instructions.len();
-                    pressure.clear();
-                    pressure.resize(block_len, 0);
-                    for &(_, _, slot) in &eligible_by_block[run_start..run_end] {
-                        let candidate = &candidates[slot as usize];
-                        let start = candidate.def_index as usize;
-                        let end = candidate.last_use_index as usize;
-                        let fits = pressure[start..=end]
-                            .iter()
-                            .all(|&count| count < intra_block_cap_u8);
-                        if fits {
-                            for count in &mut pressure[start..=end] {
-                                *count += 1;
+                    if run_end - run_start <= intra_block_cap {
+                        for &(_, _, slot) in &eligible_by_block[run_start..run_end] {
+                            vec_only_values.push(candidates[slot as usize].value);
+                        }
+                    } else {
+                        pressure.clear();
+                        pressure.resize(block_len, 0);
+                        for &(_, _, slot) in &eligible_by_block[run_start..run_end] {
+                            let candidate = &candidates[slot as usize];
+                            let start = candidate.def_index as usize;
+                            let end = candidate.last_use_index as usize;
+                            let fits = pressure[start..=end]
+                                .iter()
+                                .all(|&count| count < intra_block_cap_u8);
+                            if fits {
+                                for count in &mut pressure[start..=end] {
+                                    *count += 1;
+                                }
+                                vec_only_values.push(candidate.value);
                             }
-                            vec_only_values.push(candidate.value);
                         }
                     }
                     run_start = run_end;
@@ -1296,21 +1302,32 @@ fn analyze_float64_values(
                 run_end += 1;
             }
             let block_len = source.blocks[block_u32 as usize].instructions.len();
-            pressure.clear();
-            pressure.resize(block_len, 0);
-            for &(_, def_u32, slot) in &intra_by_block[run_start..run_end] {
-                let candidate = &candidates[slot as usize];
-                let def_index = def_u32 as usize;
-                let end = (candidate.last_use_index as usize).min(block_len.saturating_sub(1));
-                if def_index <= end
-                    && pressure[def_index..=end]
-                        .iter()
-                        .all(|&count| count < max_intra_block_u8)
-                {
-                    for count in &mut pressure[def_index..=end] {
-                        *count += 1;
+            if run_end - run_start <= max_intra_block {
+                for &(_, def_u32, slot) in &intra_by_block[run_start..run_end] {
+                    let candidate = &candidates[slot as usize];
+                    let def_index = def_u32 as usize;
+                    let end = (candidate.last_use_index as usize).min(block_len.saturating_sub(1));
+                    if def_index <= end {
+                        selected.push(candidate.value);
                     }
-                    selected.push(candidate.value);
+                }
+            } else {
+                pressure.clear();
+                pressure.resize(block_len, 0);
+                for &(_, def_u32, slot) in &intra_by_block[run_start..run_end] {
+                    let candidate = &candidates[slot as usize];
+                    let def_index = def_u32 as usize;
+                    let end = (candidate.last_use_index as usize).min(block_len.saturating_sub(1));
+                    if def_index <= end
+                        && pressure[def_index..=end]
+                            .iter()
+                            .all(|&count| count < max_intra_block_u8)
+                    {
+                        for count in &mut pressure[def_index..=end] {
+                            *count += 1;
+                        }
+                        selected.push(candidate.value);
+                    }
                 }
             }
             run_start = run_end;
@@ -1837,9 +1854,11 @@ pub(crate) fn emit(
     if let Some(reg_keys) = state.scalar_float_plan.keys
         && let Some(supported) = classify_supported_float_op(operation, state.environment.target())
     {
-        let mut vec_operands = Vec::with_capacity(values.len());
+        let mut vec_operands = [VirtualRegisterId(0); 3];
+        let mut vec_operand_len = 0usize;
         for &value in values {
-            vec_operands.push(ensure_vec_operand(value, operand, reg_keys, state)?);
+            vec_operands[vec_operand_len] = ensure_vec_operand(value, operand, reg_keys, state)?;
+            vec_operand_len += 1;
         }
         let provenance = operation_provenance(
             operation,
@@ -1879,8 +1898,9 @@ pub(crate) fn emit(
                     let dst_vec =
                         state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.registers[dst_vec.0 as usize].class = reg_keys.vec128_class;
-                    vec_operands.push(dst_vec);
-                    state.emit(kind, key, &vec_operands, provenance)?;
+                    vec_operands[vec_operand_len] = dst_vec;
+                    vec_operand_len += 1;
+                    state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                     state.live_float_registers.insert(
                         result.value,
                         dst_vec,
@@ -1895,8 +1915,9 @@ pub(crate) fn emit(
                         state.register(result.value, result.definition_site, result.scalar_type)?;
                     state.registers[f64_out.0 as usize].class = reg_keys.float64_class;
                     let live_reg = if reg_keys.uses_float64() {
-                        vec_operands.push(f64_out);
-                        state.emit(kind, key, &vec_operands, provenance)?;
+                        vec_operands[vec_operand_len] = f64_out;
+                        vec_operand_len += 1;
+                        state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                         f64_out
                     } else {
                         let dst_vec = alloc_vec_scratch(
@@ -1905,8 +1926,9 @@ pub(crate) fn emit(
                             result.scalar_type,
                             dst_operand_index,
                         )?;
-                        vec_operands.push(dst_vec);
-                        state.emit(kind, key, &vec_operands, provenance)?;
+                        vec_operands[vec_operand_len] = dst_vec;
+                        vec_operand_len += 1;
+                        state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                         state.emit(
                             SelectedInstructionKind::Vector128ToFloat64,
                             reg_keys
@@ -1939,8 +1961,9 @@ pub(crate) fn emit(
                     result.scalar_type,
                     dst_operand_index,
                 )?;
-                vec_operands.push(dst_vec);
-                state.emit(kind, key, &vec_operands, provenance)?;
+                vec_operands[vec_operand_len] = dst_vec;
+                vec_operand_len += 1;
+                state.emit(kind, key, &vec_operands[..vec_operand_len], provenance)?;
                 let output =
                     state.register(result.value, result.definition_site, result.scalar_type)?;
                 let (to_kind, to_key) = reg_keys.vec_to_gpr_for(result.scalar_type);
@@ -2008,15 +2031,18 @@ fn propagate_float64_fp_uses_csr<T>(
     for candidate_index in 0..candidate_count {
         reverse_offsets[candidate_index + 1] += reverse_offsets[candidate_index];
     }
-    let mut reverse_cursors = reverse_offsets[..candidate_count].to_vec();
+    // Scatter directly using `reverse_offsets[param_slot]` as write cursors, then
+    // shift right by one to restore CSR bucket bounds without a separate cursor vec.
     let mut reverse_args = vec![0usize; valid_edge_count];
     for &(arg_slot, param_slot) in binding_edges {
         if !is_unsupported(&candidates[arg_slot]) && !is_unsupported(&candidates[param_slot]) {
-            let write_slot = reverse_cursors[param_slot];
+            let write_slot = reverse_offsets[param_slot];
             reverse_args[write_slot] = arg_slot;
-            reverse_cursors[param_slot] = write_slot + 1;
+            reverse_offsets[param_slot] = write_slot + 1;
         }
     }
+    reverse_offsets.copy_within(0..candidate_count, 1);
+    reverse_offsets[0] = 0;
     let mut worklist = Vec::new();
     for (candidate_index, candidate) in candidates.iter().enumerate() {
         if !is_unsupported(candidate) && has_fp_use(candidate) {
@@ -2795,5 +2821,35 @@ mod tests {
         assert!(candidates[2].0);
         assert!(!candidates[3].0);
         assert!(!candidates[4].0);
+    }
+
+    #[test]
+    fn csr_backward_fp_use_propagation_handles_multi_fan_in_and_empty_buckets() {
+        // Empty buckets (0, 2, 5) interspersed with multi-fan-in buckets (3, 6) and
+        // an unsupported node (4) verify in-place CSR cursor restoration.
+        let mut candidates = vec![
+            (false, false), // 0: empty bucket, reached from 3
+            (false, false), // 1: empty bucket, reached from 3
+            (false, false), // 2: unreachable isolated
+            (false, false), // 3: reached from 6 (fan-in from 0, 1)
+            (false, true),  // 4: unsupported barrier
+            (false, false), // 5: feeds 4 only -> stays false
+            (true, false),  // 6: seeded (fan-in from 3, 4)
+        ];
+        let binding_edges = [(5, 4), (0, 3), (4, 6), (1, 3), (3, 6)];
+        propagate_float64_fp_uses_csr(
+            &binding_edges,
+            &mut candidates,
+            |candidate| candidate.1,
+            |candidate| candidate.0,
+            |candidate| candidate.0 = true,
+        );
+        assert!(candidates[0].0);
+        assert!(candidates[1].0);
+        assert!(!candidates[2].0);
+        assert!(candidates[3].0);
+        assert!(!candidates[4].0);
+        assert!(!candidates[5].0);
+        assert!(candidates[6].0);
     }
 }
