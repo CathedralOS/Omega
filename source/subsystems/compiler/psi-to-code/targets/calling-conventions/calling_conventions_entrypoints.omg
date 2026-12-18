@@ -226,6 +226,18 @@ public machine cc_physical_arrival(
     |pe|::physical_arrival(pkg)
 }
 
+public machine cc_linux_riscv64_entry_plan(
+) -> |pe|::ProcessEntryPlan {
+    |pe|::linux_riscv64_entry_plan()
+}
+
+public machine cc_adapter_register_view_name(
+    reg: |na|::MachineRegister,
+    size: u8
+) -> @[u8] {
+    |voc|::adapter_register_view_name(reg, size)
+}
+
 public machine cc_reg_eq(
     a: |na|::MachineRegister,
     b: |na|::MachineRegister

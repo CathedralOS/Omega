@@ -175,6 +175,36 @@ public machine test_vocabulary_shapes_clobbers_and_state_plan(
     assert_true(|voc|::link_register(|tp|::ARCH_AARCH64).some);
     assert_true(|voc|::indirect_result_return_register(|tp|::ARCH_X86_64).some);
 
+    // RISC-V 64 LP64D & Linux syscall vocabulary, clobbers, register views, and state plan.
+    assert_true(|voc|::policy_architecture(|voc|::POLICY_RISCV_LP64D) == |tp|::ARCH_RISCV64);
+    assert_true(|voc|::policy_architecture(|voc|::POLICY_LINUX_SYSCALL_RISCV64) == |tp|::ARCH_RISCV64);
+    assert_true(|voc|::policy_for_program_entry_convention(|voc|::ENTRY_CONV_RISCV_LP64D) == |voc|::POLICY_RISCV_LP64D);
+    assert_true(|voc|::policy_matches_program_entry_convention(|voc|::POLICY_RISCV_LP64D, |voc|::ENTRY_CONV_RISCV_LP64D));
+    assert_true(|voc|::policy_native_for_target(|tp|::target_linux_riscv64()) == |voc|::POLICY_RISCV_LP64D);
+    assert_true(|voc|::policy_native_for_target(|tp|::native_target(|tp|::ARCH_RISCV64, |tp|::FMT_MACHO, 8u64, 8u64)) == |voc|::POLICY_NONE);
+    assert_true(|voc|::policy_native_syscall_for_target(|tp|::target_linux_riscv64()) == |voc|::POLICY_LINUX_SYSCALL_RISCV64);
+    assert_true(|voc|::integer_result(|tp|::PROFILE_LINUX_RISCV64, 8).words == 1);
+    assert_true(|voc|::integer_result(|tp|::PROFILE_LINUX_RISCV64, 16).words == 2);
+    assert_true(|voc|::integer_result(|tp|::PROFILE_LINUX_RISCV64, 17).indirect);
+    assert_true(|voc|::requires_distinct_address_scratch(|tp|::ARCH_RISCV64));
+    let rv_lr: |voc|::OptMachineRegister = |voc|::link_register(|tp|::ARCH_RISCV64);
+    assert_true(rv_lr.some && |voc|::reg_eq(rv_lr.reg, |na|::reg_riscv_x(1u8)));
+    let rv_cb_scratch: |voc|::OptMachineRegister = |voc|::policy_callback_field_scratch(|voc|::POLICY_RISCV_LP64D);
+    assert_true(rv_cb_scratch.some && |voc|::reg_eq(rv_cb_scratch.reg, |na|::reg_riscv_x(5u8)));
+    assert_true(|voc|::is_vector_register(|na|::reg_riscv_f(0u8)));
+    assert_true(!|voc|::is_vector_register(|na|::reg_riscv_x(10u8)));
+    assert_true(|tp|::bytes_eq(|cc_ep|::cc_adapter_register_view_name(|na|::reg_riscv_x(31u8), 8u8), "x31"));
+    assert_true(|tp|::bytes_eq(|cc_ep|::cc_adapter_register_view_name(|na|::reg_riscv_f(10u8), 8u8), "f10"));
+    assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: |voc|::REGIME_RISCV64, exception_level: 0u8 }) == |tp|::ARCH_RISCV64);
+    let rv_clob_n: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_RISCV_LP64D, @mutable bufs.clobbers[..]);
+    assert_true(rv_clob_n == 36u64);
+    assert_true(|voc|::register_set_contains(@bufs.clobbers[0u64..rv_clob_n], |na|::reg_riscv_x(1u8)));
+    assert_true(|voc|::register_set_contains(@bufs.clobbers[0u64..rv_clob_n], |na|::reg_riscv_f(31u8)));
+    assert_true(!|voc|::register_set_contains(@bufs.clobbers[0u64..rv_clob_n], |na|::reg_riscv_x(8u8)));
+    assert_true(!|voc|::register_set_contains(@bufs.clobbers[0u64..rv_clob_n], |na|::reg_riscv_f(8u8)));
+    let rv_sys_n: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_LINUX_SYSCALL_RISCV64, @mutable bufs.clobbers[..]);
+    assert_true(rv_sys_n == 7u64 && |voc|::reg_eq(bufs.clobbers[0u64], |na|::reg_riscv_x(10u8)) && |voc|::reg_eq(bufs.clobbers[6u64], |na|::reg_riscv_x(17u8)));
+
     // StatePlan opportunistic vector register permission and encoding.
     let sp: |voc|::StatePlan = |pe|::process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 });
     assert_true(|voc|::state_plan_permits_opportunistic_vector_registers(sp));
@@ -218,6 +248,9 @@ public machine test_vocabulary_shapes_clobbers_and_state_plan(
     };
     assert_true(wr.some);
     assert_true(enc_buf[0u64] == 1u8);
+    let rv_sp: |voc|::StatePlan = |pe|::process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_RISCV64, exception_level: 0u8 });
+    assert_true(!|voc|::state_plan_permits_opportunistic_vector_registers(rv_sp));
+    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, rv_sp).ok && enc_buf[0u64] == 6u8);
 }
 
 public machine test_aggregate_sum_layouts_and_unwind(
@@ -388,6 +421,14 @@ public machine test_host_operations_idt_gate_and_process_entry(
     assert_true(lx.entry_control.immediate == 231u16 && lx.stack_alignment == 16u16);
     let la: |pe|::ProcessEntryPlan = |pe|::linux_arm64_entry_plan();
     assert_true(la.entry_control.immediate == 94u16 && la.stack_alignment == 16u16);
+    let arr_rv: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_LINUX_RISCV64);
+    assert_true(arr_rv.valid && arr_rv.calling_convention == |voc|::ENTRY_CONV_RISCV_LP64D && arr_rv.policy == |voc|::POLICY_RISCV_LP64D && arr_rv.parameter_count == 1u8
+        && arr_rv.has_result && arr_rv.replay_kind == |pe|::REPLAY_LINUX_RISCV64);
+    let lrv: |pe|::ProcessEntryPlan = |cc_ep|::cc_linux_riscv64_entry_plan();
+    assert_true(lrv.policy == |voc|::POLICY_RISCV_LP64D && lrv.entry_control.immediate == 94u16 && |voc|::reg_eq(
+        lrv.entry_control.number_register,
+        |na|::reg_riscv_x(17u8)
+    ) && |voc|::reg_eq(lrv.result_location.register, |na|::reg_riscv_x(10u8)) && lrv.state.initial_regime.kind == |voc|::REGIME_RISCV64);
 
     let dom: [u8; 20] = "omega.test.call-plan";
     let locs: [|voc|::ValueLocation; 2] = [lx.parameter_location, lx.result_location];

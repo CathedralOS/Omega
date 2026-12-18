@@ -11,6 +11,7 @@ public const REPLAY_LINUX_X86_64: u8 = 2u8;
 public const REPLAY_LINUX_ARM64: u8 = 3u8;
 // Initial tape entry has no caller to clobber.
 public const REPLAY_ALPHA: u8 = 4u8;
+public const REPLAY_LINUX_RISCV64: u8 = 5u8;
 
 public data PhysicalArrival [copy] {
     valid: bool;
@@ -37,7 +38,12 @@ public data ProcessEntryPlan [copy] {
 public machine process_entry_state_plan(
     initial_regime: |voc|::MachineRegime
 ) -> |voc|::StatePlan {
-    let permitted: u16 = |voc|::mstate_bit(|voc|::MSTATE_GENERAL_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_VECTOR_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
+    let permitted: u16 = match initial_regime.kind == |voc|::REGIME_RISCV64 {
+        true ->
+            |voc|::mstate_bit(|voc|::MSTATE_GENERAL_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER),
+        false ->
+            |voc|::mstate_bit(|voc|::MSTATE_GENERAL_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_VECTOR_REGISTERS) | |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE)
+    };
     |voc|::StatePlan {
         initial_regime: initial_regime,
         interrupted_state: |voc|::mstate_set_empty(),
@@ -64,7 +70,7 @@ machine int64_shape(
     |voc|::shape_integer(8u32, 8u16)
 }
 
-// O(1) lookup of all 13 closed `ProgramEntryPhysicalContractPackage` arrival rows.
+// O(1) lookup of all 14 closed `ProgramEntryPhysicalContractPackage` arrival rows.
 public machine physical_arrival(
     pkg: u8
 ) -> PhysicalArrival {
@@ -240,6 +246,19 @@ public machine physical_arrival(
                 replay_kind: REPLAY_ALPHA,
                 has_entry_stack_closure: false
             },
+        // ENTRY_PKG_LINUX_RISCV64 = 14
+        14u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_RISCV_LP64D,
+                policy: |voc|::POLICY_RISCV_LP64D,
+                parameter_count: 1u8,
+                parameter_shapes: [addr, z, z, z],
+                has_result: true,
+                result_shape: i32s,
+                replay_kind: REPLAY_LINUX_RISCV64,
+                has_entry_stack_closure: false
+            },
         _ ->
             PhysicalArrival {
                 valid: false,
@@ -286,5 +305,22 @@ public machine linux_arm64_entry_plan(
             immediate: 94u16
         },
         state: process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_AARCH64_A64, exception_level: 0u8 })
+    }
+}
+
+public machine linux_riscv64_entry_plan(
+) -> ProcessEntryPlan {
+    ProcessEntryPlan {
+        policy: |voc|::POLICY_RISCV_LP64D,
+        parameter_location: |voc|::loc_stack(0u32, 0u32, 8u32, 8u16),
+        result_location: |voc|::loc_register(|na|::reg_riscv_x(10u8), 0u32, 4u32),
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_SUPERVISOR_CALL,
+            number_register: |na|::reg_riscv_x(17u8),
+            immediate: 94u16
+        },
+        state: process_entry_state_plan(|voc|::MachineRegime { kind: |voc|::REGIME_RISCV64, exception_level: 0u8 })
     }
 }
