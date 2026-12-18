@@ -1,13 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 126 116" width="126" height="116" role="img" aria-label="Compiler Status">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 126 116" width="126" height="116" role="img" aria-label="Discord">
 <defs>
 <linearGradient id="sg-stone" x2="0" y2="1"><stop stop-color="#29344a"/><stop offset="1" stop-color="#131a29"/></linearGradient>
 <linearGradient id="sg-plaque" x2="0" y2="1"><stop stop-color="#222c40"/><stop offset="1" stop-color="#111724"/></linearGradient>
 <linearGradient id="sg-ruby" x1="0" y1="0" x2="0.6" y2="1"><stop stop-color="#e3395d"/><stop offset="1" stop-color="#751232"/></linearGradient>
 <radialGradient id="sg-ivory" cx="45%" cy="35%" r="65%"><stop offset="0" stop-color="#ffffff"/><stop offset="0.55" stop-color="#fff4d4"/><stop offset="1" stop-color="#e3be82"/></radialGradient>
 <radialGradient id="sg-gold" cx="40%" cy="30%" r="70%"><stop offset="0" stop-color="#fff9c4"/><stop offset="0.45" stop-color="#ffd252"/><stop offset="1" stop-color="#d47d1c"/></radialGradient>
-<radialGradient id="sg-amber" cx="45%" cy="35%" r="65%"><stop offset="0" stop-color="#ffe78a"/><stop offset="0.55" stop-color="#f29d2e"/><stop offset="1" stop-color="#a84818"/></radialGradient>
-<radialGradient id="sg-emerald" cx="42%" cy="32%" r="68%"><stop offset="0" stop-color="#a8f5a6"/><stop offset="0.45" stop-color="#2ec28b"/><stop offset="1" stop-color="#0f665a"/></radialGradient>
-<radialGradient id="sg-crimson" cx="40%" cy="32%" r="68%"><stop offset="0" stop-color="#ff8588"/><stop offset="0.45" stop-color="#e83553"/><stop offset="1" stop-color="#851133"/></radialGradient>
 <radialGradient id="sg-sun" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff5c0" stop-opacity="0.22"/><stop offset="1" stop-color="#fff5c0" stop-opacity="0"/></radialGradient>
 <clipPath id="lancet"><path d="M12 85V62Q12 30 63 10Q114 30 114 62V85Z"/></clipPath>
 </defs>
@@ -47,19 +44,18 @@
 </g>
 <!-- Subject constructed of backlit leaded glass -->
 <g transform="translate(63 54)">
-  <!-- Gold outer shield frame -->
-  <path d="M0 -25 L26 -17 L23 5 L0 26 L-23 5 L-26 -17 Z" fill="url(#sg-gold)" stroke="#080b16" stroke-width="2.6"/>
-  <!-- Faceted emerald stained-glass quarters -->
-  <path d="M0 -19 L20 -13 L18 3 L0 20 L-18 3 L-20 -13 Z" fill="url(#sg-emerald)" stroke="#080b16" stroke-width="2.2"/>
-  <path d="M0 -19 V20 M-19 -4 H19" stroke="#080b16" stroke-width="1.4" opacity="0.45"/>
-  <!-- Bold leaded ivory glass checkmark -->
-  <path d="M-13 0 L-4 9 L14 -10 L18 -5 L-4 17 L-17 4 Z" fill="url(#sg-ivory)" stroke="#080b16" stroke-width="2.3"/>
+  <!-- Ivory glass Discord emblem with a gold rim and two blue panes. -->
+  <defs><path id="discord" d="M-20 -16Q-14 -19 -7 -20L-5 -16.5Q0 -17.2 5 -16.5L7 -20Q14 -19 20 -16Q30 -2 29 12Q23 17 15 20L11 14L16 11Q0 18 -16 11L-11 14L-15 20Q-23 17 -29 12Q-30 -2 -20 -16Z"/></defs>
+  <use href="#discord" fill="none" stroke="#080b16" stroke-width="6.6"/>
+  <use href="#discord" fill="url(#sg-ivory)" stroke="url(#sg-gold)" stroke-width="2.6"/>
+  <ellipse cx="-10" cy="1" rx="5.1" ry="6" fill="#293b86" stroke="#080b16" stroke-width="2.1"/>
+  <ellipse cx="10" cy="1" rx="5.1" ry="6" fill="#293b86" stroke="#080b16" stroke-width="2.1"/>
 </g>
 <!-- Gold inner tracery rim -->
 <path d="M12 85V62Q12 30 63 10Q114 30 114 62V85Z" fill="none" stroke="#e8bd6b" stroke-width="1.35"/>
 <!-- Bottom stone sill plaque -->
 <path d="M3 84H123V110L119 114H7L3 110Z" fill="url(#sg-plaque)" stroke="#506485" stroke-width="1.15"/>
 <path d="M7 86H119M7 111.5H119" fill="none" stroke="#e8bd6b" stroke-width="0.9" opacity="0.85"/>
-<text x="63" y="102.5" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="11.6" font-weight="700" letter-spacing="1.5" fill="#faf0d7">STATUS</text>
+<text x="63" y="102.5" text-anchor="middle" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="11.6" font-weight="700" letter-spacing="1.5" fill="#faf0d7">DISCORD</text>
 </g>
 </svg>

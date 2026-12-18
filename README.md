@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-<a href="wiki/language_guide/language_guide.md#gh-dark-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-dark.svg" width="126"></a><a href="wiki/language_guide/language_guide.md#gh-light-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-light.svg" width="126"></a>&nbsp;<a href="wiki/README.md#gh-dark-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-dark.svg" width="126"></a><a href="wiki/README.md#gh-light-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-light.svg" width="126"></a>&nbsp;<a href="samples#gh-dark-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-dark.svg" width="126"></a><a href="samples#gh-light-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-light.svg" width="126"></a>&nbsp;<a href="https://cathedralos.github.io/Omega/status/#gh-dark-mode-only"><img alt="Compiler Status" src="wiki/assets/readme/nav-status-dark.svg" width="126"></a><a href="https://cathedralos.github.io/Omega/status/#gh-light-mode-only"><img alt="Compiler Status" src="wiki/assets/readme/nav-status-light.svg" width="126"></a>&nbsp;<a href="https://cathedralos.github.io/Omega/benchmarks/#gh-dark-mode-only"><img alt="Benchmarks" src="wiki/assets/readme/nav-metrics-dark.svg" width="126"></a><a href="https://cathedralos.github.io/Omega/benchmarks/#gh-light-mode-only"><img alt="Benchmarks" src="wiki/assets/readme/nav-metrics-light.svg" width="126"></a>&nbsp;<a href="tools/vscode-omega/README.md#gh-dark-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-dark.svg" width="126"></a><a href="tools/vscode-omega/README.md#gh-light-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-light.svg" width="126"></a>
+<a href="wiki/language_guide/language_guide.md#gh-dark-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-dark.svg" width="126"></a><a href="wiki/language_guide/language_guide.md#gh-light-mode-only"><img alt="Language Guide" src="wiki/assets/readme/nav-guide-light.svg" width="126"></a>&nbsp;<a href="wiki/README.md#gh-dark-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-dark.svg" width="126"></a><a href="wiki/README.md#gh-light-mode-only"><img alt="Specification" src="wiki/assets/readme/nav-spec-light.svg" width="126"></a>&nbsp;<a href="samples#gh-dark-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-dark.svg" width="126"></a><a href="samples#gh-light-mode-only"><img alt="Examples" src="wiki/assets/readme/nav-samples-light.svg" width="126"></a>&nbsp;<a href="https://discord.gg/hsR8RpnDKu"><img alt="Discord" src="wiki/assets/readme/nav-discord-dark.svg#gh-dark-mode-only" width="126"><img alt="Discord" src="wiki/assets/readme/nav-discord-light.svg#gh-light-mode-only" width="126"></a>&nbsp;<a href="https://cathedralos.github.io/Omega/benchmarks/#gh-dark-mode-only"><img alt="Benchmarks" src="wiki/assets/readme/nav-metrics-dark.svg" width="126"></a><a href="https://cathedralos.github.io/Omega/benchmarks/#gh-light-mode-only"><img alt="Benchmarks" src="wiki/assets/readme/nav-metrics-light.svg" width="126"></a>&nbsp;<a href="tools/vscode-omega/README.md#gh-dark-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-dark.svg" width="126"></a><a href="tools/vscode-omega/README.md#gh-light-mode-only"><img alt="IDE Extension" src="wiki/assets/readme/nav-vscode-light.svg" width="126"></a>
 </p>
 
 Omega is a systems language built around explicit state machines, mathematical proofs, and ownership of memory and resources. Its design aims to rule out classes of bugs while delivering C-level performance.
@@ -20,17 +20,16 @@ Omega is built for software where performance matters, security is crucial, and 
 
 Its first major application is **[Cathedral](https://github.com/CathedralOS/Cathedral)**, an operating system being developed alongside the language. Cathedral applies the design to kernel problems: managing memory, controlling hardware, and running untrusted software.
 
-Additionally, Omega can serve as a native language, interpreted language, or embeded scripted language:
-- `omega build <target.omg>` to build a native application
-- `omega run <target.omg>` to lower the Product to Psi and interpret it, or `omega run <program.psi>` to interpret saved Psi under the [standalone contract](wiki/spec/build/embedding.md#standalone-interpretation) ([CLI implementation status](source-rust/application/README.md#command-surface))
-- Pull in Omega as a package to embed it as a scripting language
+You can compile Omega programs to native code, run them in the interpreter, or embed Omega in another application.
 
-**Pre-Alpha.** The Rust compiler is under active development. The language
-design is ahead of its implementation; native support is not finished. ([Contributing](#development))
+- `omega build <target.omg>` builds a native application.
+- `omega run <target.omg>` compiles the program to Psi and runs it in the interpreter.
+- `omega run <program.psi>` runs a saved Psi file. See the [standalone execution contract](wiki/spec/build/embedding.md#standalone-interpretation) and [CLI reference](source-rust/application/README.md#command-surface).
+- To use Omega as a scripting language, add it as a package to your application.
 
 ### Quick install
 
-Prebuilt experimental bundles include the compiler and bundled library — no Rust toolchain or external C linker required:
+The Omega package includes the compiler and standard library. You don’t need Rust or an external C linker.
 
 ```sh
 # macOS (Apple Silicon) and Linux (x64 / ARM64)
@@ -513,9 +512,9 @@ interpreter. Use `--emit-psi` to save a portable `.psi` file for a later invocat
 
 Psi is the portable output of source checking. A consumer reuses the checks a
 trusted compiler made on that exact artifact; the interpreter enforces
-operation safety and installed host permissions. When an artifact may run, and
-what future untrusted interpretation requires, are defined in the
-[product contract](wiki/spec/terminal-psi/product.md#publication-and-separate-consumption).
+operation safety and installed host permissions. The
+[product contract](wiki/spec/terminal-psi/product.md#publication-and-separate-consumption)
+defines which artifacts the interpreter accepts and what it must trust.
 The [Build test comparison contract](wiki/spec/build/testing.md#comparing-native-and-psi-tests)
 covers termination, stdout, stderr and outputs declared by the test.
 The compiler's transformations are still trusted; native/Psi agreement covers
@@ -531,11 +530,6 @@ implementation.
   <img alt="Part III — Development" src="wiki/assets/readme/part-development-dark.svg#gh-dark-mode-only" width="900"><img alt="Part III — Development" src="wiki/assets/readme/part-development-light.svg#gh-light-mode-only" width="900">
 </p>
 
-Current work puts finishing the Rust compiler ahead of self-hosting and the
-bootstrap. The [compiler board](TASKS.md),
-[optimizer board](TASKS_OPTIMIZER.md), and
-[completion criteria](wiki/drafts/reference/rust_compiler_completion.md) describe the work.
-
 Read [repository conventions](AGENTS.md#conventions-and-workflow) before changing
 code. [Local testing](wiki/development/testing.md) covers focused checks and supported
 development hosts.
@@ -547,21 +541,19 @@ development hosts.
 | Learn the language | [Language guide](wiki/language_guide/language_guide.md) |
 | Look up an exact rule | [Language and toolchain specification](wiki/README.md) |
 | Explore programs and library code | [Samples](samples) · [Bundled library](source/library) |
-| Work on the current compiler | [Rust implementation](source-rust/README.md) |
+| Work on the Rust compiler | [Rust implementation](source-rust/README.md) |
 | Read the self-hosted compiler sources | [Product source](source/README.md) |
 | Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
 | Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
 
 ### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
-Published experimental bundles do not require Rust or a native linker.
-
 - **macOS (Apple Silicon) and Linux (x64 / ARM64):** `brew install cathedralos/omega/omega`
 - **Windows x64 (WinGet):** `winget install CathedralOS.Omega`
 - **Direct archives (all four hosts):** [GitHub Releases](https://github.com/CathedralOS/Omega/releases)
 
 See [installation, a first native program, and upgrades](wiki/installation.md)
-for supported hosts, checksum verification, and a working native Hello World. Initial releases are unsigned and experimental.
+for supported hosts, checksum verification, and a working native Hello World.
 
 ### Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 
@@ -601,8 +593,7 @@ extra host access and publish no companion outputs. A changed build policy
 still needs ordinary package acceptance.
 
 For a full application, start with the [CLI example](samples/programs/basics/cli_mvp/README.md).
-Its instructions separate the intended result from current compiler
-limitations. The [command-line contract](wiki/spec/build/command_line.md) defines
+The [command-line contract](wiki/spec/build/command_line.md) defines
 subsystem routing, optional source rewriting and independent validator selection.
 
 ### License &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
