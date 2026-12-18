@@ -2,16 +2,16 @@
 // `file_publication.omg`, `temporary_directory.omg`, `bound_directory.omg`,
 // `lock_file.omg`) mirroring `source-rust/foundation/filesystem/` tests.
 
-use directory_mappings.omg as dm;
-use filesystem_entrypoints.omg as fsep;
-use record_file.omg as rf;
-use file_publication.omg as fp;
-use temporary_directory.omg as td;
-use bound_directory.omg as bd;
-use lock_file.omg as lf;
-use capability_and_custody.omg as cap;
-use windows_capability.omg as wcap;
-use host_capability.omg as host_cap;
+use directories/directory_mappings.omg as dm;
+use filesystem.omg as fsep;
+use files/record_file.omg as rf;
+use files/file_publication.omg as fp;
+use directories/temporary_directory.omg as td;
+use directories/bound_directory.omg as bd;
+use files/lock_file.omg as lf;
+use capabilities/capability_and_custody.omg as cap;
+use capabilities/windows_capability.omg as wcap;
+use capabilities/host_capability.omg as host_cap;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 
 public trait FilesystemTests {

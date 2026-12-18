@@ -1,15 +1,24 @@
-// Canonical package entrypoints wiring all nine sibling modules of
-// `source/foundation/filesystem`.
+// Entrypoint for `source/foundation/filesystem` (`platform_custody`).
+//
+// Directory map:
+// - `capabilities/`: custody policies (`capability_and_custody.omg`), live OS
+//   host adapter (`host_capability.omg`), and Windows NT capability policy
+//   (`windows_capability.omg`)
+// - `directories/`: bound directory containment (`bound_directory.omg`),
+//   guest-to-host mount mappings (`directory_mappings.omg`), and scratch
+//   directory naming (`temporary_directory.omg`)
+// - `files/`: atomic file publication (`file_publication.omg`), lock files
+//   (`lock_file.omg`), and record file staging (`record_file.omg`)
 
-use bound_directory.omg as bd;
-use capability_and_custody.omg as cap;
-use directory_mappings.omg as dm;
-use file_publication.omg as fp;
-use host_capability.omg as hc;
-use lock_file.omg as lf;
-use record_file.omg as rf;
-use temporary_directory.omg as td;
-use windows_capability.omg as wc;
+use capabilities/capability_and_custody.omg as cap;
+use capabilities/host_capability.omg as hc;
+use capabilities/windows_capability.omg as wc;
+use directories/bound_directory.omg as bd;
+use directories/directory_mappings.omg as dm;
+use directories/temporary_directory.omg as td;
+use files/file_publication.omg as fp;
+use files/lock_file.omg as lf;
+use files/record_file.omg as rf;
 
 public machine plan_bound_parent(
     relative: @[u8],

@@ -5,7 +5,7 @@ use {compiler_facade}/compiler.omg as facade;
 use {omega_arena}/handles/handle_set.omg as handles;
 use {bounded_process}/bounded_process.omg as bounded;
 use {bounded_process_capture_and_syscalls}/capture_and_syscalls.omg as capture;
-use {platform_custody}/bound_directory.omg as directory;
+use {platform_custody}/directories/bound_directory.omg as directory;
 use {omega_worker_host}/worker_host.omg as workers;
 use {cli_command_policies}/policy.omg as commands;
 use {cli_inspection}/inspection.omg;

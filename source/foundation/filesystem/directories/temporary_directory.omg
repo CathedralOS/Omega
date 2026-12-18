@@ -1,7 +1,7 @@
 // Per-invocation scratch directory naming (`omega-<purpose>-<pid>-<seq>`).
 // Mirrors `source-rust/foundation/filesystem/temporary_directory.rs` 1:1.
 
-use record_file.omg as rf;
+use files/record_file.omg as rf;
 
 public const TEMP_DIR_OK: u8 = 0u8;
 public const TEMP_DIR_ERR_INVALID_PURPOSE: u8 = 1u8;
