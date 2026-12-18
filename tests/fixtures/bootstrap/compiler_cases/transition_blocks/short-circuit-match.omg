@@ -1,0 +1,30 @@
+machine bump(counter: @mutable u8) -> bool {
+    $counter = $counter +% 1u8;
+    true
+}
+
+machine evaluate(flag: bool) -> u8 {
+    transition flag {
+        true -> {
+            mutable count: u8 = 0u8;
+            let first: u8 = match false && bump(@mutable count) {
+                true -> 1u8,
+                _ -> 20u8
+            };
+            let second: u8 = match true || bump(@mutable count) {
+                true -> 22u8,
+                _ -> 2u8
+            };
+            let third: u8 = match !(count != 0u8) {
+                true -> first +% second,
+                _ -> 9u8
+            };
+            third
+        },
+        _ -> 7u8
+    }
+}
+
+machine main() -> u8 {
+    evaluate(true)
+}

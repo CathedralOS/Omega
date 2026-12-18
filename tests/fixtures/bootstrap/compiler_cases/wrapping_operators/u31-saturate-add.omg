@@ -1,0 +1,7 @@
+machine apply(left: u31, right: u31) -> u31 { left +| right }
+machine main() -> u8 {
+    match (apply(2147483640u31, 100u31) == 2147483647u31) && (apply(1000u31, 42u31) == 1042u31) {
+        true -> 42,
+        _ -> 7
+    }
+}

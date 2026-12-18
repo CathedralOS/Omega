@@ -1,0 +1,9 @@
+machine apply(left: u32, right: u32) -> u32 { left *| right }
+machine main() -> u8 {
+    match (apply(70000u32, 70000u32) == 4294967295u32) &&
+        (apply(4294967295u32, 4294967295u32) == 4294967295u32) &&
+        (apply(60000u32, 60000u32) == 3600000000u32) {
+        true -> 42,
+        _ -> 7
+    }
+}
