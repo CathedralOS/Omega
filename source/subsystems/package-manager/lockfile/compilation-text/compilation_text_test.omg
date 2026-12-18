@@ -1222,3 +1222,137 @@ public machine test_unified_compilation_text_entrypoints()
     assert_true(ok_idx.valid && ok_idx.value == 42u64);
     assert_true(!bad_idx.valid);
 }
+
+machine fill_slice_bindings_and_perms_loop(
+    bindings: @mutable [|ct|::SemanticBindingRow],
+    perms: @mutable [|ct|::PermissionRow],
+    binding_count: u64,
+    idx: u64
+)
+    requires binding_count <= 24u64 && binding_count <= bindings.length && perms.length >= 48u64 && idx <= binding_count
+    terminates by binding_count - idx
+{
+    transition (idx >= binding_count) {
+        true -> {},
+        false -> {
+            let p_off: u64 = idx * 2u64;
+            bindings[idx] = |ct|::SemanticBindingRow {
+                role_tag: idx % 4u64,
+                owner_hi: 1u64,
+                owner_lo: idx + 10u64,
+                has_plan: true,
+                perm_offset: p_off,
+                perm_count: 2u64
+            };
+            perms[p_off] = |ct|::PermissionRow {
+                requirement_id: (idx * 10u64) + 1u64,
+                class_count: 1u64,
+                class0: 0u64,
+                class1: 0u64,
+                class2: 0u64
+            };
+            perms[p_off + 1u64] = |ct|::PermissionRow {
+                requirement_id: (idx * 10u64) + 2u64,
+                class_count: 2u64,
+                class0: 1u64,
+                class1: 3u64,
+                class2: 0u64
+            };
+            fill_slice_bindings_and_perms_loop(bindings, perms, binding_count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_lower_hex_80_loop(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires buf.length >= 80u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition (idx >= 40u64) {
+        true -> {},
+        false -> {
+            buf[idx * 2u64] = 97u8; // 'a' (10)
+            buf[(idx * 2u64) + 1u64] = 53u8; // '5' (5) -> 0xa5 = 165
+            fill_lower_hex_80_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_validate_compilation_record_in_slice_and_large_hex()
+    satisfies CompilationTextTests::run
+    crashes? Trap
+{
+    // 80 lowercase hex bytes -> 40 decoded bytes (> legacy 64/32-byte cap)
+    mutable hex80: [u8; 80];
+    fill_lower_hex_80_loop(@mutable hex80[..], 0u64);
+    mutable out40: [u8; 40];
+    mutable hex_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 128u64, remaining_elements: 16u64 };
+
+    let dec_ok: |ct|::DecodeHexOutcome = |entry|::decode_lower_hex_bytes_into(@hex80[..], @mutable out40[..], @mutable hex_budget);
+    assert_true(dec_ok.status == |ct|::COMP_OK);
+    assert_true(dec_ok.byte_count == 40u64);
+    assert_true(out40[0u64] == 165u8 && out40[39u64] == 165u8);
+    assert_true(hex_budget.remaining_owned_bytes == 88u64);
+
+    // Undersized out_buf (39 < 40) fails closed without touching budget
+    let dec_cap: |ct|::DecodeHexOutcome = |entry|::decode_lower_hex_bytes_into(@hex80[..], @mutable out40[0u64..39u64], @mutable hex_budget);
+    assert_true(dec_cap.status == |ct|::ERR_ALLOC_LIMIT);
+    assert_true(hex_budget.remaining_owned_bytes == 88u64);
+
+    // 24 semantic bindings and 48 permissions (> legacy 16-item cap) plus 80-byte native hex
+    mutable bindings: [|ct|::SemanticBindingRow; 24];
+    mutable perms: [|ct|::PermissionRow; 48];
+    fill_slice_bindings_and_perms_loop(@mutable bindings[..], @mutable perms[..], 24u64, 0u64);
+
+    let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
+        package_id: 77u64,
+        purpose: 0u64,
+        target_id: 3u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64
+    };
+    mutable rec_budget: |ct|::CompBudget = |ct|::CompBudget { remaining_owned_bytes: 65536u64, remaining_elements: 512u64 };
+    let rec_ok: |ct|::CompReadOutcome = |entry|::validate_compilation_record_in_slice(
+        2048u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @bindings[..],
+        24u64,
+        @perms[..],
+        true,
+        @hex80[..],
+        true,
+        @mutable out40[..],
+        @mutable rec_budget
+    );
+    assert_true(rec_ok.status == |ct|::COMP_OK);
+    assert_true(rec_ok.binding_count == 24u64);
+    assert_true(rec_ok.native_byte_count == 40u64);
+
+    // Failing native hex rolls back budget atomically
+    hex80[79u64] = 65u8; // uppercase 'A' invalid in canonical lowercase hex
+    let saved_owned: u64 = rec_budget.remaining_owned_bytes;
+    let saved_elems: u64 = rec_budget.remaining_elements;
+    let rec_bad: |ct|::CompReadOutcome = |entry|::validate_compilation_record_in_slice(
+        2048u64,
+        1u64,
+        2u64,
+        coords,
+        coords,
+        @bindings[..],
+        24u64,
+        @perms[..],
+        true,
+        @hex80[..],
+        true,
+        @mutable out40[..],
+        @mutable rec_budget
+    );
+    assert_true(rec_bad.status == |ct|::ERR_INVALID_FRAMING);
+    assert_true(rec_budget.remaining_owned_bytes == saved_owned);
+    assert_true(rec_budget.remaining_elements == saved_elems);
+}
