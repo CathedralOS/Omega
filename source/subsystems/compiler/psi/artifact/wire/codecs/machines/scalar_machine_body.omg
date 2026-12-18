@@ -5316,7 +5316,7 @@ machine field_source(
             let write: ScalarOperation = ops[end - 1];
             transition {
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> write.right,
-                local_constructor(write.kind) && write.left == place -> initializer(records, args, write, field, 0),
+                local_constructor(write.kind) && write.left == place -> initializer(records, args, write, field, write.argument_count),
                 direct_call(write.kind) || (local_record_operation(write.kind) && !local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD) ->
                     0,
                 _ -> field_source(records, args, ops, place, field, end - 1)
@@ -5331,19 +5331,19 @@ machine field_source(
         args: @[u64],
         op: ScalarOperation,
         field: u64,
-        index: u64
+        remaining: u64
     ) -> u64
-        requires index <= op.argument_count
-        terminates by op.argument_count - index
+        terminates by remaining
     {
+        let index: u64 = op.argument_count -| remaining;
         transition {
-            index == op.argument_count || op.argument_start >= args.length || index >= args.length - op.argument_start -> 0,
+            remaining == 0 || remaining > op.argument_count || op.argument_start >= args.length || index >= args.length - op.argument_start -> 0,
             _ -> {
                 let offset: u64 = op.constant_high +| scalar_position(records, op.record_arguments.first as u64, op.record_arguments.count as u64, index);
                 transition {
                     offset > field -> 0,
                     offset == field -> args[op.argument_start + index],
-                    _ -> initializer(records, args, op, field, index + 1)
+                    _ -> initializer(records, args, op, field, remaining - 1)
                 }
             }
         }
