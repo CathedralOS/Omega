@@ -722,79 +722,152 @@ public machine validate_specialized_run_boundary(
     }
 }
 
-// Cycle-safe recursive check mirroring `record_requires_explicit_disposal` in
-// `side_table_lowering/declarations.rs`. Returns `true` when the target record
+data PushChildrenResult [copy] {
+    hit_or_err: bool;
+    sp: u64;
+}
+
+data SweepOutcome [copy] {
+    hit: bool;
+    changed: bool;
+}
+
+// Cycle-safe tail-recursive iterative check mirroring `record_requires_explicit_disposal`
+// in `side_table_lowering/declarations.rs`. Returns `true` when the target record
 // is linear, carries cleanup, or transitively contains a child record/sum/array
-// element requiring explicit disposal.
-machine scan_disposal_children(
+// element requiring explicit disposal. Fails closed (`true`) on undersized scratch
+// or malformed child-edge spans.
+public machine record_requires_explicit_disposal_with_scratch(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
-    edge_index: u64,
-    edge_end: u64,
-    visiting: @mutable [bool],
-    fuel: u64
-) -> bool
-    requires records.length <= visiting.length
-    requires edge_index <= edge_end && edge_end <= child_edges.length
-    terminates by fuel
-{
-    transition fuel > 0u64 && edge_index < edge_end {
+    target_record_index: u64,
+    visited: @mutable [bool],
+    stack: @mutable [u64]
+) -> bool {
+    match target_record_index < records.length {
         false -> false,
-        true -> {
-            let child_record_index: u64 = child_edges[edge_index];
-            let child_needs_disposal: bool = match child_record_index < records.length {
-                true -> record_disposal_dfs(records, child_edges, child_record_index, visiting, fuel - 1u64),
-                false -> false
-            };
-            match child_needs_disposal {
-                true -> true,
-                false -> scan_disposal_children(records, child_edges, edge_index + 1u64, edge_end, visiting, fuel - 1u64)
+        true ->
+            match records.length <= visited.length && records.length <= stack.length {
+                false -> true,
+                true -> {
+                    clear_flags(visited, 0u64, records.length);
+                    visited[target_record_index] = true;
+                    stack[0u64] = target_record_index;
+                    dfs(records, child_edges, visited, stack, 1u64, records.length)
+                }
+            }
+    }
+
+    machine clear_flags(
+        buf: @mutable [bool],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = false;
+                clear_flags(buf, idx + 1u64, count)
             }
         }
     }
-}
 
-machine record_disposal_dfs(
-    records: @[RecordDisposalNode],
-    child_edges: @[u64],
-    record_index: u64,
-    visiting: @mutable [bool],
-    fuel: u64
-) -> bool
-    requires record_index < records.length
-    requires records.length <= visiting.length
-    terminates by fuel
-{
-    match fuel == 0u64 || visiting[record_index] {
-        true -> false,
-        false -> {
-            let node: RecordDisposalNode = records[record_index];
-            match node.is_linear || node.has_cleanup {
-                true -> true,
-                false ->
-                    match node.child_edge_count == 0u64 {
-                        true -> false,
-                        false -> {
-                            let edge_start: u64 = node.first_child_edge;
-                            match edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
-                                false -> false,
-                                true -> {
-                                    visiting[record_index] = true;
-                                    let needs_disposal: bool = scan_disposal_children(
-                                        records,
-                                        child_edges,
-                                        edge_start,
-                                        edge_start + node.child_edge_count,
-                                        visiting,
-                                        fuel - 1u64
-                                    );
-                                    visiting[record_index] = false;
-                                    needs_disposal
+    machine push_children(
+        records_len: u64,
+        child_edges: @[u64],
+        cur: u64,
+        end: u64,
+        visited: @mutable [bool],
+        stack: @mutable [u64],
+        sp: u64
+    ) -> PushChildrenResult
+        requires cur <= end && end <= child_edges.length
+        requires records_len <= visited.length && records_len <= stack.length && sp <= stack.length
+        ensures result.sp <= stack.length
+        terminates by end - cur
+    {
+        transition cur < end {
+            false -> PushChildrenResult { hit_or_err: false, sp: sp },
+            true -> {
+                let child_idx: u64 = child_edges[cur];
+                match child_idx < records_len {
+                    false -> push_children(records_len, child_edges, cur + 1u64, end, visited, stack, sp),
+                    true ->
+                        match visited[child_idx] {
+                            true -> push_children(records_len, child_edges, cur + 1u64, end, visited, stack, sp),
+                            false ->
+                                match sp < stack.length {
+                                    false -> PushChildrenResult { hit_or_err: true, sp: sp },
+                                    true -> {
+                                        visited[child_idx] = true;
+                                        stack[sp] = child_idx;
+                                        push_children(records_len, child_edges, cur + 1u64, end, visited, stack, sp + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine dfs(
+        records: @[RecordDisposalNode],
+        child_edges: @[u64],
+        visited: @mutable [bool],
+        stack: @mutable [u64],
+        sp: u64,
+        steps_remaining: u64
+    ) -> bool
+        requires records.length <= visited.length && records.length <= stack.length && sp <= stack.length
+        terminates by steps_remaining
+    {
+        match sp == 0u64 {
+            true -> false,
+            false ->
+                match steps_remaining == 0u64 {
+                    true -> true,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let record_index: u64 = stack[top];
+                        match record_index < records.length {
+                            false -> dfs(records, child_edges, visited, stack, top, steps_remaining - 1u64),
+                            true -> {
+                                let node: RecordDisposalNode = records[record_index];
+                                match node.is_linear || node.has_cleanup {
+                                    true -> true,
+                                    false ->
+                                        match node.child_edge_count == 0u64 {
+                                            true -> dfs(records, child_edges, visited, stack, top, steps_remaining - 1u64),
+                                            false -> {
+                                                let edge_start: u64 = node.first_child_edge;
+                                                match edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                                                    false -> true,
+                                                    true -> {
+                                                        let pushed: PushChildrenResult = push_children(
+                                                            records.length,
+                                                            child_edges,
+                                                            edge_start,
+                                                            edge_start + node.child_edge_count,
+                                                            visited,
+                                                            stack,
+                                                            top
+                                                        );
+                                                        match pushed.hit_or_err {
+                                                            true -> true,
+                                                            false -> dfs(records, child_edges, visited, stack, pushed.sp, steps_remaining - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                 }
                             }
                         }
                     }
-            }
+                }
         }
     }
 }
@@ -809,6 +882,134 @@ public machine record_requires_explicit_disposal(
 {
     match target_record_index < records.length {
         false -> false,
-        true -> record_disposal_dfs(records, child_edges, target_record_index, visiting, 1048576u64)
+        true ->
+            match records.length <= 64u64 {
+                true -> {
+                    mutable stack: [u64; 64];
+                    record_requires_explicit_disposal_with_scratch(records, child_edges, target_record_index, visiting, @mutable stack[..])
+                },
+                false -> {
+                    clear_flags_fp(visiting, 0u64, records.length);
+                    visiting[target_record_index] = true;
+                    fixpoint(records, child_edges, visiting, records.length)
+                }
+            }
+    }
+
+    machine clear_flags_fp(
+        buf: @mutable [bool],
+        idx: u64,
+        count: u64
+    )
+        requires count <= buf.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                buf[idx] = false;
+                clear_flags_fp(buf, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine mark_edges_fp(
+        records_len: u64,
+        child_edges: @[u64],
+        cur: u64,
+        end: u64,
+        visiting: @mutable [bool],
+        changed: bool
+    ) -> bool
+        requires cur <= end && end <= child_edges.length && records_len <= visiting.length
+        terminates by end - cur
+    {
+        transition cur < end {
+            false -> changed,
+            true -> {
+                let child_idx: u64 = child_edges[cur];
+                let next_changed: bool =
+                    match child_idx < records_len && !visiting[child_idx] {
+                        true -> {
+                            visiting[child_idx] = true;
+                            true
+                        },
+                        false -> changed
+                    };
+                mark_edges_fp(records_len, child_edges, cur + 1u64, end, visiting, next_changed)
+            }
+        }
+    }
+
+    machine sweep_fp(
+        records: @[RecordDisposalNode],
+        child_edges: @[u64],
+        visiting: @mutable [bool],
+        idx: u64,
+        changed: bool
+    ) -> SweepOutcome
+        requires records.length <= visiting.length && idx <= records.length
+        terminates by records.length - idx
+    {
+        transition idx < records.length {
+            false -> SweepOutcome { hit: false, changed: changed },
+            true ->
+                match visiting[idx] {
+                    false -> sweep_fp(records, child_edges, visiting, idx + 1u64, changed),
+                    true -> {
+                        let node: RecordDisposalNode = records[idx];
+                        match node.is_linear || node.has_cleanup {
+                            true -> SweepOutcome { hit: true, changed: changed },
+                            false ->
+                                match node.child_edge_count == 0u64 {
+                                    true -> sweep_fp(records, child_edges, visiting, idx + 1u64, changed),
+                                    false -> {
+                                        let edge_start: u64 = node.first_child_edge;
+                                        match edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                                            false -> SweepOutcome { hit: true, changed: changed },
+                                            true -> {
+                                                let next_changed: bool = mark_edges_fp(
+                                                    records.length,
+                                                    child_edges,
+                                                    edge_start,
+                                                    edge_start + node.child_edge_count,
+                                                    visiting,
+                                                    changed
+                                                );
+                                                sweep_fp(records, child_edges, visiting, idx + 1u64, next_changed)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine fixpoint(
+        records: @[RecordDisposalNode],
+        child_edges: @[u64],
+        visiting: @mutable [bool],
+        remaining_rounds: u64
+    ) -> bool
+        requires records.length <= visiting.length
+        terminates by remaining_rounds
+    {
+        match remaining_rounds == 0u64 {
+            true -> false,
+            false -> {
+                let res: SweepOutcome = sweep_fp(records, child_edges, visiting, 0u64, false);
+                match res.hit {
+                    true -> true,
+                    false ->
+                        match res.changed {
+                            false -> false,
+                            true -> fixpoint(records, child_edges, visiting, remaining_rounds - 1u64)
+                        }
+                }
+            }
+        }
     }
 }
+

@@ -38,6 +38,32 @@ public machine zero_needs_field_construction(
     |auth|::zero_needs_field_construction(root, domain_table, records)
 }
 
+public machine err_authority_capacity(
+) -> u64 {
+    |auth|::err_authority_capacity()
+}
+
+public machine representation_read_authorized_with_scratch(
+    root: |auth|::ValueDesc,
+    domain_table: @[|auth|::DomainInfo],
+    records: @[|auth|::RecordShapeDesc],
+    pending: @mutable [|auth|::ValueDesc],
+    visited: @mutable [bool]
+) -> u64 {
+    |auth|::representation_read_authorized_with_scratch(root, domain_table, records, pending, visited)
+}
+
+public machine check_zero_established_with_scratch(
+    root: |auth|::ValueDesc,
+    is_establishment: bool,
+    domain_table: @[|auth|::DomainInfo],
+    records: @[|auth|::RecordShapeDesc],
+    pending: @mutable [|auth|::ZeroItem],
+    visited_states: @mutable [u8]
+) -> u64 {
+    |auth|::check_zero_established_with_scratch(root, is_establishment, domain_table, records, pending, visited_states)
+}
+
 // boundaries.omg
 
 public machine boundary_application_is_empty(

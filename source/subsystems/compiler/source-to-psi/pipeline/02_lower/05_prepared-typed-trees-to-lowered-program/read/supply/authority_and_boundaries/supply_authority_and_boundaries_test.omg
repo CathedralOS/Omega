@@ -510,3 +510,123 @@ public machine test_generic_run_boundary_primitives_and_disposal_twins()
     assert_true(|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 0u64, @mutable visiting[..]));
     assert_true(!|ep|::record_requires_explicit_disposal(@records[..], @child_edges[..], 2u64, @mutable visiting[..]));
 }
+
+machine fill_record_chain(
+    records: @mutable [|auth|::RecordShapeDesc],
+    idx: u64,
+    count: u64
+)
+    requires count <= records.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            records[idx].shape_kind = |auth|::shape_record();
+            records[idx].has_erased_zero_case = false;
+            match idx + 1u64 < count {
+                true -> {
+                    records[idx].field_count = 1u64;
+                    records[idx].field_values[0u64] = |auth|::ValueDesc {
+                        is_record: true,
+                        is_callable: false,
+                        record_id: idx + 1u64,
+                        domain_count: 0u64,
+                        domains: [0u64, 0u64, 0u64, 0u64]
+                    };
+                    records[idx].field_byte_pred_holds_empty[0u64] = true;
+                },
+                false -> {
+                    records[idx].field_count = 0u64;
+                }
+            };
+            fill_record_chain(records, idx + 1u64, count)
+        }
+    }
+}
+
+machine dirty_bool_buf(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = true;
+            dirty_bool_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+machine dirty_u8_buf(
+    buf: @mutable [u8],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = 3u8;
+            dirty_u8_buf(buf, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_authority_read_and_zero_fail_closed()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+{
+    let domains: [|auth|::DomainInfo; 8] = base_domains();
+    // 24-record chain 0 -> 1 -> ... -> 23 (> legacy 16-record cap).
+    mutable records: [|auth|::RecordShapeDesc; 24];
+    fill_record_chain(@mutable records[..], 0u64, 24u64);
+
+    let root: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+
+    mutable rep_pending: [|auth|::ValueDesc; 32];
+    mutable rep_visited: [bool; 24];
+    mutable zero_pending: [|auth|::ZeroItem; 32];
+    mutable zero_visited: [u8; 24];
+    // Pre-dirty visited buffers to verify scratch clearing on entry.
+    dirty_bool_buf(@mutable rep_visited[..], 0u64);
+    dirty_u8_buf(@mutable zero_visited[..], 0u64);
+
+    // Clean 24-deep chain passes both checks.
+    assert_true(|ep|::representation_read_authorized_with_scratch(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::auth_ok());
+    assert_true(|ep|::check_zero_established_with_scratch(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::auth_ok());
+
+    // Negative twin: hide an opaque record at slot 23 (> legacy 16 cap).
+    // Both unbounded checks must catch it instead of failing open (`auth_ok`).
+    records[23u64].shape_kind = |auth|::shape_opaque();
+    assert_true(|ep|::representation_read_authorized_with_scratch(root, @domains[..], @records[..], @mutable rep_pending[..], @mutable rep_visited[..]) == |auth|::err_opaque_rep_read());
+    assert_true(|ep|::check_zero_established_with_scratch(root, true, @domains[..], @records[..], @mutable zero_pending[..], @mutable zero_visited[..]) == |auth|::err_zero_opaque());
+
+    // Legacy 16-slot wrappers also fail closed (`err_authority_capacity`) on 24 records
+    // instead of silently bypassing record 23 and returning `auth_ok()`.
+    assert_true(|ep|::representation_read_authorized(root, @domains[..], @records[..]) == |ep|::err_authority_capacity());
+    assert_true(|ep|::check_zero_established(root, true, @domains[..], @records[..]) == |ep|::err_authority_capacity());
+
+    // Negative twin: undersized worklist on a 4-field record fails closed (`err_authority_capacity`)
+    // instead of silently dropping fields 2..4.
+    records[0u64].field_count = 4u64;
+    records[0u64].field_values[1u64] = records[0u64].field_values[0u64];
+    records[0u64].field_values[2u64] = records[0u64].field_values[0u64];
+    records[0u64].field_values[3u64] = records[0u64].field_values[0u64];
+    records[0u64].field_byte_pred_holds_empty[1u64] = true;
+    records[0u64].field_byte_pred_holds_empty[2u64] = true;
+    records[0u64].field_byte_pred_holds_empty[3u64] = true;
+    assert_true(|ep|::representation_read_authorized_with_scratch(root, @domains[..], @records[..], @mutable rep_pending[0u64..2u64], @mutable rep_visited[..]) == |ep|::err_authority_capacity());
+    assert_true(|ep|::check_zero_established_with_scratch(root, true, @domains[..], @records[..], @mutable zero_pending[0u64..2u64], @mutable zero_visited[..]) == |ep|::err_authority_capacity());
+}
+
