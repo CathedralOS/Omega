@@ -379,3 +379,203 @@ public machine test_wired_service_contracts_entrypoints()
     let arg_z: |reach|::ClosedReachArg = zero_value::<|reach|::ClosedReachArg>();
     require_true(!|sce|::sc_reach_arg_same_identity(arg_z, arg_z));
 }
+
+machine fill_ref_chain_80(
+    types: @mutable [|nonobs|::TypeSummary],
+    idx: u64,
+    base_id: u64
+)
+    requires types.length >= 80u64 && idx <= 80u64 && base_id <= 10000u64
+    reaches none
+    terminates by 80u64 - idx
+{
+    transition idx == 80u64 {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx == 79u64;
+            types[idx] = |nonobs|::TypeSummary {
+                id: base_id + idx,
+                shape: match is_leaf {
+                    true -> |nonobs|::SHAPE_PRIMITIVE,
+                    false -> |nonobs|::SHAPE_REFERENCE
+                },
+                child_type: match is_leaf {
+                    true -> 0u64,
+                    false -> base_id + idx + 1u64
+                },
+                access: |nonobs|::ACCESS_SHARED,
+                has_access: true,
+                byte_carrier_kind: 0u8,
+                fixed_array_is_zero: false,
+                fields_start: 0u64,
+                fields_len: 0u64,
+                cases_start: 0u64,
+                cases_len: 0u64
+            };
+            fill_ref_chain_80(types, idx + 1u64, base_id)
+        }
+    }
+}
+
+machine dirty_bool_slice(
+    arr: @mutable [bool],
+    idx: u64
+)
+    requires idx <= arr.length
+    reaches none
+    terminates by arr.length - idx
+{
+    transition idx == arr.length {
+        true -> {},
+        false -> {
+            arr[idx] = true;
+            dirty_bool_slice(arr, idx + 1u64)
+        }
+    }
+}
+
+machine fill_rev_schemas(
+    dst: @mutable [|sch|::ServiceSchemaRow],
+    idx: u64,
+    count: u64,
+    base_decl: u64,
+    is_existing: bool
+)
+    requires count <= dst.length && count <= 1000u64 && base_decl <= 10000u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let rev: u64 = (count - 1u64) - idx;
+            dst[idx] = |sch|::ServiceSchemaRow {
+                declaration: (base_decl + rev) as u32,
+                application: (100u64 + rev) as u32,
+                surface_digest: 1000u64 + rev,
+                is_existing: is_existing
+            };
+            fill_rev_schemas(dst, idx + 1u64, count, base_decl, is_existing)
+        }
+    }
+}
+
+public machine test_service_contracts_unbounded_slices()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap
+{
+    // 1. Non-observation traversal over an 80-node dense chain (> 64 legacy dense cap) and an 80-node sparse chain (> 64 legacy sparse cap).
+    mutable types_dense: [|nonobs|::TypeSummary; 80];
+    fill_ref_chain_80(@mutable types_dense[..], 0u64, 0u64);
+    mutable cases: [|nonobs|::CaseSummary; 1];
+    mutable fields: [|nonobs|::FieldSummary; 1];
+    mutable p_dense: [|nonobs|::BoundaryParam; 1];
+    p_dense[0u64] = |nonobs|::BoundaryParam { structural_type: 0u64, access: |nonobs|::ACCESS_SHARED };
+
+    mutable pending: [u64; 96];
+    mutable visited_dense: [bool; 80];
+    mutable visited_sparse: [u64; 80];
+    dirty_bool_slice(@mutable visited_dense[..], 0u64);
+    // All 80 dense IDs fit in `visited_dense` even with 0 sparse capacity!
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @p_dense[..],
+        1u64,
+        @types_dense[..],
+        80u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[0u64..0u64]
+    ));
+
+    // Marking node 78 (beyond 64!) as ACCESS_WRITE_ONLY -> returns true.
+    types_dense[78u64].access = |nonobs|::ACCESS_WRITE_ONLY;
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_dense[..],
+        1u64,
+        @types_dense[..],
+        80u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[0u64..0u64]
+    ));
+    types_dense[78u64].access = |nonobs|::ACCESS_SHARED;
+
+    // 80-node sparse chain (IDs 1000..1079 >= visited_dense.length): legacy 64-sparse cap fails closed to true, slice API returns false!
+    mutable types_sparse: [|nonobs|::TypeSummary; 80];
+    fill_ref_chain_80(@mutable types_sparse[..], 0u64, 1000u64);
+    mutable p_sparse: [|nonobs|::BoundaryParam; 1];
+    p_sparse[0u64] = |nonobs|::BoundaryParam { structural_type: 1000u64, access: |nonobs|::ACCESS_SHARED };
+    require_true(|nonobs|::requires_checked_non_observation(@p_sparse[..], 1u64, @types_sparse[..], 80u64, @cases[..], @fields[..]));
+    require_true(!|nonobs|::requires_checked_non_observation_slice(
+        @p_sparse[..],
+        1u64,
+        @types_sparse[..],
+        80u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[..]
+    ));
+
+    // Undersized sparse slice (79 < 80) fails closed to true!
+    require_true(|nonobs|::requires_checked_non_observation_slice(
+        @p_sparse[..],
+        1u64,
+        @types_sparse[..],
+        80u64,
+        @cases[..],
+        @fields[..],
+        @mutable pending[..],
+        @mutable visited_dense[..],
+        @mutable visited_sparse[0u64..79u64]
+    ));
+
+    // 2. Service schema join over 30 existing + 40 incoming (10 overlapping -> 60 coalesced > 32 legacy cap) with O(N log N) heapsort.
+    mutable existing: [|sch|::ServiceSchemaRow; 30];
+    mutable incoming: [|sch|::ServiceSchemaRow; 40];
+    fill_rev_schemas(@mutable existing[..], 0u64, 30u64, 10u64, true);
+    fill_rev_schemas(@mutable incoming[..], 0u64, 40u64, 30u64, false);
+    // Align overlapping keys (decl 30..39) surface digests to match existing (base_decl 10 -> rev 20..29 -> digest 1020..1029).
+    incoming[30u64].surface_digest = 1029u64;
+    incoming[31u64].surface_digest = 1028u64;
+    incoming[32u64].surface_digest = 1027u64;
+    incoming[33u64].surface_digest = 1026u64;
+    incoming[34u64].surface_digest = 1025u64;
+    incoming[35u64].surface_digest = 1024u64;
+    incoming[36u64].surface_digest = 1023u64;
+    incoming[37u64].surface_digest = 1022u64;
+    incoming[38u64].surface_digest = 1021u64;
+    incoming[39u64].surface_digest = 1020u64;
+    // Align application IDs for overlapping decls 30..39 too!
+    incoming[30u64].application = 129u32;
+    incoming[31u64].application = 128u32;
+    incoming[32u64].application = 127u32;
+    incoming[33u64].application = 126u32;
+    incoming[34u64].application = 125u32;
+    incoming[35u64].application = 124u32;
+    incoming[36u64].application = 123u32;
+    incoming[37u64].application = 122u32;
+    incoming[38u64].application = 121u32;
+    incoming[39u64].application = 120u32;
+
+    mutable sorted_scratch: [|sch|::ServiceSchemaRow; 70];
+    mutable out_rows: [|sch|::ServiceSchemaRow; 60];
+    let joined: |sch|::JoinSchemasSliceResult = |sch|::join_service_schemas_slice(
+        @existing[..],
+        30u64,
+        @incoming[..],
+        40u64,
+        @mutable sorted_scratch[..],
+        @mutable out_rows[..]
+    );
+    require_true(joined.ok && joined.len == 60u64 && out_rows[0u64].declaration == 10u32 && out_rows[59u64].declaration == 69u32);
+
+    // Undersized scratch (69 < 70) and undersized output (59 < 60) fail closed!
+    require_true(!|sch|::join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[0u64..69u64], @mutable out_rows[..]).ok);
+    require_true(!|sch|::join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[..], @mutable out_rows[0u64..59u64]).ok);
+}
