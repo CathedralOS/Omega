@@ -1105,8 +1105,10 @@ machine direct_borrow(
             let indexed: bool = target_node in |values|::ExpressionNode::Indexed;
             let writable: bool = expression.access as u32 == |tside|::REF_ACCESS_MUTABLE || expression.access == |semantics|::REF_WRITE_ONLY;
             (typed.expr_types[id - 1] == referent && ((record_reference(typed, ty) && (named || target_node in |values|::ExpressionNode::Member))
-                || (|field_storage|::scalar_referent(typed, referent) && (shared || ((named || indexed) && writable))))) || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE
-                && target_node in |values|::ExpressionNode::Range)
+                || (|field_storage|::scalar_referent(typed, referent) && (shared || ((named || indexed) && writable))))) || (|tside|::type_kind(
+                @typed.pool,
+                referent
+            ) == |tside|::TY_KIND_SLICE && target_node in |values|::ExpressionNode::Range)
                 // An indexed window already has the shared reference type.
                 || (indexed && typed.expr_types[id - 1] == ty && shared && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
         }
@@ -1835,8 +1837,10 @@ machine expression_result(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty)
-        || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE
+    ty == |tside|::TYPE_UNIT || direct_value(typed, ty) || float_scalar(typed, ty) || fixed_nested_scalar_array(typed, ty) || |tside|::type_kind(
+        @typed.pool,
+        ty
+    ) == |tside|::TY_KIND_REFERENCE
 }
 
 machine supported_expressions(
