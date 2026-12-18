@@ -1,13 +1,13 @@
 // Tests for Native Stage 03 foreign and internal call plan custody.
 
 use descriptor_input.omg as di;
-use foreign_call_results.omg as fcr;
-use foreign_call_transport.omg as fct;
-use foreign_calls.omg as fc;
-use internal_call_publication.omg as icp;
-use internal_calls.omg as ic;
+use foreign/foreign_call_results.omg as fcr;
+use foreign/foreign_call_transport.omg as fct;
+use foreign/foreign_calls.omg as fc;
+use internal/internal_call_publication.omg as icp;
+use internal/internal_calls.omg as ic;
 use primitive_locals.omg as pl;
-use call_plans_entrypoints.omg as cp_ep;
+use call_plans.omg as cp_ep;
 
 public trait CallPlansTests {
     machine run()

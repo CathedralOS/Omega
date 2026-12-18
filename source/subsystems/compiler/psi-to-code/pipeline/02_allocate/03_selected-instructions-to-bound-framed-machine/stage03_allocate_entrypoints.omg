@@ -11,7 +11,7 @@ use physical_stack_demand.omg as psd;
 use {bound_framed_machine}/entries.omg as bound_entries;
 use {home_assignment}/solver/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
-use {native03_call_plans}/internal_calls.omg;
+use {native03_call_plans}/internal/internal_calls.omg;
 use {native_stage03_frame_layout}/callee_save_storage.omg;
 use {native_stage03_frame_layout}/frame_layout.omg;
 use {native_stage03_frame_protocol}/frame_protocol.omg;
