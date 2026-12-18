@@ -551,13 +551,9 @@ impl<'source> ByteScanner<'source> {
 
     fn fill_tokens(mut self, tokens: &mut TokenStream<'source>) -> Result<(), LexError> {
         let bytes = self.source.as_bytes();
-        let len = bytes.len();
-
-        while self.offset + 72 <= len {
+        // One bounds check covers the chunk and its eight bytes of lookahead.
+        while let Some(window) = bytes.array_windows::<72>().nth(self.offset) {
             let chunk_start = self.offset;
-            let window: &[u8; 72] = bytes[chunk_start..chunk_start + 72]
-                .try_into()
-                .expect("checked 72-byte window");
             let (masks, starts, bad, last_bit) = prepare_chunk(window);
             let chunk_end = chunk_start + 64;
 

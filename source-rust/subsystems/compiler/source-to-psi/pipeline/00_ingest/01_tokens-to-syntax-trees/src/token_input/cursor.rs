@@ -381,6 +381,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn expected_label(self, label: &str) -> ParseError {
+        let token = self.token_at(self.start);
+        diagnostics::expected(self, token, format!("`{label}`"))
+    }
+
     #[inline(always)]
     pub(crate) fn take_keyword(
         self,
@@ -394,8 +401,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
-            let token = self.token_at(self.start);
-            Err(diagnostics::expected(self, token, format!("`{label}`")))
+            Err(self.expected_label(label))
         }
     }
 
@@ -413,8 +419,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         {
             Ok(self.advanced_range(self.start + 1, self.end))
         } else {
-            let token = self.token_at(self.start);
-            Err(diagnostics::expected(self, token, format!("`{label}`")))
+            Err(self.expected_label(label))
         }
     }
 
