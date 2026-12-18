@@ -309,6 +309,43 @@ fn agreement(native: &Observation, psi: &Observation) -> Result<(), String> {
     Ok(())
 }
 
+fn resolve_native_termination(
+    explicit_exit: Option<process_exit::ExitEvidence>,
+    admission: &str,
+    unit_return_excluded: bool,
+    zero_exit_status_excluded: bool,
+    exit_code: Option<i32>,
+    trap: &str,
+    fallback_termination: &str,
+) -> String {
+    let proves_unit_return = admission == "possible"
+        && !unit_return_excluded
+        && exit_code == Some(0)
+        && trap == "other"
+        && zero_exit_status_excluded;
+    match explicit_exit {
+        Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
+        #[cfg(target_os = "macos")]
+        Some(process_exit::ExitEvidence::SignedZero)
+            if unit_return_excluded && admission != "excluded" =>
+        {
+            String::from("explicit-exit\t0")
+        }
+        #[cfg(target_os = "macos")]
+        Some(process_exit::ExitEvidence::SignedZero) if proves_unit_return => {
+            String::from("return")
+        }
+        #[cfg(target_os = "macos")]
+        Some(process_exit::ExitEvidence::SignedZero) => String::from("signed-zero"),
+        #[cfg(target_os = "windows")]
+        None if unit_return_excluded && admission != "excluded" && exit_code == Some(0) => {
+            String::from("explicit-exit\t0")
+        }
+        None if proves_unit_return => String::from("return"),
+        None => fallback_termination.replace(' ', "\t"),
+    }
+}
+
 pub(super) fn publication(
     scratch: &Path,
     build: &Path,
@@ -393,33 +430,19 @@ fn run_artifact(
         .records
         .lines()
         .any(|line| line == "unit-return-excluded");
-    let termination = match explicit_exit {
-        Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
-        #[cfg(target_os = "macos")]
-        Some(process_exit::ExitEvidence::SignedZero)
-            if unit_return_excluded && admission != "excluded" =>
-        {
-            String::from("explicit-exit\t0")
-        }
-        #[cfg(target_os = "macos")]
-        Some(process_exit::ExitEvidence::SignedZero) => String::from("signed-zero"),
-        #[cfg(target_os = "windows")]
-        None if unit_return_excluded && admission != "excluded" && status.code() == Some(0) => {
-            String::from("explicit-exit\t0")
-        }
-        None if admission == "possible"
-            && !unit_return_excluded
-            && status.code() == Some(0)
-            && trap == "other"
-            && report
-                .records
-                .lines()
-                .any(|line| line == "zero-exit-status-excluded") =>
-        {
-            String::from("return")
-        }
-        None => termination.replace(' ', "\t"),
-    };
+    let zero_exit_status_excluded = report
+        .records
+        .lines()
+        .any(|line| line == "zero-exit-status-excluded");
+    let termination = resolve_native_termination(
+        explicit_exit,
+        admission,
+        unit_return_excluded,
+        zero_exit_status_excluded,
+        status.code(),
+        trap,
+        &termination,
+    );
     fs::create_dir(directory)
         .and_then(|_| fs::write(directory.join("stdout"), output.stdout))
         .and_then(|_| fs::write(directory.join("stderr"), output.stderr))
@@ -873,5 +896,72 @@ mod tests {
             assert_eq!(result.err().unwrap(), format!("{kind} reason"));
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resolve_native_termination_proves_unit_return_when_zero_exit_is_excluded() {
+        assert_eq!(
+            resolve_native_termination(None, "possible", false, true, Some(0), "other", "exit 0"),
+            "return"
+        );
+        assert_eq!(
+            resolve_native_termination(None, "possible", false, false, Some(0), "other", "exit 0"),
+            "exit\t0"
+        );
+        assert_eq!(
+            resolve_native_termination(None, "possible", false, true, Some(0), "trap", "exit 0"),
+            "exit\t0"
+        );
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                resolve_native_termination(
+                    Some(process_exit::ExitEvidence::SignedZero),
+                    "possible",
+                    false,
+                    true,
+                    Some(0),
+                    "other",
+                    "exit 0",
+                ),
+                "return"
+            );
+            assert_eq!(
+                resolve_native_termination(
+                    Some(process_exit::ExitEvidence::SignedZero),
+                    "possible",
+                    false,
+                    false,
+                    Some(0),
+                    "other",
+                    "exit 0",
+                ),
+                "signed-zero"
+            );
+            assert_eq!(
+                resolve_native_termination(
+                    Some(process_exit::ExitEvidence::SignedZero),
+                    "possible",
+                    true,
+                    false,
+                    Some(0),
+                    "other",
+                    "exit 0",
+                ),
+                "explicit-exit\t0"
+            );
+            assert_eq!(
+                resolve_native_termination(
+                    Some(process_exit::ExitEvidence::SignedZero),
+                    "possible",
+                    false,
+                    true,
+                    Some(0),
+                    "trap",
+                    "exit 0",
+                ),
+                "signed-zero"
+            );
+        }
     }
 }
