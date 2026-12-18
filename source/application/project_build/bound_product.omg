@@ -265,6 +265,7 @@ public machine select_entry(
     build_file: @|custody|::SourceFile,
     alias: @[u8],
     target: u8,
+    requires_empty_reach: bool,
     workspace: @mutable Workspace
 ) -> Preparation
     crashes? Trap
@@ -291,7 +292,7 @@ public machine select_entry(
             let source: @[u8] = @workspace.pool[start..used];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
-                workspace.planning.validated.service_count != 0 && !empty_reach(@workspace.checked) -> Preparation::NeedsReachCheck,
+                (requires_empty_reach || workspace.planning.validated.service_count != 0) && !empty_reach(@workspace.checked) -> Preparation::NeedsReachCheck,
                 (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
                     Preparation::InvalidParameters,
                 _ -> {

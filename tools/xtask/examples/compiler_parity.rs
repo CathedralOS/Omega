@@ -801,6 +801,28 @@ machine build(builder: @mutable BuildPlan) {
             total += 1;
             failures += calls(&app, cli, "build.omg", false);
         }
+        // This time only the child declares a ceiling. Its Build VM
+        // has already returned when the Application is checked.
+        fs::write(
+            case.join("left/build.omg"),
+            r#"use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "left" };
+    let services: [BoundaryServiceReference; 1] = [
+        Build::service::<|proc_exit|::ProcessExit>(builder)
+    ];
+    let leaf: DependencyDescription = |dependency|::from_source(Source::Path { location: "../leaf" });
+    _ = |dependency|::add(builder, leaf, @services[..]);
+}"#,
+        )
+        .unwrap();
+        for (index, cli) in compilers.iter().enumerate() {
+            let app = case.join(format!("child-ceiling-{index}"));
+            write_nested_application(&case, &app, false);
+            total += 1;
+            failures += calls(&app, cli, "build.omg", false);
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }
