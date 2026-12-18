@@ -3009,12 +3009,16 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
             }
         };
 
-        // Positive twin: when SelectedPackedVectorPromotion is selected,
-        // normalize_baseline_addressing leaves FrameAddress + Load64 canonical
-        // so promote_and_simplify eliminates the entire local-slot round-trip.
+        // Positive twin: when SelectedPackedVectorPromotion is selected (even
+        // alongside SelectedScalarCleanup), normalize_baseline_addressing
+        // leaves FrameAddress + Load64 canonical so promote_and_simplify
+        // eliminates the entire local-slot round-trip.
         let mut promoted = make_program();
-        let promoted_sel =
-            OptimizationSelections::new([Optimization::SelectedPackedVectorPromotion]).unwrap();
+        let promoted_sel = OptimizationSelections::new([
+            Optimization::SelectedPackedVectorPromotion,
+            Optimization::SelectedScalarCleanup,
+        ])
+        .unwrap();
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut promoted,
             &env,
@@ -3051,22 +3055,37 @@ fn baseline_addressing_defers_for_packed_promotion_so_local_slots_promote_while_
             "{target:?}: only the external store should survive: {kinds:?}"
         );
 
-        // Negative twin: baseline build without SelectedPackedVectorPromotion
-        // still folds FrameAddress + Load64 into Load64Frame.
-        let mut baseline = make_program();
-        let baseline_sel = OptimizationSelections::new([]).unwrap();
+        // Empty selection twin: leaves FrameAddress + Load64 literally untouched.
+        let mut empty = make_program();
+        let before_empty = Arc::clone(&empty.plan);
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
-            &mut baseline,
+            &mut empty,
             &env,
-            &baseline_sel,
+            &OptimizationSelections::default(),
         )
         .unwrap();
         assert!(
-            baseline.plan.functions[0].blocks[0]
+            Arc::ptr_eq(&before_empty, &empty.plan),
+            "{target:?}: empty selection must skip normalize_baseline_addressing"
+        );
+
+        // Opt-in twin: SelectedScalarCleanup without SelectedPackedVectorPromotion
+        // folds FrameAddress + Load64 into Load64Frame.
+        let mut cleanup = make_program();
+        let cleanup_sel =
+            OptimizationSelections::new([Optimization::SelectedScalarCleanup]).unwrap();
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut cleanup,
+            &env,
+            &cleanup_sel,
+        )
+        .unwrap();
+        assert!(
+            cleanup.plan.functions[0].blocks[0]
                 .instructions
                 .iter()
                 .any(|i| matches!(i.kind, SelectedInstructionKind::Load64Frame { .. })),
-            "{target:?}: baseline build without SelectedPackedVectorPromotion must still fold FrameAddress + Load64 into Load64Frame"
+            "{target:?}: SelectedScalarCleanup without SelectedPackedVectorPromotion must fold FrameAddress + Load64 into Load64Frame"
         );
     }
 }

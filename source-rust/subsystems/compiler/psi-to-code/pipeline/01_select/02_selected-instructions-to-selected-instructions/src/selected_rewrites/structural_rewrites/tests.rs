@@ -1437,7 +1437,7 @@ fn baseline_simd_skips_non_simd_programs_with_empty_selections() {
 }
 
 #[test]
-fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty_selections() {
+fn baseline_simd_skips_empty_selections_and_promotes_when_selected() {
     let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
     let keys = environment.selected_keys();
     let add_row = environment
@@ -1509,21 +1509,21 @@ fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty
 
     let mut prog = program(NativeTarget::linux_x64(), vec![caller, callee]);
     let raw_functions: Vec<SelectedFunction> = prog.plan.functions.iter().cloned().collect();
+    let before_empty = Arc::clone(&prog.plan);
     crate::selected_rewrites::call_inlining::normalize_baseline_simd(
         &mut prog,
         &environment,
         &selections(&[]),
     )
     .unwrap();
-    assert_eq!(calls(&prog.plan, 0), 0, "expected leaf SIMD callee inlined");
-    let kinds: Vec<_> = prog.plan.functions[0]
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter().map(|i| i.kind))
-        .collect();
     assert!(
-        kinds.contains(&SelectedInstructionKind::PackedAddI16x8Reg),
-        "expected baseline vector promotion to emit PackedAddI16x8Reg, got {kinds:?}"
+        Arc::ptr_eq(&before_empty, &prog.plan),
+        "empty selection must leave packed SIMD programs literally untouched"
+    );
+    assert_eq!(
+        calls(&prog.plan, 0),
+        1,
+        "empty selection must not inline leaf SIMD callee"
     );
     assert!(
         run_structural_rewrites(

@@ -74,20 +74,13 @@ fn classification(rule: Optimization) -> (&'static str, &'static str) {
         | LoopFusion
         | AutoVectorize
         | PgoBlockLayout
-        | PostAllocPeephole => ("Target-independent", "Experimental"),
+        | PostAllocPeephole
+        | SelectedScalarCleanup => ("Target-independent", "Experimental"),
         X86RelaxConditionalBranchesToRel8
         | X86SelectXorZeroI64Materialization
         | X86ScaledIndexedLoad
         | X86ThreadDirectBranches
         | X86ElideFallthroughJumps => ("x86-64", "Experimental"),
-        Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz
-        | Aarch64SelectShortestMovnSeededI64Materialization
-        | Aarch64ElideSameViewCopyI64BeforeReturn
-        | Aarch64ElideSameViewCopyI64BeforeCompareZero
-        | Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand
-        | Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand => ("AArch64", "No executor"),
-        X86SelectMovR32Imm32ZeroExtendedI64Materialization
-        | X86SelectMovR64Imm32SignExtendedI64Materialization => ("x86-64", "No executor"),
         SelectedBoundedExactExtraction
         | SelectedPlacementRevisiting
         | SelectedExtendedSearchBudget
@@ -274,7 +267,7 @@ mod tests {
     );
 
     #[test]
-    fn catalogs_agree_and_retired_names_remain_visible() {
+    fn catalogs_agree_and_have_no_unimplemented_executors() {
         let report = compare(TABLE, SOURCE).unwrap();
         let entries = report["rules"].as_array().unwrap();
         assert_eq!(entries.len(), Optimization::ALL.len());
@@ -283,7 +276,7 @@ mod tests {
                 .iter()
                 .filter(|entry| entry["status"] == "No executor")
                 .count(),
-            8
+            0
         );
     }
 
@@ -293,7 +286,6 @@ mod tests {
             ("ControlFlowCleanup", "CopyPropagation"),
             ("| Psi |", "| PreAllocation |"),
             ("| Experimental |", "| Default |"),
-            ("| No executor |", "| Experimental |"),
             (
                 "--disable-optimization ControlFlowCleanup",
                 "--disable-optimization CopyPropagation",
@@ -341,7 +333,7 @@ mod tests {
                 "OPT_PHASE_MASK_PSI: u128 = 1",
             ),
             ("18u16", "19u16"),
-            ("42u8, 43u8", "43u8, 42u8"),
+            ("34u8, 35u8", "35u8, 34u8"),
             ("public const OPT_COUNT", "// public const OPT_COUNT"),
             ("2u128,", "4u128,"),
         ] {

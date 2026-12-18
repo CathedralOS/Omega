@@ -69,8 +69,9 @@ pub fn select_instructions(
     // - `allow_opportunistic_vector_registers` tracks whether the target and
     //   installed interrupt/entry policy permit vector registers at all
     //   (disallowing freestanding `UefiX64` where firmware leaves CR4.OSXSAVE=0
-    //   and no-vector interrupt bodies), so `normalize_baseline_simd` still
-    //   normalizes programs that explicitly author packed SIMD operations.
+    //   and no-vector interrupt bodies), so explicitly selected SIMD passes
+    //   (`SelectedPackedVectorPromotion` / `SelectedAcyclicCallInlining`) can
+    //   normalize programs that explicitly author packed SIMD operations.
     // - `allow_vector128_copy` additionally requires `SelectedPackedVectorPromotion`
     //   so scalar/aggregate builds without that optimization stay free of
     //   opportunistic 128-bit VEX copies and zero-fill.
@@ -124,8 +125,8 @@ pub fn select_instructions(
 ///
 /// Freestanding `UefiX64` and no-vector interrupt entry policies disable both.
 /// Hosted targets keep `allow_opportunistic_vector_registers = true` even when
-/// `SelectedPackedVectorPromotion` is absent so `normalize_baseline_simd` can
-/// inline and promote explicitly authored packed SIMD wrappers, while gating
+/// `SelectedPackedVectorPromotion` is absent so `SelectedAcyclicCallInlining`
+/// can still normalize explicitly authored packed SIMD wrappers, while gating
 /// opportunistic Stage-01 128-bit VEX copies/zero-fill on
 /// `SelectedPackedVectorPromotion`.
 fn compute_vector_register_policy(

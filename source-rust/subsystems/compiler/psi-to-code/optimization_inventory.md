@@ -34,10 +34,13 @@ the ordinary result when a better legal plan cannot be established.
 | `AutoVectorize` | Always-on in instruction selection (Stage 05) | Vectorize eligible scalar loops during instruction selection. |
 | `PgoBlockLayout` | Always-on in framed fragment emission (Stage 09) | Reorder function basic blocks using profile or static loop/cold branch weights. |
 | `PostAllocPeephole` | Always-on in framed fragment emission (Stage 09) | Run post-allocation fragment peepholes (redundant move/store/copy cleanup and x86-64 carry/borrow folding). |
+| `SelectedScalarCleanup` | Always-on in Stage 06 (`normalize_baseline_addressing`) | Fold frame/indexed addressing modes, x86 scalar memory ALU operands, if-conversion diamonds, and scalar strength reductions before allocation. |
 
-An empty selection runs no optional optimization passes — including graph
+An empty selection runs no optional optimization passes — including Stage 06
+SIMD normalization, addressing/scalar cleanup (`SelectedScalarCleanup`), graph
 extraction (`aegraph`), `LoopFusion`, `AutoVectorize`, `PgoBlockLayout`, and
-`PostAllocPeephole`. Graph extraction runs only when explicitly selected via
+`PostAllocPeephole` — making Stage 06 a literal identity pass on empty
+selections. Graph extraction runs only when explicitly selected via
 one of `SelectedBoundedExactExtraction`, `SelectedPlacementRevisiting`,
 `SelectedExtendedSearchBudget`, `SelectedRegionLookback`, or
 `SelectedPackedVectorPromotion`. Naming one of the extraction/placement
@@ -153,11 +156,11 @@ materialized comparison.
 The [exact catalog](../foundation/optimization-selections/rules.md) lists the
 existing Psi, target-operation, selected-lowering, pre-allocation, recovery
 and layout names. The [post-allocation executor](pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/post_allocation/optimization.rs)
-implements `X86SelectXorZeroI64Materialization` on x86-64. Tags 10, 13 and
-15–20 retain names but have no executor. Selecting one fails explicitly. The [Psi promotion evidence](../../../../wiki/drafts/measurements/optimizer_promotion_evidence.md)
-describes the already selectable source rules. This change retains all
-existing tags, uses a wider internal selection mask and changes no promotion
-level.
+implements `X86SelectXorZeroI64Materialization` on x86-64. Every entry in the
+catalog has an active executor (the eight historical `No executor` names were
+retired). The [Psi promotion evidence](../../../../wiki/drafts/measurements/optimizer_promotion_evidence.md)
+describes the already selectable source rules. This change uses a wider
+internal selection mask and changes no promotion level.
 
 | Research source | Where it can be used |
 | --- | --- |

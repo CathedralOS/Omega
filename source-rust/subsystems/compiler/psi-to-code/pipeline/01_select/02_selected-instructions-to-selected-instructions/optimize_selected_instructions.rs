@@ -1188,4 +1188,188 @@ mod tests {
             "tiny validation budget must still fail closed"
         );
     }
+
+    #[test]
+    fn empty_selections_makes_stage_06_literal_identity() {
+        let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let CallerAndCallee {
+            mut caller,
+            mut callee,
+            ..
+        } = caller_and_callee(&environment);
+        Arc::make_mut(&mut callee.contracts).virtual_registers[0].entry_fixed_view = None;
+
+        // Add a foldable FrameAddress + Load64 in caller and a packed SIMD op in callee
+        // so both `normalize_baseline_simd` and `normalize_baseline_addressing` would
+        // fire if they were not gated on explicit selections.
+        let fa_row = environment.constraint(keys.frame_address.unwrap()).unwrap();
+        let load64_row = environment.constraint(keys.load64.unwrap()).unwrap();
+        let add_row = environment
+            .constraint(keys.packed_add_i16x8.unwrap())
+            .unwrap();
+        let gp_class = fa_row.operands[0].class;
+        let u64_type = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let slot = selected_instructions::LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        };
+        let slot_ptr = VirtualRegisterId(caller.contracts.virtual_registers.len() as u32);
+        let loaded_reg = VirtualRegisterId(slot_ptr.0 + 1);
+        let fa_id = SelectedInstructionId(2);
+        let load_id = SelectedInstructionId(3);
+        {
+            let contracts = Arc::make_mut(&mut caller.contracts);
+            contracts
+                .local_storage_slots
+                .push(selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 16,
+                    alignment: 16,
+                });
+            contracts.virtual_registers.extend([
+                VirtualRegister {
+                    id: slot_ptr,
+                    scalar_type: u64_type,
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: fa_id,
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: loaded_reg,
+                    scalar_type: u64_type,
+                    class: gp_class,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: load_id,
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ]);
+        }
+        caller.blocks[1].instructions.extend([
+            SelectedInstruction {
+                id: fa_id,
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: selected_instructions::FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                constraint: fa_row.key,
+                operands: vec![selected_operand(&fa_row.operands[0], slot_ptr)],
+                implicit_uses: fa_row.implicit_uses.clone(),
+                implicit_defs: fa_row.implicit_defs.clone(),
+                clobbers: fa_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            SelectedInstruction {
+                id: load_id,
+                kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                constraint: load64_row.key,
+                operands: vec![
+                    selected_operand(&load64_row.operands[0], slot_ptr),
+                    selected_operand(&load64_row.operands[1], loaded_reg),
+                ],
+                implicit_uses: load64_row.implicit_uses.clone(),
+                implicit_defs: load64_row.implicit_defs.clone(),
+                clobbers: load64_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ]);
+        if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
+            &mut caller.blocks[1].terminator
+        {
+            instruction.operands[0].virtual_register = loaded_reg;
+        }
+        selected_instructions::compaction::renumber_function(&mut caller);
+
+        let arg_reg = VirtualRegisterId(0);
+        callee.blocks[0].instructions.push(SelectedInstruction {
+            id: SelectedInstructionId(10),
+            kind: SelectedInstructionKind::PackedAddI16x8,
+            constraint: add_row.key,
+            operands: vec![
+                selected_operand(&add_row.operands[0], arg_reg),
+                selected_operand(&add_row.operands[1], arg_reg),
+                selected_operand(&add_row.operands[2], arg_reg),
+            ],
+            implicit_uses: add_row.implicit_uses.clone(),
+            implicit_defs: add_row.implicit_defs.clone(),
+            clobbers: add_row.clobbers.clone(),
+            provenance: SelectedInstructionProvenance::default(),
+        });
+        selected_instructions::compaction::renumber_function(&mut callee);
+
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = NativeTarget::linux_x64();
+        plan.entry = caller.machine;
+        plan.functions = vec![caller, callee].into();
+        let initial_plan = Arc::new(plan);
+
+        let mut program = SelectedProgram {
+            work_schedule: initial_plan.work_schedule,
+            plan: Arc::clone(&initial_plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([8; 32]),
+        };
+        let empty = OptimizationSelections::default();
+        let budget = OptimizationWorkBudget::new(1000, 1000, 10000, 1000, 1000).unwrap();
+        let custody = StagedOptimizedCustodyCore {
+            psi: program.plan.psi,
+            target: program.plan.target,
+            entry: program.plan.entry,
+            selection: empty.identity(),
+            budget_per_pass: budget,
+            optimization_unit: program.optimization_unit,
+            work_schedule: program.work_schedule,
+            register_environment: environment.identity(),
+        };
+
+        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
+            &mut program,
+            &environment,
+            &empty,
+        )
+        .unwrap();
+        let after_simd = Arc::clone(&program.plan);
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut program,
+            &environment,
+            &empty,
+        )
+        .unwrap();
+        let after_addressing = Arc::clone(&program.plan);
+        let structural = run_structural_rewrites(&program, custody, &environment, &empty).unwrap();
+        assert!(structural.is_none());
+        assert!(!has_executed_selections(&empty));
+        assert!(Arc::ptr_eq(&initial_plan, &after_simd));
+        assert!(Arc::ptr_eq(&initial_plan, &after_addressing));
+        assert!(Arc::ptr_eq(&initial_plan, &program.plan));
+        assert_eq!(*initial_plan, *program.plan);
+
+        // Positive twin: explicit SelectedScalarCleanup folds FrameAddress + Load64.
+        let scalar_sel =
+            OptimizationSelections::new([Optimization::SelectedScalarCleanup]).unwrap();
+        assert!(is_structural(Optimization::SelectedScalarCleanup));
+        assert!(!has_executed_selections(&scalar_sel));
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut program,
+            &environment,
+            &scalar_sel,
+        )
+        .unwrap();
+        assert!(
+            program.plan.functions[0].blocks[1]
+                .instructions
+                .iter()
+                .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })),
+            "SelectedScalarCleanup must fold FrameAddress + Load64 into Load64Frame"
+        );
+    }
 }

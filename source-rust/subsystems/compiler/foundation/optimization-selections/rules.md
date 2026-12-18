@@ -26,17 +26,9 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `SelectedIncomingU12ExactAddImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactAddImmediate` | Required |
 | `X86RelaxConditionalBranchesToRel8` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86RelaxConditionalBranchesToRel8` | Required |
 | `SelectedIncomingU12ExactSubtractImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12ExactSubtractImmediate` | Required |
-| `Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64FuseCompareI64ZeroBranchNonZeroToCbnz` | Required |
 | `SharedEntryFixedViewCopyAfterCompareBeforeBranch` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization SharedEntryFixedViewCopyAfterCompareBeforeBranch` | Required |
 | `ActiveResidentImmediateU64MultiUseRematerialization` | AllocationRecovery | Target-independent | Experimental | `--disable-optimization ActiveResidentImmediateU64MultiUseRematerialization` | Required |
-| `Aarch64SelectShortestMovnSeededI64Materialization` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64SelectShortestMovnSeededI64Materialization` | Required |
 | `X86SelectXorZeroI64Materialization` | PostAllocationMachine | x86-64 | Experimental | `--disable-optimization X86SelectXorZeroI64Materialization` | Required |
-| `X86SelectMovR32Imm32ZeroExtendedI64Materialization` | PostAllocationMachine | x86-64 | No executor | `--disable-optimization X86SelectMovR32Imm32ZeroExtendedI64Materialization` | Required |
-| `X86SelectMovR64Imm32SignExtendedI64Materialization` | PostAllocationMachine | x86-64 | No executor | `--disable-optimization X86SelectMovR64Imm32SignExtendedI64Materialization` | Required |
-| `Aarch64ElideSameViewCopyI64BeforeReturn` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeReturn` | Required |
-| `Aarch64ElideSameViewCopyI64BeforeCompareZero` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareZero` | Required |
-| `Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareI64LeftOperand` | Required |
-| `Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand` | PostAllocationMachine | AArch64 | No executor | `--disable-optimization Aarch64ElideSameViewCopyI64BeforeCompareI64RightOperand` | Required |
 | `SelectedIncomingU12CompareImmediate` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12CompareImmediate` | Required |
 | `SelectedIncomingLiteralExtensionElimination` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingLiteralExtensionElimination` | Required |
 | `SelectedIncomingU12Load8IndexedOffset` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedIncomingU12Load8IndexedOffset` | Required |
@@ -90,11 +82,12 @@ There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 | `AutoVectorize` | TargetOperations | Target-independent | Experimental | `--disable-optimization AutoVectorize` | Required |
 | `PgoBlockLayout` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PgoBlockLayout` | Required |
 | `PostAllocPeephole` | FunctionRelativeLayout | Target-independent | Experimental | `--disable-optimization PostAllocPeephole` | Required |
+| `SelectedScalarCleanup` | SelectedLowering | Target-independent | Experimental | `--disable-optimization SelectedScalarCleanup` | Required |
 <!-- exact-rule-inventory:end -->
 
-Rows follow numeric tag order. The eight historical names marked `No executor`
-remain in the selection vocabulary. Their architecture identifies the original
-target. They cannot be counted as executed transformations.
+Rows follow numeric tag order. Every entry in the selection vocabulary has an
+active executor (the eight historical `No executor` post-allocation names have
+been retired).
 
 ## Supported composition policy
 
@@ -114,7 +107,6 @@ target. They cannot be counted as executed transformations.
 - Selected lowering runs the supported literal and structural rewrites.
   Each selection still has to pass the owning stage's composition, target
   and legality checks. Post-allocation implements the x86-64 XOR zero form.
-  The other eight historical names have no executor.
 - Selecting a Psi rule does not switch to a different native realization route.
 
 An unsupported combination of rules, or a rule for the wrong target, fails
