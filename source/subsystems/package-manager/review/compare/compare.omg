@@ -205,7 +205,7 @@ machine any_row_audit_present(
 }
 
 // Reconstructs baseline & candidate shortest dependency paths for one aligned package
-// and determines whether the canonical path changed.
+// using unbounded flat CSR parent slices and determines whether the canonical path changed.
 machine reconstruct_pair_paths(
     has_old: bool,
     old_idx: u64,
@@ -215,8 +215,10 @@ machine reconstruct_pair_paths(
     new_digests: @[[u8; 32]],
     old_edges: @[|pth|::DependencyEdgeRecord],
     new_edges: @[|pth|::DependencyEdgeRecord],
-    old_paths_table: @|pth|::PathsTable,
-    new_paths_table: @|pth|::PathsTable,
+    old_root_idx: u64,
+    new_root_idx: u64,
+    old_parents: @[|pth|::ParentLink],
+    new_parents: @[|pth|::ParentLink],
     budget: @mutable |lim|::Budget,
     path_steps_out: @mutable [|pth|::DependencyPathStep],
     path_cursor: u64
@@ -226,7 +228,17 @@ machine reconstruct_pair_paths(
 {
     let cap: u64 = path_steps_out.length;
     let base_res: |pth|::ReconstructPathResult = match has_old {
-        true -> |pth|::reconstruct_path(old_paths_table, old_digests, old_edges, old_idx, budget, @mutable path_steps_out[path_cursor..cap]),
+        true ->
+            |pth|::reconstruct_path_csr(
+                old_digests.length,
+                old_root_idx,
+                old_parents,
+                old_digests,
+                old_edges,
+                old_idx,
+                budget,
+                @mutable path_steps_out[path_cursor..cap]
+            ),
         false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
     };
     let base_steps: u64 = base_res.step_count;
@@ -249,7 +261,17 @@ machine reconstruct_pair_paths(
         false -> {
             let after_base: u64 = path_cursor + base_steps;
             let cand_res: |pth|::ReconstructPathResult = match has_new {
-                true -> |pth|::reconstruct_path(new_paths_table, new_digests, new_edges, new_idx, budget, @mutable path_steps_out[after_base..cap]),
+                true ->
+                    |pth|::reconstruct_path_csr(
+                        new_digests.length,
+                        new_root_idx,
+                        new_parents,
+                        new_digests,
+                        new_edges,
+                        new_idx,
+                        budget,
+                        @mutable path_steps_out[after_base..cap]
+                    ),
                 false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
             };
             let cand_steps: u64 = cand_res.step_count;
@@ -368,8 +390,10 @@ machine assemble_single_package(
     new_digests: @[[u8; 32]],
     old_edges: @[|pth|::DependencyEdgeRecord],
     new_edges: @[|pth|::DependencyEdgeRecord],
-    old_paths_table: @|pth|::PathsTable,
-    new_paths_table: @|pth|::PathsTable,
+    old_root_idx: u64,
+    new_root_idx: u64,
+    old_parents: @[|pth|::ParentLink],
+    new_parents: @[|pth|::ParentLink],
     old_rows: @[|mrg|::AcceptanceRowRecord],
     new_rows: @[|mrg|::AcceptanceRowRecord],
     budget: @mutable |lim|::Budget,
@@ -410,8 +434,10 @@ machine assemble_single_package(
                 new_digests,
                 old_edges,
                 new_edges,
-                old_paths_table,
-                new_paths_table,
+                old_root_idx,
+                new_root_idx,
+                old_parents,
+                new_parents,
                 budget,
                 path_steps_out,
                 path_cursor
@@ -586,8 +612,10 @@ machine assemble_packages_loop(
     new_digests: @[[u8; 32]],
     old_edges: @[|pth|::DependencyEdgeRecord],
     new_edges: @[|pth|::DependencyEdgeRecord],
-    old_paths_table: @|pth|::PathsTable,
-    new_paths_table: @|pth|::PathsTable,
+    old_root_idx: u64,
+    new_root_idx: u64,
+    old_parents: @[|pth|::ParentLink],
+    new_parents: @[|pth|::ParentLink],
     old_rows: @[|mrg|::AcceptanceRowRecord],
     new_rows: @[|mrg|::AcceptanceRowRecord],
     budget: @mutable |lim|::Budget,
@@ -622,8 +650,10 @@ machine assemble_packages_loop(
                 new_digests,
                 old_edges,
                 new_edges,
-                old_paths_table,
-                new_paths_table,
+                old_root_idx,
+                new_root_idx,
+                old_parents,
+                new_parents,
                 old_rows,
                 new_rows,
                 budget,
@@ -648,8 +678,10 @@ machine assemble_packages_loop(
                         new_digests,
                         old_edges,
                         new_edges,
-                        old_paths_table,
-                        new_paths_table,
+                        old_root_idx,
+                        new_root_idx,
+                        old_parents,
+                        new_parents,
                         old_rows,
                         new_rows,
                         budget,
@@ -706,8 +738,9 @@ machine finish_packages_loop(
     }
 }
 
-// Mirrors `compare.rs::compare_package_policy_changes` end-to-end.
-public machine compare_package_policy_changes(
+// Mirrors `compare.rs::compare_package_policy_changes` end-to-end without fixed
+// 64-package or 64-dependency ceilings by using caller-supplied flat CSR scratch slices.
+public machine compare_package_policy_changes_unbounded(
     header: @CompareTargetHeader,
     product_target_name: @[u8],
     accepted_source_bytes: @[u8],
@@ -725,6 +758,16 @@ public machine compare_package_policy_changes(
     new_deps: @[|rep|::DependencySelectionRecord],
     limits: |lim|::PackagePolicyChangeLimits,
     review_order_scratch: @mutable [u64],
+    custody_order_scratch: @mutable [u64],
+    old_digests_scratch: @mutable [[u8; 32]],
+    new_digests_scratch: @mutable [[u8; 32]],
+    aligned_scratch: @mutable [|asm|::AlignedPackagePair],
+    pkg_summaries_scratch: @mutable [|asm|::PackageChangeSummary],
+    old_parents_scratch: @mutable [|pth|::ParentLink],
+    new_parents_scratch: @mutable [|pth|::ParentLink],
+    bfs_queue_scratch: @mutable [u32],
+    old_dep_ord_scratch: @mutable [u32],
+    new_dep_ord_scratch: @mutable [u32],
     packages_out: @mutable [AssembledPackageChange],
     row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
     path_steps_out: @mutable [|pth|::DependencyPathStep],
@@ -737,13 +780,14 @@ public machine compare_package_policy_changes(
         true -> error_result(CMP_ERR_TARGET_MISMATCH, 0u64),
         false -> {
             // 2. Candidate review coverage & custody validation.
-            let proj: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews(
+            let proj: |prj|::CandidateProjectionResult = |prj|::validate_candidate_reviews_unbounded(
                 candidate_reviews,
                 candidate_custodies,
                 candidate_roster,
                 product_target_name,
                 @mutable budget,
-                review_order_scratch
+                review_order_scratch,
+                custody_order_scratch
             );
             match proj.status != |lim|::CMP_OK {
                 true -> error_result(proj.status, proj.offending_index),
@@ -756,55 +800,57 @@ public machine compare_package_policy_changes(
                     };
                     match acc_ctx_st != |lim|::CMP_OK {
                         true -> error_result(acc_ctx_st, 0u64),
-                        false ->
-                            match old_pkgs.length > MAX_COMPARE_PACKAGES || new_pkgs.length > MAX_COMPARE_PACKAGES {
+                        false -> {
+                            let old_pkg_slice: @[ComparePackageInput] = match header.has_accepted {
+                                true -> old_pkgs,
+                                false -> @old_pkgs[0u64..0u64]
+                            };
+                            match old_pkg_slice.length > old_digests_scratch.length || new_pkgs.length > new_digests_scratch.length || old_pkg_slice.length > old_parents_scratch.length
+                                    || new_pkgs.length > new_parents_scratch.length || (old_pkg_slice.length > 0u64 && old_edges.length > 0u64
+                                    && old_pkg_slice.length > bfs_queue_scratch.length) || (new_pkgs.length > 0u64 && new_edges.length > 0u64
+                                    && new_pkgs.length > bfs_queue_scratch.length) {
                                 true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
                                 false -> {
                                     // 4. Extract sorted key digests, charge package slots, align union.
-                                    mutable old_digests: [[u8; 32]; 64];
-                                    mutable new_digests: [[u8; 32]; 64];
-                                    extract_package_digests(old_pkgs, @mutable old_digests[..], 0u64);
-                                    extract_package_digests(new_pkgs, @mutable new_digests[..], 0u64);
-                                    let old_d_slice: @[[u8; 32]] = match header.has_accepted {
-                                        true -> @old_digests[0u64..old_pkgs.length],
-                                        false -> @old_digests[0u64..0u64]
-                                    };
-                                    let new_d_slice: @[[u8; 32]] = @new_digests[0u64..new_pkgs.length];
+                                    extract_package_digests(old_pkg_slice, old_digests_scratch, 0u64);
+                                    extract_package_digests(new_pkgs, new_digests_scratch, 0u64);
+                                    let old_d_slice: @[[u8; 32]] = @old_digests_scratch[0u64..old_pkg_slice.length];
+                                    let new_d_slice: @[[u8; 32]] = @new_digests_scratch[0u64..new_pkgs.length];
                                     let union_count: u64 = |asm|::count_sorted_package_union(old_d_slice, new_d_slice);
                                     let slot_st: u8 = |lim|::budget_charge_package_slots(@mutable budget, union_count);
                                     match slot_st != |lim|::CMP_OK {
                                         true -> error_result(slot_st, 0u64),
                                         false ->
-                                            match union_count > MAX_COMPARE_PACKAGES || union_count > packages_out.length {
+                                            match union_count > aligned_scratch.length || union_count > pkg_summaries_scratch.length || union_count > packages_out.length {
                                                 true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
                                                 false -> {
-                                                    mutable aligned: [|asm|::AlignedPackagePair; 64];
-                                                    let aligned_count: u64 = |asm|::align_sorted_package_union(old_d_slice, new_d_slice, @mutable aligned[..]);
-                                                    match aligned_count != union_count || aligned_count > packages_out.length {
+                                                    let aligned_count: u64 = |asm|::align_sorted_package_union(old_d_slice, new_d_slice, aligned_scratch);
+                                                    match aligned_count != union_count || aligned_count > aligned_scratch.length || aligned_count > pkg_summaries_scratch.length
+                                                            || aligned_count > packages_out.length {
                                                         true -> error_result(|lim|::CMP_ERR_CAPACITY, 0u64),
                                                         false -> {
-                                                            // 5. Build baseline & candidate BFS shortest path tables.
-                                                            mutable old_paths_table: |pth|::PathsTable;
-                                                            mutable new_paths_table: |pth|::PathsTable;
+                                                            // 5. Build baseline & candidate BFS shortest path tables via flat CSR.
                                                             let old_bfs_st: u8 = match header.has_accepted {
                                                                 true ->
-                                                                    |pth|::build_bfs_paths(
-                                                                        old_pkgs.length,
+                                                                    |pth|::build_bfs_paths_csr(
+                                                                        old_pkg_slice.length,
                                                                         header.old_root_index,
                                                                         old_edges,
                                                                         @mutable budget,
-                                                                        @mutable old_paths_table
+                                                                        old_parents_scratch,
+                                                                        bfs_queue_scratch
                                                                     ),
                                                                 false -> |lim|::CMP_OK
                                                             };
                                                             let new_bfs_st: u8 = match old_bfs_st == |lim|::CMP_OK {
                                                                 true ->
-                                                                    |pth|::build_bfs_paths(
+                                                                    |pth|::build_bfs_paths_csr(
                                                                         new_pkgs.length,
                                                                         header.new_root_index,
                                                                         new_edges,
                                                                         @mutable budget,
-                                                                        @mutable new_paths_table
+                                                                        new_parents_scratch,
+                                                                        bfs_queue_scratch
                                                                     ),
                                                                 false -> old_bfs_st
                                                             };
@@ -820,28 +866,25 @@ public machine compare_package_policy_changes(
                                                                         accepted_source_bytes,
                                                                         candidate_source_bytes
                                                                     );
-                                                                    mutable pkg_summaries: [|asm|::PackageChangeSummary; 64];
-                                                                    let old_pkg_slice: @[ComparePackageInput] = match header.has_accepted {
-                                                                        true -> old_pkgs,
-                                                                        false -> @old_pkgs[0u64..0u64]
-                                                                    };
                                                                     let asm_state: AssembleLoopState = assemble_packages_loop(
                                                                         header.has_accepted,
-                                                                        @aligned[0u64..aligned_count],
+                                                                        @aligned_scratch[0u64..aligned_count],
                                                                         old_pkg_slice,
                                                                         new_pkgs,
                                                                         old_d_slice,
                                                                         new_d_slice,
                                                                         old_edges,
                                                                         new_edges,
-                                                                        @old_paths_table,
-                                                                        @new_paths_table,
+                                                                        header.old_root_index,
+                                                                        header.new_root_index,
+                                                                        @old_parents_scratch[0u64..old_pkg_slice.length],
+                                                                        @new_parents_scratch[0u64..new_pkgs.length],
                                                                         old_rows,
                                                                         new_rows,
                                                                         @mutable budget,
                                                                         @mutable context_enc,
                                                                         packages_out,
-                                                                        @mutable pkg_summaries[..],
+                                                                        pkg_summaries_scratch,
                                                                         row_changes_out,
                                                                         path_steps_out,
                                                                         0u64,
@@ -863,8 +906,8 @@ public machine compare_package_policy_changes(
                                                                                 0u64
                                                                             );
 
-                                                                            // 8. Detect source replacements under budget.
-                                                                            let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+                                                                            // 8. Detect source replacements under budget via unbounded u32 index scratch.
+                                                                            let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
                                                                                 header.has_accepted,
                                                                                 header.old_root_digest,
                                                                                 header.new_root_digest,
@@ -873,6 +916,8 @@ public machine compare_package_policy_changes(
                                                                                 @comparison_fp,
                                                                                 @mutable budget,
                                                                                 @mutable stamp_enc,
+                                                                                old_dep_ord_scratch,
+                                                                                new_dep_ord_scratch,
                                                                                 replacements_out
                                                                             );
                                                                             match rep_res.status != |lim|::CMP_OK {
@@ -891,7 +936,7 @@ public machine compare_package_policy_changes(
                                                                                         header.new_root_role,
                                                                                         source_subj_changed,
                                                                                         rep_res.count,
-                                                                                        @pkg_summaries[0u64..aligned_count]
+                                                                                        @pkg_summaries_scratch[0u64..aligned_count]
                                                                                     );
                                                                                     ComparePolicyChangesResult {
                                                                                         status: |lim|::CMP_OK,
@@ -917,9 +962,80 @@ public machine compare_package_policy_changes(
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+// Stack-backed <= 64-package / <= 64-dependency convenience wrapper over
+// `compare_package_policy_changes_unbounded`.
+public machine compare_package_policy_changes(
+    header: @CompareTargetHeader,
+    product_target_name: @[u8],
+    accepted_source_bytes: @[u8],
+    candidate_source_bytes: @[u8],
+    candidate_reviews: @[|prj|::CandidateReviewHeader],
+    candidate_custodies: @[|prj|::CustodyHeader],
+    candidate_roster: @[|prj|::RosterOccurrence],
+    old_pkgs: @[ComparePackageInput],
+    new_pkgs: @[ComparePackageInput],
+    old_edges: @[|pth|::DependencyEdgeRecord],
+    new_edges: @[|pth|::DependencyEdgeRecord],
+    old_rows: @[|mrg|::AcceptanceRowRecord],
+    new_rows: @[|mrg|::AcceptanceRowRecord],
+    old_deps: @[|rep|::DependencySelectionRecord],
+    new_deps: @[|rep|::DependencySelectionRecord],
+    limits: |lim|::PackagePolicyChangeLimits,
+    review_order_scratch: @mutable [u64],
+    packages_out: @mutable [AssembledPackageChange],
+    row_changes_out: @mutable [|mrg|::PolicyRowChangeRecord],
+    path_steps_out: @mutable [|pth|::DependencyPathStep],
+    replacements_out: @mutable [|rep|::SourceReplacementRecord]
+) -> ComparePolicyChangesResult {
+    mutable custody_order: [u64; 64];
+    mutable old_digests: [[u8; 32]; 64];
+    mutable new_digests: [[u8; 32]; 64];
+    mutable aligned: [|asm|::AlignedPackagePair; 64];
+    mutable pkg_summaries: [|asm|::PackageChangeSummary; 64];
+    mutable old_parents: [|pth|::ParentLink; 64];
+    mutable new_parents: [|pth|::ParentLink; 64];
+    mutable bfs_queue: [u32; 64];
+    mutable old_dep_ord: [u32; 64];
+    mutable new_dep_ord: [u32; 64];
+    compare_package_policy_changes_unbounded(
+        header,
+        product_target_name,
+        accepted_source_bytes,
+        candidate_source_bytes,
+        candidate_reviews,
+        candidate_custodies,
+        candidate_roster,
+        old_pkgs,
+        new_pkgs,
+        old_edges,
+        new_edges,
+        old_rows,
+        new_rows,
+        old_deps,
+        new_deps,
+        limits,
+        review_order_scratch,
+        @mutable custody_order[..],
+        @mutable old_digests[..],
+        @mutable new_digests[..],
+        @mutable aligned[..],
+        @mutable pkg_summaries[..],
+        @mutable old_parents[..],
+        @mutable new_parents[..],
+        @mutable bfs_queue[..],
+        @mutable old_dep_ord[..],
+        @mutable new_dep_ord[..],
+        packages_out,
+        row_changes_out,
+        path_steps_out,
+        replacements_out
+    )
 }
