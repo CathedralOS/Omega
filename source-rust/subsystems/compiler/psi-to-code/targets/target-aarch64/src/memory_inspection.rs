@@ -19,6 +19,59 @@ pub struct Transfers {
     pub unclassified: u64,
 }
 
+const INLINE_RANGE_CAPACITY: usize = 16;
+
+enum StoreRangeBuffer {
+    Inline {
+        entries: [(i64, i64); INLINE_RANGE_CAPACITY],
+        len: usize,
+    },
+    Heap(Vec<(i64, i64)>),
+}
+
+impl StoreRangeBuffer {
+    const fn new() -> Self {
+        Self::Inline {
+            entries: [(0, 0); INLINE_RANGE_CAPACITY],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline { len, .. } => *len == 0,
+            Self::Heap(vec) => vec.is_empty(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, range: (i64, i64)) {
+        match self {
+            Self::Inline { entries, len } => {
+                if *len < INLINE_RANGE_CAPACITY {
+                    entries[*len] = range;
+                    *len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(INLINE_RANGE_CAPACITY * 2);
+                    vec.extend_from_slice(entries);
+                    vec.push(range);
+                    *self = Self::Heap(vec);
+                }
+            }
+            Self::Heap(vec) => vec.push(range),
+        }
+    }
+
+    #[inline]
+    fn as_mut_slice(&mut self) -> &mut [(i64, i64)] {
+        match self {
+            Self::Inline { entries, len } => &mut entries[..*len],
+            Self::Heap(vec) => vec.as_mut_slice(),
+        }
+    }
+}
+
 impl Transfers {
     pub fn inspect(bytes: &[u8]) -> Option<Self> {
         let (words, tail) = bytes.as_chunks::<4>();
@@ -26,12 +79,14 @@ impl Transfers {
             return None;
         }
         let mut totals = Self::default();
-        let mut ranges = Vec::new();
+        let mut ranges = StoreRangeBuffer::new();
         let mut last = None;
         let mut last_zero = None;
+        let mut previous_word = None;
         let mut one_base = true;
         for (i, word) in words.iter().enumerate() {
             let word = u32::from_le_bytes(*word);
+            let prior = previous_word.replace(word);
             if word & 0x0a00_0000 != 0x0800_0000 {
                 if let Some(distance) = backward_distance(word)
                     && last_zero.is_some_and(|at| i - at <= distance && distance <= i)
@@ -55,27 +110,32 @@ impl Transfers {
                 let width = 1_i64 << bucket;
                 one_base &= last.is_none_or(|prev| prev == (i, base));
                 last = Some((i + 1, base));
-                if word & 0x3b00_0000 == 0x3900_0000 {
-                    let offset = i64::from((word >> 10) & 4095) * width;
-                    ranges.push((offset, offset + width));
-                } else if word & 0x3b80_0000 == 0x2900_0000 {
-                    let offset = i64::from(((word << 10) as i32) >> 25) * (width / 2);
-                    ranges.push((offset, offset + width));
-                } else {
-                    one_base = false;
+                if one_base && totals.unclassified == 0 {
+                    if word & 0x3b00_0000 == 0x3900_0000 {
+                        let offset = i64::from((word >> 10) & 4095) * width;
+                        ranges.push((offset, offset + width));
+                    } else if word & 0x3b80_0000 == 0x2900_0000 {
+                        let offset = i64::from(((word << 10) as i32) >> 25) * (width / 2);
+                        ranges.push((offset, offset + width));
+                    } else {
+                        one_base = false;
+                    }
                 }
-                if i > 0 && repeats(u32::from_le_bytes(words[i - 1]), word) {
+                if prior.is_some_and(|prev| repeats(prev, word)) {
                     totals.repeat_candidates += 1;
                 }
-                totals.stack_stores += u64::from((word >> 5) & 31 == 31);
+                totals.stack_stores += u64::from(base == 31);
                 totals.zero_stores += u64::from(zero);
             }
         }
         if one_base && totals.unclassified == 0 && !ranges.is_empty() {
-            ranges.sort_unstable();
+            let slice = ranges.as_mut_slice();
+            if !slice.is_sorted() {
+                slice.sort_unstable();
+            }
             let mut end = i64::MIN;
             let mut unique = 0;
-            for (a, b) in ranges {
+            for &(a, b) in slice.iter() {
                 unique += (b - a.max(end)).max(0) as u64;
                 end = end.max(b);
             }
@@ -222,5 +282,27 @@ mod tests {
             (2, 1, 2)
         );
         assert_eq!(Transfers::inspect(&[0, 1]), None);
+    }
+
+    #[test]
+    fn inline_and_spilled_store_bursts_compute_exact_distinct_bytes() {
+        // 16 ascending 8-byte stores (`str x0, [x1, #(i*8)]`): inline fast path + already-sorted.
+        let ascending: Vec<u32> = (0u32..16).map(|i| 0xf900_0020 | (i << 10)).collect();
+        let asc = count(&ascending);
+        assert_eq!(asc.stores, [0, 0, 0, 16, 0, 0]);
+        assert_eq!(asc.distinct_bytes, Some(128));
+
+        // 48 descending 8-byte stores with duplicates (24 unique slots -> 192 distinct bytes):
+        // spills past INLINE_RANGE_CAPACITY and exercises unsorted sort_unstable + dedup union.
+        let mut descending = Vec::with_capacity(48);
+        for i in (0u32..24).rev() {
+            let word = 0xf900_0020 | (i << 10);
+            descending.push(word);
+            descending.push(word);
+        }
+        let desc = count(&descending);
+        assert_eq!(desc.stores, [0, 0, 0, 48, 0, 0]);
+        assert_eq!(desc.repeat_candidates, 24);
+        assert_eq!(desc.distinct_bytes, Some(192));
     }
 }
