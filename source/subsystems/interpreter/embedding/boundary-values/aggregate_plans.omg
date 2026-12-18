@@ -936,9 +936,6 @@ machine active_stack_contains(
     }
 }
 
-const PLAN_PENDING_CAPACITY: u64 = 128u64;
-const PLAN_ACTIVE_CAPACITY: u64 = 64u64;
-
 data PendingPushState [copy] {
     ok: bool;
     pending_len: u64;
@@ -954,17 +951,16 @@ machine push_child_decl_to_pending(
     pending_len: u64
 ) -> PendingPushState
     requires decl_count <= declarations.length
-    requires pending_decl.length >= PLAN_PENDING_CAPACITY
-    requires pending_finish.length >= PLAN_PENDING_CAPACITY
-    requires pending_len <= PLAN_PENDING_CAPACITY
-    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+    requires pending_decl.length == pending_finish.length
+    requires pending_len <= pending_decl.length
+    ensures result.pending_len <= pending_decl.length
 {
     let existing: IdentityNodeLookup = identity_node_table_get(identity_table, child_id);
     match existing.found {
         true -> PendingPushState { ok: true, pending_len: pending_len },
         false -> {
             let found: DeclLookup = find_decl_by_id_loop(declarations, decl_count, child_id, 0u64);
-            match found.found && pending_len < PLAN_PENDING_CAPACITY {
+            match found.found && pending_len < pending_decl.length {
                 false -> PendingPushState { ok: false, pending_len: pending_len },
                 true -> {
                     pending_decl[pending_len] = found.decl_index;
@@ -991,10 +987,9 @@ machine push_fields_reverse_to_pending(
     requires decl_count <= declarations.length
     requires field_start <= cursor
     requires cursor <= fields.length
-    requires pending_decl.length >= PLAN_PENDING_CAPACITY
-    requires pending_finish.length >= PLAN_PENDING_CAPACITY
-    requires pending_len <= PLAN_PENDING_CAPACITY
-    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+    requires pending_decl.length == pending_finish.length
+    requires pending_len <= pending_decl.length
+    ensures result.pending_len <= pending_decl.length
     terminates by cursor - field_start
 {
     match cursor == field_start {
@@ -1089,10 +1084,9 @@ machine push_sum_cases_to_pending(
     requires case_start <= cases.length
     requires case_count <= cases.length - case_start
     requires case_offset <= case_count
-    requires pending_decl.length >= PLAN_PENDING_CAPACITY
-    requires pending_finish.length >= PLAN_PENDING_CAPACITY
-    requires pending_len <= PLAN_PENDING_CAPACITY
-    ensures result.pending_len <= PLAN_PENDING_CAPACITY
+    requires pending_decl.length == pending_finish.length
+    requires pending_len <= pending_decl.length
+    ensures result.pending_len <= pending_decl.length
     terminates by case_count - case_offset
 {
     match case_offset < case_count {
@@ -1462,11 +1456,9 @@ machine build_aggregate_plan_loop(
 ) -> AggregatePlanResult
     requires decl_count <= declarations.length
     requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
-    requires pending_decl.length >= PLAN_PENDING_CAPACITY
-    requires pending_finish.length >= PLAN_PENDING_CAPACITY
-    requires pending_len <= PLAN_PENDING_CAPACITY
-    requires active_ids.length >= PLAN_ACTIVE_CAPACITY
-    requires active_len <= PLAN_ACTIVE_CAPACITY
+    requires pending_decl.length == pending_finish.length
+    requires pending_len <= pending_decl.length
+    requires active_len <= active_ids.length
     requires node_count <= IDENTITY_NODE_MAX_ENTRIES
     ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
     terminates by remaining_steps
@@ -1527,7 +1519,7 @@ machine build_aggregate_plan_loop(
                                     match is_finish {
                                         false ->
                                             match decl.has_quotient_carrier || active_stack_contains(active_ids, active_len, decl.structural_type_id, 0u64)
-                                                    || active_len >= PLAN_ACTIVE_CAPACITY || popped_pending >= PLAN_PENDING_CAPACITY {
+                                                    || active_len >= active_ids.length || popped_pending >= pending_decl.length {
                                                 true -> invalid_aggregate_plan_result(),
                                                 false -> {
                                                     active_ids[active_len] = decl.structural_type_id;
@@ -1946,7 +1938,7 @@ public machine identity_node_table_clear(
     identity_node_clear_slots(table, 0u64);
 }
 
-public machine build_aggregate_plan(
+public machine build_aggregate_plan_with_scratch(
     declarations: @[AggregateTypeDecl],
     decl_count: u64,
     fields: @[AggregateFieldDecl],
@@ -1954,7 +1946,11 @@ public machine build_aggregate_plan(
     root_decl_index: u64,
     allow_cases: bool,
     out_nodes: @mutable [AggregatePlanNode],
-    out_identity_table: @mutable IdentityNodeTable
+    out_identity_table: @mutable IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    step_budget: u64
 ) -> AggregatePlanResult
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
@@ -2015,32 +2011,67 @@ public machine build_aggregate_plan(
                                 is_scalar_only: false
                             }
                         },
-                        false -> {
-                            mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
-                            mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
-                            mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
-                            pending_decl[0u64] = root_decl_index;
-                            pending_finish[0u64] = false;
-                            build_aggregate_plan_loop(
-                                declarations,
-                                decl_count,
-                                fields,
-                                cases,
-                                allow_cases,
-                                out_nodes,
-                                out_identity_table,
-                                @mutable pending_decl[..],
-                                @mutable pending_finish[..],
-                                1u64,
-                                @mutable active_ids[..],
-                                0u64,
-                                0u64,
-                                1024u64
-                            )
-                        }
+                        false ->
+                            match pending_decl.length == 0u64 || pending_decl.length != pending_finish.length || active_ids.length == 0u64 {
+                                true -> invalid_aggregate_plan_result(),
+                                false -> {
+                                    pending_decl[0u64] = root_decl_index;
+                                    pending_finish[0u64] = false;
+                                    build_aggregate_plan_loop(
+                                        declarations,
+                                        decl_count,
+                                        fields,
+                                        cases,
+                                        allow_cases,
+                                        out_nodes,
+                                        out_identity_table,
+                                        pending_decl,
+                                        pending_finish,
+                                        1u64,
+                                        active_ids,
+                                        0u64,
+                                        0u64,
+                                        step_budget
+                                    )
+                                }
+                            }
                     }
             }
     }
+}
+
+public machine build_aggregate_plan(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    allow_cases: bool,
+    out_nodes: @mutable [AggregatePlanNode],
+    out_identity_table: @mutable IdentityNodeTable
+) -> AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires out_nodes.length >= IDENTITY_NODE_MAX_ENTRIES
+    ensures !result.is_valid || (result.node_count > 0u64 && result.node_count <= IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
+{
+    mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
+    build_aggregate_plan_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        allow_cases,
+        out_nodes,
+        out_identity_table,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        1024u64
+    )
 }
 
 public machine aggregate_supports_host_result(
@@ -2074,10 +2105,8 @@ const VISIT_NODE: u8 = 0u8;
 const VISIT_FIELD: u8 = 1u8;
 const VISIT_ELEMENT: u8 = 2u8;
 const VISIT_POP: u8 = 3u8;
-const EXPAND_VISIT_CAPACITY: u64 = 128u64;
-const EXPAND_PATH_CAPACITY: u64 = 32u64;
 
-data ScalarVisitFrame [copy] {
+public data ScalarVisitFrame [copy] {
     kind: u8;
     primary: u64;
     secondary: u64;
@@ -2120,9 +2149,8 @@ machine push_record_fields_to_visit_reverse(
 ) -> VisitPushResult
     requires field_start <= cursor
     requires cursor <= fields.length
-    requires visit_stack.length >= EXPAND_VISIT_CAPACITY
-    requires visit_len <= EXPAND_VISIT_CAPACITY
-    ensures result.visit_len <= EXPAND_VISIT_CAPACITY
+    requires visit_len <= visit_stack.length
+    ensures result.visit_len <= visit_stack.length
     terminates by cursor - field_start
 {
     match cursor == field_start {
@@ -2133,7 +2161,7 @@ machine push_record_fields_to_visit_reverse(
             match field.is_erased {
                 true -> push_record_fields_to_visit_reverse(fields, field_start, field_index, visit_stack, visit_len),
                 false ->
-                    match visit_len < EXPAND_VISIT_CAPACITY {
+                    match visit_len < visit_stack.length {
                         false -> VisitPushResult { ok: false, visit_len: visit_len },
                         true -> {
                             visit_stack[visit_len] = ScalarVisitFrame {
@@ -2174,10 +2202,8 @@ machine expand_scalar_fields_loop(
     remaining_steps: u64
 ) -> ExpandScalarFieldsResult
     requires node_count <= nodes.length
-    requires visit_stack.length >= EXPAND_VISIT_CAPACITY
-    requires visit_len <= EXPAND_VISIT_CAPACITY
-    requires path_stack.length >= EXPAND_PATH_CAPACITY
-    requires path_len <= EXPAND_PATH_CAPACITY
+    requires visit_len <= visit_stack.length
+    requires path_len <= path_stack.length
     requires leaf_count <= out_leaves.length
     requires segment_count <= out_segments.length
     ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
@@ -2302,7 +2328,7 @@ machine expand_scalar_fields_loop(
                                                                 }
                                                             },
                                                         false ->
-                                                            match node.node_kind == AGGREGATE_NODE_ARRAY && next_visit_len < EXPAND_VISIT_CAPACITY {
+                                                            match node.node_kind == AGGREGATE_NODE_ARRAY && next_visit_len < visit_stack.length {
                                                                 false -> invalid_expand_result(),
                                                                 true -> {
                                                                     visit_stack[next_visit_len] = ScalarVisitFrame {
@@ -2337,7 +2363,7 @@ machine expand_scalar_fields_loop(
                         false ->
                             match frame.kind == VISIT_FIELD {
                                 true ->
-                                    match frame.primary < fields.length && path_len < EXPAND_PATH_CAPACITY && next_visit_len < EXPAND_VISIT_CAPACITY {
+                                    match frame.primary < fields.length && path_len < path_stack.length && next_visit_len < visit_stack.length {
                                         false -> invalid_expand_result(),
                                         true -> {
                                             let field: AggregateFieldDecl = fields[frame.primary];
@@ -2356,7 +2382,7 @@ machine expand_scalar_fields_loop(
                                                         identity_table,
                                                         field.child_structural_type_id
                                                     );
-                                                    match child_lookup.found && after_pop_push < EXPAND_VISIT_CAPACITY {
+                                                    match child_lookup.found && after_pop_push < visit_stack.length {
                                                         false -> invalid_expand_result(),
                                                         true -> {
                                                             visit_stack[after_pop_push] = ScalarVisitFrame {
@@ -2447,7 +2473,7 @@ machine expand_scalar_fields_loop(
                                                         remaining_steps - 1u64
                                                     ),
                                                 true ->
-                                                    match path_len < EXPAND_PATH_CAPACITY && next_visit_len + 3u64 <= EXPAND_VISIT_CAPACITY {
+                                                    match path_len < path_stack.length && visit_stack.length >= 3u64 && next_visit_len <= visit_stack.length - 3u64 {
                                                         false -> invalid_expand_result(),
                                                         true -> {
                                                             visit_stack[next_visit_len] = ScalarVisitFrame {
@@ -2520,6 +2546,52 @@ machine expand_scalar_fields_loop(
     }
 }
 
+public machine expand_aggregate_scalar_fields_with_scratch(
+    declarations: @[AggregateTypeDecl],
+    fields: @[AggregateFieldDecl],
+    nodes: @[AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @IdentityNodeTable,
+    out_leaves: @mutable [ExpectedScalarLeaf],
+    out_segments: @mutable [CanonicalPathSegment],
+    visit_stack: @mutable [ScalarVisitFrame],
+    path_stack: @mutable [CanonicalPathSegment],
+    step_budget: u64
+) -> ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+{
+    match visit_stack.length == 0u64 {
+        true -> invalid_expand_result(),
+        false -> {
+            visit_stack[0u64] = ScalarVisitFrame {
+                kind: VISIT_NODE,
+                primary: root_index,
+                secondary: 0u64,
+                length: 0u64
+            };
+            expand_scalar_fields_loop(
+                declarations,
+                fields,
+                nodes,
+                node_count,
+                identity_table,
+                visit_stack,
+                1u64,
+                path_stack,
+                0u64,
+                out_leaves,
+                0u64,
+                out_segments,
+                0u64,
+                step_budget
+            )
+        }
+    }
+}
+
 public machine expand_aggregate_scalar_fields(
     declarations: @[AggregateTypeDecl],
     fields: @[AggregateFieldDecl],
@@ -2536,26 +2608,17 @@ public machine expand_aggregate_scalar_fields(
 {
     mutable visit_stack: [ScalarVisitFrame; 128] = zero_value::<[ScalarVisitFrame; 128]>();
     mutable path_stack: [CanonicalPathSegment; 32] = zero_value::<[CanonicalPathSegment; 32]>();
-    visit_stack[0u64] = ScalarVisitFrame {
-        kind: VISIT_NODE,
-        primary: root_index,
-        secondary: 0u64,
-        length: 0u64
-    };
-    expand_scalar_fields_loop(
+    expand_aggregate_scalar_fields_with_scratch(
         declarations,
         fields,
         nodes,
         node_count,
+        root_index,
         identity_table,
-        @mutable visit_stack[..],
-        1u64,
-        @mutable path_stack[..],
-        0u64,
         out_leaves,
-        0u64,
         out_segments,
-        0u64,
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
         4096u64
     )
 }
@@ -2751,7 +2814,7 @@ machine check_and_apply_case_fields_loop(
     }
 }
 
-machine check_or_bind_declared_scalar_fields(
+machine check_or_bind_declared_scalar_fields_with_scratch(
     declarations: @[AggregateTypeDecl],
     decl_count: u64,
     fields: @[AggregateFieldDecl],
@@ -2763,7 +2826,16 @@ machine check_or_bind_declared_scalar_fields(
     supplied_fields: @mutable [SuppliedScalarField],
     supplied_count: u64,
     supplied_segments: @[CanonicalPathSegment],
-    mutate_stored_scalar: bool
+    mutate_stored_scalar: bool,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    expected_leaves: @mutable [ExpectedScalarLeaf],
+    expected_segments: @mutable [CanonicalPathSegment],
+    visit_stack: @mutable [ScalarVisitFrame],
+    path_stack: @mutable [CanonicalPathSegment],
+    plan_step_budget: u64,
+    expand_step_budget: u64
 ) -> bool
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
@@ -2782,7 +2854,7 @@ machine check_or_bind_declared_scalar_fields(
                         true -> {
                             mutable scratch_nodes: [AggregatePlanNode; 64] = zero_value::<[AggregatePlanNode; 64]>();
                             mutable scratch_table: IdentityNodeTable = identity_node_table_empty();
-                            let plan: AggregatePlanResult = build_aggregate_plan(
+                            let plan: AggregatePlanResult = build_aggregate_plan_with_scratch(
                                 declarations,
                                 decl_count,
                                 fields,
@@ -2790,22 +2862,27 @@ machine check_or_bind_declared_scalar_fields(
                                 root_decl_index,
                                 false,
                                 @mutable scratch_nodes[..],
-                                @mutable scratch_table
+                                @mutable scratch_table,
+                                pending_decl,
+                                pending_finish,
+                                active_ids,
+                                plan_step_budget
                             );
                             match plan.is_valid && plan.is_scalar_only && plan.leaf_count == supplied_count {
                                 false -> false,
                                 true -> {
-                                    mutable expected_leaves: [ExpectedScalarLeaf; 64] = zero_value::<[ExpectedScalarLeaf; 64]>();
-                                    mutable expected_segments: [CanonicalPathSegment; 256] = zero_value::<[CanonicalPathSegment; 256]>();
-                                    let expanded: ExpandScalarFieldsResult = expand_aggregate_scalar_fields(
+                                    let expanded: ExpandScalarFieldsResult = expand_aggregate_scalar_fields_with_scratch(
                                         declarations,
                                         fields,
                                         @scratch_nodes[..],
                                         plan.node_count,
                                         plan.root_index,
                                         @scratch_table,
-                                        @mutable expected_leaves[..],
-                                        @mutable expected_segments[..]
+                                        expected_leaves,
+                                        expected_segments,
+                                        visit_stack,
+                                        path_stack,
+                                        expand_step_budget
                                     );
                                     match expanded.is_valid && expanded.leaf_count == supplied_count {
                                         false -> false,
@@ -2853,6 +2930,158 @@ machine check_or_bind_declared_scalar_fields(
                     }
             }
     }
+}
+
+machine check_or_bind_declared_scalar_fields(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment],
+    mutate_stored_scalar: bool
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    mutable pending_decl: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable pending_finish: [bool; 128] = zero_value::<[bool; 128]>();
+    mutable active_ids: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable expected_leaves: [ExpectedScalarLeaf; 64] = zero_value::<[ExpectedScalarLeaf; 64]>();
+    mutable expected_segments: [CanonicalPathSegment; 256] = zero_value::<[CanonicalPathSegment; 256]>();
+    mutable visit_stack: [ScalarVisitFrame; 128] = zero_value::<[ScalarVisitFrame; 128]>();
+    mutable path_stack: [CanonicalPathSegment; 32] = zero_value::<[CanonicalPathSegment; 32]>();
+    check_or_bind_declared_scalar_fields_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        mutate_stored_scalar,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        @mutable expected_leaves[..],
+        @mutable expected_segments[..],
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        1024u64,
+        4096u64
+    )
+}
+
+public machine validate_aggregate_scalar_fields_with_scratch(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment],
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    expected_leaves: @mutable [ExpectedScalarLeaf],
+    expected_segments: @mutable [CanonicalPathSegment],
+    visit_stack: @mutable [ScalarVisitFrame],
+    path_stack: @mutable [CanonicalPathSegment],
+    plan_step_budget: u64,
+    expand_step_budget: u64
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    check_or_bind_declared_scalar_fields_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        false,
+        pending_decl,
+        pending_finish,
+        active_ids,
+        expected_leaves,
+        expected_segments,
+        visit_stack,
+        path_stack,
+        plan_step_budget,
+        expand_step_budget
+    )
+}
+
+public machine set_aggregate_declared_scalar_storage_with_scratch(
+    declarations: @[AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[AggregateFieldDecl],
+    cases: @[AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[CanonicalPathSegment],
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    expected_leaves: @mutable [ExpectedScalarLeaf],
+    expected_segments: @mutable [CanonicalPathSegment],
+    visit_stack: @mutable [ScalarVisitFrame],
+    path_stack: @mutable [CanonicalPathSegment],
+    plan_step_budget: u64,
+    expand_step_budget: u64
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    check_or_bind_declared_scalar_fields_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        true,
+        pending_decl,
+        pending_finish,
+        active_ids,
+        expected_leaves,
+        expected_segments,
+        visit_stack,
+        path_stack,
+        plan_step_budget,
+        expand_step_budget
+    )
 }
 
 public machine validate_aggregate_scalar_fields(

@@ -42,3 +42,121 @@ public machine bv_add_custody_payload_bytes(
 ) -> |rcer|::CustodyTotals {
     |rcer|::add_custody_payload_bytes(totals, added_bytes)
 }
+
+public machine bv_build_aggregate_plan_with_scratch(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64,
+    allow_cases: bool,
+    out_nodes: @mutable [|ap|::AggregatePlanNode],
+    out_identity_table: @mutable |ap|::IdentityNodeTable,
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    step_budget: u64
+) -> |ap|::AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires out_nodes.length >= |ap|::IDENTITY_NODE_MAX_ENTRIES
+    ensures !result.is_valid
+        || (result.node_count > 0u64 && result.node_count <= |ap|::IDENTITY_NODE_MAX_ENTRIES && result.root_index == result.node_count - 1u64)
+{
+    |ap|::build_aggregate_plan_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        allow_cases,
+        out_nodes,
+        out_identity_table,
+        pending_decl,
+        pending_finish,
+        active_ids,
+        step_budget
+    )
+}
+
+public machine bv_expand_aggregate_scalar_fields_with_scratch(
+    declarations: @[|ap|::AggregateTypeDecl],
+    fields: @[|ap|::AggregateFieldDecl],
+    nodes: @[|ap|::AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @|ap|::IdentityNodeTable,
+    out_leaves: @mutable [|ap|::ExpectedScalarLeaf],
+    out_segments: @mutable [|ap|::CanonicalPathSegment],
+    visit_stack: @mutable [|ap|::ScalarVisitFrame],
+    path_stack: @mutable [|ap|::CanonicalPathSegment],
+    step_budget: u64
+) -> |ap|::ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count
+    ensures !result.is_valid || (result.leaf_count <= out_leaves.length && result.segment_count <= out_segments.length)
+{
+    |ap|::expand_aggregate_scalar_fields_with_scratch(
+        declarations,
+        fields,
+        nodes,
+        node_count,
+        root_index,
+        identity_table,
+        out_leaves,
+        out_segments,
+        visit_stack,
+        path_stack,
+        step_budget
+    )
+}
+
+public machine bv_validate_aggregate_scalar_fields_with_scratch(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|ap|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|ap|::CanonicalPathSegment],
+    pending_decl: @mutable [u64],
+    pending_finish: @mutable [bool],
+    active_ids: @mutable [u64],
+    expected_leaves: @mutable [|ap|::ExpectedScalarLeaf],
+    expected_segments: @mutable [|ap|::CanonicalPathSegment],
+    visit_stack: @mutable [|ap|::ScalarVisitFrame],
+    path_stack: @mutable [|ap|::CanonicalPathSegment],
+    plan_step_budget: u64,
+    expand_step_budget: u64
+) -> bool
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length
+{
+    |ap|::validate_aggregate_scalar_fields_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        pending_decl,
+        pending_finish,
+        active_ids,
+        expected_leaves,
+        expected_segments,
+        visit_stack,
+        path_stack,
+        plan_step_budget,
+        expand_step_budget
+    )
+}
