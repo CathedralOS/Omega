@@ -626,6 +626,46 @@ machine build(builder: @mutable BuildPlan) {{
         source
     }
 
+    // Stage 2 reaches the same installed library through several packages.
+    // Replaying its provider and native selections used to fail on edge four.
+    fn shared_bundle(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let dependencies = ["first", "second", "third", "fourth"];
+        for name in dependencies {
+            let package = dir.join(name);
+            fs::create_dir(&package).unwrap();
+            fs::write(
+                package.join("build.omg"),
+                format!(
+                    r#"use {{omega}}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "{name}" }};
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled {{ name: "system" }}));
+}}"#
+                ),
+            )
+            .unwrap();
+        }
+        let mut failures = 0;
+        for (index, cli) in compilers.iter().enumerate() {
+            let app = dir.join(format!("client-{index}"));
+            fs::create_dir(&app).unwrap();
+            write_bound_application(&app, false, &dependencies);
+            let out = run(
+                &app,
+                cli,
+                &["--check", "--target", "linux_x86_64", "build.omg"],
+            );
+            if !out.status.success() {
+                eprintln!(
+                    "{cli:?} failed to check a shared bundled dependency: {}",
+                    message(&out)
+                );
+                failures += 1;
+            }
+        }
+        failures
+    }
+
     fn closed_packages(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut failures = 0;
         let mut total = 0;
@@ -1886,6 +1926,7 @@ machine build(builder: @mutable BuildPlan) {{
         let dir = root.0.join("closed-packages");
         fs::create_dir(&dir).unwrap();
         failures += closed_packages(&dir, &args);
+        failures += shared_bundle(&dir, &args);
         let dir = root.0.join("activation");
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);

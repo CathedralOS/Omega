@@ -290,6 +290,23 @@ public machine capture(
     };
     let selected: Result = match acquired {
         Result::Path { .. } -> check_capture(host, cursor, acquired, scopes, inputs, product),
+        // Collect and verify the current bundle on every edge. Nested registrations
+        // share a target and empty Build inputs. Their service ceilings stay on the
+        // issuing edge. Top-level slots still need fresh successor evidence.
+        Result::Bundled { .. } -> {
+            match scopes.depth == 0 {
+                true -> acquired,
+                false -> {
+                    let source: |bundled|::Source = library.batch.sources[0];
+                    let key: |checked|::Key = |checked|::Key::Captured {
+                        installed: true,
+                        identity: source.package_key,
+                        capture: source.content
+                    };
+                    check_declaration(cursor, acquired, scopes, product, key)
+                }
+            }
+        },
         _ -> acquired
     };
     match selected in Result::Path || selected in Result::Bundled || selected in Result::Reused {
@@ -368,16 +385,26 @@ machine check_capture(
                 @inputs.captured.executable[..],
                 inputs.requests.local_count
             );
-            transition |checked|::lookup(@scopes.completed, key, product) {
-                |checked|::Lookup::Missing -> {
-                    cursor.key = key;
-                    acquired
-                },
-                |checked|::Lookup::Found { result } -> Result::Reused { result: result },
-                |checked|::Lookup::Changed -> Result::Changed,
-                |checked|::Lookup::Invalid -> Result::InvalidRequest
-            }
+            check_declaration(cursor, acquired, scopes, product, key)
         }
+    }
+}
+
+machine check_declaration(
+    cursor: @mutable Cursor,
+    acquired: Result,
+    scopes: @|scope|::Stack,
+    product: @mutable [u8],
+    key: |checked|::Key
+) -> Result {
+    transition |checked|::lookup(@scopes.completed, key, product) {
+        |checked|::Lookup::Missing -> {
+            cursor.key = key;
+            acquired
+        },
+        |checked|::Lookup::Found { result } -> Result::Reused { result: result },
+        |checked|::Lookup::Changed -> Result::Changed,
+        |checked|::Lookup::Invalid -> Result::InvalidRequest
     }
 }
 

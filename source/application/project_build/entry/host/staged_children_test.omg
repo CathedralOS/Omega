@@ -670,7 +670,7 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     let key: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
     let returned: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
     mutable output: [u8; 3];
-    require_ok(key in |checked|::Key::Local);
+    require_ok(key in |checked|::Key::Captured);
     require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
     require_ok(|checked|::remember(@mutable buffers.stack.completed, key, returned, "lib"));
     require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Found);
@@ -683,6 +683,34 @@ public machine test_repeated_local_declarations_require_the_same_captured_pages(
     files[0].source = |custody|::TextSpan { start: 2, len: 2 };
     let split: |checked|::Key = |checked|::identify("/lib", "abcd", 1, @files[..], @flags[..], 1);
     require_ok(|checked|::lookup(@buffers.stack.completed, split, @mutable output[..]) in |checked|::Lookup::Changed);
+    |scope|::reset(@mutable buffers.stack, @mutable buffers.packages);
+    require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
+}
+
+public machine test_installed_declaration_requires_matching_catalog_and_content(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    mutable package_key: [u8; 32];
+    mutable content: [u8; 32];
+    mutable output: [u8; 3];
+    package_key[0] = 7;
+    content[0] = 9;
+    let key: |checked|::Key = |checked|::Key::Captured { installed: true, identity: package_key, capture: content };
+    let returned: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    require_ok(|checked|::remember(@mutable buffers.stack.completed, key, returned, "lib"));
+    let local: |checked|::Key = |checked|::Key::Captured { installed: false, identity: package_key, capture: content };
+    require_ok(|checked|::lookup(@buffers.stack.completed, local, @mutable output[..]) in |checked|::Lookup::Missing);
+    require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Found);
+    require_ok(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: 3 }, "lib"));
+    content[31] = 1;
+    let changed: |checked|::Key = |checked|::Key::Captured { installed: true, identity: package_key, capture: content };
+    require_ok(|checked|::lookup(@buffers.stack.completed, changed, @mutable output[..]) in |checked|::Lookup::Changed);
+    package_key[31] = 1;
+    let other: |checked|::Key = |checked|::Key::Captured { installed: true, identity: package_key, capture: content };
+    require_ok(|checked|::lookup(@buffers.stack.completed, other, @mutable output[..]) in |checked|::Lookup::Missing);
     |scope|::reset(@mutable buffers.stack, @mutable buffers.packages);
     require_ok(|checked|::lookup(@buffers.stack.completed, key, @mutable output[..]) in |checked|::Lookup::Missing);
 }
