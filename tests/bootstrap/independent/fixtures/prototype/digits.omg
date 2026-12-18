@@ -38,17 +38,17 @@ machine lexer_digit_value(byte: u32 in Trapping) -> u64 in Wrapping {
     machine answer(value: u64 in Wrapping) -> u64 in Wrapping { value }
 }
 
-machine hex_digit_value(byte: u32 in Trapping) -> u32 in Trapping crashes none {
+machine hex_digit_value(byte: u32 in Trapping) -> u32 in Trapping {
     transition byte >= 48 && byte <= 57 {
         true -> decimal(byte),
         _ -> lower(byte)
     }
     machine decimal(byte: u32 in Trapping) -> u32 in Trapping
-    crashes none
+   
     requires byte >= 48
     { byte - 48 }
 
-    machine lower(byte: u32 in Trapping) -> u32 in Trapping crashes none {
+    machine lower(byte: u32 in Trapping) -> u32 in Trapping {
         transition byte >= 97 && byte <= 102 {
             true -> lower_yes(byte),
             _ -> upper(byte)
@@ -56,11 +56,11 @@ machine hex_digit_value(byte: u32 in Trapping) -> u32 in Trapping crashes none {
     }
 
     machine lower_yes(byte: u32 in Trapping) -> u32 in Trapping
-    crashes none
+   
     requires byte >= 97
     { byte - 87 }
 
-    machine upper(byte: u32 in Trapping) -> u32 in Trapping crashes none {
+    machine upper(byte: u32 in Trapping) -> u32 in Trapping {
         transition byte >= 65 && byte <= 70 {
             true -> upper_yes(byte),
             _ -> none()
@@ -68,9 +68,9 @@ machine hex_digit_value(byte: u32 in Trapping) -> u32 in Trapping crashes none {
     }
 
     machine upper_yes(byte: u32 in Trapping) -> u32 in Trapping
-    crashes none
+   
     requires byte >= 65
     { byte - 55 }
 
-    machine none() -> u32 in Trapping crashes none { 4294967295 as +Trapping }
+    machine none() -> u32 in Trapping { 4294967295 as +Trapping }
 }
