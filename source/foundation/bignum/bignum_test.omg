@@ -524,3 +524,64 @@ public machine test_wired_all_bignum_entrypoints(
 
     bufs.out[0u64] = 0u8;
 }
+
+public machine test_full_width_power_division(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
+    let divisor: |bn|::BigInt = |bn|::bi_shl_bits(one, 511);
+    let low: |bn|::BigInt = |bn|::bi_sub(divisor, one);
+    let dividend: |bn|::BigInt = |bn|::bi_add(top, low);
+    let expected: |bn|::BigInt = |bn|::bi_shl_bits(one, 512);
+    let both_negative: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(dividend), |bn|::bi_negate(divisor));
+    require_true(both_negative.ok && |bn|::bi_eq(both_negative.q, expected));
+    require_true(|bn|::bi_eq(both_negative.r, |bn|::bi_negate(low)));
+    let aligned: |bn|::BigDivRem = |bn|::bi_div_rem(top, |bn|::bi_negate(expected));
+    require_true(aligned.ok && |bn|::bi_eq(aligned.q, |bn|::bi_negate(divisor)) && |bn|::bi_is_zero(aligned.r));
+    let mixed: |bn|::BigInt = |bn|::bi_add(expected, one);
+    let ordinary: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_add(mixed, one), mixed);
+    require_true(ordinary.ok && |bn|::bi_is_one(ordinary.q) && |bn|::bi_is_one(ordinary.r));
+    require_true(|bn|::bi_eq(|bn|::bi_gcd(top, |bn|::bi_zero()), top));
+    require_true(|bn|::bi_eq(|bn|::bi_gcd(|bn|::bi_zero(), top), top));
+    require_true(|bn|::bi_is_one(|bn|::bi_gcd(dividend, divisor)));
+    let overflowed: |bn|::BigInt = |bn|::bi_add(top, top);
+    require_true(overflowed.overflow == |bn|::BI_STORAGE_OVERFLOW);
+    require_true(|bn|::bi_gcd(one, overflowed).overflow == |bn|::BI_STORAGE_OVERFLOW);
+    require_true(|bn|::bi_gcd(overflowed, one).overflow == |bn|::BI_STORAGE_OVERFLOW);
+    require_true(!|bn|::bi_div_rem(dividend, overflowed).ok && !|bn|::bi_div_rem(dividend, |bn|::bi_zero()).ok);
+}
+
+public machine test_dyadic_reduction_and_full_width_rounding(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
+    let numerator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(3), 1019);
+    let reduced: |bn|::BigRational = |bn|::br_new(numerator, |bn|::bi_negate(top));
+    require_true(reduced.valid == 1 && |bn|::bi_eq(reduced.num, |bn|::bi_from_i64(-3)) && |bn|::bi_eq(reduced.den, |bn|::bi_from_u64(16)));
+    let integer: |bn|::BigRational = |bn|::br_new(|bn|::bi_negate(top), |bn|::bi_shl_bits(one, 1022));
+    require_true(|bn|::br_eq(integer, |bn|::br_from_i64(-2)));
+    let above: |bn|::BigRational = |bn|::br_new(|bn|::bi_add(top, one), top);
+    let below: |bn|::BigRational = |bn|::br_new(|bn|::bi_sub(top, one), top);
+    let unity: u64 = 4607182418800017408u64;
+    require_true(|bn|::br_to_f64_bits(above, |bn|::IEEE_RNE) == unity);
+    require_true(|bn|::br_to_f64_bits(above, |bn|::IEEE_RTP) == unity + 1);
+    require_true(|bn|::br_to_f64_bits(below, |bn|::IEEE_RNE) == unity);
+    require_true(|bn|::br_to_f64_bits(below, |bn|::IEEE_RTZ) == unity - 1);
+    require_true(|bn|::br_to_f64_bits(|bn|::br_negate(above), |bn|::IEEE_RTN) == 13830554455654793217u64);
+    require_true(|bn|::br_to_f32_bits(above, |bn|::IEEE_RTP) == 1065353217u32);
+    require_true(|bn|::br_to_f32_bits(below, |bn|::IEEE_RTZ) == 1065353215u32);
+
+    // A non-dyadic denominator forces ordinary division. Twice the final
+    // remainder exceeds 1024 bits, but the rounded value is still one.
+    let reciprocal: |bn|::BigRational = |bn|::br_new(top, |bn|::bi_add(top, one));
+    require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RNE) == unity);
+    require_true(|bn|::br_to_f64_bits(reciprocal, |bn|::IEEE_RTN) == unity - 1);
+}

@@ -2465,52 +2465,36 @@ public machine ef_spill_from_f64_bits(
     storage: @mutable [u64],
     pool: @mutable BigIntSpillPool
 ) -> |bn|::ExactFloat {
-    let neg: bool = ((bits >> 63u8) & 1u64) != 0u64;
     let exp_field: u64 = (bits >> 52u8) & 2047u64;
-    let frac: u64 = bits & 4503599627370495u64;
-    transition exp_field == 2047u64 {
-        true ->
-            match frac == 0u64 {
-                true -> |bn|::ef_inf(neg),
+    // At exponent field 52 the unreduced denominator already fits.
+    transition exp_field >= 52u64 || (bits & 9223372036854775807u64) == 0 {
+        true -> |bn|::ef_from_f64_bits(bits),
+        _ -> {
+            let frac: u64 = bits & 4503599627370495u64;
+            let sig: u64 = match exp_field == 0 {
+                true -> frac,
+                _ -> (1u64 << 52u8) | frac
+            };
+            let exponent: i64 = match exp_field == 0 {
+                true -> -1074i64,
+                _ -> (exp_field as i64) - 1075i64
+            };
+            let cancel: u64 = |bn|::ef_cancel_bits(sig, exponent);
+            let magnitude: |bn|::BigInt = |bn|::bi_from_u64(sig >>(cancel as u8));
+            let num: |bn|::BigInt = match bits >> 63u8 != 0 {
+                true -> |bn|::bi_negate(magnitude),
+                _ -> magnitude
+            };
+            let power: i64 = 0 - exponent - (cancel as i64);
+            let den: |bn|::BigInt = match power > 0 {
+                true -> bi_spill_shl_bits(|bn|::bi_one(), power as u64, storage, pool),
+                _ -> |bn|::bi_one()
+            };
+            match bi_is_valid(den) {
+                true -> |bn|::ef_finite(|bn|::BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }),
                 _ -> |bn|::ef_nan()
-            },
-        _ ->
-            match exp_field == 0u64 && frac == 0u64 {
-                true -> |bn|::ef_finite(|bn|::br_signed_zero(neg)),
-                _ -> decode_finite(exp_field, frac, neg, storage, pool)
             }
-    }
-
-    machine decode_finite(
-        exp_field: u64,
-        frac: u64,
-        neg: bool,
-        storage: @mutable [u64],
-        pool: @mutable BigIntSpillPool
-    ) -> |bn|::ExactFloat
-        requires exp_field < 2047u64
-    {
-        let sig: u64 = match exp_field == 0u64 {
-            true -> frac,
-            _ -> (1u64 << 52u8) | frac
-        };
-        let bin_exp: i64 = match exp_field == 0u64 {
-            true -> -1074i64,
-            _ -> (exp_field as i64) - 1075i64
-        };
-        let sig_bi: |bn|::BigInt = match neg {
-            true -> |bn|::bi_negate(|bn|::bi_from_u64(sig)),
-            _ -> |bn|::bi_from_u64(sig)
-        };
-        let num: |bn|::BigInt = match bin_exp >= 0i64 {
-            true -> bi_spill_shl_bits(sig_bi, bin_exp as u64, storage, pool),
-            _ -> sig_bi
-        };
-        let den: |bn|::BigInt = match bin_exp < 0i64 {
-            true -> bi_spill_shl_bits(|bn|::bi_one(), (0i64 - bin_exp) as u64, storage, pool),
-            _ -> |bn|::bi_one()
-        };
-        |bn|::ef_finite(br_spill_new(num, den, storage, pool))
+        }
     }
 }
 
@@ -2613,7 +2597,17 @@ public machine br_spill_to_f64_bits(
         _ ->
             match bi_spill_is_zero(rational.num) {
                 true -> sign,
-                _ -> convert(rational, rounding, neg, sign, storage, pool)
+                _ ->
+                    match bi_is_inline(rational.num) && bi_is_inline(rational.den) {
+                        true -> |bn|::br_to_f64_bits(rational, rounding),
+                        _ -> {
+                            let bits: u64 = convert(rational, rounding, neg, sign, storage, pool);
+                            match pool.capacity_exceeded {
+                                true -> 9221120237041090560u64,
+                                _ -> bits
+                            }
+                        }
+                    }
             }
     }
 
