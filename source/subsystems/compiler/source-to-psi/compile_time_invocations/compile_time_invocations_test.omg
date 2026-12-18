@@ -4094,3 +4094,872 @@ public machine test_constants_orchestration_with_scratch_exceeds_legacy_caps()
         }
     }
 }
+
+public machine test_calls_orchestration_with_scratch_exceeds_legacy_caps()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let req_span: |source_sel_pkg|::SourceSpan = |source_sel_pkg|::SourceSpan { file_id: 1u32, start: 0u32, end: 12u32 };
+    let target_span: |source_sel_pkg|::SourceSpan = |source_sel_pkg|::SourceSpan { file_id: 1u32, start: 40u32, end: 64u32 };
+    let sel_input: |calls_stage|::CallSelectionCheckInput = |calls_stage|::CallSelectionCheckInput {
+        build_input: |source_sel_pkg|::SelectionBuildInput {
+            has_source_consent: true,
+            has_artifact_scope: true,
+            artifact_scope: 10u64,
+            has_accepted_scope: true,
+            accepted_scope: 10u64,
+            has_source_map: true,
+            has_requester_span: true,
+            requester_span: req_span,
+            custody_identity: 55u64,
+            purpose: |source_sel_pkg|::PURPOSE_BUILD
+        },
+        artifact_custody_identity: 55u64,
+        has_requester_decl: false,
+        requester_decl_id: 0u64,
+        target_declaration_id: 219u64,
+        require_supplied_library: true
+    };
+    mutable proof_callables: [|source_sel_pkg|::ProofCallableRow; 20];
+    mutable machine_syms: [u64; 20];
+    let boundary_syms: [u64; 0] = [];
+    mutable provenance: [|source_sel_pkg|::SymbolProvenanceRow; 20];
+    fill_20_selection_rows(0u64, target_span, @mutable proof_callables[..], @mutable machine_syms[..], @mutable provenance[..]);
+    let consent_rules: [|source_sel_pkg|::ConsentRule; 1] = [|source_sel_pkg|::ConsentRule { from: req_span, to: target_span, purpose: |source_sel_pkg|::PURPOSE_BUILD, allows_selection: true, allows_supplied_library: true }];
+
+    let typed_prep: |calls_stage|::CallTypedPrepInput = |calls_stage|::CallTypedPrepInput {
+        caller_position_count: 1u64,
+        request_desc: |typed_call_pkg|::CallRequestDesc {
+            has_authored_app: true,
+            authored_app_valid: true,
+            has_request_expr: false,
+            request_expr_valid: true,
+            request_expr_matches_call: true,
+            has_receiver: false,
+            has_selected: false,
+            selected_owner_valid: true,
+            is_signature_decl: false,
+            is_fixed_layout_plan: false,
+            is_declaration_query: false,
+            request_arg_count: 1u64,
+            machine_arg_count: 0u64,
+            machine_args_match_supplied: true
+        },
+        param_count: 1u64,
+        runtime_arg_count: 1u64,
+        supplied_owner_valid: true
+    };
+    mutable type_params: [|typed_call_pkg|::TypeParamDesc; 20];
+    mutable static_args: [|typed_call_pkg|::StaticArgDesc; 20];
+    fill_20_typed_call_subs(0u64, @mutable type_params[..], @mutable static_args[..]);
+
+    let field_id: |call_args_pkg|::MemberIdentity = |call_args_pkg|::MemberIdentity { name_id: 10u32, has_ordinal: true, ordinal: 1u32 };
+    let case_id: |call_args_pkg|::MemberIdentity = |call_args_pkg|::MemberIdentity { name_id: 20u32, has_ordinal: true, ordinal: 2u32 };
+    let arg_check: |calls_stage|::CallArgumentCheckInput = |calls_stage|::CallArgumentCheckInput {
+        is_ref: true,
+        ref_is_slice: false,
+        shared_schema: true,
+        layout_schema: false,
+        position: 0u64,
+        field_is_erased: false,
+        expected_field: field_id,
+        supplied_variant: case_id,
+        literal_root: 0u32
+    };
+    let supplied_fields: [|call_args_pkg|::MemberIdentity; 1] = [field_id];
+    let declared_cases: [|call_args_pkg|::MemberIdentity; 1] = [case_id];
+    mutable literal_nodes: [|call_args_pkg|::ValueNode; 72];
+    mutable literal_children: [u32; 71];
+    fill_72_literal_chain(0u64, @mutable literal_nodes[..], @mutable literal_children[..]);
+    mutable elem_keys: [u64; 20];
+    mutable elem_shareable: [bool; 20];
+    fill_20_array_runs(0u64, @mutable elem_keys[..], @mutable elem_shareable[..]);
+
+    let u32_spec: |schema_input_pkg|::IntSpec = |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 32u8 };
+    let schema_formals: [|schema_input_pkg|::EntryFormalParam; 1] = [|schema_input_pkg|::EntryFormalParam { position: 0u32, access: |schema_input_pkg|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
+    let schema_types: [|schema_input_pkg|::SchemaTypeDecl; 1] = [|schema_input_pkg|::SchemaTypeDecl { identity: 1u64, has_quotient_carrier: false, owns_linear_claim: false, has_nominal_cleanup: false, no_code_affine_cleanup: true, has_scalar_restriction: false, shape_kind: |schema_input_pkg|::SHAPE_RECORD, array_element_type: 0u32, array_has_literal_len: false, array_literal_len: 0u64, prim_int_spec: u32_spec, field_start: 0u64, field_len: 1u64, case_start: 0u64, case_len: 0u64, requires_start: 0u64, requires_len: 1u64 }];
+    let schema_cases: [|schema_input_pkg|::SchemaCaseDecl; 0] = [];
+    let schema_fields: [|schema_input_pkg|::SchemaFieldDecl; 1] = [|schema_input_pkg|::SchemaFieldDecl { field_id: 10u32, identity: 100u64, is_erased: false, field_type_kind: |schema_input_pkg|::FIELD_TYPE_SCALAR_INT, structural_type: 0u32, int_spec: u32_spec }];
+    let schema_clauses: [|schema_input_pkg|::SchemaClause; 1] = [|schema_input_pkg|::SchemaClause { op: |schema_input_pkg|::CLAUSE_GE, uses_machine_value: false, uses_case_observation: false, lhs_version: |schema_input_pkg|::VERSION_CURRENT, lhs_root: 1u32, lhs_seg_count: 1u8, lhs_field_id: 10u32, lhs_int_spec: u32_spec, rhs_is_field: false, rhs_version: |schema_input_pkg|::VERSION_CURRENT, rhs_root: 1u32, rhs_seg_count: 0u8, rhs_field_id: 0u32, rhs_int_spec: u32_spec, rhs_const_val: 4i64 }];
+    let schema_values: [|schema_input_pkg|::SchemaValueNode; 2] = [
+        |schema_input_pkg|::SchemaValueNode {
+            kind: |schema_input_pkg|::VAL_STRUCT,
+            int_bits: 0i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 1u64,
+            content_hash: 1u64
+        },
+        |schema_input_pkg|::SchemaValueNode {
+            kind: |schema_input_pkg|::VAL_INT,
+            int_bits: 8i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 8u64
+        }
+    ];
+    let schema_array_items: [u32; 0] = [];
+    let schema_bindings: [|schema_input_pkg|::SchemaFieldBinding; 1] = [|schema_input_pkg|::SchemaFieldBinding { label_identity: 100u64, value_idx: 1u32 }];
+
+    let prog_input: |calls_stage|::CallProgramCheckInput = |calls_stage|::CallProgramCheckInput {
+        target_layout_application_count: 1u64,
+        scalar_declaration_count: 0u64,
+        selected_summary: |calls_prog_pkg|::SelectedPlanSummary {
+            owner_valid: true,
+            owner_has_provenance: true,
+            selection_is_conformance: true,
+            region_supplier_ok: true,
+            has_type_ref: false,
+            retained_identity_ok: true,
+            retained_identity_id: 77u64,
+            explicit_identity_ok: true,
+            explicit_identity_id: 77u64,
+            has_requirement_sig: true,
+            has_app_member: false,
+            has_const_literal: false,
+            has_evidence_term: false
+        },
+        operand_root: 0u64,
+        tight_caller: 1u32,
+        tight_declaration_symbol: 2u32,
+        tight_selected_symbol: 3u32,
+        accepted_entry: |calls_prog_pkg|::AcceptedEntryCheck {
+            has_entry: true,
+            caller_matches: true,
+            has_schema_type: true,
+            schema_admitted: true,
+            has_actual_call: true,
+            decl_kind: |calls_prog_pkg|::DECL_MACHINE,
+            required_symbol: 2u32,
+            concrete_body_symbol: 2u32,
+            has_instantiation_link: false,
+            original_requirement: 0u32,
+            actual_requirement: 0u32,
+            emitted_site_count: 1u64,
+            has_canonical_op: true,
+            has_public_contract: true,
+            signature_matches: true,
+            has_selected_application: false,
+            callee_body_symbol: 2u32
+        }
+    };
+    let boundaries: [|calls_prog_pkg|::BoundaryExecutionRow; 0] = [];
+    mutable operands: [|calls_prog_pkg|::StaticOperandNode; 72];
+    fill_72_operand_chain(0u64, @mutable operands[..]);
+    mutable scope_supplies: [|calls_prog_pkg|::ScopeSupplySpec; 20];
+    let scope_headers: [u32; 0] = [];
+    mutable scope_reqs: [|calls_prog_pkg|::ScopeRequirementRow; 20];
+    fill_20_tight_scope_rows(0u64, @mutable scope_supplies[..], @mutable scope_reqs[..]);
+
+    mutable round_plans: [|round_callers_pkg|::PlannedCallRow; 40];
+    fill_40_round_plans(0u64, @mutable round_plans[..]);
+    let round_exec: |calls_stage|::CallRoundExecutionInput = |calls_stage|::CallRoundExecutionInput {
+        round_depth: 2u64,
+        max_round_depth: 8u64,
+        take_plan: round_plans[0u64],
+        take_publication: |round_callers_pkg|::PUB_LAYOUT_POLICY_INVOCATION,
+        invocation_target: |calls_exec_pkg|::InvocationTarget {
+            has_name: true,
+            name_id: 1u32,
+            has_layout_target: true,
+            layout_target_id: 1u32,
+            has_carrier_layout: true,
+            has_address_model: true
+        },
+        execution_requirements: |calls_exec_pkg|::ExecutionRequirements {
+            import_count: 0u32,
+            missing_provider_count: 0u32,
+            external_completion_count: 0u32,
+            scalar_application_count: 20u64,
+            scalar_entry_condition_count: 20u64
+        },
+        root_declaration: 2u32,
+        provider_has_name: true,
+        provider_name_id: 1u32
+    };
+    let layout_inputs: [|calls_exec_pkg|::InputLayoutValue; 1] = [|calls_exec_pkg|::InputLayoutValue { is_layout_target: true, profile_id: 1u32, layout_target_id: 1u32 }];
+    let clean_ops: [|calls_exec_pkg|::OperationSummary; 1] = [|calls_exec_pkg|::OperationSummary { is_address_exposure: false }];
+    let exec_headers: [|calls_exec_pkg|::CallableHeader; 1] = [|calls_exec_pkg|::CallableHeader { declaration: 2u32, supplies_checked_body: true }];
+    mutable dispatch_targets: [|calls_exec_pkg|::TargetDispatchEntry; 20];
+    mutable scalar_apps: [u64; 20];
+    mutable scalar_conds: [u64; 20];
+    fill_20_dispatch_and_40_scalars(0u64, @mutable dispatch_targets[..], @mutable scalar_apps[..], @mutable scalar_conds[..]);
+
+    mutable decl_spans: [|source_sel_pkg|::DeclarationSpanEntry; 20];
+    mutable sub_pairs: [|typed_call_pkg|::SubstitutionPair; 20];
+    mutable literal_stack: [u32; 72];
+    mutable literal_visited: [u8; 72];
+    mutable array_runs: [|call_args_pkg|::ArrayRunPlan; 20];
+    mutable operand_stack: [u64; 72];
+    mutable operand_visited: [u8; 72];
+    mutable tight_roots: [u32; 80];
+    mutable tight_headers: [u32; 20];
+    mutable tight_method_reqs: [u32; 20];
+    mutable tight_method_syms: [u32; 20];
+    mutable shared_unique_scratch: [|round_callers_pkg|::PlannedCallRow; 40];
+    mutable shared_sorted_scratch: [u64; 40];
+    mutable shared_policies: [|round_callers_pkg|::SharedPolicyRow; 20];
+    mutable freeze_parts_scratch: [|round_callers_pkg|::PartitionMeta; 40];
+    mutable freeze_part_sorted_scratch: [u64; 40];
+    mutable freeze_members_scratch: [|round_callers_pkg|::MemberBucket; 40];
+    mutable freeze_member_sorted_scratch: [u64; 40];
+    mutable frozen_groups: [|round_callers_pkg|::FrozenGroupRow; 20];
+    mutable frozen_callers: [|round_callers_pkg|::FrozenCallerRow; 20];
+    mutable planned_targets: [|calls_exec_pkg|::InvocationTarget; 20];
+    mutable merged_scalars: [u64; 40];
+
+    let wide_outcome: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    );
+    require_ok(|ref|::refusal_is_ok(wide_outcome.refusal));
+    require_ok(wide_outcome.selection_declaration_count == 20u64);
+    require_ok(wide_outcome.substitution_count == 20u64);
+    require_ok(wide_outcome.array_run_count == 20u64);
+    require_ok(wide_outcome.tight_root_count == 63u64);
+    require_ok(wide_outcome.tight_header_count == 20u64);
+    require_ok(wide_outcome.tight_supplied_method_count == 20u64);
+    require_ok(wide_outcome.accepted_physical_symbol == 2u32);
+    require_ok(wide_outcome.shared_policy_count == 20u64);
+    require_ok(wide_outcome.frozen_group_count == 20u64);
+    require_ok(wide_outcome.dispatched_target_count == 20u64);
+    require_ok(wide_outcome.merged_scalar_count == 40u64);
+
+    // Negative twin 1: undersized literal visited buffer fails closed.
+    let small_literal: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[0u64..64u64],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    );
+    require_ok(small_literal.refusal.code == |ref|::CTI_ERR_CALL_ARGUMENT_NON_LITERAL);
+
+    // Negative twin 2: undersized operand visited buffer fails closed.
+    let small_operand: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[0u64..64u64],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    );
+    require_ok(small_operand.refusal.code == |ref|::CTI_ERR_CALL_PROGRAM_PLAN_FAILED);
+
+    // Negative twin 3: undersized shared policy dedup scratch slice fails closed.
+    let small_policies: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[0u64..32u64],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    );
+    require_ok(small_policies.refusal.code == |ref|::CTI_ERR_CALL_ROUND_POLICY_FAILED);
+
+    // Negative twin 4: undersized freeze partition scratch slice fails closed.
+    let small_freeze: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[0u64..32u64],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[..]
+    );
+    require_ok(small_freeze.refusal.code == |ref|::CTI_ERR_CALL_ROUND_UNCHECKED);
+
+    // Negative twin 5: undersized merged scalars output slice fails closed.
+    let small_scalars: |calls_stage|::CallsPipelineOutcome = |entry|::orchestrate_compile_time_calls_with_scratch(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..],
+        @mutable decl_spans[..],
+        @mutable sub_pairs[..],
+        @mutable literal_stack[..],
+        @mutable literal_visited[..],
+        @mutable array_runs[..],
+        @mutable operand_stack[..],
+        @mutable operand_visited[..],
+        @mutable tight_roots[..],
+        @mutable tight_headers[..],
+        @mutable tight_method_reqs[..],
+        @mutable tight_method_syms[..],
+        @mutable shared_unique_scratch[..],
+        @mutable shared_sorted_scratch[..],
+        @mutable shared_policies[..],
+        @mutable freeze_parts_scratch[..],
+        @mutable freeze_part_sorted_scratch[..],
+        @mutable freeze_members_scratch[..],
+        @mutable freeze_member_sorted_scratch[..],
+        @mutable frozen_groups[..],
+        @mutable frozen_callers[..],
+        @mutable planned_targets[..],
+        @mutable merged_scalars[0u64..32u64]
+    );
+    require_ok(small_scalars.refusal.code == |ref|::CTI_ERR_CALL_SCALAR_MERGE_FAILED);
+
+    machine fill_20_selection_rows(
+        row_index: u64,
+        span: |source_sel_pkg|::SourceSpan,
+        dest_callables: @mutable [|source_sel_pkg|::ProofCallableRow],
+        dest_machine_syms: @mutable [u64],
+        dest_provenance: @mutable [|source_sel_pkg|::SymbolProvenanceRow]
+    )
+        reaches none
+        requires dest_callables.length == 20u64
+        requires dest_machine_syms.length == 20u64
+        requires dest_provenance.length == 20u64
+        requires row_index <= 20u64
+        terminates by 20u64 - row_index
+    {
+        match row_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_callables[row_index] = |source_sel_pkg|::ProofCallableRow {
+                    assoc_kind: |source_sel_pkg|::ASSOC_CALLABLE,
+                    declaration_id: 200u64 + row_index,
+                    callable_kind: |source_sel_pkg|::CALLABLE_MACHINE,
+                    callable_index: row_index
+                };
+                dest_machine_syms[row_index] = row_index;
+                dest_provenance[row_index] = |source_sel_pkg|::SymbolProvenanceRow { is_valid: true, has_span: true, span: span };
+                fill_20_selection_rows(row_index + 1u64, span, dest_callables, dest_machine_syms, dest_provenance)
+            }
+        }
+    }
+
+    machine fill_20_typed_call_subs(
+        param_index: u64,
+        dest_params: @mutable [|typed_call_pkg|::TypeParamDesc],
+        dest_args: @mutable [|typed_call_pkg|::StaticArgDesc]
+    )
+        reaches none
+        requires dest_params.length == 20u64
+        requires dest_args.length == 20u64
+        requires param_index <= 20u64
+        terminates by 20u64 - param_index
+    {
+        match param_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_params[param_index] = |typed_call_pkg|::TypeParamDesc { symbol: (90u64 + param_index) as u32, is_type_kind: true };
+                dest_args[param_index] = |typed_call_pkg|::StaticArgDesc {
+                    has_type_ref: true,
+                    type_ref_in_program: true,
+                    type_ref: (190u64 + param_index) as u32,
+                    materialized_ref: 0u32
+                };
+                fill_20_typed_call_subs(param_index + 1u64, dest_params, dest_args)
+            }
+        }
+    }
+
+    machine fill_72_literal_chain(
+        node_index: u64,
+        dest_nodes: @mutable [|call_args_pkg|::ValueNode],
+        dest_children: @mutable [u32]
+    )
+        reaches none
+        requires dest_nodes.length == 72u64
+        requires dest_children.length == 71u64
+        requires node_index <= 72u64
+        terminates by 72u64 - node_index
+    {
+        match node_index < 72u64 {
+            false -> {},
+            true -> {
+                match node_index < 71u64 {
+                    true -> {
+                        dest_children[node_index] = (node_index + 1u64) as u32;
+                        dest_nodes[node_index] = |call_args_pkg|::ValueNode {
+                            kind: |call_args_pkg|::VAL_ARRAY,
+                            child_start: node_index as u32,
+                            child_count: 1u32
+                        };
+                    },
+                    false -> {
+                        dest_nodes[node_index] = |call_args_pkg|::ValueNode {
+                            kind: |call_args_pkg|::VAL_INT_OR_BOOL,
+                            child_start: 0u32,
+                            child_count: 0u32
+                        };
+                    }
+                };
+                fill_72_literal_chain(node_index + 1u64, dest_nodes, dest_children)
+            }
+        }
+    }
+
+    machine fill_20_array_runs(
+        elem_index: u64,
+        dest_keys: @mutable [u64],
+        dest_shareable: @mutable [bool]
+    )
+        reaches none
+        requires dest_keys.length == 20u64
+        requires dest_shareable.length == 20u64
+        requires elem_index <= 20u64
+        terminates by 20u64 - elem_index
+    {
+        match elem_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_keys[elem_index] = 10u64 + elem_index;
+                dest_shareable[elem_index] = true;
+                fill_20_array_runs(elem_index + 1u64, dest_keys, dest_shareable)
+            }
+        }
+    }
+
+    machine fill_72_operand_chain(
+        node_index: u64,
+        dest_operands: @mutable [|calls_prog_pkg|::StaticOperandNode]
+    )
+        reaches none
+        requires dest_operands.length == 72u64
+        requires node_index <= 72u64
+        terminates by 72u64 - node_index
+    {
+        match node_index < 72u64 {
+            false -> {},
+            true -> {
+                match node_index < 71u64 {
+                    true -> {
+                        dest_operands[node_index] = |calls_prog_pkg|::StaticOperandNode {
+                            has_symbol: true,
+                            symbol_valid: true,
+                            has_type_ref: false,
+                            type_ref_valid: true,
+                            child_start: node_index + 1u64,
+                            child_end: node_index + 2u64
+                        };
+                    },
+                    false -> {
+                        dest_operands[node_index] = |calls_prog_pkg|::StaticOperandNode {
+                            has_symbol: true,
+                            symbol_valid: true,
+                            has_type_ref: false,
+                            type_ref_valid: true,
+                            child_start: 0u64,
+                            child_end: 0u64
+                        };
+                    }
+                };
+                fill_72_operand_chain(node_index + 1u64, dest_operands)
+            }
+        }
+    }
+
+    machine fill_20_tight_scope_rows(
+        supply_index: u64,
+        dest_supplies: @mutable [|calls_prog_pkg|::ScopeSupplySpec],
+        dest_reqs: @mutable [|calls_prog_pkg|::ScopeRequirementRow]
+    )
+        reaches none
+        requires dest_supplies.length == 20u64
+        requires dest_reqs.length == 20u64
+        requires supply_index <= 20u64
+        terminates by 20u64 - supply_index
+    {
+        match supply_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_supplies[supply_index] = |calls_prog_pkg|::ScopeSupplySpec {
+                    slot: (100u64 + supply_index) as u32,
+                    slot_valid: true,
+                    provider: (200u64 + supply_index) as u32,
+                    provider_is_conformance: true,
+                    header_dep_start: 0u64,
+                    header_dep_end: 0u64,
+                    req_start: supply_index,
+                    req_end: supply_index + 1u64
+                };
+                dest_reqs[supply_index] = |calls_prog_pkg|::ScopeRequirementRow {
+                    requirement: (300u64 + supply_index) as u32,
+                    has_realization: true,
+                    realization_symbol: (400u64 + supply_index) as u32,
+                    needs_method_supply: true
+                };
+                fill_20_tight_scope_rows(supply_index + 1u64, dest_supplies, dest_reqs)
+            }
+        }
+    }
+
+    machine fill_40_round_plans(
+        group_index: u64,
+        dest_plans: @mutable [|round_callers_pkg|::PlannedCallRow]
+    )
+        reaches none
+        requires dest_plans.length == 40u64
+        requires group_index <= 20u64
+        terminates by 20u64 - group_index
+    {
+        match group_index < 20u64 {
+            false -> {},
+            true -> {
+                let row: |round_callers_pkg|::PlannedCallRow = |round_callers_pkg|::PlannedCallRow {
+                    requester: 1u64 + group_index,
+                    callee_symbol: 2u64,
+                    args_hash: 3u64,
+                    selected_symbol: 4u64,
+                    target_id: 1u64 + group_index,
+                    callee_is_requirement: false,
+                    has_selected: true,
+                    has_target: true,
+                    publication: |round_callers_pkg|::PUB_LAYOUT_POLICY_INVOCATION,
+                    will_refuse: false,
+                    has_schema_type: true
+                };
+                let pair_base: u64 = group_index * 2u64;
+                dest_plans[pair_base] = row;
+                dest_plans[pair_base + 1u64] = row;
+                fill_40_round_plans(group_index + 1u64, dest_plans)
+            }
+        }
+    }
+
+    machine fill_20_dispatch_and_40_scalars(
+        target_index: u64,
+        dest_targets: @mutable [|calls_exec_pkg|::TargetDispatchEntry],
+        dest_apps: @mutable [u64],
+        dest_conds: @mutable [u64]
+    )
+        reaches none
+        requires dest_targets.length == 20u64
+        requires dest_apps.length == 20u64
+        requires dest_conds.length == 20u64
+        requires target_index <= 20u64
+        terminates by 20u64 - target_index
+    {
+        match target_index < 20u64 {
+            false -> {},
+            true -> {
+                dest_targets[target_index] = |calls_exec_pkg|::TargetDispatchEntry {
+                    name_id: (1u64 + target_index) as u32,
+                    has_layout_facts: true,
+                    layout_target_id: (1u64 + target_index) as u32
+                };
+                dest_apps[target_index] = 100u64 + target_index;
+                dest_conds[target_index] = 200u64 + target_index;
+                fill_20_dispatch_and_40_scalars(target_index + 1u64, dest_targets, dest_apps, dest_conds)
+            }
+        }
+    }
+}
