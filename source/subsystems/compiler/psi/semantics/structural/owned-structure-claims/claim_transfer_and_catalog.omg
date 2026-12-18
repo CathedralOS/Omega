@@ -32,25 +32,41 @@ public machine path_2(
     ClaimPath4 { len: 2u64, segs: [s0, s1, 0u64, 0u64], has_case: has_case }
 }
 
-machine prefix_eq_loop(
-    a: [u64; 4],
-    b: [u64; 4],
-    count: u64,
+machine prefix_eq_slice_loop(
+    a: @[u64],
+    b: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 4u64
-    requires idx <= count
-    terminates by count - idx
+    requires b.length <= a.length
+    requires idx <= b.length
+    terminates by b.length - idx
 {
-    transition (idx < count) {
+    transition (idx < b.length) {
         false -> true,
         true -> {
             transition (a[idx] == b[idx]) {
                 false -> false,
-                true -> prefix_eq_loop(a, b, count, idx + 1u64)
+                true -> prefix_eq_slice_loop(a, b, idx + 1u64)
             }
         }
     }
+}
+
+public machine path_starts_with_slice(
+    full: @[u64],
+    prefix: @[u64]
+) -> bool {
+    transition (prefix.length <= full.length) {
+        false -> false,
+        true -> prefix_eq_slice_loop(full, prefix, 0u64)
+    }
+}
+
+public machine claim_paths_may_overlap_slice(
+    a: @[u64],
+    b: @[u64]
+) -> bool {
+    path_starts_with_slice(a, b) || path_starts_with_slice(b, a)
 }
 
 public machine path_starts_with(
@@ -60,10 +76,7 @@ public machine path_starts_with(
     requires full.len <= 4u64
     requires prefix.len <= 4u64
 {
-    transition (prefix.len <= full.len) {
-        false -> false,
-        true -> prefix_eq_loop(full.segs, prefix.segs, prefix.len, 0u64)
-    }
+    path_starts_with_slice(@full.segs[0u64..full.len], @prefix.segs[0u64..prefix.len])
 }
 
 public machine claim_paths_may_overlap(
@@ -73,7 +86,7 @@ public machine claim_paths_may_overlap(
     requires a.len <= 4u64
     requires b.len <= 4u64
 {
-    path_starts_with(a, b) || path_starts_with(b, a)
+    claim_paths_may_overlap_slice(@a.segs[0u64..a.len], @b.segs[0u64..b.len])
 }
 
 // Result claim catalog matching (`matches_ordered_paths` in `structural_claims.rs`):
@@ -126,74 +139,122 @@ machine catalogue_slot(
     }
 }
 
-machine bindings_cover_required(
+machine clear_seen_slice_loop(
+    seen: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= seen.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            seen[idx] = 0u8;
+            clear_seen_slice_loop(seen, count, idx + 1u64)
+        }
+    }
+}
+
+machine catalogue_paths_unique_loop(
+    catalogue: @[CatalogEntry],
+    slot: u64
+) -> bool
+    requires slot <= catalogue.length
+    terminates by catalogue.length - slot
+{
+    transition slot == catalogue.length {
+        true -> true,
+        false ->
+            match catalogue_slot(@catalogue[..slot], catalogue[slot].path_id, 0u64) == slot {
+                true -> catalogue_paths_unique_loop(catalogue, slot + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine mark_bindings_slice_loop(
     catalogue: @[CatalogEntry],
     bindings: @[ReturnBinding],
-    index: u64,
-    required: u64,
-    seen: u64
+    seen: @mutable [u8],
+    index: u64
 ) -> bool
-    requires catalogue.length <= 64u64
+    requires catalogue.length <= seen.length
     requires index <= bindings.length
     terminates by bindings.length - index
 {
     transition {
-        index == bindings.length -> (seen & required) == required,
+        index == bindings.length -> true,
         index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
         _ -> {
             let slot: u64 = catalogue_slot(catalogue, bindings[index].path_id, 0u64);
             match slot < catalogue.length {
                 false -> false,
-                true -> {
-                    let bit: u64 = 1u64 << slot;
-                    match (seen & bit) == 0u64 {
-                        true -> bindings_cover_required(catalogue, bindings, index + 1u64, required, seen | bit),
-                        false -> false
+                true ->
+                    match seen[slot] == 0u8 {
+                        false -> false,
+                        true -> {
+                            seen[slot] = 1u8;
+                            mark_bindings_slice_loop(catalogue, bindings, seen, index + 1u64)
+                        }
                     }
-                }
             }
         }
     }
 }
 
-// A reordered catalogue can have nonadjacent duplicates, including paths
-// guarded by a case that is absent from this return.
-machine check_catalogue(
+machine all_unconditional_seen_loop(
     catalogue: @[CatalogEntry],
-    bindings: @[ReturnBinding],
-    slot: u64,
-    required: u64
+    seen: @[u8],
+    slot: u64
 ) -> bool
-    requires catalogue.length <= 64u64
+    requires catalogue.length <= seen.length
     requires slot <= catalogue.length
     terminates by catalogue.length - slot
 {
-    match slot < catalogue.length {
-        false -> bindings_cover_required(catalogue, bindings, 0u64, required, 0u64),
-        true -> {
-            let entry: CatalogEntry = catalogue[slot];
-            let bit: u64 = match entry.unconditional {
-                true -> 1u64 << slot,
-                false -> 0u64
-            };
-            match catalogue_slot(@catalogue[..slot], entry.path_id, 0u64) == slot {
-                true -> check_catalogue(catalogue, bindings, slot + 1u64, required | bit),
-                false -> false
+    transition slot == catalogue.length {
+        true -> true,
+        false ->
+            match catalogue[slot].unconditional && seen[slot] == 0u8 {
+                true -> false,
+                false -> all_unconditional_seen_loop(catalogue, seen, slot + 1u64)
+            }
+    }
+}
+
+// Unbounded return-claim catalog matcher lifting the 64-entry bitmask cap.
+// Uses caller-owned `seen` scratch (`seen.length >= catalogue.length`) and
+// fails closed when `seen` is undersized, catalog paths duplicate, bindings
+// repeat or violate strict `claim_id` order, or any unconditional entry is
+// uncovered.
+public machine return_matches_catalog_slice(
+    catalogue: @[CatalogEntry],
+    bindings: @[ReturnBinding],
+    seen: @mutable [u8]
+) -> bool {
+    transition {
+        bindings.length > catalogue.length -> false,
+        bindings.length == catalogue.length && complete_ordered_return(catalogue, bindings, 0u64) -> true,
+        seen.length < catalogue.length -> false,
+        !catalogue_paths_unique_loop(catalogue, 0u64) -> false,
+        _ -> {
+            clear_seen_slice_loop(seen, catalogue.length, 0u64);
+            match mark_bindings_slice_loop(catalogue, bindings, seen, 0u64) {
+                false -> false,
+                true -> all_unconditional_seen_loop(catalogue, @seen[..], 0u64)
             }
         }
     }
 }
 
-// Borrow just the active ranges. Each coverage word holds one bit per path.
+// Legacy compatibility wrapper for catalogues of at most 64 entries.
 public machine return_matches_catalog(
     catalogue: @[CatalogEntry],
     bindings: @[ReturnBinding]
 ) -> bool
     requires catalogue.length <= 64u64
 {
-    transition {
-        bindings.length > catalogue.length -> false,
-        bindings.length == catalogue.length && complete_ordered_return(catalogue, bindings, 0u64) -> true,
-        _ -> check_catalogue(catalogue, bindings, 0u64, 0u64)
-    }
+    mutable seen: [u8; 64];
+    return_matches_catalog_slice(catalogue, bindings, @mutable seen[..])
 }

@@ -15,40 +15,51 @@ public data CanonicalCatalogueResult [copy] {
     fast_path: bool;
 }
 
-machine compare_claim_paths_at(
-    a: |ctc|::ClaimPath4,
-    b: |ctc|::ClaimPath4,
+public data ClaimPathSpan [copy] {
+    start: u64;
+    len: u64;
+    has_case: bool;
+}
+
+machine compare_claim_path_slices_at(
+    a: @[u64],
+    b: @[u64],
     idx: u64
 ) -> i8
-    requires a.len <= 4u64
-    requires b.len <= 4u64
-    requires idx <= a.len
-    requires idx <= b.len
-    terminates by a.len - idx
+    requires idx <= a.length
+    requires idx <= b.length
+    terminates by a.length - idx
 {
-    match idx < a.len && idx < b.len {
+    match idx < a.length && idx < b.length {
         true -> {
-            let sa: u64 = a.segs[idx];
-            let sb: u64 = b.segs[idx];
+            let sa: u64 = a[idx];
+            let sb: u64 = b[idx];
             match sa < sb {
                 true -> -1i8,
                 false ->
                     match sa > sb {
                         true -> 1i8,
-                        false -> compare_claim_paths_at(a, b, idx + 1u64)
+                        false -> compare_claim_path_slices_at(a, b, idx + 1u64)
                     }
             }
         },
         false ->
-            match a.len < b.len {
+            match a.length < b.length {
                 true -> -1i8,
                 false ->
-                    match a.len > b.len {
+                    match a.length > b.length {
                         true -> 1i8,
                         false -> 0i8
                     }
             }
     }
+}
+
+public machine compare_claim_path_slices(
+    a: @[u64],
+    b: @[u64]
+) -> i8 {
+    compare_claim_path_slices_at(a, b, 0u64)
 }
 
 public machine compare_claim_paths(
@@ -58,7 +69,179 @@ public machine compare_claim_paths(
     requires a.len <= 4u64
     requires b.len <= 4u64
 {
-    compare_claim_paths_at(a, b, 0u64)
+    compare_claim_path_slices(@a.segs[0u64..a.len], @b.segs[0u64..b.len])
+}
+
+machine insert_claim_path_csr(
+    pool: @[u64],
+    paths: @mutable [ClaimPathSpan],
+    cursor: u64,
+    result: CanonicalCatalogueResult
+) -> CanonicalCatalogueResult
+    requires cursor < paths.length
+    terminates by cursor
+{
+    match cursor == 0u64 {
+        true -> result,
+        false -> {
+            let previous: u64 = cursor - 1u64;
+            let left: ClaimPathSpan = paths[previous];
+            let right: ClaimPathSpan = paths[cursor];
+            match left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
+                false -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
+                true -> {
+                    let order: i8 = compare_claim_path_slices(@pool[left.start..left.start + left.len], @pool[right.start..right.start + right.len]);
+                    transition {
+                        order < 0i8 -> result,
+                        order == 0i8 -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false },
+                        _ -> {
+                            paths[previous] = right;
+                            paths[cursor] = left;
+                            insert_claim_path_csr(pool, paths, previous, CanonicalCatalogueResult { status: result.status, fast_path: false })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine canonicalize_csr_from(
+    pool: @[u64],
+    paths: @mutable [ClaimPathSpan],
+    cursor: u64,
+    result: CanonicalCatalogueResult
+) -> CanonicalCatalogueResult
+    requires cursor <= paths.length
+    terminates by paths.length - cursor
+{
+    match cursor < paths.length {
+        true -> {
+            let updated: CanonicalCatalogueResult = insert_claim_path_csr(pool, paths, cursor, result);
+            canonicalize_csr_from(pool, paths, cursor + 1u64, updated)
+        },
+        false -> result
+    }
+}
+
+// Unbounded CSR canonicalization of `paths[0..len]` backed by `pool`.
+// Fails closed on out-of-bounds spans, duplicates, or `len > maximum`.
+public machine canonicalize_claim_catalogue_csr(
+    pool: @[u64],
+    paths: @mutable [ClaimPathSpan],
+    len: u64,
+    maximum: u64
+) -> CanonicalCatalogueResult
+    requires len <= paths.length
+{
+    let ordered: CanonicalCatalogueResult = CanonicalCatalogueResult { status: CAT_OK, fast_path: true };
+    transition {
+        len > maximum -> CanonicalCatalogueResult { status: CAT_ERR_LIMIT, fast_path: false },
+        len == 0u64 -> ordered,
+        len == 1u64 -> {
+            let single: ClaimPathSpan = paths[0u64];
+            match single.start <= pool.length && single.len <= pool.length - single.start {
+                true -> ordered,
+                false -> CanonicalCatalogueResult { status: CAT_ERR_DUPLICATE, fast_path: false }
+            }
+        },
+        _ -> canonicalize_csr_from(pool, @mutable paths[..len], 1u64, ordered)
+    }
+}
+
+// Unbounded O(N) adjacent prefix-overlap detection over sorted CSR claim paths.
+public machine sorted_catalogue_has_overlap_csr(
+    pool: @[u64],
+    paths: @[ClaimPathSpan],
+    len: u64
+) -> bool
+    requires len <= paths.length
+{
+    match len <= 1u64 {
+        true -> false,
+        false -> scan(pool, paths, len, 0u64)
+    }
+
+    machine scan(
+        p: @[u64],
+        xs: @[ClaimPathSpan],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= xs.length
+        requires n >= 2u64
+        requires idx <= n - 1u64
+        terminates by n - idx
+    {
+        match idx < n - 1u64 {
+            true -> {
+                let a: ClaimPathSpan = xs[idx];
+                let b: ClaimPathSpan = xs[idx + 1u64];
+                match a.start <= p.length && a.len <= p.length - a.start && b.start <= p.length && b.len <= p.length - b.start {
+                    true ->
+                        match |ctc|::path_starts_with_slice(@p[b.start..b.start + b.len], @p[a.start..a.start + a.len]) {
+                            true -> true,
+                            false -> scan(p, xs, n, idx + 1u64)
+                        },
+                    false -> true
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+// Unbounded O(log N) binary-search membership check on sorted CSR claim paths.
+public machine catalogue_contains_path_csr(
+    pool: @[u64],
+    expected: @[ClaimPathSpan],
+    len: u64,
+    target: @[u64]
+) -> bool
+    requires len <= expected.length
+{
+    search(pool, expected, target, 0u64, len)
+
+    machine search(
+        p: @[u64],
+        xs: @[ClaimPathSpan],
+        t: @[u64],
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> false,
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: ClaimPathSpan = xs[mid];
+                        match cur.start <= p.length && cur.len <= p.length - cur.start {
+                            true -> {
+                                let ord: i8 = compare_claim_path_slices(@p[cur.start..cur.start + cur.len], t);
+                                match ord == 0i8 {
+                                    true -> true,
+                                    false ->
+                                        match ord < 0i8 {
+                                            true -> search(p, xs, t, mid + 1u64, span_m1 - half),
+                                            false -> search(p, xs, t, lo, half)
+                                        }
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
 }
 
 // The prefix before cursor is already sorted. A path that stays in
