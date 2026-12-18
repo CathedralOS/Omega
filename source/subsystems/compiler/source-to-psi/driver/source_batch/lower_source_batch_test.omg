@@ -2341,7 +2341,7 @@ public machine test_prefix_read_uses_the_checked_window_end()
     check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
     check(result.ok && result.written > 0 && result.written <= bytes.length);
-    let slot: u64 = prefix(@work, work.lowered.inst_count);
+    let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
     check(slot < work.verdict.window_end.length && work.verdict.window_end[slot] != 0);
     work.verdict.window_end[slot] = 0;
     let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
