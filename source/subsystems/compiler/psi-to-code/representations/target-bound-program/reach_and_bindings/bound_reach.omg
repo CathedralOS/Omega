@@ -1,9 +1,9 @@
 // TargetBoundReach, NativeExecutionScope, ScopedProviderSelection, and PreparedNativeExecution.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/{bound_reach.rs,native_execution_scope.rs,prepared_execution.rs}` 1:1.
 
-use entry_call.omg as ec;
-use execution_preparation.omg as ep;
-use provider_bindings.omg as pb;
+use entry/entry_call.omg as ec;
+use entry/execution_preparation.omg as ep;
+use reach_and_bindings/provider_bindings.omg as pb;
 
 public const TBP_OK: u32 = 0u32;
 public const TBP_ERR_ARTIFACT_OR_TARGET: u32 = 1u32;
