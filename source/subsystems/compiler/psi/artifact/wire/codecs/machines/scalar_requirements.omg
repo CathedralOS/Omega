@@ -5,6 +5,7 @@ use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/proofs/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use codecs/machines/integer_predicates.omg as predicates;
 use codecs/machines/scalar_intervals.omg as ranges;
@@ -67,6 +68,7 @@ public data Term [copy] {
     case Invalid;
     case Constant(bits: u64);
     case Value(id: u64);
+    case Remainder(id: u64, divisor: u64);
     // A range established by a linked call is not a value identity.
     case Returned(index: u64);
     case Field(place: u64, slot: u64);
@@ -78,6 +80,17 @@ public machine value_id(
     match term {
         Term::Value { id } -> id,
         _ -> 0
+    }
+}
+
+// A compound term references a formal without denoting that formal.
+// Keep it out of identity, forwarding and branch-guard lookups.
+public machine formal_id(
+    term: Term
+) -> u64 {
+    match term {
+        Term::Remainder { id,.. } -> id,
+        _ -> value_id(term)
     }
 }
 
@@ -99,6 +112,7 @@ machine term(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     transition {
         size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term::Invalid,
+        size.value == 3 && tag.value == 1 && !ty.signed && !|scalar|::is_boolean(ty) -> remainder(bytes, @mutable reader, ty),
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             match id.status == |err|::CODEC_OK && id.value != 0 {
@@ -144,6 +158,53 @@ machine term(
                 false -> Term::Invalid
             }
         }
+    }
+}
+
+// The proposition reader has already checked the postfix row handles.
+// Each operand must have the same carrier as the final operation.
+machine remainder(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    ty: |scalar|::ScalarType
+) -> Term {
+    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+    transition {
+        id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
+        !|scalar|::same_type(ty, |scalar|::admitted_type(input.value)) || |wire|::read_u8(reader, bytes).value != 3 -> Term::Invalid,
+        _ -> {
+            let modulus: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
+            transition {
+                !modulus.valid || modulus.lo <= 0 || !|scalar|::same_type(ty, modulus.ty) -> Term::Invalid,
+                |wire|::read_u8(reader, bytes).value != 29 -> Term::Invalid,
+                _ -> Term::Remainder { id: id.value, divisor: |ranges|::word(modulus.lo) }
+            }
+        }
+    }
+}
+
+// A zero residue supplies a factor only for the exact dividend named
+// by the premise. Equality uses canonical byte order (literal first).
+public machine required_factor(
+    fact: Comparison,
+    subject: Term
+) -> u64 {
+    transition {
+        fact.relation != |proposition|::EQUAL -> 0,
+        _ ->
+            match fact.left {
+                Term::Constant { bits } ->
+                    match fact.right {
+                        Term::Remainder { id, divisor } ->
+                            match bits == 0 && id != 0 && value_id(subject) == id {
+                                true -> divisor,
+                                false -> 0
+                            },
+                        _ -> 0
+                    },
+                _ -> 0
+            }
     }
 }
 
@@ -225,6 +286,11 @@ public machine same(
     transition a {
         Term::Invalid -> false,
         Term::Returned { .. } -> false,
+        Term::Remainder { id, divisor } ->
+            match b {
+                Term::Remainder { id as other, divisor as modulus } -> id != 0 && divisor != 0 && id == other && divisor == modulus,
+                _ -> false
+            },
         Term::Value { id } -> id != 0 && id == value_id(b),
         Term::Constant { bits } ->
             match b {

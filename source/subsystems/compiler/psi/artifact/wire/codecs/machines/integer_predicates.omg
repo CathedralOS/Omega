@@ -120,12 +120,7 @@ machine leaf(
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     transition {
         tag == 3 -> {
-            let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
-            mutable literal: |integers|::IntegerValue;
-            transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
-                true -> |scalar|::literal_range(literal.low, ty),
-                false -> invalid
-            }
+            literal(bytes, reader)
         },
         tag == 35 -> {
             let root: u64 = |wire|::read_id(reader, bytes).value;
@@ -157,5 +152,20 @@ machine leaf(
             fields[0].id == id && |scalar|::same_type(fields[0].value.ty, ty) -> fields[0].value,
             _ -> lookup(@fields[1..], id, ty)
         }
+    }
+}
+
+// Both the closed-term evaluator and formal expressions consume a
+// literal after its row tag. Keep carrier and representation together.
+public machine literal(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader
+) -> |ranges|::ScalarInterval {
+    let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
+    let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+    mutable literal: |integers|::IntegerValue;
+    transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
+        true -> |scalar|::literal_range(literal.low, ty),
+        false -> invalid
     }
 }
