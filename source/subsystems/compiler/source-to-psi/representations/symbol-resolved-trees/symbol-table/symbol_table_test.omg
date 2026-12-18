@@ -797,3 +797,77 @@ public machine test_installed_contract_keeps_each_declaring_revision(
     |side|::init_side_table(@mutable symbols);
     require_true(|side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).filename == 0);
 }
+
+machine insert_600_symbol_rows(
+    rows: @mutable [|stor|::SymbolNode],
+    meta: |stor|::SymRowsMeta,
+    prev: |stor|::SymbolHandle,
+    i: u64
+) -> |stor|::SymRowsInsertResult
+    requires i <= 600u64
+    terminates by 600u64 - i
+{
+    transition i < 600u64 {
+        false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
+        true -> {
+            let node: |stor|::SymbolNode = |stor|::SymbolNode {
+                kind: ((i % 7u64) + 1u64) as u8,
+                parent: prev,
+                children: |stor|::sym_span_empty(),
+                name_id: (i + 100u64) as u32
+            };
+            let res: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(rows, meta, node);
+            match res.ok {
+                true -> insert_600_symbol_rows(rows, res.meta, res.handle, i + 1u64),
+                false -> res
+            }
+        }
+    }
+}
+
+public machine test_unbounded_symbol_rows_storage_slices(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
+    mutable rows: [|stor|::SymbolNode; 600];
+    let init_meta: |stor|::SymRowsMeta = |ste|::symt_sym_rows_meta_init();
+    let res: |stor|::SymRowsInsertResult = insert_600_symbol_rows(@mutable rows[..], init_meta, |ste|::symt_sym_handle_invalid(), 0u64);
+    require_true(res.ok && res.meta.len == 600u64 && res.meta.page_count == 38u64 && res.meta.pending == 8u64);
+    require_true(res.handle.arena_index == 600u32 && res.handle.generation == 1u32);
+
+    // Endpoint-only span validation across the 512-row boundary and out to row 600.
+    let first_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
+    let mid_h: |stor|::SymbolHandle = |stor|::SymbolHandle { arena_index: 513u32, generation: 1u32 };
+    let last_h: |stor|::SymbolHandle = res.handle;
+    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], res.meta.len, res.meta.generation, mid_h));
+    require_true(|ste|::symt_sym_rows_is_valid_slice(@rows[..], res.meta.len, res.meta.generation, last_h));
+    require_true(|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: first_h, count: 600u32 }));
+    require_true(|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: mid_h, count: 88u32 }));
+
+    // Reading rows beyond 512 returns exact stored payloads and lexical chain reaches root.
+    mutable got: |stor|::SymbolNode = zero_value::<|stor|::SymbolNode>();
+    require_true(|ste|::symt_sym_rows_get_slice(@rows[..], res.meta.len, res.meta.generation, last_h, @mutable got));
+    require_true(got.name_id == 699u32 && got.parent.arena_index == 599u32);
+    require_true(|ste|::symt_has_lexical_inheritance_path(@rows[..], 1u32, last_h, first_h));
+    require_true(!|ste|::symt_has_lexical_inheritance_path(@rows[..], 1u32, first_h, last_h));
+
+    // Negative twins: overflow at capacity, past-end span, wrong generation, zero generation.
+    let overflow: |stor|::SymRowsInsertResult = |ste|::symt_sym_rows_insert_slice(@mutable rows[..], res.meta, got);
+    require_true(!overflow.ok && overflow.handle.arena_index == 0u32 && overflow.meta.len == 600u64);
+    require_true(!|ste|::symt_sym_rows_contains_span_slice(@rows[..], res.meta.len, res.meta.generation, |stor|::HandleSpan { start: mid_h, count: 89u32 }));
+    require_true(!|ste|::symt_sym_rows_contains_span_slice(
+        @rows[..],
+        res.meta.len,
+        res.meta.generation,
+        |stor|::HandleSpan {
+            start: |stor|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
+            count: 1u32
+        }
+    ));
+    let zero_gen_meta: |stor|::SymRowsMeta = |stor|::SymRowsMeta { len: 0u64, page_count: 0u64, pending: 0u64, generation: 0u32 };
+    require_true(!|ste|::symt_sym_rows_insert_slice(@mutable rows[..], zero_gen_meta, got).ok);
+    require_true(!|ste|::symt_sym_rows_get_slice(@rows[..], res.meta.len, 2u32, last_h, @mutable got));
+}

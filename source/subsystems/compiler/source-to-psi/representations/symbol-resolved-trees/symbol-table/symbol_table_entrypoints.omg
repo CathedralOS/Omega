@@ -164,6 +164,58 @@ public machine symt_sym_handle_is_valid_shape(
     |stor|::sym_handle_is_valid_shape(h)
 }
 
+public machine symt_sym_rows_meta_init(
+) -> |stor|::SymRowsMeta {
+    |stor|::sym_rows_meta_init()
+}
+
+public machine symt_sym_rows_is_valid_slice(
+    rows: @[|stor|::SymbolNode],
+    len: u64,
+    generation: u32,
+    h: |stor|::SymbolHandle
+) -> bool {
+    |stor|::sym_rows_is_valid_slice(rows, len, generation, h)
+}
+
+public machine symt_sym_rows_insert_slice(
+    rows: @mutable [|stor|::SymbolNode],
+    meta: |stor|::SymRowsMeta,
+    node: |stor|::SymbolNode
+) -> |stor|::SymRowsInsertResult
+    ensures result.meta.len <= rows.length || !result.ok
+{
+    |stor|::sym_rows_insert_slice(rows, meta, node)
+}
+
+public machine symt_sym_rows_contains_span_slice(
+    rows: @[|stor|::SymbolNode],
+    len: u64,
+    generation: u32,
+    span: |stor|::HandleSpan
+) -> bool {
+    |stor|::sym_rows_contains_span_slice(rows, len, generation, span)
+}
+
+public machine symt_sym_rows_get_slice(
+    rows: @[|stor|::SymbolNode],
+    len: u64,
+    generation: u32,
+    h: |stor|::SymbolHandle,
+    out: @mutable |stor|::SymbolNode
+) -> bool {
+    |stor|::sym_rows_get_slice(rows, len, generation, h, out)
+}
+
+public machine symt_has_lexical_inheritance_path(
+    symbols: @[|stor|::SymbolNode],
+    generation: u32,
+    owner: |stor|::SymbolHandle,
+    declared_owner: |stor|::SymbolHandle
+) -> bool {
+    |stor|::has_lexical_inheritance_path(symbols, generation, owner, declared_owner)
+}
+
 // 7. resolved_syntax_side_table.omg
 public machine symt_call_route_is_selection(
     route: |side|::CallRoute
