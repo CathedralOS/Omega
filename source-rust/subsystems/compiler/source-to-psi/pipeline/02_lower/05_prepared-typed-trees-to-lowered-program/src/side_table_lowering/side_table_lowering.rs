@@ -2137,7 +2137,7 @@ fn lower_from_side_tables_internal(
         *storage = terminal_psi::StructuralRecordStorage::FiniteFamily;
     }
     for layout_row in &context.layout_storage_records {
-        let matching_entries: Vec<_> = context
+        let mut matching_entries: Vec<_> = context
             .prepared
             .fixed_layouts
             .iter()
@@ -2150,6 +2150,11 @@ fn lower_from_side_tables_internal(
         if matching_entries.is_empty() {
             continue;
         }
+        // Terminal Psi wire validation and `admit_target_layouts` binary search
+        // require `target_inputs` and `realizations` in strictly increasing
+        // target-profile order.
+        matching_entries.sort_by(|left, right| left.target_name.cmp(&right.target_name));
+        matching_entries.dedup_by(|left, right| left.target_name == right.target_name);
         let app_id = terminal_psi::LayoutApplicationId(
             (elaboration.module.layouts.target_layout_applications.len() + 1) as u32,
         );
