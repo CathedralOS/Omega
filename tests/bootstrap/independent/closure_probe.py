@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Probe compiler package closures with a native construct_omega (route.py subject.elf)."""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from compiled import execute, run_alpha_tape
+from independent import construct
+
+
+# Hosted package name, imported unit, and a live check for the Alpha entry.
+LADDER = (
+    ("omega_source_text", "source_text.omg",
+     "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64"),
+    ("psi_wire_native_layouts", "native_layouts.omg",
+     """mutable ids: [u64; 2] = [1u64, 2u64];
+    match |subject|::validate_ordered_record_inventory(@ids[0..2], @ids[0..2]) == 0u32"""),
+    ("psi_wire_callable_contracts", "callable_contracts.omg",
+     """mutable ids: [u64; 2] = [1u64, 2u64];
+    mutable selected: [bool; 1] = [false];
+    mutable scratch: [u64; 1];
+    match |subject|::validate_body_decl_contract_disjointness(
+        @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"""),
+    ("compiler_driver_product_declarations", "product_declarations.omg",
+     "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
+    ("bound_framed_machine", "issuer.omg",
+     "match |subject|::issuer_is_valid(|subject|::binder())"),
+    ("backend_isa_alpha", "tape.omg", "match |subject|::RET == 20u8"),
+    ("alpha_entry", "alpha_entry.omg", "match |subject|::ALPHA_EXIT_COMPLETE == 0i32"),
+)
+ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES}
+
+
+def packet(subject, filename, check):
+    driver = f"""use {{subject}}/{filename} as subject;
+public machine main() -> u8 {{
+    {check} {{ true -> 42u8, _ -> 1u8 }}
+}}
+"""
+    packages = [("app", 0)]
+    edges = [(0, 1, "subject")]
+    units = [(0, driver.encode())]
+    paths = ["main.omg"]
+    origins = ["<driver>"]
+    imports = construct.deployment_origins.hosted_imports(construct.ROOT, None)
+    # Assign ordinals on first visit, preserving the hosted dependency order.
+    pending = [subject]
+    indices = {subject: 1}
+    for owner, name in enumerate(pending, 1):
+        root, role = ROOTS[name]
+        packages.append((name, role))
+        for alias in construct.CLI_DEPENDENCIES.get(name, ()):
+            if alias not in indices:
+                pending.append(alias)
+                indices[alias] = len(pending)
+            edges.append((owner, indices[alias], alias))
+        extra = imports.get(root.as_posix().encode(), ())
+        for path, data in construct.working_sources(construct.ROOT, root, extra):
+            if path.name == "build.omg" or path.name.endswith("_test.omg"):
+                continue
+            units.append((owner, data))
+            paths.append(path.as_posix())
+            origins.append((root / path).as_posix())
+    wire, _, _, rows = construct.encode(packages, edges, units, 0, b"main", paths=paths)
+    locations = [(start, end, path) for (_, start, end, _, _), path in zip(rows, origins, strict=True)]
+    return wire, len(packages), locations
+
+
+@dataclass(frozen=True)
+class Result:
+    compiler: str
+    alpha: str = "-"
+    offset: int | None = None
+
+
+def probe(constructor, wire, work, seconds):
+    try:
+        status, output = execute(constructor, wire, seconds)
+        if status:
+            return Result(f"ERROR(host={status})")
+        tape, outcome = construct.epsilon_tape(output)
+        code = outcome.get("epsilon_exit")
+        if "source_offset" in outcome or (code == 3 and len(output) == 5):
+            return Result(f"FAIL({code})", offset=outcome.get("source_offset"))
+        if not tape:
+            return Result(f"ERROR({output[:9].hex() or 'empty'})")
+    except subprocess.TimeoutExpired:
+        return Result("TIMEOUT")
+    except AssertionError as error:
+        print(f"constructor stderr: {error}", file=sys.stderr)
+        return Result("ERROR(stderr)")
+    path = work / "program.tape"
+    path.write_bytes(tape)
+    try:
+        status, stdout = run_alpha_tape(path, work / "program", timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return Result("PASS", "TIMEOUT")
+    except (AssertionError, subprocess.CalledProcessError) as error:
+        print(f"Alpha execution: {error}", file=sys.stderr)
+        return Result("PASS", "ERROR")
+    if (status, stdout) == (42, b""):
+        return Result("PASS", "PASS(42)")
+    return Result("PASS", f"FAIL(exit={status},stdout={len(stdout)}B)")
+
+
+def report(constructor, cases, seconds):
+    histogram = Counter()
+    passed = compiled = 0
+    print(f"{'package':24} {'pkgs':>4} {'units':>5} {'compile':12} {'Alpha':12} offset  source:byte")
+    for case in cases:
+        name = ROOTS[case[0]][0].name
+        wire, packages, locations = packet(*case)
+        with tempfile.TemporaryDirectory() as directory:
+            result = probe(constructor, wire, Path(directory), seconds)
+        offset = result.offset
+        sources = []
+        if offset is not None:
+            histogram[offset] += 1
+            sources = [f"{path}:{offset - start}" for start, end, path in locations
+                       if start <= offset <= end]
+        compiled += result.compiler == "PASS"
+        passed += result.alpha == "PASS(42)"
+        print(f"{name:24} {packages:4} {len(locations):5} {result.compiler:12} {result.alpha:12} "
+              f"{offset if offset is not None else '-':>6}  {', '.join(sources) or '-'}", flush=True)
+    print(f"Compiled {compiled}/{len(cases)}  Alpha passed {passed}/{compiled}")
+    print("Blocker offset  Count")
+    for offset, count in sorted(histogram.items()):
+        print(f"{offset:14}  {count:5}")
+    return int(passed != len(cases))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--constructor", type=Path, required=True)
+    ladder = {ROOTS[case[0]][0].name: case for case in LADDER}
+    parser.add_argument("--package", action="append", choices=ladder, help="repeat to select rungs")
+    parser.add_argument("--seconds", type=int, default=30, help="per process timeout (default 30)")
+    args = parser.parse_args()
+    if args.seconds <= 0:
+        parser.error("--seconds must be positive")
+    cases = [ladder[name] for name in args.package] if args.package else LADDER
+    return report(args.constructor.resolve(strict=True), cases, args.seconds)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

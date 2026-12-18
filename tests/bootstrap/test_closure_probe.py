@@ -1,0 +1,55 @@
+"""Check the native closure probe's packet, observation and reporting boundaries."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from independent import closure_probe as probe
+
+
+class ClosureProbeTests(unittest.TestCase):
+    def test_source_text_packet_preserves_file_and_dependency(self):
+        wire, count, locations = probe.packet(*probe.LADDER[0])
+        self.assertEqual(count, 2)
+        self.assertEqual(struct.unpack_from("<3I", wire, 8), (2, 1, 2))
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        start, end, path = locations[1]
+        self.assertEqual(path, "source/foundation/source-text/source_text.omg")
+        self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
+        self.assertIn(b"|subject|::span_len(", arena)
+
+    def test_only_a_nonempty_tape_reaches_alpha(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(probe, "execute") as execute, \
+                patch.object(probe, "run_alpha_tape") as alpha:
+            for status, output in [(1, bytes(6)), (0, bytes(5)), (0, b"\x01"),
+                                   (0, struct.pack("<Bi", 0, 3)), (0, struct.pack("<BiB", 0, 2, 1))]:
+                execute.return_value = status, output
+                result = probe.probe("constructor", b"wire", Path(directory), 5)
+                self.assertNotEqual(result.compiler, "PASS")
+                self.assertIsNone(result.offset)
+            alpha.assert_not_called()
+            execute.return_value = 0, bytes(5) + b"tape"
+            for observation in [(42, b""), (1, b""), (42, b"noise")]:
+                alpha.return_value = observation
+                result = probe.probe("constructor", b"wire", Path(directory), 5)
+                self.assertEqual(result.alpha == "PASS(42)", observation == (42, b""))
+            self.assertEqual(alpha.call_args.args[0].read_bytes(), b"tape")
+            alpha.side_effect = subprocess.TimeoutExpired("alpha", 5)
+            self.assertEqual(probe.probe("constructor", b"wire", Path(directory), 5).alpha, "TIMEOUT")
+
+    def test_histogram_counts_zero_and_repeated_offsets_only_on_refusal(self):
+        case = probe.LADDER[0]
+        start = probe.packet(*case)[2][1][0]
+        replies = [(0, struct.pack("<BiI", 0, code, offset))
+                   for code, offset in [(1, 0), (2, start), (3, start)]]
+        replies.append((0, struct.pack("<Bi", 0, 3)))
+        output = io.StringIO()
+        with patch.object(probe, "execute", side_effect=replies), redirect_stdout(output):
+            self.assertEqual(probe.report("constructor", [case] * 4, 5), 1)
+        table = output.getvalue()
+        self.assertEqual(table.count("source_text.omg:0"), 2)
+        self.assertEqual(table.split("Count\n")[1].split(), ["0", "1", str(start), "2"])

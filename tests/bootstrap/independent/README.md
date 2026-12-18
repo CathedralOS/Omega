@@ -15,6 +15,31 @@ python3 tests/bootstrap/independent/construct.py --with-build-sources --input bu
 python3 -m unittest discover -s tests/bootstrap/independent -p test_construct.py
 ```
 
+## Probe compiler package closures
+
+Build the native Epsilon constructor once on Linux x86-64 with a release
+`xtask` available. Reuse its executable for each [probe](closure_probe.py).
+
+```sh
+python3 tests/bootstrap/route.py build/closure-route --gamma native --delta native --epsilon native --case omega-constructor --seconds 300
+python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure-route/subject.elf
+```
+
+Repeat `--package` to select rungs, for example `--package source-text
+--package native_layouts`. Each v1 packet includes a small caller and the
+selected package's transitive hosted dependencies in first-visit order.
+The probe reads unmodified working files, excluding Build and `*_test.omg`
+units. Counts include the caller. This measures source construction only.
+The Alpha checks exercise the indicated API or constant in each caller.
+
+A pass requires a nonempty tape, exit 42 and empty output streams. The probe
+exits 1 if any rung fails. Compiler exits 1, 2 and 3 indicate invalid input,
+unsupported constructs and capacity or framing failures respectively.
+The histogram counts only reported absolute arena byte offsets, including
+zero. A dash means no coordinate was supplied or no source matched it.
+Adjacent files share a boundary, so both can appear at the same offset.
+Large closures can exceed v1 header limits before any source is read.
+
 ## Follow a particular stage
 
 | Subject | Entry |
