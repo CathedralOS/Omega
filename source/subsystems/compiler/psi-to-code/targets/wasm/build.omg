@@ -1,6 +1,7 @@
 use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
 use components/component_validator_test.omg as cv_test;
+use lowering/entry_wrapper_test.omg as ew_test;
 use lowering/lower_activation_test.omg as act_test;
 use lowering/ops_views_and_refs_test.omg as ovr_test;
 use simd/simd_emit_test.omg as simd_test;
@@ -25,4 +26,5 @@ machine build(
     _ = builder.tests.group::<|wasm_env_test|::WasmEnvelopeTests::run, |wasm_env_test|::run_wasm_envelope_test>();
     _ = builder.tests.group::<|ovr_test|::WasmOpsViewsTests::run, |ovr_test|::with_ops_views_bufs>();
     _ = builder.tests.group::<|act_test|::WasmActivationTests::run, |act_test|::with_activation_bufs>();
+    _ = builder.tests.group::<|ew_test|::WasmEntryWrapperTests::run, |ew_test|::with_entry_wrapper_bufs>();
 }
