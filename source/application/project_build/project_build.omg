@@ -3403,10 +3403,10 @@ machine finish_application(
             // Stage 06 must see the provider edges before checking the
             // caller. Target supply is still required before publication.
             let prepared: |bound|::Preparation = blocks? prepare_bound_member(inputs, @parsed.roots, inventory, prefix, target, pages, frozen, product);
+            product.machine_id = 0;
             // This verdict depends on target-specific edges. A subsequent
             // target without a selection must check its own program.
             product.checked.verdict.admitted = false;
-            product.machine_id = 0;
             match prepared {
                 |bound|::Preparation::CheckFailed { outcome as refusal } -> report_member_check(command, prefix, product, refusal),
                 |bound|::Preparation::Ready -> fail_child(command, display_path, "Build inputs still require Product provider admission"),
