@@ -76,6 +76,24 @@ public machine ev_enc_baseline_push_u8_ok(
     buf.status == |enc_base|::ENC_OK && buf.len == 1u64
 }
 
+public machine ev_enc_baseline_slice_push_u8_ok(
+    max_bytes: u64,
+    out: @mutable [u8],
+    value: u8
+) -> bool {
+    mutable st: |enc_base|::WireSliceState = |enc_base|::wire_slice_new(max_bytes);
+    |enc_base|::wire_slice_push_u8(@mutable st, out, value);
+    st.status == |enc_base|::ENC_OK && st.len == 1u64
+}
+
+public machine ev_enc_baseline_encode_domain_uses_slice(
+    st: @mutable |enc_base|::WireSliceState,
+    out: @mutable [u8],
+    uses: @[|enc_base|::DomainUse]
+) {
+    |enc_base|::encode_domain_uses_slice(st, out, uses);
+}
+
 public machine ev_enc_decl_append_byte_ok(
     max_bytes: u64,
     value: u8
