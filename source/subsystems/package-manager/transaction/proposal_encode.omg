@@ -36,7 +36,6 @@ const MAXIMUM_BUILD_INPUT_PATH_BYTES: u64 = 16777216u64;
 const MAXIMUM_BUILD_DECLARATION_BYTES: u64 = 1048576u64;
 const MAXIMUM_BUILD_REQUESTS: u64 = 4096u64;
 const MAXIMUM_SOURCE_RECORD_BYTES: u64 = 67108864u64;
-const PREFIX_STACK_CAPACITY: u64 = 256u64;
 const SLASH_BYTE: u8 = 47u8;
 const NEWLINE_BYTE: u8 = 10u8;
 const SPACE_BYTE: u8 = 32u8;
@@ -318,11 +317,12 @@ machine validate_refresh_keys_loop(
 
 machine unwind_input_prefix_stack_loop(
     path_pool: @[u8],
-    prefix_stack: @[|views|::FieldSpan; 256],
+    prefix_stack: @[|views|::FieldSpan],
     stack_depth: u64,
     current_path: @[u8]
 ) -> PrefixCheckOutcome
-    requires stack_depth <= PREFIX_STACK_CAPACITY
+    requires stack_depth <= prefix_stack.length
+    ensures result.next_depth <= stack_depth
     terminates by stack_depth
 {
     transition stack_depth == 0u64 {
@@ -359,11 +359,11 @@ machine validate_build_inputs_loop(
     remaining_path_bytes: u64,
     has_previous: bool,
     previous_span: |views|::FieldSpan,
-    prefix_stack: @mutable [|views|::FieldSpan; 256],
+    prefix_stack: @mutable [|views|::FieldSpan],
     stack_depth: u64
 ) -> ProposalEncodeError
     requires entry_index <= build_inputs.length
-    requires stack_depth <= PREFIX_STACK_CAPACITY
+    requires stack_depth <= prefix_stack.length
     terminates by build_inputs.length - entry_index
 {
     transition entry_index < build_inputs.length {
@@ -388,10 +388,15 @@ machine validate_build_inputs_loop(
                                 !|selection|::is_valid_utf8(current_path) -> ProposalEncodeError::InvalidUtf8,
                                 !|selection|::source_snapshot_path_is_canonical(current_path, false) -> ProposalEncodeError::InvalidBuildInputPath,
                                 _ -> {
-                                    let prefix_outcome: PrefixCheckOutcome = unwind_input_prefix_stack_loop(path_pool, prefix_stack, stack_depth, current_path);
+                                    let prefix_outcome: PrefixCheckOutcome = unwind_input_prefix_stack_loop(
+                                        path_pool,
+                                        @prefix_stack[..],
+                                        stack_depth,
+                                        current_path
+                                    );
                                     transition {
                                         prefix_outcome.nested -> ProposalEncodeError::NestedBuildInputPath,
-                                        prefix_outcome.next_depth >= PREFIX_STACK_CAPACITY -> ProposalEncodeError::TooManyBuildInputs,
+                                        prefix_outcome.next_depth >= prefix_stack.length -> ProposalEncodeError::TooManyBuildInputs,
                                         _ -> {
                                             prefix_stack[prefix_outcome.next_depth] = current_span;
                                             validate_build_inputs_loop(
@@ -668,7 +673,8 @@ machine validate_proposal_collections(
     build_input_pool: @[u8],
     build_requests: @[ProposalBuildRequest],
     build_request_pool: @[u8],
-    source_text: @[u8]
+    source_text: @[u8],
+    prefix_stack: @mutable [|views|::FieldSpan]
 ) -> ProposalEncodeError
     requires target_ids.length > 0u64
 {
@@ -696,8 +702,7 @@ machine validate_proposal_collections(
                         ProposalEncodeError::None -> {
                             let inputs_error: ProposalEncodeError = match header.has_build_inputs {
                                 false -> ProposalEncodeError::None,
-                                true -> {
-                                    mutable prefix_stack: [|views|::FieldSpan; 256];
+                                true ->
                                     validate_build_inputs_loop(
                                         build_inputs,
                                         build_input_pool,
@@ -705,10 +710,9 @@ machine validate_proposal_collections(
                                         MAXIMUM_BUILD_INPUT_PATH_BYTES,
                                         false,
                                         |views|::FieldSpan { offset: 0u64, length: 0u64 },
-                                        @mutable prefix_stack,
+                                        prefix_stack,
                                         0u64
                                     )
-                                }
                             };
                             transition inputs_error {
                                 ProposalEncodeError::None -> validate_build_requests_loop(build_requests, build_request_pool, 0u64),
@@ -842,7 +846,9 @@ machine write_proposal_payload_section(
     }
 }
 
-public machine encode_proposal(
+// Unbounded scratch-backed canonical proposal encoder lifting the fixed 256-entry
+// `prefix_stack` limit to a caller-owned slice.
+public machine encode_proposal_with_scratch(
     header: @ProposalEncodeHeader,
     target_ids: @[u64],
     refresh_keys: @[[u8; 32]],
@@ -852,6 +858,7 @@ public machine encode_proposal(
     build_requests: @[ProposalBuildRequest],
     build_request_pool: @[u8],
     source_text: @[u8],
+    prefix_stack: @mutable [|views|::FieldSpan],
     output: @mutable [u8]
 ) -> ProposalEncodeOutcome {
     let header_error: ProposalEncodeError = validate_proposal_header_and_limits(
@@ -876,7 +883,8 @@ public machine encode_proposal(
                         build_input_pool,
                         build_requests,
                         build_request_pool,
-                        source_text
+                        source_text,
+                        prefix_stack
                     );
                     transition collections_error {
                         ProposalEncodeError::None -> {
@@ -915,6 +923,34 @@ public machine encode_proposal(
         },
         _ -> failed_encode(header_error)
     }
+}
+
+public machine encode_proposal(
+    header: @ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[ProposalBuildInput],
+    build_input_pool: @[u8],
+    proposed_build: @[u8],
+    build_requests: @[ProposalBuildRequest],
+    build_request_pool: @[u8],
+    source_text: @[u8],
+    output: @mutable [u8]
+) -> ProposalEncodeOutcome {
+    mutable prefix_stack: [|views|::FieldSpan; 256];
+    encode_proposal_with_scratch(
+        header,
+        target_ids,
+        refresh_keys,
+        build_inputs,
+        build_input_pool,
+        proposed_build,
+        build_requests,
+        build_request_pool,
+        source_text,
+        @mutable prefix_stack[..],
+        output
+    )
 }
 
 public machine encode_error_message(

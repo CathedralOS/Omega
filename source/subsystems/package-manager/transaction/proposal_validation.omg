@@ -223,3 +223,167 @@ public machine match_resume_updates(
             }
     }
 }
+
+machine binary_search_u64_index(
+    sorted: @[u64],
+    lo: u64,
+    span: u64,
+    needle: u64
+) -> u64
+    requires lo <= sorted.length && span <= sorted.length - lo
+    ensures result <= sorted.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> sorted.length,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < sorted.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let cur: u64 = sorted[mid];
+                    match cur == needle {
+                        true -> mid,
+                        false ->
+                            match cur < needle {
+                                true -> binary_search_u64_index(sorted, mid + 1u64, span_minus_one - half, needle),
+                                false -> binary_search_u64_index(sorted, lo, half, needle)
+                            }
+                    }
+                },
+                false -> sorted.length
+            }
+        }
+    }
+}
+
+machine clear_bools(
+    flags: @mutable [bool],
+    bound: u64,
+    idx: u64
+)
+    requires bound <= flags.length && idx <= bound
+    terminates by bound - idx
+{
+    transition idx < bound {
+        false -> {},
+        true -> {
+            flags[idx] = false;
+            clear_bools(flags, bound, idx + 1u64)
+        }
+    }
+}
+
+machine match_resume_indexed_step(
+    requested_keys: @[u64],
+    requested_bound: u64,
+    accepted_pkgs: @[u64],
+    accepted_bound: u64,
+    index: u64,
+    matched_flags: @mutable [bool],
+    out_matched: @mutable [u64],
+    matched_len: u64
+) -> u64
+    requires requested_bound <= requested_keys.length
+    requires requested_bound <= matched_flags.length
+    requires accepted_bound <= accepted_pkgs.length
+    requires index <= accepted_bound
+    requires matched_len <= out_matched.length
+    terminates by accepted_bound - index
+{
+    transition index >= accepted_bound || matched_len == requested_bound {
+        true -> matched_len,
+        false -> {
+            let pkg: u64 = accepted_pkgs[index];
+            let req_pos: u64 = binary_search_u64_index(requested_keys, 0u64, requested_bound, pkg);
+            let next_len: u64 = match req_pos < requested_bound {
+                false -> matched_len,
+                true ->
+                    match matched_flags[req_pos] {
+                        true -> matched_len,
+                        false ->
+                            match matched_len >= out_matched.length {
+                                true -> matched_len,
+                                false -> {
+                                    matched_flags[req_pos] = true;
+                                    out_matched[matched_len] = pkg;
+                                    matched_len + 1u64
+                                }
+                            }
+                    }
+            };
+            match_resume_indexed_step(requested_keys, requested_bound, accepted_pkgs, accepted_bound, index + 1u64, matched_flags, out_matched, next_len)
+        }
+    }
+}
+
+// O(A log R + R) resume update matcher using caller-owned `matched_flags` scratch
+// (at least `requested_count` entries; dirty flags are cleared internally) instead of
+// O(R) linear scans over `out_matched` per accepted package. Preserves discovery order.
+public machine match_resume_updates_indexed(
+    has_refresh: bool,
+    requested_keys: @[u64],
+    requested_count: u64,
+    has_accepted: bool,
+    accepted_pkgs: @[u64],
+    accepted_count: u64,
+    matched_flags: @mutable [bool],
+    out_matched: @mutable [u64]
+) -> ResumeMatchResult {
+    match !has_refresh {
+        true -> ResumeMatchResult { status: ResumeMatchStatus::RefreshAll, matched_count: 0u64 },
+        false ->
+            match requested_count > requested_keys.length {
+                true -> ResumeMatchResult {
+                        status: ResumeMatchStatus::SelectionDiffers,
+                        matched_count: 0u64
+                    },
+                false ->
+                    match requested_count == 0u64 {
+                        true -> ResumeMatchResult {
+                                status: ResumeMatchStatus::SelectedMatched,
+                                matched_count: 0u64
+                            },
+                        false ->
+                            match !has_accepted {
+                                true -> ResumeMatchResult {
+                                        status: ResumeMatchStatus::MissingAcceptedGraph,
+                                        matched_count: 0u64
+                                    },
+                                false ->
+                                    match accepted_count > accepted_pkgs.length || requested_count > accepted_count || requested_count > out_matched.length
+                                            || requested_count > matched_flags.length || !validate_strictly_increasing_keys(requested_keys, requested_count) {
+                                        true -> ResumeMatchResult {
+                                                status: ResumeMatchStatus::SelectionDiffers,
+                                                matched_count: 0u64
+                                            },
+                                        false -> {
+                                            clear_bools(matched_flags, requested_count, 0u64);
+                                            let matched: u64 = match_resume_indexed_step(
+                                                requested_keys,
+                                                requested_count,
+                                                accepted_pkgs,
+                                                accepted_count,
+                                                0u64,
+                                                matched_flags,
+                                                out_matched,
+                                                0u64
+                                            );
+                                            match matched == requested_count {
+                                                true -> ResumeMatchResult {
+                                                        status: ResumeMatchStatus::SelectedMatched,
+                                                        matched_count: matched
+                                                    },
+                                                false -> ResumeMatchResult {
+                                                        status: ResumeMatchStatus::SelectionDiffers,
+                                                        matched_count: matched
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
