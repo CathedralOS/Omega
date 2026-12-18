@@ -5,6 +5,14 @@ public trait NativeDriverDispatchAndRuntimeTests {
         crashes? Trap;
 }
 
+public data NativeDriverDispatchAndRuntimeTestFn = machine() crashes? Trap;
+
+public machine run_driver_dispatch_and_runtime_test<const Test: NativeDriverDispatchAndRuntimeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

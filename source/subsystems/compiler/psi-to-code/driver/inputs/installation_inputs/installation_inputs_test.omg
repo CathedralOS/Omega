@@ -5,6 +5,14 @@ public trait InstallationInputsTests {
         crashes? Trap;
 }
 
+public data InstallationInputsTestFn = machine() crashes? Trap;
+
+public machine run_installation_inputs_test<const Test: InstallationInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

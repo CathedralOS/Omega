@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_driver_inputs_and_suppliers" };
-    _ = builder.tests.group::<|inputs_tests|::NativeDriverInputsAndSuppliersTests::run>();
+    _ = builder.tests.group::<|inputs_tests|::NativeDriverInputsAndSuppliersTests::run, |inputs_tests|::run_inputs_and_suppliers_test>();
 }

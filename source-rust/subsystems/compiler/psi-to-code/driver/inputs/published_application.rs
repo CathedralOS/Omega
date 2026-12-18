@@ -604,7 +604,7 @@ fn resolve_saved_shared_library_roots(
     let module = artifact.semantic_module();
     let provenance = publication.machine_provenance();
     let target_name = profile.target_name();
-    let mut roots = Vec::with_capacity(shared.exports.len());
+    let mut roots = OrderedUniqueMachines::with_capacity(shared.exports.len());
     for export in &shared.exports {
         let path = export.declaration_path.as_str();
         let matching_data = publication.exported_object(target_name, path);
@@ -618,15 +618,11 @@ fn resolve_saved_shared_library_roots(
         match (matching_data, matching_machine) {
             (Some(data), None) => {
                 for reloc in &data.relocations {
-                    if !roots.contains(&reloc.target_machine) {
-                        roots.push(reloc.target_machine);
-                    }
+                    roots.insert(reloc.target_machine);
                 }
             }
             (None, Some(machine_id)) => {
-                if !roots.contains(&machine_id) {
-                    roots.push(machine_id);
-                }
+                roots.insert(machine_id);
             }
             (Some(_), Some(_)) => {
                 return Err(refuse(format!(
@@ -640,6 +636,7 @@ fn resolve_saved_shared_library_roots(
             }
         }
     }
+    let mut roots = roots.into_vec();
     if roots.is_empty() && !shared.exports.is_empty() {
         let anchor = module
             .machines
@@ -662,6 +659,76 @@ fn resolve_saved_shared_library_roots(
         }
     }
     Ok(roots)
+}
+
+const ORDERED_UNIQUE_INLINE_LIMIT: usize = 16;
+
+fn mix_machine_id(raw: u64) -> usize {
+    let mut mixed = raw.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as usize
+}
+
+struct OrderedUniqueMachines {
+    ordered: Vec<semantic_vocabulary::MachineId>,
+    table: Vec<Option<u64>>,
+}
+
+impl OrderedUniqueMachines {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            ordered: Vec::with_capacity(capacity),
+            table: Vec::new(),
+        }
+    }
+
+    fn insert_slot(slots: &mut [Option<u64>], raw: u64) -> bool {
+        let mask = slots.len() - 1;
+        let mut idx = mix_machine_id(raw) & mask;
+        loop {
+            match slots[idx] {
+                Some(existing) if existing == raw => return false,
+                Some(_) => idx = (idx + 1) & mask,
+                None => {
+                    slots[idx] = Some(raw);
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, id: semantic_vocabulary::MachineId) {
+        let raw = id.get();
+        if self.table.is_empty() {
+            if self.ordered.contains(&id) {
+                return;
+            }
+            if self.ordered.len() < ORDERED_UNIQUE_INLINE_LIMIT {
+                self.ordered.push(id);
+                return;
+            }
+            let mut slots = vec![None; 64];
+            for &existing in &self.ordered {
+                let _ = Self::insert_slot(&mut slots, existing.get());
+            }
+            self.table = slots;
+        }
+        if (self.ordered.len() + 1) * 4 >= self.table.len() * 3 {
+            let mut grown = vec![None; self.table.len() * 2];
+            for existing in self.table.iter().flatten().copied() {
+                let _ = Self::insert_slot(&mut grown, existing);
+            }
+            self.table = grown;
+        }
+        if Self::insert_slot(&mut self.table, raw) {
+            self.ordered.push(id);
+        }
+    }
+
+    fn into_vec(self) -> Vec<semantic_vocabulary::MachineId> {
+        self.ordered
+    }
 }
 
 /// Admit an issued target demand against its authorized Psi, then use its selected
@@ -723,4 +790,26 @@ fn prepare_issued_program<Publisher>(
         isolated_execution_grant,
         installation_assumptions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OrderedUniqueMachines;
+    use semantic_vocabulary::MachineId;
+
+    #[test]
+    fn ordered_unique_machines_preserves_order_inline_and_spilled() {
+        let mut set = OrderedUniqueMachines::with_capacity(4);
+        let mut expected = Vec::new();
+        for raw in (1u64..=64u64).rev() {
+            let id = MachineId::new(raw).expect("non-zero machine id");
+            set.insert(id);
+            set.insert(id);
+            expected.push(id);
+        }
+        // Re-inserting earlier entries must not duplicate or reorder.
+        set.insert(MachineId::new(64).expect("non-zero machine id"));
+        set.insert(MachineId::new(1).expect("non-zero machine id"));
+        assert_eq!(set.into_vec(), expected);
+    }
 }

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "native_driver_dispatch_and_runtime" };
-    _ = builder.tests.group::<|dispatch_tests|::NativeDriverDispatchAndRuntimeTests::run>();
+    _ = builder.tests.group::<|dispatch_tests|::NativeDriverDispatchAndRuntimeTests::run, |dispatch_tests|::run_driver_dispatch_and_runtime_test>();
 }

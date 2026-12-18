@@ -18,6 +18,14 @@ public trait PsiToNativeFacadeTests {
         crashes? Trap;
 }
 
+public data PsiToNativeFacadeTestFn = machine() crashes? Trap;
+
+public machine run_psi_to_native_facade_test<const Test: PsiToNativeFacadeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )
