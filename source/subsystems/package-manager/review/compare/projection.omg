@@ -87,8 +87,7 @@ machine sort_review_indices(
     init_order(order, n, 0u64);
     match n > 1u64 {
         true -> sort_loop(reviews, order, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine init_order(
@@ -104,8 +103,7 @@ machine sort_review_indices(
                 order[i] = i;
                 init_order(order, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -124,8 +122,7 @@ machine sort_review_indices(
                 shift(reviews, order, key_idx, i);
                 sort_loop(reviews, order, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -169,8 +166,7 @@ machine sort_custody_indices(
     init_order(order, n, 0u64);
     match n > 1u64 {
         true -> sort_loop(custodies, order, n, 1u64),
-        _ -> {
-        }
+        _ -> {}
     };
 
     machine init_order(
@@ -186,8 +182,7 @@ machine sort_custody_indices(
                 order[i] = i;
                 init_order(order, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -206,8 +201,7 @@ machine sort_custody_indices(
                 shift(custodies, order, key_idx, i);
                 sort_loop(custodies, order, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -283,32 +277,33 @@ machine build_profile_eq(
     ) == 0i8)
 }
 
-// Mirrors `projection.rs::candidate`:
+// Mirrors `projection.rs::candidate` without fixed 128-review / 64-custody ceilings:
 // Validates package-count ceilings, sorts reviews by `(key, purpose)` and custodies
-// by `key`, refuses duplicate occurrences, checks exact roster coverage, checks
-// owner/target/execution-profile consistency, and verifies every custody has matching
-// immutable source resolutions with no missing or unexpected reviews.
-public machine validate_candidate_reviews(
+// by `key` using caller-supplied scratch slices, refuses duplicate occurrences, checks
+// exact roster coverage, checks owner/target/execution-profile consistency, and verifies
+// every custody has matching immutable source resolutions with no missing or unexpected reviews.
+public machine validate_candidate_reviews_unbounded(
     reviews: @[CandidateReviewHeader],
     custodies: @[CustodyHeader],
     roster: @[RosterOccurrence],
     product_target: @[u8],
     budget: @mutable |lim|::Budget,
-    out_order: @mutable [u64]
+    out_order: @mutable [u64],
+    custody_order_scratch: @mutable [u64]
 ) -> CandidateProjectionResult {
     let max_pkgs: u64 = budget.limits.maximum_packages;
     let max_reviews: u64 = match max_pkgs <= |lim|::U64_MAX / 2u64 {
         true -> max_pkgs * 2u64,
         _ -> |lim|::U64_MAX
     };
-    match reviews.length > max_reviews || custodies.length > max_pkgs {
+    match reviews.length > max_reviews || custodies.length > max_pkgs || reviews.length > 576460752303423487u64 || custodies.length > 576460752303423487u64 {
         true -> CandidateProjectionResult {
                 status: |lim|::CMP_ERR_LIMIT_PACKAGES,
                 count: 0u64,
                 offending_index: 0u64
             },
         _ ->
-            match reviews.length > MAX_CANDIDATE_REVIEWS || custodies.length > MAX_CANDIDATE_CUSTODIES || reviews.length > out_order.length {
+            match reviews.length > out_order.length || custodies.length > custody_order_scratch.length {
                 true -> CandidateProjectionResult {
                         status: |lim|::CMP_ERR_CAPACITY,
                         count: 0u64,
@@ -321,8 +316,7 @@ public machine validate_candidate_reviews(
                         true -> CandidateProjectionResult { status: slot_charge, count: 0u64, offending_index: 0u64 },
                         _ -> {
                             sort_review_indices(reviews, reviews.length, out_order);
-                            mutable cust_ord: [u64; 64];
-                            sort_custody_indices(custodies, custodies.length, @mutable cust_ord[..]);
+                            sort_custody_indices(custodies, custodies.length, custody_order_scratch);
                             let dup: CandidateProjectionResult = check_duplicates(reviews, out_order, reviews.length, 0u64);
                             match dup.status != |lim|::CMP_OK {
                                 true -> dup,
@@ -355,7 +349,17 @@ public machine validate_candidate_reviews(
                                             );
                                             match check_res.status != |lim|::CMP_OK {
                                                 true -> check_res,
-                                                _ -> match_custodies(reviews, out_order, custodies, @cust_ord[..], 0u64, 0u64, false, 0u64)
+                                                _ ->
+                                                    match_custodies(
+                                                        reviews,
+                                                        out_order,
+                                                        custodies,
+                                                        @custody_order_scratch[0u64..custodies.length],
+                                                        0u64,
+                                                        0u64,
+                                                        false,
+                                                        0u64
+                                                    )
                                             }
                                         }
                                     }
@@ -624,6 +628,29 @@ public machine validate_candidate_reviews(
                                 }
                         }
                 }
+        }
+    }
+}
+
+// Stack-backed <= 128-review / <= 64-custody convenience wrapper over
+// `validate_candidate_reviews_unbounded`.
+public machine validate_candidate_reviews(
+    reviews: @[CandidateReviewHeader],
+    custodies: @[CustodyHeader],
+    roster: @[RosterOccurrence],
+    product_target: @[u8],
+    budget: @mutable |lim|::Budget,
+    out_order: @mutable [u64]
+) -> CandidateProjectionResult {
+    match reviews.length > MAX_CANDIDATE_REVIEWS || custodies.length > MAX_CANDIDATE_CUSTODIES {
+        true -> CandidateProjectionResult {
+                status: |lim|::CMP_ERR_CAPACITY,
+                count: 0u64,
+                offending_index: 0u64
+            },
+        _ -> {
+            mutable cust_ord: [u64; 64];
+            validate_candidate_reviews_unbounded(reviews, custodies, roster, product_target, budget, out_order, @mutable cust_ord[..])
         }
     }
 }
