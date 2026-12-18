@@ -39,4 +39,6 @@ syntax-trees = { path = "../compiler/source-to-psi/representations/syntax-trees"
 terminal-psi = { path = "../compiler/psi" }
 tokens = { path = "../compiler/source-to-psi/representations/tokens" }
 
-
+[[example]]
+name = "bootstrap-hosted-build"
+path = "../../../tests/bootstrap/independent/hosted/hosted_build.rs"

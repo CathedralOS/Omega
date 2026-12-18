@@ -36,7 +36,7 @@ def frozen_tree(packet, manifest, destination):
         path.write_bytes(arena[row['source_start']:row['source_end']])
 
 
-def observe(runner, directory, work, library, *, mode=None):
+def observe(runner, directory, work, library, *, mode=None, test_group_requests=False, dependency_reach=False):
     suffix = {None: '', '--test-group-requests': '-test-groups', '--dependency-reach': '-dependency-reach'}
     name = directory.name + suffix[mode]
     output = work / (name + '.tsv')
@@ -45,6 +45,11 @@ def observe(runner, directory, work, library, *, mode=None):
         args = [runner, directory, work / (name + '-build')]
         if mode:
             args.append(mode)
+        else:
+            if test_group_requests:
+                args.extend(['--test-group-requests-out', work / (directory.name + '-test-groups.tsv')])
+            if dependency_reach:
+                args.extend(['--dependency-reach-out', work / (directory.name + '-dependency-reach.tsv')])
         result = subprocess.run(args,
                                 env={**os.environ, 'OMEGA_LIBRARY_ROOT': str(library)},
                                 stdout=stdout, stderr=stderr)
@@ -247,7 +252,9 @@ def main():
     reference_tree(construct.ROOT, args.revision, work / 'installed', ('source/library',))
     library = work / 'installed/source/library'
     runner = args.plan_runner.resolve(strict=True)
-    reference_plan = observe(runner, reference, work, library)
+    reference_plan = observe(runner, reference, work, library,
+                             test_group_requests=args.test_group_requests,
+                             dependency_reach=args.dependency_reach)
     check_deployment(reference_plan, packet, manifest)
     imported = selected_imports(reference_plan, args.revision, manifest['packages'])
     declared = deployment_origins.hosted_imports(construct.ROOT, args.revision)
@@ -257,7 +264,9 @@ def main():
                                   for path in sorted(paths)))
     if imported != declared:
         raise ValueError(f'captured nested Product imports differ from evaluated selections; see {observed}')
-    frozen_plan = observe(runner, frozen, work, library)
+    frozen_plan = observe(runner, frozen, work, library,
+                          test_group_requests=args.test_group_requests,
+                          dependency_reach=args.dependency_reach)
     if reference_plan != frozen_plan:
         raise ValueError(f'Build handoffs differ; compare {work / "reference.tsv"} and {work / "frozen.tsv"}')
     installed_tree = deployment_origins.git_object(construct.ROOT, 'rev-parse',
@@ -276,15 +285,15 @@ def main():
               'optimization_mask': next(int(row[1]) for row in frozen_plan if row[0] == 'optimization-mask'),
               'optimization_selections': [row[1] for row in frozen_plan if row[0] == 'optimization']}
     if args.test_group_requests:
-        original = observe(runner, reference, work, library, mode='--test-group-requests')
-        replay = observe(runner, frozen, work, library, mode='--test-group-requests')
+        original = [tuple(row.split('\t')) for row in (work / 'reference-test-groups.tsv').read_text().splitlines()]
+        replay = [tuple(row.split('\t')) for row in (work / 'frozen-test-groups.tsv').read_text().splitlines()]
         if original != replay:
             raise ValueError('executed test-group requests changed between the reference and frozen deployments')
         report['test_group_requests'] = len(replay)
         report['test_group_requests_sha256'] = construct.digest((work / 'frozen-test-groups.tsv').read_bytes())
     if args.dependency_reach:
-        original = observe(runner, reference, work, library, mode='--dependency-reach')
-        replay = observe(runner, frozen, work, library, mode='--dependency-reach')
+        original = [tuple(row.split('\t')) for row in (work / 'reference-dependency-reach.tsv').read_text().splitlines()]
+        replay = [tuple(row.split('\t')) for row in (work / 'frozen-dependency-reach.tsv').read_text().splitlines()]
         if original != replay or [row for row in replay if row[0] == 'edge'] != sorted(
                 row for row in frozen_plan if row[0] == 'edge'):
             raise ValueError('requester-local service ceilings or their Product edges changed')
