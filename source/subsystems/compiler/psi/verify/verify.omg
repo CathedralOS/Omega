@@ -25,6 +25,7 @@ use {psi_semantics}/psi_semantics_entrypoints.omg as semantics;
 use {psi_semantics}/psi_semantics_envelope_part1.omg as first;
 use {psi_semantics}/psi_semantics_envelope_part2.omg as second;
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
+use {psi_callables_packages_and_content_verifier}/callables_packages_and_content_verifier.omg as cpcv;
 use {psi_callables_packages_and_content_verifier}/callables_verifier.omg as cpc_callables;
 use {psi_callables_packages_and_content_verifier}/packages_and_supply_verifier.omg as cpc_packages;
 use {psi_callables_packages_and_content_verifier}/membership_and_content_verifier.omg as cpc_content;
@@ -46,6 +47,17 @@ public data VerificationState {
     scalar_parameters: [|scalar_body|::ScalarValue; 1024];
     scalar_operations: [|scalar_body|::ScalarOperation; 2048];
     scalar_arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
+}
+
+// Reusable scratch workspace for the three canonical `psi/semantics/` verifier
+// pillars invoked at the live trust boundary.
+public data SemanticPillarsWorkspace {
+    dataflow_request: |dcv|::DataflowCellsSpinRequest;
+    callable_bundle: |cpc_callables|::CallableVerificationBundle;
+    package_bundle: |cpc_packages|::PackageAndSupplyVerificationBundle;
+    content_bundle: |cpc_content|::MembershipAndContentVerificationBundle;
+    callable_scratch: |cpc_refusals|::VerifierScratch;
+    ownership_bundle: |osv|::OwnershipAndSyncBundle;
 }
 
 // A callable root can be inspected without a target. Publishing an
@@ -853,6 +865,29 @@ public machine verify_semantic_packages(
     }
 }
 
+// Combined module + semantic-pillars trust-boundary verifier (caller-supplied slots).
+public machine verify_psiart_v4_module_with_slots_and_semantics(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
+    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
+    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
+    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
+    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
+    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
+    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
+) -> |refusals|::ArtifactVerifyOutcome {
+    match verify_psiart_v4_module_with_slots(artifact_bytes, policy, ids, workspace) {
+        |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
+        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+            match verify_semantic_pillars(dataflow_request, callable_bundle, package_bundle, content_bundle, callable_scratch, ownership_bundle) {
+                |refusals|::AspectVerifyOutcome::Admitted -> |refusals|::ArtifactVerifyOutcome::Verified { summary: summary },
+                |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason }
+            }
+    }
+}
+
 // Combined module + semantic-pillars trust-boundary verifier.
 public machine verify_psiart_v4_module_with_semantics(
     artifact_bytes: @[u8],
@@ -865,12 +900,74 @@ public machine verify_psiart_v4_module_with_semantics(
     callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
     ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match verify_psiart_v4_module(artifact_bytes, policy, workspace) {
+    verify_psiart_v4_module_with_slots_and_semantics(
+        artifact_bytes,
+        policy,
+        @mutable workspace.ids[..],
+        @mutable workspace.state,
+        dataflow_request,
+        callable_bundle,
+        package_bundle,
+        content_bundle,
+        callable_scratch,
+        ownership_bundle
+    )
+}
+
+// Projects a verified `PSIART` v4 module summary into all three canonical
+// `psi/semantics/` verifier pillar bundles (fail-closed on missing publication
+// or empty machine inventory).
+public machine project_verified_module_semantics(
+    summary: @|refusals|::VerifiedArtifactSummary,
+    semantics: @mutable SemanticPillarsWorkspace
+) {
+    semantics.dataflow_request = |dcv|::module_dataflow_cells_spin_request(summary.entry_machine_id, summary.machine_count, summary.has_publication);
+    |cpcv|::init_module_callables_packages_content_bundles(
+        summary.entry_machine_id,
+        summary.machine_count,
+        summary.has_publication,
+        @mutable semantics.callable_bundle,
+        @mutable semantics.package_bundle,
+        @mutable semantics.content_bundle
+    );
+    |osv|::init_module_ownership_and_sync_bundle(summary.entry_machine_id, summary.machine_count, summary.has_publication, @mutable semantics.ownership_bundle);
+}
+
+// Live trust-boundary verifier: verifies the `PSIART` v4 module using caller
+// identity slots, projects its verified summary into the three `psi/semantics/`
+// pillar bundles, and runs all 84 semantic subpackages fail-closed.
+public machine verify_psiart_v4_module_with_slots_and_derived_semantics(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
+    semantics: @mutable SemanticPillarsWorkspace
+) -> |refusals|::ArtifactVerifyOutcome {
+    match verify_psiart_v4_module_with_slots(artifact_bytes, policy, ids, workspace) {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
-        |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            match verify_semantic_pillars(dataflow_request, callable_bundle, package_bundle, content_bundle, callable_scratch, ownership_bundle) {
+        |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
+            project_verified_module_semantics(@summary, semantics);
+            match verify_semantic_pillars(
+                    @semantics.dataflow_request,
+                    @semantics.callable_bundle,
+                    @semantics.package_bundle,
+                    @semantics.content_bundle,
+                    @mutable semantics.callable_scratch,
+                    @mutable semantics.ownership_bundle
+                ) {
                 |refusals|::AspectVerifyOutcome::Admitted -> |refusals|::ArtifactVerifyOutcome::Verified { summary: summary },
                 |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason }
             }
+        }
     }
+}
+
+// Live trust-boundary verifier using a self-contained `PsiVerifyWorkspace`.
+public machine verify_psiart_v4_module_with_derived_semantics(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    semantics: @mutable SemanticPillarsWorkspace
+) -> |refusals|::ArtifactVerifyOutcome {
+    verify_psiart_v4_module_with_slots_and_derived_semantics(artifact_bytes, policy, @mutable workspace.ids[..], @mutable workspace.state, semantics)
 }

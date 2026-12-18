@@ -45,6 +45,7 @@ public data VerifyTestBuffers {
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
     workspace: |verify|::PsiVerifyWorkspace;
+    semantics: |verify|::SemanticPillarsWorkspace;
     publication_metadata: |published_entry|::PublishedEntryMetadata;
     publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
@@ -510,6 +511,22 @@ public machine test_positive_psiart_v4_modules(
     // The successful audit leaves the same closed body available to execution.
     require_true(buffers.workspace.state.inspection.summary.count == 1 && buffers.workspace.state.inspection.summary.machines[0].body.operation_count == 3
         && buffers.workspace.state.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
+
+    // Live derived-semantics trust boundary: verifies the same published
+    // PSIART v4 module through all three canonical `psi/semantics/` pillars.
+    let derived_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_derived_semantics(
+        @buffers.artifact_bytes[0u64..arith_len],
+        @host_policy,
+        @mutable buffers.workspace,
+        @mutable buffers.semantics
+    );
+    require_true(
+        match derived_outcome {
+            |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
+                summary.machine_count == 1u64 && summary.entry_machine_id == 1u64 && summary.has_publication,
+            _ -> false
+        }
+    );
 
     // Exact custody compares every field, even when the supplied digest
     // is unchanged and a subsequent identity-only request succeeds.
@@ -1769,4 +1786,32 @@ public machine test_wired_all_verify_entrypoints(
         |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
     };
     require_true(mod_sem_refused);
+
+    // Derived-semantics entrypoint refuses empty artifact fail-closed.
+    let derived_empty_res: |refusals|::ArtifactVerifyOutcome = |ep|::verify_psiart_v4_module_with_derived_semantics(
+        @empty_artifact[..],
+        @host_policy,
+        @mutable buffers.workspace,
+        @mutable buffers.semantics
+    );
+    require_true(
+        match derived_empty_res {
+            |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
+            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
+        }
+    );
+
+    // Negative twin: projecting an unpublished empty summary fails closed in
+    // the semantic pillars gate.
+    let empty_summary: |refusals|::VerifiedArtifactSummary = |refusals|::VerifiedArtifactSummary { .. };
+    |verify|::project_verified_module_semantics(@empty_summary, @mutable buffers.semantics);
+    let empty_proj_res: |refusals|::AspectVerifyOutcome = |verify|::verify_semantic_pillars(
+        @buffers.semantics.dataflow_request,
+        @buffers.semantics.callable_bundle,
+        @buffers.semantics.package_bundle,
+        @buffers.semantics.content_bundle,
+        @mutable buffers.semantics.callable_scratch,
+        @mutable buffers.semantics.ownership_bundle
+    );
+    require_true(aspect_refusal_code(empty_proj_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
 }

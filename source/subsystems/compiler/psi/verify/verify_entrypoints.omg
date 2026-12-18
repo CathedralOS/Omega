@@ -111,6 +111,15 @@ public machine verify_psiart_v4_module_with_semantics(
     )
 }
 
+public machine verify_psiart_v4_module_with_derived_semantics(
+    artifact_bytes: @[u8],
+    policy: @|ver|::PsiVerifyPolicy,
+    workspace: @mutable |ver|::PsiVerifyWorkspace,
+    semantics: @mutable |ver|::SemanticPillarsWorkspace
+) -> |ref|::ArtifactVerifyOutcome {
+    |ver|::verify_psiart_v4_module_with_derived_semantics(artifact_bytes, policy, workspace, semantics)
+}
+
 // aspects.omg
 
 public machine verify_proof_evidence_bundle(

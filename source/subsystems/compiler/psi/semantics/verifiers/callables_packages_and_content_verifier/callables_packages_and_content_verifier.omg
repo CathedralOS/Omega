@@ -9,6 +9,7 @@ use refusals.omg;
 use callables_verifier.omg;
 use packages_and_supply_verifier.omg;
 use membership_and_content_verifier.omg;
+use module_projection.omg as projection;
 
 machine continue_combined_after_callables(
     callable_summary: |refusals|::ClusterVerifySummary,
@@ -37,4 +38,17 @@ public machine verify_callables_packages_and_content(
         |refusals|::ClusterVerifyOutcome::Refused { reason } -> |refusals|::CombinedVerifyOutcome::Refused { reason: reason },
         |refusals|::ClusterVerifyOutcome::Admitted { summary } -> continue_combined_after_callables(summary, package_bundle, content_bundle, scratch)
     }
+}
+
+public machine init_module_callables_packages_content_bundles(
+    entry_machine_id: u64,
+    machine_count: u64,
+    has_publication: bool,
+    callable_bundle: @mutable |callables_verifier|::CallableVerificationBundle,
+    package_bundle: @mutable |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle,
+    content_bundle: @mutable |membership_and_content_verifier|::MembershipAndContentVerificationBundle
+) {
+    |projection|::init_module_callable_bundle(entry_machine_id, machine_count, has_publication, callable_bundle);
+    |projection|::init_module_package_bundle(machine_count, has_publication, package_bundle);
+    |projection|::init_module_content_bundle(entry_machine_id, machine_count, has_publication, content_bundle);
 }
