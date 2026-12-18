@@ -100,6 +100,50 @@ impl<'a> SideTableContext<'a> {
         Some(label)
     }
 
+    // Only the sealed observer of the entire subject can stand for the
+    // complete theory of the declaration. A subrange or another conjunct
+    // needs the ordinary proof, even when the call itself is a primitive.
+    pub(in super::super) fn whole_byte_predicate(
+        &self,
+        machine: MachineId,
+        domain: SymbolId,
+    ) -> Checked<Option<semantic_vocabulary::ByteSequencePredicate>> {
+        use symbol_resolved_trees::side_table::CoreObservation;
+        use syntax_trees::{expression::ExpressionNode, item::ProofFact};
+
+        let Some(handle) = self.item_for_symbol(domain.raw()) else {
+            return Ok(None);
+        };
+        let Item::Domain(definition) = self.syntax.items.item(handle) else {
+            return Ok(None);
+        };
+        let expressions = &self.syntax.expressions;
+        if definition.type_parameters.is_empty()
+            && definition.index_arguments.is_empty()
+            && let [ProofFact::Expression(handle)] = self.syntax.items.proof_facts(definition.facts)
+            && let ExpressionNode::Call(call) = expressions.expression(*handle)
+            && let [argument] = expressions.expression_handles(call.arguments)
+            && let ExpressionNode::Borrow(view) = expressions.expression(*argument)
+            && view.access == language_core::ReferenceAccess::Shared
+            && let ExpressionNode::Indexed(window) = expressions.expression(view.target)
+            && let ExpressionNode::Range(range) = expressions.expression(window.index)
+            && !range.start.is_valid()
+            && !range.end.is_valid()
+            && !range.end_inclusive
+            && let ExpressionNode::Name {
+                members,
+                application: None,
+            } = expressions.expression(window.collection)
+            && let [name] = expressions.identifier_path_members(*members)
+            && name.as_str(self.syntax) == "self"
+            && let Some(CoreObservation::Bytes(predicate)) =
+                self.core_observation(machine, *handle, call)?
+        {
+            return Ok(Some(predicate));
+        }
+        Ok(None)
+    }
+
     /// A marker on a record is a declared qualification, even when there is
     /// no arithmetic predicate to expand. Use the same application for a cast,
     /// a field, and a specialized formal or result.

@@ -1,0 +1,13 @@
+use {omega}/language/core/collections/byte_observation.omg as obs;
+domain[u8]::Text requires |obs|::valid_utf8(@self [..]);
+machine main()
+    crashes? Trap
+{
+    let text: @[u8] in Text = "ok" as + Text;
+    transition text.length != 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
