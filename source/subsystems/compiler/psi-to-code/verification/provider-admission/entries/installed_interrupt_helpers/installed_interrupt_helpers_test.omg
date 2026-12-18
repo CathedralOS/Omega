@@ -236,3 +236,241 @@ public machine test_reached_operations_and_sync_provider_adapters()
     require_true(|iih|::build_synchronous_provider_calls(10, 2, 1, 10, 2, @target_machines[..], 9, 1, 10, @installed[..], 2, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
     require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines[..], 0, 1, 10, @installed[..], 9, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
 }
+
+machine init_unbounded_helpers_80(
+    ops: @mutable [|iih|::ModuleOperation],
+    regs: @mutable [|iih|::InterruptRegistration],
+    cbs: @mutable [|iih|::InterruptCallback],
+    helpers: @mutable [|iih|::CohortHelper],
+    idx: u64
+)
+    requires 160u64 <= ops.length && 80u64 <= regs.length && 80u64 <= cbs.length && 80u64 <= helpers.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            let rev: u64 = 79u64 - idx;
+            // Helper call site op at (machine=10+rev, op=100+rev)
+            ops[idx] = |iih|::ModuleOperation {
+                machine_id: 10u64 + rev,
+                op_id: 100u64 + rev,
+                kind: |iih|::OP_BOUNDARY_CALL,
+                boundary_id: 500u64 + rev,
+                boundary_interrupt_op: 3u64,
+                scalar_arg_count: 0u64,
+                structural_args_hash: 900u64 + rev
+            };
+            // Installation scope op at (machine=10+rev, op=200+rev)
+            ops[80u64 + idx] = |iih|::ModuleOperation {
+                machine_id: 10u64 + rev,
+                op_id: 200u64 + rev,
+                kind: |iih|::OP_BOUNDARY_CALL,
+                boundary_id: 600u64 + rev,
+                boundary_interrupt_op: 1u64,
+                scalar_arg_count: 0u64,
+                structural_args_hash: 777u64 + rev
+            };
+            regs[idx] = |iih|::InterruptRegistration {
+                machine_id: 10u64 + rev,
+                op_id: 200u64 + rev,
+                installer_boundary: 600u64 + rev
+            };
+            cbs[idx] = |iih|::InterruptCallback {
+                machine_id: 10u64 + rev,
+                op_id: 200u64 + rev,
+                application_index: rev,
+                entry_admitted: 1u64,
+                registrar_machine: 10u64 + rev,
+                registrar_op: 200u64 + rev,
+                static_machine_ordinal: 4u64 + rev,
+                requirement_id: 800u64 + rev,
+                contract_commitment: 12345u64 + rev
+            };
+            helpers[idx] = |iih|::CohortHelper {
+                site_machine: 10u64 + rev,
+                site_op: 100u64 + rev,
+                interrupt_kind: 3u64,
+                scope_machine: 10u64 + rev,
+                scope_op: 200u64 + rev,
+                scope_boundary: 600u64 + rev,
+                scope_args_hash: 777u64 + rev,
+                callback_application: rev,
+                entry_static_ordinal: 4u64 + rev,
+                entry_requirement: 800u64 + rev,
+                entry_contract: 12345u64 + rev,
+                entry_caller_psi: 99u64,
+                entry_placement_index: 2u64 + rev,
+                entry_thunk_placement_index: 2u64 + rev,
+                has_thunk_placement: 1u64
+            };
+            init_unbounded_helpers_80(ops, regs, cbs, helpers, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine init_reached_and_sync_80(
+    raw_sites: @mutable [|iih|::OperationSite],
+    target_machines: @mutable [u64],
+    installed: @mutable [|iih|::BoundaryCallPair],
+    idx: u64
+)
+    requires 80u64 <= raw_sites.length && 80u64 <= target_machines.length && 80u64 <= installed.length && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        true -> {
+            let rev: u64 = 79u64 - idx;
+            let mod40: u64 = rev % 40u64;
+            raw_sites[idx] = |iih|::OperationSite {
+                machine_id: 1u64 + mod40 / 4u64,
+                op_id: 10u64 + (mod40 % 4u64)
+            };
+            target_machines[idx] = 1000u64 + rev;
+            installed[idx] = |iih|::BoundaryCallPair { boundary_id: 100u64 + idx, machine_id: 1000u64 + idx };
+            init_reached_and_sync_80(raw_sites, target_machines, installed, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
+    satisfies InstalledInterruptHelpersTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable ops: [|iih|::ModuleOperation; 160];
+    mutable regs: [|iih|::InterruptRegistration; 80];
+    mutable cbs: [|iih|::InterruptCallback; 80];
+    mutable helpers: [|iih|::CohortHelper; 80];
+    init_unbounded_helpers_80(@mutable ops[..], @mutable regs[..], @mutable cbs[..], @mutable helpers[..], 0u64);
+
+    mutable op_order: [u64; 160];
+    mutable reg_order: [u64; 80];
+    mutable cb_order: [u64; 80];
+    mutable answers: [|iih|::HelperAnswer; 80];
+
+    let prep: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99u64,
+        99u64,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
+    require_true(prep.status == |iih|::IIH_OK && prep.answer_count == 80u64);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 10u64, 100u64, 3u64) == |iih|::IIH_OK);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 89u64, 179u64, 3u64) == |iih|::IIH_OK);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 89u64, 179u64, 4u64) == |iih|::ERR_ANSWER_KIND_MISMATCH);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 999u64, 1u64, 3u64) == |iih|::ERR_ANSWER_NOT_FOUND);
+
+    // Fail-closed twin 1: tampered callback contract at helper 0 (site 89, 179) refused.
+    helpers[0u64].entry_contract = 1u64;
+    let prep_bad_cb: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99u64,
+        99u64,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep_bad_cb, @answers[..], 89u64, 179u64, 3u64) == |iih|::ERR_CALLBACK_IDENTITY_MISMATCH);
+    helpers[0u64].entry_contract = 12345u64 + 79u64;
+
+    // Fail-closed twin 2: undersized op_order scratch -> ERR_CAPACITY.
+    mutable small_op_order: [u64; 159];
+    require_true(|iih|::prepare_installed_interrupt_helpers_unbounded(
+        99u64,
+        99u64,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable small_op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    ).status == |iih|::ERR_CAPACITY);
+
+    // Unbounded collect_reached_operations: 80 unsorted sites with 2x duplicates -> 40 sorted unique sites.
+    mutable raw_sites: [|iih|::OperationSite; 80];
+    mutable target_machines: [u64; 80];
+    mutable installed: [|iih|::BoundaryCallPair; 80];
+    init_reached_and_sync_80(@mutable raw_sites[..], @mutable target_machines[..], @mutable installed[..], 0u64);
+
+    mutable out_sites: [|iih|::OperationSite; 80];
+    let reached: |iih|::UnboundedReachedResult = |iih|::collect_reached_operations_unbounded(@raw_sites[..], @mutable out_sites[..]);
+    require_true(reached.status == |iih|::IIH_OK && reached.count == 40u64);
+    require_true(out_sites[0u64].machine_id == 1u64 && out_sites[0u64].op_id == 10u64);
+    require_true(out_sites[39u64].machine_id == 10u64 && out_sites[39u64].op_id == 13u64);
+
+    mutable small_sites: [|iih|::OperationSite; 79];
+    require_true(|iih|::collect_reached_operations_unbounded(@raw_sites[..], @mutable small_sites[..]).status == |iih|::ERR_CAPACITY);
+
+    // Unbounded build_synchronous_provider_calls: 80 unsorted targets + 80 installed + bridge override on boundary 100.
+    let bridge: |iih|::BoundaryCallPair = |iih|::BoundaryCallPair { boundary_id: 100u64, machine_id: 9999u64 };
+    mutable target_scratch: [u64; 80];
+    mutable out_calls: [|iih|::BoundaryCallPair; 80];
+    let graph: |iih|::UnboundedSyncCallGraphResult = |iih|::build_synchronous_provider_calls_unbounded(
+        10u64,
+        2u64,
+        1u64,
+        10u64,
+        2u64,
+        @target_machines[..],
+        1u64,
+        10u64,
+        @installed[..],
+        1u64,
+        bridge,
+        @mutable target_scratch[..],
+        @mutable out_calls[..]
+    );
+    require_true(graph.status == |iih|::IIH_OK && graph.call_count == 80u64);
+    require_true(out_calls[0u64].boundary_id == 101u64 && out_calls[0u64].machine_id == 1001u64);
+    require_true(out_calls[79u64].boundary_id == 100u64 && out_calls[79u64].machine_id == 9999u64);
+
+    // Fail-closed twin 3: undersized out_calls -> ERR_GRAPH_CAPACITY.
+    mutable small_calls: [|iih|::BoundaryCallPair; 79];
+    require_true(|iih|::build_synchronous_provider_calls_unbounded(
+        10u64,
+        2u64,
+        1u64,
+        10u64,
+        2u64,
+        @target_machines[..],
+        1u64,
+        10u64,
+        @installed[..],
+        1u64,
+        bridge,
+        @mutable target_scratch[..],
+        @mutable small_calls[..]
+    ).status == |iih|::ERR_GRAPH_CAPACITY);
+
+    // Fail-closed twin 4: absent target member at installed[79] -> ERR_GRAPH_TARGET_MEMBER_ABSENT.
+    installed[79u64].machine_id = 40404u64;
+    require_true(|iih|::build_synchronous_provider_calls_unbounded(
+        10u64,
+        2u64,
+        1u64,
+        10u64,
+        2u64,
+        @target_machines[..],
+        1u64,
+        10u64,
+        @installed[..],
+        0u64,
+        bridge,
+        @mutable target_scratch[..],
+        @mutable out_calls[..]
+    ).status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
+}

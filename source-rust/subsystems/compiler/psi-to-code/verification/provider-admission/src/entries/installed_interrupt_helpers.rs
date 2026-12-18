@@ -65,8 +65,8 @@ impl PreparedInstalledInterruptHelpers {
             };
             let kind = first.kind();
             let answer = (|| {
-                prepared.require(*operation, kind)?;
-                let [source] = operations.get(*operation) else {
+                prepared.require(operation, kind)?;
+                let [source] = operations.get(operation) else {
                     return Err("interrupt helper lost its unique Terminal operation");
                 };
                 let OperationKind::BoundaryCall { boundary, .. } = source.kind else {
@@ -123,7 +123,7 @@ impl PreparedInstalledInterruptHelpers {
                 }
                 Ok(())
             })();
-            answers.push((*operation, (kind, answer)));
+            answers.push((operation, (kind, answer)));
         }
         Self {
             psi,

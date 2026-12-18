@@ -13,36 +13,52 @@ pub type OperationSite = (MachineId, OperationId);
 pub type HelperAnswer = (StaticInterruptOperation, Result<(), &'static str>);
 
 /// Rows grouped by the operation they belong to, in operation order.
-pub struct Rows<T>(Vec<(OperationSite, Vec<T>)>);
+/// Stored as a flat two-vector CSR (`groups` indexes contiguous spans in
+/// `values`), eliminating per-operation heap `Vec` allocations.
+pub struct Rows<T> {
+    groups: Vec<(OperationSite, usize, usize)>,
+    values: Vec<T>,
+}
 
 impl<T> Rows<T> {
     pub fn new(rows: impl Iterator<Item = (OperationSite, T)>) -> Self {
         let mut rows: Vec<_> = rows.collect();
         if rows.is_empty() {
-            return Self(Vec::new());
+            return Self {
+                groups: Vec::new(),
+                values: Vec::new(),
+            };
         }
         if rows.len() > 1 && !rows.is_sorted_by_key(|(operation, _)| *operation) {
             rows.sort_unstable_by_key(|(operation, _)| *operation);
         }
-        let mut groups: Vec<(OperationSite, Vec<T>)> = Vec::new();
+        let mut groups: Vec<(OperationSite, usize, usize)> = Vec::new();
+        let mut values: Vec<T> = Vec::with_capacity(rows.len());
         for (operation, row) in rows {
-            if let Some((_, values)) = groups.last_mut().filter(|(last, _)| *last == operation) {
-                values.push(row);
+            let index = values.len();
+            values.push(row);
+            if let Some((_, _, end)) = groups.last_mut().filter(|(last, _, _)| *last == operation) {
+                *end = index + 1;
             } else {
-                groups.push((operation, vec![row]));
+                groups.push((operation, index, index + 1));
             }
         }
-        Self(groups)
+        Self { groups, values }
     }
 
     pub fn get(&self, operation: OperationSite) -> &[T] {
-        self.0
-            .binary_search_by_key(&operation, |(id, _)| *id)
-            .map_or(&[], |index| self.0[index].1.as_slice())
+        self.groups
+            .binary_search_by_key(&operation, |&(id, _, _)| id)
+            .map_or(&[], |index| {
+                let (_, start, end) = self.groups[index];
+                &self.values[start..end]
+            })
     }
 
-    pub fn groups(&self) -> &[(OperationSite, Vec<T>)] {
-        &self.0
+    pub fn groups(&self) -> impl ExactSizeIterator<Item = (OperationSite, &[T])> {
+        self.groups
+            .iter()
+            .map(|&(operation, start, end)| (operation, &self.values[start..end]))
     }
 }
 
@@ -105,7 +121,7 @@ impl<'a> PreparedHelperCohort<'a> {
         for (operation, helpers) in result.helpers.groups() {
             if let Some(first) = helpers.first() {
                 requirements.push((
-                    *operation,
+                    operation,
                     (first.kind(), result.validate_group(helpers, first.kind())),
                 ));
             }
@@ -114,7 +130,10 @@ impl<'a> PreparedHelperCohort<'a> {
         result
     }
 
-    pub fn helper_groups(&self) -> &[(OperationSite, Vec<&'a AdmittedInstalledInterruptHelper>)] {
+    pub fn helper_groups(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (OperationSite, &[&'a AdmittedInstalledInterruptHelper])>
+    {
         self.helpers.groups()
     }
 
@@ -243,4 +262,57 @@ pub fn checked_helpers(
             },
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(machine: u64, op: u64) -> OperationSite {
+        (
+            MachineId::new(machine).unwrap(),
+            OperationId::new(op).unwrap(),
+        )
+    }
+
+    #[test]
+    fn flat_csr_rows_groups_unsorted_sites_and_preserves_exact_order() {
+        let empty: Rows<u32> = Rows::new(std::iter::empty());
+        assert_eq!(empty.groups().len(), 0);
+        assert!(empty.get(site(1, 1)).is_empty());
+
+        let rows = Rows::new(
+            [
+                (site(2, 10), 200u32),
+                (site(1, 5), 100),
+                (site(2, 10), 201),
+                (site(1, 2), 50),
+                (site(1, 5), 101),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(rows.groups().len(), 3);
+        assert_eq!(rows.get(site(1, 2)), &[50]);
+        assert_eq!(rows.get(site(1, 5)).len(), 2);
+        assert_eq!(rows.get(site(2, 10)).len(), 2);
+        assert!(rows.get(site(9, 9)).is_empty());
+
+        let keys: Vec<OperationSite> = rows.groups().map(|(op, _)| op).collect();
+        assert_eq!(keys, vec![site(1, 2), site(1, 5), site(2, 10)]);
+    }
+
+    #[test]
+    fn associations_unique_refuses_duplicates_and_absent_keys() {
+        let assoc = Associations::new(
+            [
+                ((site(2, 20), 1), 99u32),
+                ((site(1, 10), 0), 42),
+                ((site(2, 20), 1), 100),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(assoc.unique(site(1, 10), 0), Some(&42));
+        assert_eq!(assoc.unique(site(2, 20), 1), None);
+        assert_eq!(assoc.unique(site(3, 30), 0), None);
+    }
 }
