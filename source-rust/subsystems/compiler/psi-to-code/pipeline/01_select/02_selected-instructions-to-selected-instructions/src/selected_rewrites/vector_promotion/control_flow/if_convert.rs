@@ -679,16 +679,25 @@ fn count_effective_non_copy(insts: &[SelectedInstruction]) -> (usize, usize) {
     (non_copy - ccmp_discount, ccmp_discount)
 }
 
-fn is_pure_bool_chain_inst(inst: &SelectedInstruction) -> bool {
+fn is_small_select_chain_immediate(value: IntegerValue) -> bool {
+    match value {
+        IntegerValue::Signed(raw) => (-65536..=65535).contains(&raw),
+        IntegerValue::Unsigned(raw) => {
+            raw <= 65535
+                || (raw <= u128::from(u64::MAX) && (-65536..=65535).contains(&(raw as u64 as i64)))
+        }
+    }
+}
+
+fn is_pure_select_chain_inst(inst: &SelectedInstruction) -> bool {
     matches!(inst.kind, SelectedInstructionKind::CopyI64)
         || is_pure_flag_setter(inst)
         || is_pure_flag_consumer(&inst.kind)
         || is_pure_flag_updater(&inst.kind)
         || matches!(
             inst.kind,
-            SelectedInstructionKind::MaterializeI64 {
-                value: IntegerValue::Unsigned(0 | 1) | IntegerValue::Signed(0 | 1)
-            }
+            SelectedInstructionKind::MaterializeI64 { value }
+                if is_small_select_chain_immediate(value)
         )
 }
 
@@ -2390,13 +2399,13 @@ pub(super) fn if_convert_diamonds_with_ranges(
             .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
             .sum();
         let total_non_copy = then_nc + else_nc;
-        let is_bool_chain_diamond = then_nc.min(else_nc) <= 2
+        let is_select_chain_diamond = then_nc.min(else_nc) <= 2
             && total_non_copy <= MAX_RETURN_TOTAL_NON_COPY
             && then_blocks
                 .iter()
                 .chain(else_blocks.iter())
-                .all(|&idx| arm_slice(idx).iter().all(is_pure_bool_chain_inst));
-        let (arm_max_insts, arm_max_nc, total_max_nc) = if is_bool_chain_diamond {
+                .all(|&idx| arm_slice(idx).iter().all(is_pure_select_chain_inst));
+        let (arm_max_insts, arm_max_nc, total_max_nc) = if is_select_chain_diamond {
             (
                 MAX_RETURN_PER_ARM_INSTS,
                 MAX_RETURN_PER_ARM_NON_COPY,
