@@ -7,7 +7,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
 
 machine event(
-    row: |bound|::BoundInstructionEntry
+    row: @|bound|::BoundInstructionEntry
 ) -> u8 {
     let op: u8 = row.opcode;
     match {
@@ -29,7 +29,7 @@ public machine events(
     transition index == rows.length {
         true -> {},
         false -> {
-            out[index] = event(rows[index]);
+            out[index] = event(@rows[index]);
             events(rows, out, index + 1)
         }
     }
@@ -114,9 +114,163 @@ public machine dead_after(
         transition index == rows.length {
             true -> |flags|::FLAG_EVENT_NONE,
             false -> {
-                let effect: u8 = event(rows[index]);
+                let effect: u8 = event(@rows[index]);
                 transition effect == |flags|::FLAG_EVENT_NONE {
                     true -> first_event(rows, index + 1),
+                    false -> effect
+                }
+            }
+        }
+    }
+}
+
+public machine dead_after_cached(
+    program: @|bound|::BoundFramedMachineProgram,
+    first: u64,
+    count: u64,
+    slot: u64,
+    cache: @mutable [u8]
+) -> bool
+    requires cache.length == count
+{
+    transition first <= program.blocks.length && count <= program.blocks.length - first {
+        false -> false,
+        true -> {
+            let dead: bool = walk_cached(program, @program.blocks[first..first + count], first, slot, count, cache);
+            let code: u8 = match dead {
+                true -> 2u8,
+                false -> 1u8
+            };
+            fill_cached(program, @program.blocks[first..first + count], first, slot, count, code, cache);
+            dead
+        }
+    }
+
+    machine walk_cached(
+        program: @|bound|::BoundFramedMachineProgram,
+        blocks: @[|bound|::BoundBlockEntry],
+        first: u64,
+        slot: u64,
+        remaining: u64,
+        cache: @mutable [u8]
+    ) -> bool
+        requires cache.length ==
+        blocks.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> false,
+            _ -> {
+                let local_slot: u64 = slot - first;
+                let cached: u8 = cache[local_slot];
+                transition {
+                    cached == 1u8 || cached == 3u8 -> false,
+                    cached == 2u8 -> true,
+                    _ -> {
+                        cache[local_slot] = 3u8;
+                        let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                        transition {
+                            term.terminator_kind == |selected|::SEL_TERM_FUSED_CMP_BRANCH -> false,
+                            term.terminator_kind != |selected|::SEL_TERM_JUMP -> true,
+                            _ -> {
+                                let target: u64 = find_cached(blocks, term.taken_target_block, 0);
+                                transition target < blocks.length {
+                                    false -> false,
+                                    true -> {
+                                        let block: |bound|::BoundBlockEntry = blocks[target];
+                                        let start: u64 = block.instructions_start;
+                                        let len: u64 = block.instructions_len;
+                                        transition {
+                                            start > program.instruction_count || len > program.instruction_count - start -> false,
+                                            start > program.instructions.length || len > program.instructions.length - start -> false,
+                                            _ -> {
+                                                let effect: u8 = first_event_cached(@program.instructions[start..start + len], 0);
+                                                transition {
+                                                    effect == |flags|::FLAG_EVENT_NONE ->
+                                                        walk_cached(program, blocks, first, first +| target, remaining - 1, cache),
+                                                    _ -> effect == |flags|::FLAG_EVENT_WRITE
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_cached(
+        program: @|bound|::BoundFramedMachineProgram,
+        blocks: @[|bound|::BoundBlockEntry],
+        first: u64,
+        slot: u64,
+        remaining: u64,
+        code: u8,
+        cache: @mutable [u8]
+    )
+        requires cache.length ==
+        blocks.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot < first || slot - first >= blocks.length || slot >= program.terminators.length -> {},
+            _ -> {
+                let local_slot: u64 = slot - first;
+                transition cache[local_slot] == 3u8 {
+                    false -> {},
+                    true -> {
+                        cache[local_slot] = code;
+                        let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
+                        transition term.terminator_kind == |selected|::SEL_TERM_JUMP {
+                            false -> {},
+                            true -> {
+                                let target: u64 = find_cached(blocks, term.taken_target_block, 0);
+                                transition target < blocks.length {
+                                    false -> {},
+                                    true -> fill_cached(program, blocks, first, first +| target, remaining - 1, code, cache)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_cached(
+        blocks: @[|bound|::BoundBlockEntry],
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition {
+            id == 0 || index == blocks.length -> blocks.length,
+            id <= blocks.length && blocks[id - 1].block_id == id -> id - 1,
+            blocks[index].block_id == id -> index,
+            _ -> find_cached(blocks, id, index + 1)
+        }
+    }
+
+    machine first_event_cached(
+        rows: @[|bound|::BoundInstructionEntry],
+        index: u64
+    ) -> u8
+        requires index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index == rows.length {
+            true -> |flags|::FLAG_EVENT_NONE,
+            false -> {
+                let effect: u8 = event(@rows[index]);
+                transition effect == |flags|::FLAG_EVENT_NONE {
+                    true -> first_event_cached(rows, index + 1),
                     false -> effect
                 }
             }

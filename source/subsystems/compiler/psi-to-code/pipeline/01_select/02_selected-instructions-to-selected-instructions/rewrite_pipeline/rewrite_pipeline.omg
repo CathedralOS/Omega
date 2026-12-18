@@ -58,6 +58,48 @@ data ConstantTrackTable {
     mem_val: [u64; 16];
     mem_from_store: [bool; 16];
     mem_count: u64;
+    dirty_vregs: [u64; MAX_REWRITE_VREGS];
+    dirty_count: u64;
+    is_dirty: [bool; MAX_REWRITE_VREGS];
+    has_any_copy_alias: bool;
+    has_any_imm_or_rr_def: bool;
+}
+
+machine mark_dirty_vreg(
+    constants: @mutable ConstantTrackTable,
+    vreg: u64
+) {
+    match vreg < MAX_REWRITE_VREGS && !constants.is_dirty[vreg] && constants.dirty_count < MAX_REWRITE_VREGS {
+        true -> {
+            constants.is_dirty[vreg] = true;
+            constants.dirty_vregs[constants.dirty_count] = vreg;
+            constants.dirty_count = constants.dirty_count + 1u64;
+        },
+        false -> {}
+    }
+}
+
+machine init_constant_track(
+    constants: @mutable ConstantTrackTable
+) {
+    init_loop(constants, 0u64);
+
+    machine init_loop(
+        table: @mutable ConstantTrackTable,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - vreg_index
+    {
+        transition vreg_index < MAX_REWRITE_VREGS {
+            true -> {
+                table.clean_bits[vreg_index] = 64u8;
+                table.signed_bits[vreg_index] = 64u8;
+                init_loop(table, vreg_index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 data MemLookupResult [copy] {
@@ -153,32 +195,48 @@ machine invalidate_imm_defs_for_vreg(
     constants: @mutable ConstantTrackTable,
     written_vreg: u64
 ) {
-    invalidate_loop(constants, written_vreg, 0u64);
+    transition constants.has_any_imm_or_rr_def {
+        false -> {},
+        true -> {
+            let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
+                true -> constants.dirty_count,
+                false -> MAX_REWRITE_VREGS
+            };
+            invalidate_loop(constants, written_vreg, 0u64, dirty_limit)
+        }
+    }
 
     machine invalidate_loop(
         table: @mutable ConstantTrackTable,
         target_vreg: u64,
-        vreg_index: u64
+        dirty_cursor: u64,
+        dirty_limit: u64
     )
-        requires vreg_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - vreg_index
+        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        terminates by dirty_limit - dirty_cursor
     {
-        transition vreg_index < MAX_REWRITE_VREGS {
+        transition dirty_cursor < dirty_limit {
             false -> {},
             true -> {
-                match table.has_imm_def[vreg_index] && (vreg_index == target_vreg || table.imm_def_src[vreg_index] == target_vreg) {
+                let vreg_index: u64 = table.dirty_vregs[dirty_cursor];
+                match vreg_index < MAX_REWRITE_VREGS {
                     true -> {
-                        table.has_imm_def[vreg_index] = false;
+                        match table.has_imm_def[vreg_index] && (vreg_index == target_vreg || table.imm_def_src[vreg_index] == target_vreg) {
+                            true -> {
+                                table.has_imm_def[vreg_index] = false;
+                            },
+                            false -> {}
+                        };
+                        match table.has_rr_def[vreg_index] && (vreg_index == target_vreg || table.rr_def_lhs[vreg_index] == target_vreg || table.rr_def_rhs[vreg_index] == target_vreg) {
+                            true -> {
+                                table.has_rr_def[vreg_index] = false;
+                            },
+                            false -> {}
+                        };
                     },
                     false -> {}
                 };
-                match table.has_rr_def[vreg_index] && (vreg_index == target_vreg || table.rr_def_lhs[vreg_index] == target_vreg || table.rr_def_rhs[vreg_index] == target_vreg) {
-                    true -> {
-                        table.has_rr_def[vreg_index] = false;
-                    },
-                    false -> {}
-                };
-                invalidate_loop(table, target_vreg, vreg_index + 1u64)
+                invalidate_loop(table, target_vreg, dirty_cursor + 1u64, dirty_limit)
             }
         }
     }
@@ -1233,27 +1291,38 @@ machine invalidate_copy_aliases_of(
     constants: @mutable ConstantTrackTable,
     written_vreg: u64
 ) {
-    invalidate_loop(constants, written_vreg, 0u64);
+    transition constants.has_any_copy_alias {
+        false -> {},
+        true -> {
+            let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
+                true -> constants.dirty_count,
+                false -> MAX_REWRITE_VREGS
+            };
+            invalidate_loop(constants, written_vreg, 0u64, dirty_limit)
+        }
+    }
 
     machine invalidate_loop(
         table: @mutable ConstantTrackTable,
         target_vreg: u64,
-        slot_index: u64
+        dirty_cursor: u64,
+        dirty_limit: u64
     )
-        requires slot_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - slot_index
+        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        terminates by dirty_limit - dirty_cursor
     {
-        transition slot_index < MAX_REWRITE_VREGS {
+        transition dirty_cursor < dirty_limit {
             false -> {},
             true -> {
-                match slot_index == target_vreg || (table.has_copy_of[slot_index] && table.copy_of[slot_index] == target_vreg) {
+                let slot_index: u64 = table.dirty_vregs[dirty_cursor];
+                match slot_index < MAX_REWRITE_VREGS && (slot_index == target_vreg || (table.has_copy_of[slot_index] && table.copy_of[slot_index] == target_vreg)) {
                     true -> {
                         table.has_copy_of[slot_index] = false;
                         table.copy_of[slot_index] = 0u64;
                     },
                     false -> {}
                 };
-                invalidate_loop(table, target_vreg, slot_index + 1u64)
+                invalidate_loop(table, target_vreg, dirty_cursor + 1u64, dirty_limit)
             }
         }
     }
@@ -1848,27 +1917,42 @@ machine clear_constant_track(
     constants.const_cmp_lhs = 0u64;
     constants.const_cmp_rhs = 0u64;
     constants.has_live_mat_bool = false;
-    clear_loop(constants, 0u64);
+    constants.has_any_copy_alias = false;
+    constants.has_any_imm_or_rr_def = false;
+    let dirty_limit: u64 = match constants.dirty_count <= MAX_REWRITE_VREGS {
+        true -> constants.dirty_count,
+        false -> MAX_REWRITE_VREGS
+    };
+    clear_loop(constants, 0u64, dirty_limit);
+    constants.dirty_count = 0u64;
 
     machine clear_loop(
         table: @mutable ConstantTrackTable,
-        vreg_index: u64
+        dirty_cursor: u64,
+        dirty_limit: u64
     )
-        requires vreg_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - vreg_index
+        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        terminates by dirty_limit - dirty_cursor
     {
-        transition vreg_index < MAX_REWRITE_VREGS {
+        transition dirty_cursor < dirty_limit {
             true -> {
-                table.known[vreg_index] = false;
-                table.values[vreg_index] = 0u64;
-                table.clean_bits[vreg_index] = 64u8;
-                table.signed_bits[vreg_index] = 64u8;
-                table.has_copy_of[vreg_index] = false;
-                table.copy_of[vreg_index] = 0u64;
-                table.lvn_valid[vreg_index] = false;
-                table.has_imm_def[vreg_index] = false;
-                table.has_rr_def[vreg_index] = false;
-                clear_loop(table, vreg_index + 1u64)
+                let vreg_index: u64 = table.dirty_vregs[dirty_cursor];
+                match vreg_index < MAX_REWRITE_VREGS {
+                    true -> {
+                        table.known[vreg_index] = false;
+                        table.values[vreg_index] = 0u64;
+                        table.clean_bits[vreg_index] = 64u8;
+                        table.signed_bits[vreg_index] = 64u8;
+                        table.has_copy_of[vreg_index] = false;
+                        table.copy_of[vreg_index] = 0u64;
+                        table.lvn_valid[vreg_index] = false;
+                        table.has_imm_def[vreg_index] = false;
+                        table.has_rr_def[vreg_index] = false;
+                        table.is_dirty[vreg_index] = false;
+                    },
+                    false -> {}
+                };
+                clear_loop(table, dirty_cursor + 1u64, dirty_limit)
             },
             false -> {}
         }
@@ -2513,6 +2597,119 @@ machine rewrite_call_arguments(
     }
 }
 
+machine rewrite_store_mem_inst(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    addr_arch: u8,
+    cursor: u64,
+    constants: @mutable ConstantTrackTable
+) -> u32
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let mem_width: u8 = program.instructions[cursor].memory_width_bytes;
+    let scale: u32 = match mem_width >= 1u8 {
+        true -> mem_width as u32,
+        false -> 1u32
+    };
+    let base_vreg: u64 = program.instructions[cursor].source_left_vreg;
+    let right_vreg: u64 = program.instructions[cursor].source_right_vreg;
+    let init_offset: u32 = program.instructions[cursor].memory_offset;
+    let direct_req: bool = program.instructions[cursor].memory_direct_offset_required;
+    let cur_offset_u64: u64 = init_offset as u64;
+    mutable final_base: u64 = base_vreg;
+    mutable final_offset: u32 = init_offset;
+    match constants.has_any_imm_or_rr_def && base_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[base_vreg] {
+        true -> {
+            let def_op: u8 = constants.imm_def_opcode[base_vreg];
+            let def_imm: u64 = constants.imm_def_imm[base_vreg];
+            let def_src: u64 = constants.imm_def_src[base_vreg];
+            match {
+                def_op == |selected_ir|::SEL_OP_ADD_RI && def_imm <= 4294967295u64 -> {
+                    let sum_offset: u64 = cur_offset_u64 +% def_imm;
+                    match sum_offset <= 4294967295u64 {
+                        true -> {
+                            let cand_offset: u32 = sum_offset as u32;
+                            let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, cand_offset, scale, true) && |addr_fold|::admitted_offset(
+                                cand_offset,
+                                scale,
+                                addr_arch
+                            );
+                            match cand_ok {
+                                true -> {
+                                    program.instructions[cursor].source_left_vreg = def_src;
+                                    program.instructions[cursor].memory_offset = cand_offset;
+                                    final_base = def_src;
+                                    final_offset = cand_offset;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                def_op == |selected_ir|::SEL_OP_SUB_RI && def_imm <= cur_offset_u64 -> {
+                    let diff_offset: u32 = (cur_offset_u64 - def_imm) as u32;
+                    let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, diff_offset, scale, true) && |addr_fold|::admitted_offset(
+                        diff_offset,
+                        scale,
+                        addr_arch
+                    );
+                    match cand_ok {
+                        true -> {
+                            program.instructions[cursor].source_left_vreg = def_src;
+                            program.instructions[cursor].memory_offset = diff_offset;
+                            final_base = def_src;
+                            final_offset = diff_offset;
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
+    };
+    let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, final_offset, scale, true);
+    let fold_admitted: bool = |addr_fold|::admitted_offset(final_offset, scale, addr_arch);
+    let store_width: u8 = match mem_width == 0u8 {
+        true -> 8u8,
+        false -> mem_width
+    };
+    match mode_admitted && fold_admitted {
+        true -> {
+            program.instructions[cursor].memory_offset_folded = true;
+            program.address_mode_folds = saturating_inc_u64(program.address_mode_folds);
+            constants.mem_valid[0u64] = true;
+            constants.mem_base[0u64] = final_base;
+            constants.mem_offset[0u64] = final_offset;
+            constants.mem_width[0u64] = store_width;
+            constants.mem_val[0u64] = right_vreg;
+            constants.mem_from_store[0u64] = true;
+            constants.mem_count = 1u64;
+            constants.has_const_flags = false;
+            constants.has_live_mat_bool = false;
+            |selected_ir|::REWRITE_OK
+        },
+        false -> {
+            program.instructions[cursor].memory_offset_folded = false;
+            match direct_req {
+                true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET, cursor),
+                false -> {
+                    constants.mem_valid[0u64] = true;
+                    constants.mem_base[0u64] = final_base;
+                    constants.mem_offset[0u64] = final_offset;
+                    constants.mem_width[0u64] = store_width;
+                    constants.mem_val[0u64] = right_vreg;
+                    constants.mem_from_store[0u64] = true;
+                    constants.mem_count = 1u64;
+                    constants.has_const_flags = false;
+                    constants.has_live_mat_bool = false;
+                    |selected_ir|::REWRITE_OK
+                }
+            }
+        }
+    }
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -2527,29 +2724,44 @@ machine rewrite_block_instructions_loop(
         false -> |selected_ir|::REWRITE_OK,
         true -> {
             // Propagate in-block copy aliases into operand vregs before rewriting.
-            let raw_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-            match opcode_reads_left_operand(raw_inst.opcode) {
+            let raw_op: u8 = program.instructions[cursor].opcode;
+            match constants.has_any_copy_alias {
                 true -> {
-                    program.instructions[cursor].source_left_vreg = resolve_copy_alias(constants, raw_inst.source_left_vreg);
+                    match opcode_reads_left_operand(raw_op) {
+                        true -> {
+                            let left_v: u64 = program.instructions[cursor].source_left_vreg;
+                            program.instructions[cursor].source_left_vreg = resolve_copy_alias(constants, left_v);
+                        },
+                        false -> {}
+                    };
+                    match opcode_reads_right_operand(raw_op) {
+                        true -> {
+                            let right_v: u64 = program.instructions[cursor].source_right_vreg;
+                            program.instructions[cursor].source_right_vreg = resolve_copy_alias(constants, right_v);
+                        },
+                        false -> {}
+                    };
+                    let is_call_inst: bool = raw_op == |selected_ir|::SEL_OP_CALL_DIRECT || raw_op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                    let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
+                    match is_call_inst && |selected_ir|::contains_arguments(@program.arguments, span) {
+                        true -> rewrite_call_arguments(constants, @mutable program.arguments.vregs[span.start..span.start + span.count], 0),
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
-            match opcode_reads_right_operand(raw_inst.opcode) {
-                true -> {
-                    program.instructions[cursor].source_right_vreg = resolve_copy_alias(constants, raw_inst.source_right_vreg);
+            let reg_class: u8 = program.instructions[cursor].register_class;
+            match {
+                reg_class > |selected_ir|::SEL_REG_CLASS_VEC128 -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
+                raw_op == |selected_ir|::SEL_OP_STORE_MEM -> {
+                    let store_status: u32 = rewrite_store_mem_inst(program, addr_arch, cursor, constants);
+                    match store_status == |selected_ir|::REWRITE_OK {
+                        true -> rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants),
+                        false -> store_status
+                    }
                 },
-                false -> {}
-            };
-            let is_call_inst: bool = raw_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || raw_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            let span: |selected_ir|::CallArgumentSpan = raw_inst.arguments;
-            match is_call_inst && |selected_ir|::contains_arguments(@program.arguments, span) {
-                true -> rewrite_call_arguments(constants, @mutable program.arguments.vregs[span.start..span.start + span.count], 0),
-                false -> {}
-            };
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-            match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
-                true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
-                false -> {
+                _ -> {
+                    let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
                     let fold_outcome: ConstantFoldOutcome = try_fold_constant_or_self_cancel(inst, constants);
                     let folded_in_step0: bool = fold_outcome.kind != 0u8;
@@ -3717,6 +3929,8 @@ machine rewrite_block_instructions_loop(
                                     match opcode_is_imm_def_trackable(final_inst.opcode, final_inst.auxiliary_kind) && final_inst.destination_vreg < MAX_REWRITE_VREGS
                                             && final_inst.destination_vreg != final_inst.source_left_vreg {
                                         true -> {
+                                            mark_dirty_vreg(constants, final_inst.destination_vreg);
+                                            constants.has_any_imm_or_rr_def = true;
                                             constants.has_imm_def[final_inst.destination_vreg] = true;
                                             constants.imm_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
                                             constants.imm_def_src[final_inst.destination_vreg] = final_inst.source_left_vreg;
@@ -3729,6 +3943,8 @@ machine rewrite_block_instructions_loop(
                                             && final_inst.destination_vreg < MAX_REWRITE_VREGS && final_inst.destination_vreg != final_inst.source_left_vreg
                                             && final_inst.destination_vreg != final_inst.source_right_vreg {
                                         true -> {
+                                            mark_dirty_vreg(constants, final_inst.destination_vreg);
+                                            constants.has_any_imm_or_rr_def = true;
                                             constants.has_rr_def[final_inst.destination_vreg] = true;
                                             constants.rr_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
                                             constants.rr_def_lhs[final_inst.destination_vreg] = final_inst.source_left_vreg;
@@ -3773,6 +3989,8 @@ machine rewrite_block_instructions_loop(
                             match final_inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && final_inst.destination_vreg < MAX_REWRITE_VREGS && final_inst.source_left_vreg < MAX_REWRITE_VREGS
                                     && final_inst.destination_vreg != final_inst.source_left_vreg {
                                 true -> {
+                                    mark_dirty_vreg(constants, final_inst.destination_vreg);
+                                    constants.has_any_copy_alias = true;
                                     constants.has_copy_of[final_inst.destination_vreg] = true;
                                     constants.copy_of[final_inst.destination_vreg] = resolve_copy_alias(constants, final_inst.source_left_vreg);
                                 },
@@ -3782,6 +4000,7 @@ machine rewrite_block_instructions_loop(
                                 true ->
                                     match final_inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
                                         true -> {
+                                            mark_dirty_vreg(constants, final_inst.destination_vreg);
                                             constants.known[final_inst.destination_vreg] = true;
                                             constants.values[final_inst.destination_vreg] = final_inst.immediate_value;
                                             constants.clean_bits[final_inst.destination_vreg] = |clean_pass|::unsigned_bits_of_u64(final_inst.immediate_value);
@@ -3792,6 +4011,7 @@ machine rewrite_block_instructions_loop(
                                                 true -> {
                                                     let next_cb: u8 = compute_result_clean_bits(final_inst, constants);
                                                     let next_sb: u8 = compute_result_signed_bits(final_inst, constants, next_cb);
+                                                    mark_dirty_vreg(constants, final_inst.destination_vreg);
                                                     constants.known[final_inst.destination_vreg] = false;
                                                     constants.values[final_inst.destination_vreg] = 0u64;
                                                     constants.clean_bits[final_inst.destination_vreg] = next_cb;
@@ -3912,16 +4132,19 @@ machine compact_block_nops(
 {
     transition read_cursor < block_end {
         false -> write_cursor,
-        true -> {
-            let entry: |selected_ir|::SelectedInstructionEntry = program.instructions[read_cursor];
-            match entry.opcode == |selected_ir|::SEL_OP_NOP {
+        true ->
+            match program.instructions[read_cursor].opcode == |selected_ir|::SEL_OP_NOP {
                 true -> compact_block_nops(program, read_cursor + 1u64, write_cursor, block_end),
                 false -> {
-                    program.instructions[write_cursor] = entry;
+                    match write_cursor != read_cursor {
+                        true -> {
+                            program.instructions[write_cursor] = program.instructions[read_cursor];
+                        },
+                        false -> {}
+                    };
                     compact_block_nops(program, read_cursor + 1u64, write_cursor + 1u64, block_end)
                 }
             }
-        }
     }
 }
 
@@ -4345,11 +4568,11 @@ machine mark_block_instructions_uses(
     transition cursor < block_end {
         false -> {},
         true -> {
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-            let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            let op: u8 = program.instructions[cursor].opcode;
+            let is_call_op: bool = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             match is_call_op {
                 true -> {
-                    let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                    let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
                     match |selected_ir|::contains_arguments(@program.arguments, span) {
                         true -> mark_call_arguments(uses, @program.arguments.vregs[span.start..span.start + span.count], 0),
                         false -> {
@@ -4359,15 +4582,17 @@ machine mark_block_instructions_uses(
                 },
                 false -> {}
             };
-            match opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg < MAX_REWRITE_VREGS {
+            let left_v: u64 = program.instructions[cursor].source_left_vreg;
+            match opcode_reads_left_operand(op) && left_v < MAX_REWRITE_VREGS {
                 true -> {
-                    uses.used[inst.source_left_vreg] = true;
+                    uses.used[left_v] = true;
                 },
                 false -> {}
             };
-            match opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg < MAX_REWRITE_VREGS {
+            let right_v: u64 = program.instructions[cursor].source_right_vreg;
+            match opcode_reads_right_operand(op) && right_v < MAX_REWRITE_VREGS {
                 true -> {
-                    uses.used[inst.source_right_vreg] = true;
+                    uses.used[right_v] = true;
                 },
                 false -> {}
             };
@@ -4432,9 +4657,10 @@ machine sweep_block_dead_pure_ops(
     transition cursor < block_end {
         false -> changed_so_far,
         true -> {
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-            let is_dead_pure: bool = opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.destination_vreg < MAX_REWRITE_VREGS
-                && !uses.used[inst.destination_vreg];
+            let op: u8 = program.instructions[cursor].opcode;
+            let dst_v: u64 = program.instructions[cursor].destination_vreg;
+            let is_dead_pure: bool = opcode_is_pure_dce_candidate(op) && !program.instructions[cursor].writes_flags && dst_v < MAX_REWRITE_VREGS
+                && !uses.used[dst_v];
             match is_dead_pure {
                 true -> {
                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
@@ -6015,6 +6241,7 @@ public machine rewrite_selected_instructions(
         (selections.mask & rewrite_opt_mask) == 0u128 -> finish_rewrite(program),
         _ -> {
             mutable constants: ConstantTrackTable;
+            init_constant_track(@mutable constants);
             // Alpha shares control flow and liveness but has no hosted
             // addressing modes, flags or conditional selects.
             let status: u32 = match alpha {
