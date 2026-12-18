@@ -2741,32 +2741,35 @@ machine al_key_gt(
 
 machine al_sift_down_key(
     arr: @mutable [AlKeyIndex],
-    root: u64,
-    end: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires root <= end && end <= arr.length
-    terminates by end - root
+    requires root_index <= heap_size && heap_size <= arr.length
+    terminates by heap_size - root_index
 {
-    transition root < end && root < 4611686018427387903 {
+    transition root_index < heap_size {
         true -> {
-            let left: u64 = root * 2 + 1;
-            match left < end {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let right: u64 = left + 1;
-                    let best_l: u64 = match al_key_gt(arr[left], arr[root]) {
-                        true -> left,
-                        _ -> root
-                    };
-                    let best: u64 = match right < end && best_l < end && al_key_gt(arr[right], arr[best_l]) {
-                        true -> right,
-                        _ -> best_l
-                    };
-                    match best > root && best < end && end - best < end - root {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let tmp: AlKeyIndex = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            al_sift_down_key(arr, best, end)
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match al_key_gt(arr[right_child], arr[left_child]) {
+                                true -> right_child,
+                                _ -> left_child
+                            }
+                        },
+                        _ -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && al_key_gt(arr[largest_child], arr[root_index]) {
+                        true -> {
+                            let saved_root: AlKeyIndex = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = saved_root;
+                            al_sift_down_key(arr, largest_child, heap_size)
                         },
                         _ -> {}
                     }
@@ -2933,32 +2936,35 @@ machine al_bsearch_key(
 
 machine al_sift_down_u64(
     arr: @mutable [u64],
-    root: u64,
-    end: u64
+    root_index: u64,
+    heap_size: u64
 )
-    requires root <= end && end <= arr.length
-    terminates by end - root
+    requires root_index <= heap_size && heap_size <= arr.length
+    terminates by heap_size - root_index
 {
-    transition root < end && root < 4611686018427387903 {
+    transition root_index < heap_size {
         true -> {
-            let left: u64 = root * 2 + 1;
-            match left < end {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let right: u64 = left + 1;
-                    let best_l: u64 = match arr[left] > arr[root] {
-                        true -> left,
-                        _ -> root
-                    };
-                    let best: u64 = match right < end && best_l < end && arr[right] > arr[best_l] {
-                        true -> right,
-                        _ -> best_l
-                    };
-                    match best > root && best < end && end - best < end - root {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
-                            let tmp: u64 = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            al_sift_down_u64(arr, best, end)
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match arr[right_child] > arr[left_child] {
+                                true -> right_child,
+                                _ -> left_child
+                            }
+                        },
+                        _ -> left_child
+                    };
+                    transition heap_size - largest_child < heap_size - root_index && arr[largest_child] > arr[root_index] {
+                        true -> {
+                            let saved_root: u64 = arr[root_index];
+                            arr[root_index] = arr[largest_child];
+                            arr[largest_child] = saved_root;
+                            al_sift_down_u64(arr, largest_child, heap_size)
                         },
                         _ -> {}
                     }

@@ -1700,34 +1700,34 @@ machine key_index_greater_than(
 machine sift_down_key_index(
     items: @mutable [KeyIndexEntry],
     root_index: u64,
-    heap_end: u64
+    heap_size: u64
 )
-    requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
+    requires root_index <= heap_size && heap_size <= items.length
+    terminates by heap_size - root_index
 {
-    transition root_index < heap_end && root_index < 4611686018427387903 {
+    transition root_index < heap_size {
         true -> {
-            let left_child_index: u64 = root_index * 2 + 1;
-            match left_child_index < heap_end {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let right_child_index: u64 = left_child_index + 1;
-                    let best_left_index: u64 = match key_index_greater_than(items[left_child_index], items[root_index]) {
-                        true -> left_child_index,
-                        _ -> root_index
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child_index: u64 = heap_size - tail_count;
+                    let largest_child_index: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child_index: u64 = heap_size - (tail_count - 1u64);
+                            match key_index_greater_than(items[right_child_index], items[left_child_index]) {
+                                true -> right_child_index,
+                                _ -> left_child_index
+                            }
+                        },
+                        _ -> left_child_index
                     };
-                    let best_child_index: u64 = match right_child_index < heap_end && best_left_index < heap_end && key_index_greater_than(
-                            items[right_child_index],
-                            items[best_left_index]
-                        ) {
-                        true -> right_child_index,
-                        _ -> best_left_index
-                    };
-                    match best_child_index > root_index && best_child_index < heap_end && heap_end - best_child_index < heap_end - root_index {
+                    transition heap_size - largest_child_index < heap_size - root_index && key_index_greater_than(items[largest_child_index], items[root_index]) {
                         true -> {
                             let saved_item: KeyIndexEntry = items[root_index];
-                            items[root_index] = items[best_child_index];
-                            items[best_child_index] = saved_item;
-                            sift_down_key_index(items, best_child_index, heap_end)
+                            items[root_index] = items[largest_child_index];
+                            items[largest_child_index] = saved_item;
+                            sift_down_key_index(items, largest_child_index, heap_size)
                         },
                         _ -> {}
                     }
@@ -2183,34 +2183,34 @@ machine lookup_domain_row(
 machine sift_down_projections(
     items: @mutable [ContentProjection],
     root_index: u64,
-    heap_end: u64
+    heap_size: u64
 )
-    requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
+    requires root_index <= heap_size && heap_size <= items.length
+    terminates by heap_size - root_index
 {
-    transition root_index < heap_end && root_index < 4611686018427387903 {
+    transition root_index < heap_size {
         true -> {
-            let left_child_index: u64 = root_index * 2 + 1;
-            match left_child_index < heap_end {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
                 true -> {
-                    let right_child_index: u64 = left_child_index + 1;
-                    let best_left_index: u64 = match projection_less_than(items[root_index], items[left_child_index]) {
-                        true -> left_child_index,
-                        _ -> root_index
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child_index: u64 = heap_size - tail_count;
+                    let largest_child_index: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child_index: u64 = heap_size - (tail_count - 1u64);
+                            match projection_less_than(items[left_child_index], items[right_child_index]) {
+                                true -> right_child_index,
+                                _ -> left_child_index
+                            }
+                        },
+                        _ -> left_child_index
                     };
-                    let best_child_index: u64 = match right_child_index < heap_end && best_left_index < heap_end && projection_less_than(
-                            items[best_left_index],
-                            items[right_child_index]
-                        ) {
-                        true -> right_child_index,
-                        _ -> best_left_index
-                    };
-                    match best_child_index > root_index && best_child_index < heap_end && heap_end - best_child_index < heap_end - root_index {
+                    transition heap_size - largest_child_index < heap_size - root_index && projection_less_than(items[root_index], items[largest_child_index]) {
                         true -> {
                             let saved_item: ContentProjection = items[root_index];
-                            items[root_index] = items[best_child_index];
-                            items[best_child_index] = saved_item;
-                            sift_down_projections(items, best_child_index, heap_end)
+                            items[root_index] = items[largest_child_index];
+                            items[largest_child_index] = saved_item;
+                            sift_down_projections(items, largest_child_index, heap_size)
                         },
                         _ -> {}
                     }
