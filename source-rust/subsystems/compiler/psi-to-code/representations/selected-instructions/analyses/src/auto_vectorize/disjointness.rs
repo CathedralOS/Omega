@@ -303,11 +303,7 @@ pub(super) fn disjoint_array_fields(
     else {
         return false;
     };
-    let Some(root) = field_root(source, load.byte_offset, entry) else {
-        return false;
-    };
     if load.place != store.place
-        || field_root(destination, store.byte_offset, entry) != Some(root)
         || index != target_index
         || stride != u32::from(width)
         || target_stride != stride
@@ -322,5 +318,201 @@ pub(super) fn disjoint_array_fields(
     };
     let low = u64::from(load.byte_offset.min(store.byte_offset));
     let high = u64::from(load.byte_offset.max(store.byte_offset));
-    high.checked_add(bytes).is_some() && high - low >= bytes
+    if high.checked_add(bytes).is_none() || high - low < bytes {
+        return false;
+    }
+    let Some(root) = field_root(source, load.byte_offset, entry) else {
+        return false;
+    };
+    field_root(destination, store.byte_offset, entry) == Some(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use optimization_core::AcceptedObligationFactIdentity;
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        SelectedBlockId, SelectedBlockOrigin, SelectedInstruction, SelectedInstructionProvenance,
+        SelectedMemoryAccessOrigin, SelectedOperand, SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, ObligationId, OperationId, ValueId};
+
+    fn empty_entry(instructions: Vec<SelectedInstruction>) -> SelectedBlock {
+        SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(99),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: RegisterConstraintKey::instruction(0),
+                    operands: Vec::new(),
+                    implicit_uses: Vec::new(),
+                    implicit_defs: Vec::new(),
+                    clobbers: Vec::new(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }
+    }
+
+    fn simple_inst(
+        id: u32,
+        kind: SelectedInstructionKind,
+        src: VirtualRegisterId,
+        dst: VirtualRegisterId,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands: vec![
+                SelectedOperand {
+                    operand: 0,
+                    virtual_register: src,
+                    access: RegisterOperandAccess::Use,
+                    class: RegisterClassId(0),
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+                SelectedOperand {
+                    operand: 1,
+                    virtual_register: dst,
+                    access: RegisterOperandAccess::Def,
+                    class: RegisterClassId(0),
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                },
+            ],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn access(
+        place: u64,
+        byte_offset: u32,
+        byte_count: u32,
+        role: SelectedMemoryAccessRole,
+    ) -> SelectedMemoryAccess {
+        SelectedMemoryAccess {
+            instruction: SelectedInstructionId(0),
+            origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(1).unwrap()),
+            place: PlaceId::new(place).unwrap(),
+            byte_offset,
+            byte_count,
+            role,
+        }
+    }
+
+    #[test]
+    fn disjoint_array_fields_checks_range_overlap_overflow_and_entry_address_offset() {
+        let root_vreg = VirtualRegisterId(1);
+        let dst_ptr = VirtualRegisterId(2);
+        let idx_vreg = VirtualRegisterId(3);
+        let idx_val = ValueId::new(3).unwrap();
+        let val_id = ValueId::new(4).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let addr_inst = simple_inst(
+            10,
+            SelectedInstructionKind::AddressOffset { byte_offset: 32 },
+            root_vreg,
+            dst_ptr,
+        );
+        let entry = empty_entry(vec![addr_inst.clone()]);
+        let read_acc = access(
+            7,
+            0,
+            4,
+            SelectedMemoryAccessRole::ReadIndexedPrimitive {
+                index: idx_val,
+                stride: 4,
+                extent: Some(8),
+                obligation,
+                accepted_fact,
+            },
+        );
+        let write_acc = access(
+            7,
+            32,
+            4,
+            SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                index: idx_val,
+                value: val_id,
+                stride: 4,
+                extent: Some(8),
+                obligation,
+                accepted_fact,
+            },
+        );
+        assert!(disjoint_array_fields(
+            &entry,
+            LoopLimit::Constant(8),
+            4,
+            (
+                &read_acc,
+                BasePointerSource::Direct {
+                    ptr_vreg: root_vreg
+                }
+            ),
+            (&write_acc, BasePointerSource::Direct { ptr_vreg: dst_ptr }),
+        ));
+
+        // Overlapping range (offset 28 < 8 * 4 = 32) is rejected.
+        let overlap_write = access(
+            7,
+            28,
+            4,
+            SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                index: idx_val,
+                value: val_id,
+                stride: 4,
+                extent: Some(8),
+                obligation,
+                accepted_fact,
+            },
+        );
+        assert!(!disjoint_array_fields(
+            &entry,
+            LoopLimit::Constant(8),
+            4,
+            (
+                &read_acc,
+                BasePointerSource::Direct {
+                    ptr_vreg: root_vreg
+                }
+            ),
+            (
+                &overlap_write,
+                BasePointerSource::Field {
+                    root: root_vreg,
+                    byte_offset: 28,
+                }
+            ),
+        ));
+
+        // Clobbering `root_vreg` after `AddressOffset` invalidates `field_root`.
+        let clobber_root = simple_inst(11, SelectedInstructionKind::CopyI64, idx_vreg, root_vreg);
+        let clobbered_entry = empty_entry(vec![addr_inst, clobber_root]);
+        assert!(!disjoint_array_fields(
+            &clobbered_entry,
+            LoopLimit::Constant(8),
+            4,
+            (
+                &read_acc,
+                BasePointerSource::Direct {
+                    ptr_vreg: root_vreg
+                }
+            ),
+            (&write_acc, BasePointerSource::Direct { ptr_vreg: dst_ptr }),
+        ));
+    }
 }

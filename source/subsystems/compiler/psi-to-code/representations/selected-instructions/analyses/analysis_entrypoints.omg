@@ -15,6 +15,7 @@ use register_writes.omg as rw;
 use tied_registers.omg as tr;
 use work_accounting.omg as wa;
 use simd_cost.omg as sc;
+use auto_vectorize_disjointness.omg as avd;
 
 public machine admission_unit_is_present(
     units: @[u16],
@@ -245,4 +246,37 @@ public machine an_wasm_simd128_group_width(
     max_vectors: u64
 ) -> u32 {
     |sc|::wasm_simd128_group_width(demand, max_vectors)
+}
+
+public machine an_proves_stage03_disjointness(
+    has_structural: bool,
+    params: @[|avd|::StructuralParamContract],
+    local_places: @[u32],
+    dst_place: u32,
+    src_places: @[u32]
+) -> bool {
+    |avd|::proves_stage03_disjointness(has_structural, params, local_places, dst_place, src_places)
+}
+
+public machine an_unit_stride_load_bytes(
+    kind: u8,
+    byte_offset: u32,
+    byte_size: u8,
+    scale: u8,
+    promoted: bool
+) -> u8 {
+    |avd|::unit_stride_load_bytes(kind, byte_offset, byte_size, scale, promoted)
+}
+
+public machine an_disjoint_array_fields(
+    entry_insts: @[|avd|::EntryBlockInstSpec],
+    has_const_limit: bool,
+    const_end: u64,
+    width: u8,
+    read_acc: @|avd|::IndexedFieldAccessSpec,
+    read_base: @|avd|::BasePointerSpec,
+    write_acc: @|avd|::IndexedFieldAccessSpec,
+    write_base: @|avd|::BasePointerSpec
+) -> bool {
+    |avd|::disjoint_array_fields(entry_insts, has_const_limit, const_end, width, read_acc, read_base, write_acc, write_base)
 }
