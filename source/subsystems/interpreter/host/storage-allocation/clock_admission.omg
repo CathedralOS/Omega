@@ -268,6 +268,14 @@ public machine select_clock_windows_pe(
     }
 }
 
+// Mirrors `ClockImport::is_timer_wait` (`#22255`): admits timer poll and finite
+// Windows Sleep as serial timer waits; rejects other clock operations.
+public machine clock_impl_is_timer_wait(
+    implementation: u8
+) -> bool {
+    implementation == CLOCK_IMPL_POLL || implementation == CLOCK_IMPL_WIN_SLEEP
+}
+
 // Mirrors `timespec::admit`: checks 16-byte / 8-byte aligned loan backing and
 // access permissions (`MutableBorrow` for ReadTimespec; shared or mutable for Nanosleep).
 public machine admit_clock_timespec_loan(

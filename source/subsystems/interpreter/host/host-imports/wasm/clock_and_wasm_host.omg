@@ -19,6 +19,7 @@ public const CLOCK_STATUS_OK: u8 = 0u8;
 public const CLOCK_STATUS_INVALID_SELECTOR: u8 = 1u8;
 public const CLOCK_STATUS_OVERFLOW: u8 = 2u8;
 public const CLOCK_STATUS_CEILING_EXCEEDED: u8 = 3u8;
+public const CLOCK_STATUS_UNAVAILABLE: u8 = 4u8;
 
 public const TIMESPEC_STATUS_OK: u8 = 0u8;
 public const TIMESPEC_STATUS_LINUX_EINVAL: u8 = 1u8;
@@ -159,6 +160,19 @@ public machine advance_clock_with_wait(
                 }
             }
         }
+    }
+}
+
+// Mirrors `clock::wait_timer`: refuses a busy clock immediately without parking
+// behind another clock user; otherwise advances snapshot time under ceiling checks.
+public machine advance_clock_with_timer_wait(
+    state: @mutable ClockSnapshotState,
+    clock_is_busy: bool,
+    wait_nanoseconds: u64
+) -> u8 {
+    match clock_is_busy {
+        true -> CLOCK_STATUS_UNAVAILABLE,
+        false -> advance_clock_with_wait(state, wait_nanoseconds)
     }
 }
 
@@ -735,7 +749,16 @@ public machine clock_env_serves_contained_execution(
     env_kind == CLOCK_ENV_SNAPSHOT || env_kind == CLOCK_ENV_HOST_WITHIN
 }
 
-// Mirrors `ClockImport::is_timer_poll`.
+// Mirrors `ClockImport::is_timer_wait`: a timer poll or finite Windows Sleep
+// can neither wait on a descriptor nor request an indefinite delay, and refuses
+// a busy clock. Other clock operations need separate review.
+public machine clock_impl_is_timer_wait(
+    impl_kind: u8
+) -> bool {
+    impl_kind == CLOCK_IMPL_POLL || impl_kind == CLOCK_IMPL_WINDOWS_SLEEP
+}
+
+// Legacy alias kept for poll-specific checks.
 public machine clock_impl_is_timer_poll(
     impl_kind: u8
 ) -> bool {
@@ -880,12 +903,15 @@ public machine admit_clock_import(
                                                         input.timespec_alignment
                                                     ),
                                                 false ->
-                                                    // `CLOCK_IMPL_POLL`
-                                                    scalar_params.length == 3u64 && scalar_params[0u64] == CLOCK_SCALAR_U64 && (scalar_params[1u64] == CLOCK_SCALAR_U32
-                                                        || scalar_params[1u64] == CLOCK_SCALAR_U64) && scalar_params[2u64] == CLOCK_SCALAR_I32
-                                                        && status_valid && input.structural_param_count == 0u64 && param_order.length == 3u64
-                                                        && param_order[0u64] == CLOCK_PARAM_SCALAR && param_order[1u64] == CLOCK_PARAM_SCALAR
-                                                        && param_order[2u64] == CLOCK_PARAM_SCALAR
+                                                    match sel.implementation == CLOCK_IMPL_POLL {
+                                                        true ->
+                                                            scalar_params.length == 3u64 && scalar_params[0u64] == CLOCK_SCALAR_U64 && (scalar_params[1u64] == CLOCK_SCALAR_U32
+                                                                || scalar_params[1u64] == CLOCK_SCALAR_U64) && scalar_params[2u64] == CLOCK_SCALAR_I32
+                                                                && status_valid && input.structural_param_count == 0u64 && param_order.length == 3u64
+                                                                && param_order[0u64] == CLOCK_PARAM_SCALAR && param_order[1u64] == CLOCK_PARAM_SCALAR
+                                                                && param_order[2u64] == CLOCK_PARAM_SCALAR,
+                                                        false -> false
+                                                    }
                                             }
                                     }
                             }
