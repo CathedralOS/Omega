@@ -11,6 +11,9 @@
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as de;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -1553,5 +1556,107 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
                 fill_unsorted_contracts(tables, index + 1u64)
             }
         }
+    }
+}
+
+public machine test_provider_candidate_references_resolve_in_the_decoded_module(
+    bufs: @mutable ModuleInspectionTestBufs
+)
+    satisfies ModuleInspectionTests::run
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter;
+    candidate(@mutable writer, @mutable bufs.semantic[..]);
+    let read: |providers|::CatalogResult = |providers|::decode_provider_candidate_catalog(@bufs.semantic[..], 0, @mutable bufs.tables.provider_candidates[..]);
+    require_ok(read.status == |codec|::CODEC_OK && read.next == writer.offset && read.count == 1);
+    mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
+    counts.provider_candidate_count = read.count;
+    counts.machine_count = 1;
+    counts.boundary_machine_count = 1;
+    counts.structural_type_count = 1;
+    counts.structural_domain_count = 1;
+    counts.service_count = 1;
+    bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
+    bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
+    bufs.tables.machines[0].body.machine_id = 37;
+    bufs.tables.boundary_machines[0].boundary_id = 19;
+    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    bufs.tables.structural_types[0].header.type_id = 23;
+    bufs.tables.structural_domains[0].id = 31;
+    bufs.tables.services[0].service_id = 1;
+    require_ok(valid(bufs, @counts));
+    bufs.identities[2].end = 1;
+    require_ok(!valid(bufs, @counts));
+    bufs.identities[2].end = 2;
+    bufs.tables.provider_candidates[0].provider_declaration = 3;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.provider_candidates[0].provider_declaration = 1;
+    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CONTRACT_EVIDENCE;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_MACHINE;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    bufs.tables.machines[0].body.machine_id = 38;
+    require_ok(!valid(bufs, @counts));
+    bufs.tables.machines[0].body.machine_id = 37;
+    counts.structural_type_count = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.structural_type_count = 1;
+    counts.structural_domain_count = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.structural_domain_count = 1;
+    counts.service_count = 0;
+    require_ok(!valid(bufs, @counts));
+    counts.service_count = 1;
+    require_ok(valid(bufs, @counts));
+    counts.provider_candidate_count = 0;
+    counts.machine_count = 0;
+    require_ok(valid(bufs, @counts));
+
+    machine valid(
+        bufs: @ModuleInspectionTestBufs,
+        counts: @|catalog|::ModuleSectionCounts
+    ) -> bool {
+        |mi|::validate_declaration_references(@bufs.semantic[..], @bufs.identities[..3], counts, @bufs.tables)
+    }
+
+    machine candidate(
+        writer: @mutable |wire|::WireWriter,
+        out: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        put_u32(writer, out, 1);
+        put_id(writer, out, 19);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        // The receiving region alone uses identity 2.
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 2);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 1);
+        put_bool(writer, out, false);
+        put_id(writer, out, 37);
+        // One structural parameter, one domain and one realized service.
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 0);
+        put_id(writer, out, 23);
+        put_u8(writer, out, |tags|::MULTIPLICITY_UNRESTRICTED);
+        put_u8(writer, out, |tags|::ACCESS_OWNED);
+        put_u32(writer, out, 1);
+        put_id(writer, out, 31);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 1);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 0);
+        put_u32(writer, out, 1);
+        put_id(writer, out, 1);
     }
 }

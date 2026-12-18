@@ -2,6 +2,7 @@
 // obligation sites of a published or unpublished PSIART v3/v4 artifact.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_candidates.omg as candidates;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/declaration_foundations.omg as declarations;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
@@ -241,7 +242,7 @@ machine close_module(
 }
 
 // Validate root service parent-graph acyclicity, root reach references,
-// service schema identities, and program entry contract references using
+// service schemas, entry contracts and provider candidate references using
 // caller-supplied `visits` scratch (fails closed if `visits.length < service_count`).
 public machine validate_declaration_references_with_scratch(
     semantic: @[u8],
@@ -264,7 +265,7 @@ public machine validate_declaration_references_with_scratch(
                 @tables.service_parents[..parents],
                 @mutable visits[..services],
                 @tables.concrete_reach[..roots]
-            ) == |declarations|::OK && |contracts|::validate_references(
+            ) == |declarations|::OK && |candidates|::validate_references(semantic, identities, counts, tables) && |contracts|::validate_references(
                 semantic,
                 identities,
                 @tables.service_schemas[..schemas],
@@ -276,7 +277,7 @@ public machine validate_declaration_references_with_scratch(
 }
 
 // Validate root service parent-graph acyclicity, root reach references,
-// service schema identities, and program entry contract references.
+// service schemas, entry contracts and provider candidate references.
 public machine validate_declaration_references(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
