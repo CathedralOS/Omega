@@ -62,35 +62,59 @@ sets a wall clock deadline.
 
 ## Selection Playbook (yield vs. compile cost)
 
-Because every optimization rule is explicit opt-in, choose rules according to
-workload shape and compile-time budget:
+Because all 76 live rules are explicit opt-in and an empty `builder.optimizations`
+selection is a true zero-optimization baseline, choose rules by workload shape
+and compile budget. Numbers below come from the controlled cross-host sweep
+(`omega-linux` Ryzen 9 5950X @ `3f3a3218c07` and `omega-mac` Apple M4 @
+`3fd3277a958`, 168/168 checksum parity across all five `runtime/v1` kernels) in
+[the post-fix yield-vs-cost ledger](../../../../wiki/drafts/measurements/optimization_yield_cost_2026_12_18.md):
 
-- **Fastest compile (empty selection):** Skips graph search, loop fusion,
-  auto-vectorization, PGO block layout, and post-allocation peepholes. Use for
-  edit-compile-test iteration and small utilities.
-- **High-yield, low-cost layout & peephole core:** Enable `PostAllocPeephole`
-  and `PgoBlockLayout` (plus `X86ThreadDirectBranches`,
-  `X86RelaxConditionalBranchesToRel8`, `X86ElideFallthroughJumps` on x86-64).
-  Low compile overhead with broad code-size and branch-prediction gains across
-  all workloads.
-- **Call-heavy & branch-heavy workloads:** Add `SelectedAcyclicCallInlining`
-  and `ControlFlowCleanup` / `CopyPropagation` / `DeadPureScalarElimination`.
-  Inlining exposes cross-call constants and straight-line blocks to downstream
-  passes.
-- **Loop-heavy & numerical / array workloads:** Add `LoopFusion`,
-  `LoopInvariantScalarMotion`, `AutoVectorize`, and (for explicit SIMD or
-  wide-word loops) `SelectedPackedVectorPromotion`. `LoopFusion` pairs well
-  with `AutoVectorize` and `PostAllocPeephole`.
-- **Tight arithmetic / code-size optimization:** Add
-  `SelectedBoundedExactExtraction` (and optionally `SelectedPlacementRevisiting`
-  or `SelectedRegionLookback`). Higher compile cost in Stage 06 (`aegraph`),
-  so enable selectively when instruction-level byte savings or shared-DAG
-  cse matter.
-- **High register pressure / spill-bound kernels:** Add
-  `SelectedReductionReassociation`, `SelectedPressureAwareScheduling`, and
-  `AdvancedSpillRecovery` / `RematerializationAlternatives` /
-  `SimultaneousObstructionCoverage`. Note that the recovery rules can trigger
-  an emitted-cost comparison pass on x86-64.
+- **Fastest compile (empty selection, 0 rules):** Skips every optional pass and
+  keeps Stage 06 a literal identity pass. Use for edit-compile-test loops and
+  small utilities.
+- **Recommended release preset (`full_native_opt`, no Psi re-check tax):**
+  Enable `TargetScalarCleanup`, `SelectedScalarCleanup`,
+  `SelectedAcyclicCallInlining`, `SelectedPackedVectorPromotion`,
+  `SelectedBoundedExactExtraction`, `SelectedPlacementRevisiting`,
+  `InterproceduralRegisterAllocation`, `ColdCallLiveRangeSplitting`,
+  `PostColoringCoalescing`, `PgoBlockLayout`, and `PostAllocPeephole` (plus
+  `TailCallTrampolineBypass` and the x86 branch passes on x86-64). Delivers
+  **4.85×** (`-79.4%`) on x86-64 and **16.1×** (`-93.8%`) on ARM64 for
+  `omega_lexer` with **`-39%` to `-44%`** smaller code, **26×–35×** on `simd`,
+  and **3.1×–5.0×** on `aggregate_memory`.
+- **Smallest high-yield core (2 rules):** Pair `SelectedAcyclicCallInlining`
+  with `SelectedPackedVectorPromotion`. Avoid `SelectedAcyclicCallInlining`
+  alone on numerical ARM64 kernels (`+52.3%` regression and `+10% to +26%` code
+  growth); paired, they cut `omega_lexer` runtime `-76.9%` (x86) / `-94.6%`
+  (ARM64) and `simd` `-95.8%` / `-93.8%` while shrinking `omega_lexer` code
+  `-30%` to `-38%`.
+- **Low-cost register, cleanup, and layout wins:**
+  - `InterproceduralRegisterAllocation` + `ColdCallLiveRangeSplitting` +
+    `PostColoringCoalescing` (`alloc_opt`): `-19%` to `-50%` runtime across
+    kernels while *reducing* ARM64 `N04–07` compile time (`195 -> 115 ms` on
+    `omega_lexer`).
+  - `TargetScalarCleanup` and `SelectedScalarCleanup`: `-34%` to `-52%` runtime
+    and `-20%` to `-25%` code size on `omega_lexer`.
+  - `PgoBlockLayout` + `PostAllocPeephole` (plus x86 branch passes on x86-64):
+    `-54.1%` runtime and `-19.1%` binary size on x86-64 `omega_lexer`, and
+    `-20%` to `-47%` across ARM64 kernels.
+- **Shared-DAG arithmetic & code density (`aegraph`):** Add
+  `SelectedBoundedExactExtraction` and `SelectedPlacementRevisiting` (optionally
+  `SelectedRegionLookback`). Alone on `omega_lexer`, `aegraph` cuts runtime
+  `-60.2%` (x86-64) / `-36.7%` (ARM64) and shrinks code `-19%` on both hosts.
+- **Selective / high-cost families (use with care):**
+  - `Psi` rules (`psi_all`) add a Stage 06 (`Product/judge`) re-check tax
+    (`173 -> 382 ms` on x86 `omega_lexer`; `23 s -> 59 s` wall on M4) with
+    limited gain on `omega_lexer` (`-8.2%` ARM64, within noise) compared to the
+    native pipeline.
+  - `PreAllocation` (`pre_alloc`, 10 rules) adds `3–6×` `N04–07` compile time on
+    small kernels and currently refuses `omega_lexer` (`64,000,057 > 64,000,000`
+    validation step budget on ARM64; exit 1 on Linux x86-64).
+  - `SelectedReductionReassociation`, `SelectedPressureAwareScheduling`, and
+    spill-recovery frontier rules (`AdvancedSpillRecovery`,
+    `RematerializationAlternatives`, `SimultaneousObstructionCoverage`) target
+    spill-bound kernels; on x86-64, recovery rules can trigger an emitted-cost
+    comparison pass.
 
 The reduction passes run in reassociation then scheduling order. Each pass
 admits at most 256 candidates and 64 commits, subject to the existing Build
