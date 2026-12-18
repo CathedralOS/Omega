@@ -438,3 +438,77 @@ public machine test_wired_all_typing_generics_entrypoints()
     assert_true(!|ep|::type_template(false, meta, @tparams[..]));
     assert_true(!|ep|::mathematical_template(false, meta, @tparams[..]));
 }
+
+machine fill_reverse_duplicate_targets(
+    rows: @mutable [|sc|::CallSiteTargetRow],
+    idx: u64,
+    pairs: u64
+)
+    requires pairs <= 256u64 && idx <= pairs && pairs <= rows.length
+    terminates by pairs - idx
+{
+    transition idx < pairs {
+        false -> {},
+        true -> {
+            let key: u64 = pairs - 1u64 - idx;
+            let machine_id: u64 = key / 8u64;
+            let site_id: u64 = key % 8u64;
+            rows[idx] = |sc|::CallSiteTargetRow {
+                machine_id: machine_id,
+                site_id: site_id,
+                callee_id: 1000u64 + key
+            };
+            let second: u64 = pairs + idx;
+            match second < rows.length {
+                true -> {
+                    rows[second] = |sc|::CallSiteTargetRow {
+                        machine_id: machine_id,
+                        site_id: site_id,
+                        callee_id: 2000u64 + key
+                    };
+                },
+                false -> {}
+            };
+            fill_reverse_duplicate_targets(rows, idx + 1u64, pairs)
+        }
+    }
+}
+
+machine verify_kept_last_targets(
+    rows: @[|sc|::CallSiteTargetRow],
+    idx: u64,
+    pairs: u64
+)
+    requires pairs <= 256u64 && idx <= pairs && pairs <= rows.length
+    crashes? Trap
+    terminates by pairs - idx
+{
+    transition idx < pairs {
+        false -> {},
+        true -> {
+            let expected_machine: u64 = idx / 8u64;
+            let expected_site: u64 = idx % 8u64;
+            assert_eq_u64(rows[idx].machine_id, expected_machine);
+            assert_eq_u64(rows[idx].site_id, expected_site);
+            assert_eq_u64(rows[idx].callee_id, 2000u64 + idx);
+            verify_kept_last_targets(rows, idx + 1u64, pairs)
+        }
+    }
+}
+
+public machine test_dedup_keep_last_targets_with_scratch_nlogn()
+    satisfies Stage05TypingGenericsTests::run
+    crashes? Trap
+{
+    mutable rows: [|sc|::CallSiteTargetRow; 160];
+    mutable scratch: [|sc|::CallSiteTargetRow; 160];
+    fill_reverse_duplicate_targets(@mutable rows[..], 0u64, 80u64);
+    let kept: u64 = |ep|::dedup_keep_last_targets_with_scratch(@mutable rows[..], 160u64, @mutable scratch[..]);
+    assert_eq_u64(kept, 80u64);
+    verify_kept_last_targets(@rows[..], 0u64, 80u64);
+
+    // Re-running on already-sorted unique rows takes O(N) fast path cleanly.
+    let kept_again: u64 = |ep|::dedup_keep_last_targets_with_scratch(@mutable rows[..], kept, @mutable scratch[..]);
+    assert_eq_u64(kept_again, 80u64);
+    verify_kept_last_targets(@rows[..], 0u64, 80u64);
+}
