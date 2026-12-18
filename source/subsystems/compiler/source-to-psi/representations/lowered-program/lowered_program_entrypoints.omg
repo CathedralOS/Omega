@@ -400,6 +400,85 @@ public machine lp_machine_value_is_storage_observation(
     |sub|::lp_machine_value_is_storage_observation(row)
 }
 
+public machine lp_mv_default(
+) -> |lp_mv|::MachineValues {
+    |sub|::lp_mv_default()
+}
+
+public machine lp_mv_pool_slices_init(
+    meta: @mutable |lp_mv|::ValuePoolSliceMeta,
+    sections: @mutable [|lp_mv|::ValueSectionHeader],
+    intern_slots: @mutable [u64]
+) -> bool {
+    |sub|::lp_mv_pool_slices_init(meta, sections, intern_slots)
+}
+
+public machine lp_mv_len_slices(
+    meta: @|lp_mv|::ValuePoolSliceMeta,
+    sections: @[|lp_mv|::ValueSectionHeader],
+    mv: |lp_mv|::MachineValues
+) -> u64 {
+    |sub|::lp_mv_len_slices(meta, sections, mv)
+}
+
+public machine lp_mv_is_empty_slices(
+    meta: @|lp_mv|::ValuePoolSliceMeta,
+    sections: @[|lp_mv|::ValueSectionHeader],
+    mv: |lp_mv|::MachineValues
+) -> bool {
+    |sub|::lp_mv_is_empty_slices(meta, sections, mv)
+}
+
+public machine lp_mv_identity_at_slices(
+    meta: @|lp_mv|::ValuePoolSliceMeta,
+    sections: @[|lp_mv|::ValueSectionHeader],
+    mv: |lp_mv|::MachineValues,
+    index: u64
+) -> u64 {
+    |sub|::lp_mv_identity_at_slices(meta, sections, mv, index)
+}
+
+public machine lp_mv_get_slices(
+    meta: @|lp_mv|::ValuePoolSliceMeta,
+    sections: @[|lp_mv|::ValueSectionHeader],
+    rows: @[|lp_mv|::ValueRow],
+    mv: |lp_mv|::MachineValues,
+    value_id: u64
+) -> |lp_mv|::ValueLookupResult {
+    |sub|::lp_mv_get_slices(meta, sections, rows, mv, value_id)
+}
+
+public machine lp_mv_push_slices(
+    meta: @mutable |lp_mv|::ValuePoolSliceMeta,
+    sections: @mutable [|lp_mv|::ValueSectionHeader],
+    rows: @mutable [|lp_mv|::ValueRow],
+    mv: @mutable |lp_mv|::MachineValues,
+    row: |lp_mv|::ValueRow
+) -> u64 {
+    |sub|::lp_mv_push_slices(meta, sections, rows, mv, row)
+}
+
+public machine lp_mv_set_slices(
+    meta: @mutable |lp_mv|::ValuePoolSliceMeta,
+    sections: @mutable [|lp_mv|::ValueSectionHeader],
+    rows: @mutable [|lp_mv|::ValueRow],
+    mv: @mutable |lp_mv|::MachineValues,
+    value_id: u64,
+    row: |lp_mv|::ValueRow
+) -> bool {
+    |sub|::lp_mv_set_slices(meta, sections, rows, mv, value_id, row)
+}
+
+public machine lp_mv_share_slices(
+    meta: @mutable |lp_mv|::ValuePoolSliceMeta,
+    sections: @mutable [|lp_mv|::ValueSectionHeader],
+    rows: @[|lp_mv|::ValueRow],
+    intern_slots: @mutable [u64],
+    mv: @mutable |lp_mv|::MachineValues
+) {
+    |sub|::lp_mv_share_slices(meta, sections, rows, intern_slots, mv);
+}
+
 public machine lp_names_init(
     names: @mutable |lp_names|::MachineNames
 ) {
