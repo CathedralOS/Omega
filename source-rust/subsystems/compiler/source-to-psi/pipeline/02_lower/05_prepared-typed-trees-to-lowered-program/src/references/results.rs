@@ -111,6 +111,8 @@ pub(crate) fn publish(
             selections,
             &elaboration.nominal_calls,
             &elaboration.static_schemas,
+            &elaboration.tables,
+            &elaboration.sources,
         )?;
         let module = &elaboration.module;
         let (upgraded_views, carried) = publish_retained_call_loans(
@@ -691,6 +693,8 @@ fn publish_results(
     selections: &[crate::Selected],
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
+    tables: &terminal_check_tables::CheckTables,
+    sources: &arena::IdTable<MachineId, crate::MachineSources>,
 ) -> Checked<()> {
     let selected: Vec<_> = module
         .machines
@@ -791,11 +795,62 @@ fn publish_results(
                 .unwrap_or_else(|| {
                     use terminal_semantics::descriptor_results::LocalReturnBacking;
                     match analysis.local_return_backing(id) {
-                        LocalReturnBacking::EveryReturn => crate::reject(
-                            id,
-                            crate::SourceOrigin::Unpositioned(crate::Unpositioned::MachineEntry),
-                            "returned loan would outlive its local backing storage; local storage cannot establish that promise",
-                        ),
+                        LocalReturnBacking::EveryReturn => {
+                            let origin = sources
+                                .get(id)
+                                .and_then(|machine_sources| {
+                                    tables
+                                        .machines
+                                        .get(id)
+                                        .and_then(|machine_tables| {
+                                            machine_tables.obligations.iter().find_map(
+                                                |(obligation_id, row)| {
+                                                    matches!(
+                                                        row.kind,
+                                                        terminal_check_tables::obligations::ObligationKind::Loan { .. }
+                                                    )
+                                                    .then(|| {
+                                                        machine_sources
+                                                            .obligations
+                                                            .get(obligation_id)
+                                                            .copied()
+                                                    })
+                                                    .flatten()
+                                                    .and_then(|origin| origin.span())
+                                                    .map(crate::SourceOrigin::of)
+                                                },
+                                            )
+                                        })
+                                        .or_else(|| {
+                                            machine.operations().find_map(|operation| {
+                                                matches!(
+                                                    operation.kind,
+                                                    terminal_psi::OperationKind::EstablishReference { .. }
+                                                        | terminal_psi::OperationKind::EstablishAccessReference { .. }
+                                                        | terminal_psi::OperationKind::EstablishElementView { .. }
+                                                        | terminal_psi::OperationKind::EstablishMutableElementView { .. }
+                                                )
+                                                .then(|| {
+                                                    machine_sources
+                                                        .operations
+                                                        .get(operation.id)
+                                                        .copied()
+                                                })
+                                                .flatten()
+                                                .and_then(|origin| origin.span())
+                                                .map(crate::SourceOrigin::of)
+                                            })
+                                        })
+                                })
+                                .unwrap_or(crate::SourceOrigin::Unpositioned(
+                                    crate::Unpositioned::MachineEntry,
+                                ));
+                            crate::reject(
+                                id,
+                                origin,
+                                "returned loan would outlive its local backing storage; local storage cannot establish that promise: borrowed storage does not outlive the call",
+                            )
+                        }
                         LocalReturnBacking::Alternative => unavailable(
                             id,
                             "a returned loan may outlive its local backing storage; local storage cannot establish that promise",

@@ -234,14 +234,65 @@ impl SideTableTyper<'_> {
 
 impl TypedSyntaxProgram {
     pub fn typing_diagnostics(&self) -> Vec<diagnostics::Diagnostic> {
+        self.typing_diagnostics_with_source_names(|_| None)
+    }
+
+    pub fn typing_diagnostics_with_source_names<'a>(
+        &self,
+        source_name: impl Fn(source_text::SourceId) -> Option<&'a str>,
+    ) -> Vec<diagnostics::Diagnostic> {
         self.refusals()
             .iter()
             .enumerate()
             .map(|(index, refusal)| {
-                let detail = self.typing_refusal_message(index, refusal);
+                let mut detail = self.typing_refusal_message(index, refusal);
+                if refusal.kind == TypeRefusalKind::TypeMismatch
+                    && let (Some(expected), Some(found)) = (refusal.expected_type, refusal.found_type)
+                    && let (Some(expected_row), Some(found_row)) = (
+                        self.typed.type_pool.row(expected),
+                        self.typed.type_pool.row(found),
+                    )
+                    && expected_row.kind == TypeKind::Data
+                    && found_row.kind == TypeKind::Data
+                    && expected_row.data_first != found_row.data_first
+                    && let (Some((expected_name, expected_source)), Some((found_name, found_source))) = (
+                        self.data_name_and_source(expected_row.data_first),
+                        self.data_name_and_source(found_row.data_first),
+                    )
+                    && expected_name == found_name
+                    && expected_source != found_source
+                    && let (Some(expected_owner), Some(found_owner)) =
+                        (source_name(expected_source), source_name(found_source))
+                    && expected_owner != found_owner
+                {
+                    let bare = format!(
+                        "expects the `{expected_name}` data type but got `{found_name}`"
+                    );
+                    let qualified = format!(
+                        "expects the `{expected_owner}::{expected_name}` data type but got `{found_owner}::{found_name}`"
+                    );
+                    if detail.contains(&bare) {
+                        detail = detail.replace(&bare, &qualified);
+                    }
+                }
                 diagnostics::Diagnostic::error(detail).with_source_span(refusal.span)
             })
             .collect()
+    }
+
+    fn data_name_and_source(&self, symbol_id: u32) -> Option<(&str, source_text::SourceId)> {
+        self.ast.roots.items.iter().find_map(|&handle| {
+            let Item::Data(data) = self.ast.items.item(handle) else {
+                return None;
+            };
+            let symbol = self.resolved.item_symbol(&self.dense_index, handle)?;
+            (symbol.raw() == symbol_id).then(|| {
+                (
+                    data.name.as_str(&self.ast),
+                    data.name.source_span().source_id,
+                )
+            })
+        })
     }
 
     fn typing_refusal_message(&self, index: usize, refusal: &TypeRefusal) -> String {
