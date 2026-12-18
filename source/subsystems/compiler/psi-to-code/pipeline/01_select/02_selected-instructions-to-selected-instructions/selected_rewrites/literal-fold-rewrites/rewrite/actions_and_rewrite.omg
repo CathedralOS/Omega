@@ -1,6 +1,6 @@
 // 1:1 port of literal_fold_rewrites/selected_lowering/literal_fold/compute/{actions.rs, function_rewrite.rs, usage.rs}.
 
-use pair_predicates.omg as pp;
+use pairs/pair_predicates.omg as pp;
 
 public data RegUseSummary [copy] {
     defs: u32;

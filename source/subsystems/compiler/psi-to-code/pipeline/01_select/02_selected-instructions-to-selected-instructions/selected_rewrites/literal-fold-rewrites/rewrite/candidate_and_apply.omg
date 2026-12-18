@@ -4,10 +4,10 @@
 // Wires `pair_predicates.omg`, `pair_rules_and_catalog.omg`, `admitted_pairs_and_driver.omg`,
 // and `actions_and_rewrite.omg` into a complete end-to-end literal-fold pass in Omega.
 
-use pair_predicates.omg as pp;
-use pair_rules_and_catalog.omg as prc;
-use admitted_pairs_and_driver.omg as drv;
-use actions_and_rewrite.omg as ar;
+use pairs/pair_predicates.omg as pp;
+use pairs/pair_rules_and_catalog.omg as prc;
+use pairs/admitted_pairs_and_driver.omg as drv;
+use rewrite/actions_and_rewrite.omg as ar;
 
 public const U32_MAX_U64: u64 = 4294967295u64;
 

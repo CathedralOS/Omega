@@ -1,12 +1,17 @@
-// Unified entrypoints for all 5 `selected_literal_fold_rewrites` modules:
-// `actions_and_rewrite`, `admitted_pairs_and_driver`, `candidate_and_apply`,
-// `pair_predicates`, and `pair_rules_and_catalog`.
+// Entry point for selected literal-fold rewrites (`selected_literal_fold_rewrites`).
+//
+// Directory map:
+// - `pairs/`: literal-fold pair predicates (`pair_predicates.omg`), rule catalog
+//   (`pair_rules_and_catalog.omg`), and admitted pair driver (`admitted_pairs_and_driver.omg`).
+// - `rewrite/`: rewrite actions (`actions_and_rewrite.omg`) and candidate matching/application
+//   (`candidate_and_apply.omg`).
+// - `literal_fold_rewrites.omg`: unified package entrypoints.
 
-use actions_and_rewrite.omg as ar;
-use admitted_pairs_and_driver.omg as drv;
-use candidate_and_apply.omg as ca;
-use pair_predicates.omg as pp;
-use pair_rules_and_catalog.omg as prc;
+use pairs/admitted_pairs_and_driver.omg as drv;
+use pairs/pair_predicates.omg as pp;
+use pairs/pair_rules_and_catalog.omg as prc;
+use rewrite/actions_and_rewrite.omg as ar;
+use rewrite/candidate_and_apply.omg as ca;
 
 // 1. actions_and_rewrite.omg
 public machine lf_sole_use(
