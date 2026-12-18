@@ -8,7 +8,6 @@ use {build_entry}/product/local_product.omg as product;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
-use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -134,7 +133,6 @@ public data Preparation [copy] {
     case InvisibleBinding;
     case InvalidImports;
     case InvalidBuild;
-    case NeedsReachCheck;
 }
 
 public machine preparation_message(
@@ -161,7 +159,6 @@ public machine preparation_message(
         Preparation::InvalidImport -> "invalid local Product import",
         Preparation::InvisibleBinding -> "entry binding is not a product declaration visible from this Build",
         Preparation::InvalidImports -> "invalid Build imports",
-        Preparation::NeedsReachCheck -> "Product service calls still require dependency reach admission",
         Preparation::InvalidBuild -> "invalid Build source"
     }
 }
@@ -266,7 +263,6 @@ public machine select_entry(
     build_file: @|custody|::SourceFile,
     alias: @[u8],
     target: u8,
-    requires_empty_reach: bool,
     workspace: @mutable Workspace
 ) -> Preparation
     crashes? Trap
@@ -293,7 +289,6 @@ public machine select_entry(
             let source: @[u8] = @workspace.pool[start..used];
             transition {
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
-                requires_empty_reach && !empty_reach(@workspace.checked) -> Preparation::NeedsReachCheck,
                 (workspace.checked.parsed.roots.parameters.used as u64) > workspace.checked.parsed.roots.parameters.items.length ->
                     Preparation::InvalidParameters,
                 _ -> {
@@ -340,7 +335,6 @@ public machine select_entry(
                             transition {
                                 workspace.planning.validated.binding_count != 1 -> Preparation::MissingContract,
                                 id == 0 || workspace.name.start > length -> Preparation::MissingBody,
-                                !admitted_reach(@workspace.planning.validated, @workspace.checked, id) -> Preparation::NeedsReachCheck,
                                 _ -> {
                                     workspace.name.start = start + workspace.name.start;
                                     workspace.slot = slot;
@@ -352,356 +346,6 @@ public machine select_entry(
                     }
                 }
             }
-        }
-    }
-}
-
-// Every dependency ceiling contains the empty set. When the checked
-// entry reaches services or invokes boundary requirements, verify both
-// that every reached service is admitted by the validated Build plan and
-// that every transitively reachable boundary call is discharged by a
-// selected provider or admitted native binding.
-public machine admitted_reach(
-    plan: @|planner|::ValidatedBuildPlan,
-    checked: @|frontend|::Stage06Workspace,
-    entry_machine_id: u64
-) -> bool {
-    transition empty_reach(checked) {
-        true -> true,
-        false -> {
-            let machine_count: u64 = checked.lowered.machine_count as u64;
-            transition {
-                !checked.verdict.admitted || entry_machine_id == 0u64 || entry_machine_id > machine_count -> false,
-                machine_count > checked.lowered.reach.counts.length || machine_count > checked.lowered.entries.counts.length -> false,
-                plan.service_count > plan.services.length || plan.normalized_pool_len > plan.normalized_pool.length -> false,
-                !entry_services_admitted(plan, checked, entry_machine_id - 1u64) -> false,
-                _ -> reachable_boundaries_discharged(checked, entry_machine_id)
-            }
-        }
-    }
-}
-
-machine resolved_name_slice<'table>(
-    resolved: @'table |symbols|::ResolvedSyntaxSideTable,
-    name_id: u32
-) -> @'table[u8] {
-    let slot: u64 = (name_id as u64) -| 1u64;
-    transition {
-        name_id == 0u32 || name_id > resolved.names.count || slot >= resolved.names.starts.length || slot >= resolved.names.lengths.length -> "",
-        _ -> {
-            let start: u64 = resolved.names.starts[slot] as u64;
-            let len: u64 = resolved.names.lengths[slot] as u64;
-            transition start <= resolved.names.bytes.length && len <= resolved.names.bytes.length - start {
-                true -> {
-                    let end: u64 = start + len;
-                    transition start <= end && end <= resolved.names.bytes.length && end <= (resolved.names.byte_len as u64) {
-                        true -> @resolved.names.bytes[start..end],
-                        false -> ""
-                    }
-                },
-                false -> ""
-            }
-        }
-    }
-}
-
-machine service_matches_plan_entry(
-    file_name: @[u8],
-    symbol_name: @[u8],
-    admitted: @[u8]
-) -> bool {
-    transition {
-        symbol_name.length == 0u64 || admitted.length == 0u64 -> false,
-        file_name.length == 0u64 -> |targets|::bytes_eq(admitted, symbol_name),
-        admitted.length < 2u64 || file_name.length > admitted.length - 2u64 -> false,
-        _ -> {
-            let remaining: u64 = admitted.length - file_name.length;
-            let sep_second: u64 = file_name.length + 1u64;
-            let suffix_start: u64 = sep_second + 1u64;
-            transition remaining < 2u64 || remaining - 2u64 != symbol_name.length || suffix_start > admitted.length {
-                true -> false,
-                false ->
-                    |targets|::bytes_eq(@admitted[..file_name.length], file_name) && admitted[file_name.length] == 58u8 && admitted[sep_second] == 58u8
-                        && |targets|::bytes_eq(@admitted[suffix_start..admitted.length], symbol_name)
-            }
-        }
-    }
-}
-
-machine service_symbol_admitted(
-    plan: @|planner|::ValidatedBuildPlan,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    service_symbol: u64,
-    service_index: u64
-) -> bool
-    requires service_index <= plan.service_count
-    terminates by plan.service_count - service_index
-{
-    let slot: u64 = service_symbol -| 1u64;
-    transition {
-        service_symbol == 0u64 || service_symbol >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS -> false,
-        service_index == plan.service_count || service_index >= plan.services.length -> false,
-        _ -> {
-            let symbol_name: @[u8] = resolved_name_slice(resolved, resolved.symbol_name[slot]);
-            let parent: u32 = resolved.symbol_parent[slot];
-            let parent_slot: u64 = (parent as u64) -| 1u64;
-            let file_name: @[u8] = match parent != 0u32 && parent <= resolved.symbol_count && parent_slot < resolved.module_filename.length {
-                true -> resolved_name_slice(resolved, resolved.module_filename[parent_slot]),
-                false -> ""
-            };
-            let span_offset: u64 = plan.services[service_index].offset;
-            let span_length: u64 = plan.services[service_index].length;
-            let matched: bool = span_offset <= plan.normalized_pool.length && span_length <= plan.normalized_pool.length - span_offset && span_offset <= plan.normalized_pool_len
-                && span_length <= plan.normalized_pool_len - span_offset && service_matches_plan_entry(
-                file_name,
-                symbol_name,
-                @plan.normalized_pool[span_offset..span_offset + span_length]
-            );
-            transition matched {
-                true -> true,
-                false -> service_symbol_admitted(plan, resolved, service_symbol, service_index + 1u64)
-            }
-        }
-    }
-}
-
-machine entry_services_admitted(
-    plan: @|planner|::ValidatedBuildPlan,
-    checked: @|frontend|::Stage06Workspace,
-    machine_index: u64
-) -> bool {
-    transition machine_index >= checked.lowered.reach.counts.length || machine_index >= checked.lowered.entries.counts.length {
-        true -> false,
-        false -> {
-            let base: u64 = machine_index *| |ir|::MAX_SERVICE_REACH;
-            let reach_count: u64 = checked.lowered.reach.counts[machine_index];
-            let entry_count: u64 = checked.lowered.entries.counts[machine_index];
-            transition {
-                reach_count > |ir|::MAX_SERVICE_REACH || entry_count > |ir|::MAX_SERVICE_REACH -> false,
-                base > checked.lowered.reach.symbols.length || reach_count > checked.lowered.reach.symbols.length - base -> false,
-                base > checked.lowered.entries.symbols.length || entry_count > checked.lowered.entries.symbols.length - base -> false,
-                _ ->
-                    check_service_row(plan, @checked.resolved, @checked.lowered.reach.symbols[base..base + reach_count], 0u64) && check_service_row(
-                        plan,
-                        @checked.resolved,
-                        @checked.lowered.entries.symbols[base..base + entry_count],
-                        0u64
-                    )
-            }
-        }
-    }
-
-    machine check_service_row(
-        plan: @|planner|::ValidatedBuildPlan,
-        resolved: @|symbols|::ResolvedSyntaxSideTable,
-        symbols_row: @[u64],
-        row_index: u64
-    ) -> bool
-        terminates by symbols_row.length -| row_index
-    {
-        transition {
-            row_index >= symbols_row.length -> true,
-            !service_symbol_admitted(plan, resolved, symbols_row[row_index], 0u64) -> false,
-            _ -> check_service_row(plan, resolved, symbols_row, row_index + 1u64)
-        }
-    }
-}
-
-machine provider_for_member(
-    program: @|ir|::LoweredProgram,
-    member: u32,
-    selection_index: u64
-) -> u32
-    requires selection_index <= program.boundary_provider_selection_count
-    terminates by program.boundary_provider_selection_count - selection_index
-{
-    transition {
-        selection_index == program.boundary_provider_selection_count || selection_index >= program.boundary_provider_selections.length -> 0u32,
-        program.boundary_provider_selections[selection_index].requirement_member == member ->
-            program.boundary_provider_selections[selection_index].provider_machine,
-        _ -> provider_for_member(program, member, selection_index + 1u64)
-    }
-}
-
-// Walk all machines reachable from `entry_machine_id` through direct calls and
-// selected providers; fail closed if any reachable boundary call lacks both a
-// selected provider and an admitted native binding.
-machine reachable_boundaries_discharged(
-    checked: @|frontend|::Stage06Workspace,
-    entry_machine_id: u64
-) -> bool {
-    let machine_count: u64 = checked.lowered.machine_count as u64;
-    transition {
-        machine_count == 0u64 || machine_count > |ir|::MAX_LOWERED_MACHINES || entry_machine_id == 0u64 || entry_machine_id > machine_count -> false,
-        checked.lowered.boundary_provider_selection_count > checked.lowered.boundary_provider_selections.length -> false,
-        _ -> {
-            mutable visited: [bool; |ir|::MAX_LOWERED_MACHINES];
-            mutable queue: [u32; |ir|::MAX_LOWERED_MACHINES];
-            visited[entry_machine_id - 1u64] = true;
-            queue[0] = entry_machine_id as u32;
-            drain_queue(checked, @mutable visited[..], @mutable queue[..], 0u64, 1u64, machine_count)
-        }
-    }
-
-    machine drain_queue(
-        checked: @|frontend|::Stage06Workspace,
-        visited: @mutable [bool],
-        queue: @mutable [u32],
-        head: u64,
-        tail: u64,
-        budget: u64
-    ) -> bool
-        requires head <= tail, tail <= queue.length
-        terminates by budget
-    {
-        transition {
-            head == tail -> true,
-            budget == 0u64 -> false,
-            _ -> {
-                let current_id: u64 = queue[head] as u64;
-                transition {
-                    current_id == 0u64 || current_id >(checked.lowered.machine_count as u64) || current_id > checked.lowered.machines.length -> false,
-                    _ -> {
-                        let machine_row: |ir|::LoweredMachine = checked.lowered.machines[current_id - 1u64];
-                        let block_start: u64 = machine_row.block_start as u64;
-                        let block_count: u64 = machine_row.block_count as u64;
-                        transition {
-                            block_start >(checked.lowered.block_count as u64) || block_count >(checked.lowered.block_count as u64) - block_start || block_start + block_count > checked.lowered.blocks.length ->
-                                false,
-                            _ -> {
-                                mutable next_tail: u64 = tail;
-                                transition scan_blocks(checked, visited, queue, block_start, block_start + block_count, @mutable next_tail) && head + 1u64 <= next_tail
-                                        && next_tail <= queue.length {
-                                    true -> drain_queue(checked, visited, queue, head + 1u64, next_tail, budget - 1u64),
-                                    false -> false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine enqueue_machine(
-        machine_count: u64,
-        visited: @mutable [bool],
-        queue: @mutable [u32],
-        tail: @mutable u64,
-        target_id: u32
-    ) -> bool {
-        let index: u64 = (target_id as u64) -| 1u64;
-        transition {
-            target_id == 0u32 || (target_id as u64) > machine_count || index >= visited.length -> false,
-            visited[index] -> true,
-            $tail >= queue.length -> false,
-            _ -> {
-                visited[index] = true;
-                queue[$tail] = target_id;
-                $tail = $tail + 1u64;
-                true
-            }
-        }
-    }
-
-    machine scan_blocks(
-        checked: @|frontend|::Stage06Workspace,
-        visited: @mutable [bool],
-        queue: @mutable [u32],
-        block_index: u64,
-        block_limit: u64,
-        tail: @mutable u64
-    ) -> bool
-        requires block_index <= block_limit, block_limit <= checked.lowered.
-        blocks.length
-        terminates by block_limit - block_index
-    {
-        transition {
-            block_index == block_limit -> true,
-            _ -> {
-                let block: |ir|::LoweredBlock = checked.lowered.blocks[block_index];
-                let inst_start: u64 = block.inst_start as u64;
-                let inst_count: u64 = block.inst_count as u64;
-                transition {
-                    inst_start >(checked.lowered.inst_count as u64) || inst_count >(checked.lowered.inst_count as u64) - inst_start || inst_start + inst_count > checked.lowered.insts.length ->
-                        false,
-                    !scan_insts(checked, visited, queue, inst_start, inst_start + inst_count, tail) -> false,
-                    _ -> scan_blocks(checked, visited, queue, block_index + 1u64, block_limit, tail)
-                }
-            }
-        }
-    }
-
-    machine scan_insts(
-        checked: @|frontend|::Stage06Workspace,
-        visited: @mutable [bool],
-        queue: @mutable [u32],
-        inst_index: u64,
-        inst_limit: u64,
-        tail: @mutable u64
-    ) -> bool
-        requires inst_index <= inst_limit, inst_limit <= checked.lowered.insts.length
-        terminates by inst_limit - inst_index
-    {
-        transition {
-            inst_index == inst_limit -> true,
-            _ -> {
-                let inst: |ir|::LoweredInst = checked.lowered.insts[inst_index];
-                let ok: bool = match {
-                    inst.op == |ir|::OP_CALL -> {
-                        let callee: u32 = |ir|::find_machine_by_spec(@checked.lowered, inst.arg_a);
-                        callee == |ir|::MACHINE_NONE || enqueue_machine(checked.lowered.machine_count as u64, visited, queue, tail, callee)
-                    },
-                    inst.op == |ir|::OP_BOUNDARY_CALL -> {
-                        let app_id: u64 = inst.arg_a as u64;
-                        match {
-                            app_id == 0u64 || app_id > checked.typed.boundary_count || app_id > checked.typed.boundary_applications.length -> false,
-                            _ -> {
-                                let member: u32 = checked.typed.boundary_applications[app_id - 1u64].symbol;
-                                let provider: u32 = provider_for_member(@checked.lowered, member, 0u64);
-                                match {
-                                    provider != 0u32 -> enqueue_machine(checked.lowered.machine_count as u64, visited, queue, tail, provider),
-                                    |ir|::has_native_binding(@checked.lowered, member) -> true,
-                                    _ -> false
-                                }
-                            }
-                        }
-                    },
-                    _ -> true
-                };
-                transition ok {
-                    true -> scan_insts(checked, visited, queue, inst_index + 1u64, inst_limit, tail),
-                    false -> false
-                }
-            }
-        }
-    }
-}
-
-// Every dependency ceiling contains the empty set.
-machine empty_reach(
-    checked: @|frontend|::Stage06Workspace
-) -> bool {
-    let count: u64 = checked.lowered.machine_count as u64;
-    checked.typed.boundary_count == 0 && checked.lowered.service_closure_count == 0 && checked.lowered.boundary_provider_selection_count == 0
-        && count <= checked.lowered.reach.counts.length && count <= checked.lowered.entries.counts.length && empty(
-        @checked.lowered.reach.counts[..count],
-        @checked.lowered.entries.counts[..count],
-        0
-    )
-
-    machine empty(
-        declared: @[u64],
-        entries: @[u64],
-        index: u64
-    ) -> bool
-        requires index <= declared.length
-        terminates by declared.length - index
-    {
-        transition {
-            index == declared.length -> true,
-            index >= entries.length || declared[index] != 0 || entries[index] != 0 -> false,
-            _ -> empty(declared, entries, index + 1)
         }
     }
 }

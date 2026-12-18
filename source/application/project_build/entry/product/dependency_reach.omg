@@ -1,0 +1,509 @@
+// Check the Product's dependency uses from its selected entry. Stage 06
+// has proved that each caller's published reach covers every target,
+// including stored callees and selected providers. Checking that row
+// at a package crossing therefore includes the transitive machine calls.
+use host/package_closure.omg as packages;
+use {build_inputs}/dependency_graph.omg as graph;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
+use {checked_program_to_psi}/production/boundary_calls.omg as boundaries;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
+use {wire}/record_views.omg as views;
+
+public data Result [copy] {
+    case Admitted;
+    case Unresolved;
+    case Unbacked(member: u32);
+    case Exceeded(edge: u64, service: u32, caller: u64, callee: u32);
+}
+
+data Walk {
+    first: [u64; |ir|::MAX_LOWERED_MACHINES];
+    next: [u64; |checked|::MAX_CALL_EDGES];
+    seen: [bool; |ir|::MAX_LOWERED_MACHINES];
+    queue: [u64; |ir|::MAX_LOWERED_MACHINES];
+    length: u64;
+    owners: [|symbols|::FileOwner; |ir|::MAX_LOWERED_MACHINES];
+}
+
+public machine check(
+    closure: @|packages|::Closure,
+    registered: bool,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    entry: u64,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> Result {
+    let count: u64 = program.machine_count as u64;
+    let length: u64 = verdict.calls.count;
+    mutable walk: Walk;
+    transition {
+        !verdict.admitted || verdict.checked_machine_count != program.machine_count || (registered && !|packages|::readable(closure)) -> Result::Unresolved,
+        entry == 0 || entry > count || count > walk.queue.length || length > verdict.calls.edges.length -> Result::Unresolved,
+        registered && (closure.ceilings.count > closure.ceilings.services.length || closure.ceilings.count != closure.ceilings.bound || closure.ceilings.used > closure.ceilings.names.length) ->
+            Result::Unresolved,
+        program.boundary_provider_selection_count > program.boundary_provider_selections.length || program.native_binding_count > program.native_bindings.length || program.requirement_count > program.requirement_members.length ->
+            Result::Unresolved,
+        !registered && typed.boundary_count == 0 -> Result::Admitted,
+        !index_calls(@verdict.calls.edges[..length], count, @mutable walk, length) -> Result::Unresolved,
+        _ -> {
+            walk.seen[entry - 1] = true;
+            walk.queue[0] = entry - 1;
+            walk.length = 1;
+            transition !visit(program, resolved, @verdict.calls.edges[..length], @mutable walk, scratch, 0) {
+                true -> Result::Unresolved,
+                false -> {
+                    let uses: Result = match registered {
+                        true -> crossings(closure, program, resolved, @verdict.calls.edges[..length], @walk, scratch, 0),
+                        false -> Result::Admitted
+                    };
+                    transition uses in Result::Admitted && typed.boundary_count != 0 {
+                        true -> bindings(closure, registered, resolved, typed, program, @walk, scratch, 0),
+                        false -> uses
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_calls(
+    calls: @[|checked|::CheckedCall],
+    count: u64,
+    walk: @mutable Walk,
+    remaining: u64
+) -> bool
+    requires remaining <= calls.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > walk.next.length -> false,
+        _ -> {
+            let edge: |checked|::CheckedCall = calls[remaining - 1];
+            let caller: u64 = edge.caller_slot as u64;
+            transition {
+                caller >= count || caller >= walk.first.length || (edge.callee_slot as u64) >= count -> false,
+                _ -> {
+                    walk.next[remaining - 1] = walk.first[caller];
+                    walk.first[caller] = remaining;
+                    index_calls(calls, count, walk, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine visit(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    calls: @[|checked|::CheckedCall],
+    walk: @mutable Walk,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    index: u64
+) -> bool
+    requires index <= walk.queue.length
+    terminates by walk.queue.length - index
+{
+    transition {
+        index == walk.length -> true,
+        index == walk.queue.length -> false,
+        _ -> {
+            let slot: u64 = walk.queue[index];
+            transition {
+                slot >= program.machines.length || slot >= walk.owners.length || slot >= walk.first.length -> false,
+                _ -> {
+                    scratch.name_len = 0;
+                    let name: |storage|::Name = |storage|::push_declaration_path(resolved, program.machines[slot].sym_id, scratch);
+                    walk.owners[slot] = name.owner;
+                    let first: u64 = walk.first[slot];
+                    transition {
+                        name.len == 0 || !enqueue(calls, walk, first, calls.length) -> false,
+                        _ -> visit(program, resolved, calls, walk, scratch, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine enqueue(
+        calls: @[|checked|::CheckedCall],
+        walk: @mutable Walk,
+        edge: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            edge == 0 -> true,
+            remaining == 0 || edge > calls.length || edge > walk.next.length -> false,
+            _ -> {
+                let target: u64 = calls[edge - 1].callee_slot as u64;
+                let next: u64 = walk.next[edge - 1];
+                let end: u64 = walk.length;
+                transition {
+                    target >= walk.seen.length -> false,
+                    walk.seen[target] -> enqueue(calls, walk, next, remaining - 1),
+                    end >= walk.queue.length -> false,
+                    _ -> {
+                        walk.seen[target] = true;
+                        walk.queue[end] = target;
+                        walk.length = end + 1;
+                        enqueue(calls, walk, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine crossings(
+    closure: @|packages|::Closure,
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    calls: @[|checked|::CheckedCall],
+    walk: @Walk,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    index: u64
+) -> Result
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    transition index == calls.length {
+        true -> Result::Admitted,
+        false -> {
+            let call: |checked|::CheckedCall = calls[index];
+            let caller: u64 = call.caller_slot as u64;
+            let callee: u64 = call.callee_slot as u64;
+            let result: Result = match {
+                caller >= walk.seen.length || caller >= walk.owners.length || callee >= walk.owners.length || callee >= program.machines.length ->
+                    Result::Unresolved,
+                !walk.seen[caller] -> Result::Admitted,
+                _ ->
+                    check_use(
+                        closure,
+                        resolved,
+                        @program.reach,
+                        scratch,
+                        Crossing {
+                            caller: caller,
+                            callee: program.machines[callee].sym_id,
+                            row: callee
+                        },
+                        walk.owners[caller],
+                        walk.owners[callee]
+                    )
+            };
+            transition result in Result::Admitted {
+                true -> crossings(closure, program, resolved, calls, walk, scratch, index + 1),
+                false -> result
+            }
+        }
+    }
+}
+
+// A machine row and a boundary requirement have the same service
+// representation. Check both at the actual package crossing.
+data Crossing [copy] {
+    caller: u64;
+    callee: u32;
+    row: u64;
+}
+
+machine check_use(
+    closure: @|packages|::Closure,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    rows: @|ir|::ServiceRows,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    call: Crossing,
+    from_owner: |symbols|::FileOwner,
+    to_owner: |symbols|::FileOwner
+) -> Result {
+    transition {
+        call.row >= rows.counts.length -> Result::Unresolved,
+        rows.counts[call.row] == 0 -> Result::Admitted,
+        _ ->
+            match to_owner {
+                |symbols|::FileOwner::Toolchain { .. } -> Result::Admitted,
+                |symbols|::FileOwner::Package { key as target } -> {
+                    let recipient: |graph|::PackageKeyDigest = package_key(closure, target);
+                    match from_owner {
+                        |symbols|::FileOwner::Toolchain { .. } -> Result::Unresolved,
+                        |symbols|::FileOwner::Package { key as origin } -> {
+                            let issuer: |graph|::PackageKeyDigest = package_key(closure, origin);
+                            match |graph|::digest_eq(@issuer, @recipient) {
+                                true -> Result::Admitted,
+                                false -> check_edges(closure, resolved, rows, scratch, call, @issuer, @recipient, 0, false)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Stage 06 already followed the selected bodies, including stored calls.
+// Inspect boundary sites for backing and for the requirement's own reach.
+// Native bindings discharge a site without adding a machine edge.
+machine bindings(
+    closure: @|packages|::Closure,
+    registered: bool,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    walk: @Walk,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    index: u64
+) -> Result
+    requires index <= walk.queue.length
+    terminates by walk.queue.length - index
+{
+    transition {
+        index == walk.length -> Result::Admitted,
+        index == walk.queue.length || walk.queue[index] >= program.machines.length -> Result::Unresolved,
+        _ -> {
+            let slot: u64 = walk.queue[index];
+            let body: |ir|::LoweredMachine = program.machines[slot];
+            let first: u64 = body.block_start as u64;
+            let end: u64 = first + (body.block_count as u64);
+            transition {
+                slot >= walk.owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
+                _ -> {
+                    let result: Result = blocks_in_body(closure, registered, resolved, typed, program, scratch, slot, walk.owners[slot], first, end);
+                    transition result in Result::Admitted {
+                        true -> bindings(closure, registered, resolved, typed, program, walk, scratch, index + 1),
+                        false -> result
+                    }
+                }
+            }
+        }
+    }
+
+    machine blocks_in_body(
+        closure: @|packages|::Closure,
+        registered: bool,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        scratch: @mutable |canonical|::CanonicalPublishInput,
+        caller: u64,
+        owner: |symbols|::FileOwner,
+        index: u64,
+        end: u64
+    ) -> Result
+        requires index <= end && end <= (program.blocks.length)
+        terminates by end - index
+    {
+        transition index == end {
+            true -> Result::Admitted,
+            false -> {
+                let block: |ir|::LoweredBlock = program.blocks[index];
+                let first: u64 = block.inst_start as u64;
+                let limit: u64 = first + (block.inst_count as u64);
+                transition {
+                    first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
+                    _ -> {
+                        let result: Result = sites(closure, registered, resolved, typed, program, scratch, caller, owner, first, limit);
+                        transition result in Result::Admitted {
+                            true -> blocks_in_body(closure, registered, resolved, typed, program, scratch, caller, owner, index + 1, end),
+                            false -> result
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sites(
+        closure: @|packages|::Closure,
+        registered: bool,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        scratch: @mutable |canonical|::CanonicalPublishInput,
+        caller: u64,
+        owner: |symbols|::FileOwner,
+        index: u64,
+        end: u64
+    ) -> Result
+        requires index <= end && end <= program.insts.length
+        terminates by end - index
+    {
+        transition index == end {
+            true -> Result::Admitted,
+            false -> {
+                let inst: |ir|::LoweredInst = program.insts[index];
+                let app: u64 = inst.arg_a as u64;
+                let slot: u64 = app -| 1;
+                let result: Result = match {
+                    inst.op != |ir|::OP_BOUNDARY_CALL -> Result::Admitted,
+                    app == 0 || app > typed.boundary_count || slot >= typed.boundary_applications.length -> Result::Unresolved,
+                    _ -> {
+                        let member: u32 = typed.boundary_applications[slot].symbol;
+                        let id: u64 = |ir|::requirement_id(program, member);
+                        let position: u64 = (member as u64) -| 1;
+                        match {
+                            member == 0 || member > resolved.symbol_count -> Result::Unresolved,
+                            !|ir|::has_native_binding(program, member) && !selected(program, member, 0) -> Result::Unbacked { member: member },
+                            !registered || id == 0 -> Result::Admitted,
+                            position >= typed.boundary_owner.length -> Result::Unresolved,
+                            _ -> {
+                                scratch.name_len = 0;
+                                // A requirement has no callable body. The declaring
+                                // boundary trait owns the package identity.
+                                let interface: u32 = typed.boundary_owner[position];
+                                let name: |storage|::Name = |storage|::push_declaration_path(resolved, interface, scratch);
+                                match name.len > 0 {
+                                    true ->
+                                        check_use(
+                                            closure,
+                                            resolved,
+                                            @program.requirement_reach,
+                                            scratch,
+                                            Crossing { caller: caller, callee: member, row: id - 1 },
+                                            owner,
+                                            name.owner
+                                        ),
+                                    false -> Result::Unresolved
+                                }
+                            }
+                        }
+                    }
+                };
+                transition result in Result::Admitted {
+                    false -> result,
+                    true -> sites(closure, registered, resolved, typed, program, scratch, caller, owner, index + 1, end)
+                }
+            }
+        }
+    }
+
+    machine selected(
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        index: u64
+    ) -> bool
+        requires index <= program.boundary_provider_selection_count
+        terminates by program.boundary_provider_selection_count - index
+    {
+        transition {
+            index == program.boundary_provider_selection_count || index >= program.boundary_provider_selections.length -> false,
+            program.boundary_provider_selections[index].requirement_member != member -> selected(program, member, index + 1),
+            _ ->
+                program.boundary_provider_selections[index].provider_machine > 0 && program.boundary_provider_selections[index].provider_machine <= program.machine_count
+        }
+    }
+}
+
+machine package_key(
+    closure: @|packages|::Closure,
+    key: |provenance|::PackageKeyIdentity
+) -> |graph|::PackageKeyDigest {
+    match |provenance|::package_key_is_valid(key) {
+        true -> |graph|::PackageKeyDigest { bytes: key.digest },
+        false -> closure.root
+    }
+}
+
+// Without an exact source alias every matching registration must admit
+// this use. Never combine the grants from two aliases.
+machine check_edges(
+    closure: @|packages|::Closure,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    rows: @|ir|::ServiceRows,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    call: Crossing,
+    issuer: @|graph|::PackageKeyDigest,
+    target: @|graph|::PackageKeyDigest,
+    index: u64,
+    found: bool
+) -> Result
+    requires index <= closure.length
+    terminates by closure.length - index
+{
+    transition {
+        index == closure.length && found -> Result::Admitted,
+        index == closure.length || index >= closure.edges.length -> Result::Unresolved,
+        _ -> {
+            let edge: |graph|::PackageDependencyEdge = closure.edges[index];
+            transition {
+                !|graph|::digest_eq(@edge.requester, issuer) || !|graph|::digest_eq(@edge.target, target) ->
+                    check_edges(closure, resolved, rows, scratch, call, issuer, target, index + 1, found),
+                _ -> {
+                    let result: Result = services(closure, resolved, rows, scratch, call, index, edge.alias_offset, 0);
+                    transition result in Result::Admitted {
+                        false -> result,
+                        true -> check_edges(closure, resolved, rows, scratch, call, issuer, target, index + 1, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine services(
+    closure: @|packages|::Closure,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    rows: @|ir|::ServiceRows,
+    scratch: @mutable |canonical|::CanonicalPublishInput,
+    call: Crossing,
+    edge: u64,
+    alias_offset: u64,
+    index: u64
+) -> Result
+    requires index <= |ir|::MAX_SERVICE_REACH
+    terminates by |ir|::MAX_SERVICE_REACH - index
+{
+    let slot: u64 = call.row;
+    let position: u64 = slot *| |ir|::MAX_SERVICE_REACH +| index;
+    transition {
+        slot >= rows.counts.length -> Result::Unresolved,
+        index == rows.counts[slot] -> Result::Admitted,
+        index == |ir|::MAX_SERVICE_REACH || position >= rows.symbols.length -> Result::Unresolved,
+        _ -> {
+            let symbol: u64 = rows.symbols[position];
+            transition {
+                symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
+                _ -> {
+                    scratch.name_len = 0;
+                    let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
+                    let end: u64 = name.start +| name.len;
+                    transition {
+                        name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
+                        !permits(closure, alias_offset, @scratch.name_pool[name.start..end], 0) ->
+                            Result::Exceeded {
+                                edge: edge,
+                                service: symbol as u32,
+                                caller: call.caller,
+                                callee: call.callee
+                            },
+                        _ -> services(closure, resolved, rows, scratch, call, edge, alias_offset, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine permits(
+    closure: @|packages|::Closure,
+    offset: u64,
+    service: @[u8],
+    index: u64
+) -> bool
+    requires index <= closure.ceilings.count
+    terminates by closure.ceilings.count - index
+{
+    transition {
+        index == closure.ceilings.count || index >= closure.ceilings.services.length -> false,
+        closure.ceilings.services[index].bound && closure.ceilings.services[index].alias_offset == offset && |views|::view_bytes_equal(@closure.ceilings.names[..], closure.ceilings.services[index].name, service) ->
+            true,
+        _ -> permits(closure, offset, service, index + 1)
+    }
+}

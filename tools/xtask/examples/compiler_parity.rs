@@ -824,6 +824,107 @@ machine build(builder: @mutable BuildPlan) {
             total += 1;
             failures += calls(&app, cli, "build.omg", false);
         }
+        // Only the selected export determines this use's reach. An
+        // unrelated service on the very same edge grants nothing.
+        let case = dir.join("dependency-reach");
+        fs::create_dir_all(case.join("leaf")).unwrap();
+        fs::write(
+            case.join("leaf/build.omg"),
+            r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "leaf" };
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            case.join("leaf/main.omg"),
+            r#"use {omega}/language/core/process/process_exit.omg;
+public machine live() -> u64 reaches |process_exit|::ProcessExit { 1u64 }
+public machine pure() -> u64 { 1u64 }
+"#,
+        )
+        .unwrap();
+        for (name, ceiling, live, allowed) in [
+            (
+                "allowed",
+                Some(("process/process_exit", "ProcessExit")),
+                true,
+                true,
+            ),
+            ("missing", None, true, false),
+            (
+                "other",
+                Some(("authority/process_authority", "StandardOutput")),
+                true,
+                false,
+            ),
+            ("unused", None, false, true),
+        ] {
+            let (service_import, registration) = match ceiling {
+                Some((path, service)) => (
+                    format!("use {{omega}}/language/core/{path}.omg as api;"),
+                    format!(
+                        r#"let services: [BoundaryServiceReference; 1] = [Build::service::<|api|::{service}>(builder)];
+    _ = |dependency|::add(builder, leaf, @services[..]);"#
+                    ),
+                ),
+                None => (
+                    String::new(),
+                    "_ = Build::dependency(builder, leaf);".into(),
+                ),
+            };
+            let build = format!(
+                r#"use entry.omg as app;
+use {{omega}}/build/dependency.omg;
+{service_import}
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "probe" }};
+    let leaf: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../leaf" }});
+    {registration}
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}}"#
+            );
+            let (import, reach, callee) = if live {
+                (
+                    "use {omega}/language/core/process/process_exit.omg;",
+                    " reaches |process_exit|::ProcessExit",
+                    "live",
+                )
+            } else {
+                ("", "", "pure")
+            };
+            let entry = format!(
+                r#"use {{leaf}}/main.omg;
+{import}
+public machine start(){reach} crashes? Trap {{
+    transition |main|::{callee}() == 1u64 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}"#
+            );
+            for (index, cli) in compilers.iter().enumerate() {
+                let app = case.join(format!("{name}-{index}"));
+                fs::create_dir(&app).unwrap();
+                fs::write(app.join("build.omg"), &build).unwrap();
+                fs::write(app.join("entry.omg"), &entry).unwrap();
+                total += 1;
+                let result = run(
+                    &app,
+                    cli,
+                    &["--check", "--target", "linux_x86_64", "build.omg"],
+                );
+                let matched = if allowed {
+                    result.status.success()
+                } else {
+                    result.status.code() == Some(1)
+                        && message(&result).contains("dependency `leaf` exceeds its reach ceiling with service `ProcessExit`")
+                };
+                if !matched {
+                    eprintln!("{cli:?} dependency reach {name} got {result:?}");
+                    failures += 1;
+                }
+            }
+        }
         println!("{}/{total} closed package checks passed", total - failures);
         failures
     }

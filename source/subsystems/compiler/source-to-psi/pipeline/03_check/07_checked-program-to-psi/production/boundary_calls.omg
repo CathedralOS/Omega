@@ -50,7 +50,7 @@ machine find(
 }
 
 // A service and its requirements share the declaring file's package.
-machine service_name(
+public machine service_name(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     key: [u8; 32],

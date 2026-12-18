@@ -324,7 +324,6 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
     check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
     check(!buffers.packages.requires_admission);
-    check(!buffers.packages.requires_empty_reach);
     buffers.host.roots.descriptions = 1;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
     check(buffers.packages.requires_admission);
@@ -334,8 +333,8 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
     buffers.host.roots.issued = 2;
     buffers.host.roots.consumed = 2;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
-    check(!buffers.packages.requires_admission && buffers.packages.requires_empty_reach);
-    // A later issuer with no ceiling must not erase the obligation.
+    check(!buffers.packages.requires_admission);
+    // A later issuer without a ceiling is independently checked.
     buffers.host.roots.issued = 0;
     buffers.host.roots.consumed = 0;
     buffers.host.roots.service_count = 0;
@@ -343,7 +342,7 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
     buffers.host.roots.option_count = 0;
     buffers.host.dependencies[0].service_count = 0;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, true);
-    check(!buffers.packages.requires_admission && buffers.packages.requires_empty_reach);
+    check(!buffers.packages.requires_admission);
     buffers.host.roots.issued = 2;
     buffers.host.roots.consumed = 2;
     buffers.host.roots.service_count = 1;
@@ -354,7 +353,6 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);
     check(buffers.packages.requires_admission);
     |closure|::reset(@mutable buffers.packages);
-    check(!buffers.packages.requires_empty_reach);
     buffers.host.dependencies[0].service_start = 0;
     buffers.host.dependencies[0].deferred_count = 1;
     |closure|::retain_requests(@mutable buffers.packages, @buffers.host, false);

@@ -42,10 +42,6 @@ public data Location [copy] {
 public data Closure {
     status: Status;
     requires_admission: bool;
-    // Child service identities expire with their issuer. They confer
-    // no authority. Only a Product with empty reach can satisfy every
-    // such edge without consulting the issuer's service catalog.
-    requires_empty_reach: bool;
     // Accounted root selections may enter declaration checking only.
     pending_providers: u64;
     ceilings: |ceilings|::Table;
@@ -71,7 +67,6 @@ public machine reset(
 ) {
     result.status = Status::Pending;
     result.requires_admission = false;
-    result.requires_empty_reach = false;
     result.pending_providers = 0;
     result.ceilings.count = 0;
     result.ceilings.used = 0;
@@ -146,7 +141,6 @@ machine retain_requests_scoped(
         || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || !tickets_ok || (!reflected && (described != 0
         || services != 0 || host.roots.option_count != 0)) || host.roots.deferred_count != 0 || !unsafe_ok || count > host.dependencies.length
         || !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, 0);
-    result.requires_empty_reach = result.requires_empty_reach || (!application && reflected);
 
     match !result.requires_admission {
         true -> {
