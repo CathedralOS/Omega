@@ -1,0 +1,16 @@
+public boundary trait Disk {}
+
+public boundary trait PolicyLookup {
+    machine inspect(value: @u32 in Wrapping) -> u8
+        reaches Disk;
+}
+
+public LocalPolicyLookup satisfies PolicyLookup {
+    machine inspect(value: @u32 in Wrapping) -> u8
+        reaches Disk
+    {
+        42
+    }
+}
+
+machine main() -> u8 { 42 }

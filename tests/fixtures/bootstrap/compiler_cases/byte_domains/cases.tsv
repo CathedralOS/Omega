@@ -30,3 +30,8 @@ mutable-bypass	refuse	2
 branch-only	refuse	2	0	path as +
 hidden	refuse	2
 lookalike	refuse	2
+service-path	exit	42
+service-mismatch	refuse	1	0	path: @[u8])
+trait-path	exit	42
+trait-mismatch	refuse	1	0	path: @[u8])
+service-unsupported-domain	refuse	2

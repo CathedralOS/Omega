@@ -247,6 +247,13 @@ machine OmegaScalarCompiler::required_signature_parameter(@mutable self, source:
         transition kind {
             OmegaTypeReferenceKind::Named -> self.reference_carrier(source, node)
             OmegaTypeReferenceKind::Slice -> self.reference_carrier(source, node)
+            OmegaTypeReferenceKind::Constrained -> byte_domain(self.reference_carrier(source, node))
+            _ -> 0
+        }
+    }
+    machine byte_domain(carrier: i32) {
+        transition omega_byte_domain_type(carrier) {
+            1 -> carrier
             _ -> 0
         }
     }
