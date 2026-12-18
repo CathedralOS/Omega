@@ -38,47 +38,49 @@ pub(super) fn sequence_bytes(arch: Architecture, rows: &[SelectedInstruction]) -
 pub(super) fn encoded_bytes(arch: Architecture, instruction: &SelectedInstruction) -> Option<u32> {
     // Pure DAG rows have no ABI operands. Use the same baseline environment
     // on every host, including when comparing two targets in one process.
-    let (target, names) = match arch {
-        Architecture::X86_64 => (NativeTarget::linux_x64(), ["rax", "rcx", "rdx", "rbx"]),
-        Architecture::Aarch64 => (NativeTarget::linux_arm64(), ["x0", "x1", "x2", "x3"]),
+    let (target, names, vector_names) = match arch {
+        Architecture::X86_64 => (
+            NativeTarget::linux_x64(),
+            ["rax", "rcx", "rdx", "rbx"],
+            ["xmm0", "xmm1", "xmm2", "xmm3"],
+        ),
+        Architecture::Aarch64 => (
+            NativeTarget::linux_arm64(),
+            ["x0", "x1", "x2", "x3"],
+            ["q0", "q1", "q2", "q3"],
+        ),
         Architecture::Alpha
         | Architecture::Riscv64
         | Architecture::Wasm32
         | Architecture::Wasm64 => return None,
     };
-    let environment = baseline_target_register_environment(target).ok()?;
-    let physical = environment.physical();
     let operands = &instruction.operands;
+    if operands.len() > 4 {
+        return None;
+    }
     let (result, inputs) = operands.split_last()?;
     if result.access != RegisterOperandAccess::Def
         || inputs.iter().any(|input| {
             input.access != RegisterOperandAccess::Use
                 || input.virtual_register == result.virtual_register
         })
+        || operands.iter().enumerate().any(|(index, operand)| {
+            usize::from(operand.operand) != index
+                || operand.fixed_view.is_some()
+                || operand.tied_to.is_some()
+        })
     {
         return None;
     }
+    let environment = baseline_target_register_environment(target).ok()?;
+    let physical = environment.physical();
     let mut views = [RegisterViewId(0); 4];
     let views = views.get_mut(..operands.len())?;
     for (index, operand) in operands.iter().enumerate() {
-        if usize::from(operand.operand) != index
-            || operand.fixed_view.is_some()
-            || operand.tied_to.is_some()
-        {
-            return None;
-        }
         let slot = operands[..index]
             .iter()
             .position(|earlier| earlier.virtual_register == operand.virtual_register)
             .unwrap_or(index);
-        let vector_names = match arch {
-            Architecture::X86_64 => ["xmm0", "xmm1", "xmm2", "xmm3"],
-            Architecture::Aarch64 => ["q0", "q1", "q2", "q3"],
-            Architecture::Alpha
-            | Architecture::Riscv64
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => return None,
-        };
         let class = physical.model().class(operand.class)?;
         let view = [names[slot], vector_names[slot]]
             .into_iter()
@@ -302,6 +304,7 @@ mod tests {
         let target = NativeTarget::linux_x64();
         let mut product = selected(target, ENode::Mul(EClassId(0), EClassId(1)));
         assert_eq!(encoded_bytes(Architecture::Alpha, &product), None);
+        assert_eq!(encoded_bytes(Architecture::Riscv64, &product), None);
         assert_eq!(encoded_bytes(Architecture::Wasm32, &product), None);
         product.operands[2].tied_to = Some(0);
         assert_eq!(encoded_bytes(target.architecture, &product), None);

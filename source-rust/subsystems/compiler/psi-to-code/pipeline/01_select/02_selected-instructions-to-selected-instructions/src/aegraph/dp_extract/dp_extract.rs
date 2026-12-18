@@ -1378,4 +1378,14 @@ mod tests {
         .unwrap();
         assert_eq!(route, Ok(None));
     }
+
+    #[test]
+    fn riscv64_cost_model_uses_generic_table_without_simd_pricing() {
+        let model = TargetCostModel::for_architecture(Architecture::Riscv64);
+        assert_eq!(model.arch, Architecture::Riscv64);
+        assert!(!model.prices_simd());
+        assert_eq!(model.const_materialize_cost(0), 1);
+        assert_eq!(model.const_materialize_cost(u64::MAX), 1);
+        assert_eq!(model.table.madd.latency, 3);
+    }
 }

@@ -66,8 +66,14 @@ public machine test_isa_cost_tables_const_materialize_and_sethi_ullman(
 {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
+    let rv64: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_RISCV64);
+    let alpha: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_ALPHA);
     require_true(m4.target_reg_budget == 24u16 && m4.table.madd.latency == 3u32);
     require_true(zen4.target_reg_budget == 12u16 && zen4.table.madd.latency == 4u32);
+    require_true(rv64.target_reg_budget == 16u16 && rv64.table.madd.latency == 3u32 && !|sm|::simd_prices_simd(rv64));
+    require_true(alpha.target_reg_budget == 16u16 && !|sm|::simd_prices_simd(alpha));
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_RISCV64, 1229782938247303441u64) == 1u32);
+    require_true(|cm|::const_materialize_cost(|cm|::ARCH_ALPHA, 1229782938247303441u64) == 1u32);
 
     // AArch64 const_materialize_cost: 0 -> 1, 0x1234 -> 1, -2 (inverted has 1 chunk) -> 1, 4 distinct chunks -> 4
     require_true(|cm|::const_materialize_cost(|cm|::ARCH_AARCH64, 0u64) == 1u32);
@@ -2053,6 +2059,22 @@ public machine test_byte_cost_baseline_key_and_operand_binding(
         @vector_views[..]
     );
     require_true(!bound_wasm.valid);
+
+    let bound_rv64: |bc|::BaselineViewsResult = |bc|::bind_baseline_operand_views(
+        |bc|::BYTE_COST_ARCH_RISCV64,
+        @ops_repeat[..],
+        @scalar_views[..],
+        @vector_views[..]
+    );
+    require_true(!bound_rv64.valid);
+
+    let bound_alpha: |bc|::BaselineViewsResult = |bc|::bind_baseline_operand_views(
+        |bc|::BYTE_COST_ARCH_ALPHA,
+        @ops_repeat[..],
+        @scalar_views[..],
+        @vector_views[..]
+    );
+    require_true(!bound_alpha.valid);
 
     let ops_tied: [|bc|::OperandBindingSpec; 2] = [
         |bc|::OperandBindingSpec {
