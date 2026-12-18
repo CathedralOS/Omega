@@ -1155,3 +1155,140 @@ public machine test_unbounded_subject_csr_walk_and_fail_closed()
     assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable short_states[..], @mutable stack[..]) == |sw|::WALK_ERR_INVALID_GRAPH);
     assert_true(|entry|::validate_subject_csr_walk_with_scratch(48u64, 0u64, @ranges[..], @targets[..], @mutable states[..], @mutable short_stack[..]) == |sw|::WALK_ERR_INVALID_GRAPH);
 }
+
+machine fill_forty_pins_and_entries(
+    accepted: @mutable [u64],
+    updates: @mutable [u64],
+    entries: @mutable [|gpp|::AcceptedGitEntry],
+    idx: u64
+)
+    requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            accepted[idx] = 100u64 + idx;
+            updates[idx] = 139u64 - idx;
+            entries[idx] = |gpp|::AcceptedGitEntry {
+                is_git_request: true,
+                locator_id: 500u64 + idx,
+                revision_id: 600u64 + idx,
+                resolution_is_git: true,
+                commit_id: 7000u64 + idx,
+                tree_id: 8000u64 + idx
+            };
+            fill_forty_pins_and_entries(accepted, updates, entries, idx + 1u64)
+        }
+    }
+}
+
+machine fill_forty_subject_and_catalog(
+    pkgs: @mutable [|sv|::SubjectPackageRow],
+    edges: @mutable [|sv|::SubjectEdgeRow],
+    cat_rows: @mutable [|sv|::CatalogDependencyRow],
+    idx: u64
+)
+    requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cat_rows.length && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx == 40u64 {
+        true -> {},
+        false -> {
+            let k: u64 = (idx + 1u64) * 10u64;
+            pkgs[idx] = |sv|::SubjectPackageRow {
+                key_id: k,
+                product_authored_count: 1u64,
+                build_authored_count: 0u64
+            };
+            edges[idx] = |sv|::SubjectEdgeRow {
+                requester_key: k,
+                purpose: 0u64,
+                dependency_index: 0u64,
+                alias_id: 2000u64 + idx
+            };
+            cat_rows[idx] = |sv|::CatalogDependencyRow {
+                observer_id: 1u64,
+                has_preparation: true,
+                preparation_ordinal: 0u64,
+                successor_id: 99u64,
+                purpose: 1u64,
+                ordinal: idx,
+                provider_packages: 1u64,
+                provider_requests: 1u64
+            };
+            fill_forty_subject_and_catalog(pkgs, edges, cat_rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_pins_subject_and_catalog_validation()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+{
+    // 1. 40 accepted packages, 40 reverse-ordered updates, and 40 accepted git entries (> legacy cap 16).
+    mutable accepted: [u64; 40];
+    mutable updates: [u64; 40];
+    mutable entries: [|gpp|::AcceptedGitEntry; 40];
+    fill_forty_pins_and_entries(@mutable accepted[..], @mutable updates[..], @mutable entries[..], 0u64);
+
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |gpp|::UPD_OK);
+    // Duplicate at tail index 39 fails closed with UPD_ERR_DUPLICATE_PACKAGE.
+    updates[39u64] = updates[0u64];
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |gpp|::UPD_ERR_DUPLICATE_PACKAGE);
+    // Unknown package takes precedence over duplicate.
+    updates[38u64] = 9999u64;
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 40u64, @updates[..], 40u64) == |gpp|::UPD_ERR_UNKNOWN_PACKAGE);
+    // Over-length count fails closed with UPD_ERR_CAPACITY.
+    assert_true(|entry|::validate_git_pin_updates_in_slice(@accepted[..], 41u64, @updates[..], 40u64) == |gpp|::UPD_ERR_CAPACITY);
+
+    // Resolve entry 38 (past cap 16) -> PIN_RES_EXACT_PINNED.
+    let pinned: |gpp|::GitPinOutcome = |entry|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @accepted[..],
+        40u64,
+        @entries[..],
+        40u64,
+        999u64,
+        538u64,
+        638u64,
+        false,
+        0u64
+    );
+    assert_true(pinned.status == |gpp|::PIN_RES_EXACT_PINNED && pinned.commit_id == 7038u64 && pinned.tree_id == 8038u64);
+    // Lineage 139 in update_lineages (index 39 > 16) triggers refresh float.
+    let refreshed: |gpp|::GitPinOutcome = |entry|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @accepted[..],
+        40u64,
+        @entries[..],
+        40u64,
+        139u64,
+        538u64,
+        638u64,
+        false,
+        0u64
+    );
+    assert_true(refreshed.status == |gpp|::PIN_RES_NONE_FLOAT);
+
+    // 2. 40 subject packages, 40 edges, and 40 catalog rows (> legacy 8/16/32 caps).
+    mutable pkgs: [|sv|::SubjectPackageRow; 40];
+    mutable edges: [|sv|::SubjectEdgeRow; 40];
+    mutable cat_rows: [|sv|::CatalogDependencyRow; 40];
+    fill_forty_subject_and_catalog(@mutable pkgs[..], @mutable edges[..], @mutable cat_rows[..], 0u64);
+
+    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |sv|::SUBJ_OK);
+    // Out-of-order package at index 39 fails closed with SUBJ_ERR_PKG_ORDER.
+    pkgs[39u64].key_id = pkgs[38u64].key_id;
+    assert_true(|entry|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 40u64, @edges[..], 40u64, 100u64, 100u64) == |sv|::SUBJ_ERR_PKG_ORDER);
+    pkgs[39u64].key_id = 400u64;
+
+    // 40 catalog preparation rows pass when successor matches, and fail closed on tail conflict.
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@cat_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |sv|::CAT_OK);
+    cat_rows[39u64].successor_id = 100u64;
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@cat_rows[..], 40u64, 1u64, 1u64, 200u64, 200u64) == |sv|::CAT_ERR_SUCCESSOR_CONFLICT);
+}
