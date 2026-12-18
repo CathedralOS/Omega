@@ -977,3 +977,613 @@ public machine test_wired_compilation_sibling_modules()
     require_true(|comp_ep|::compilation_mathematics_bit_mask(4u64) == 16u64);
     require_true(|comp_ep|::compilation_mathematics_bit_mask(64u64) == 0u64);
 }
+
+machine fill_bool_slice_step(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    match idx == dst.length {
+        true -> {},
+        false -> {
+            dst[idx] = val;
+            fill_bool_slice_step(dst, val, idx + 1u64)
+        }
+    }
+}
+
+machine init_scalar_chain_step(
+    nodes: @mutable [|idt|::ScalarTermNode],
+    node_args: @mutable [u64],
+    decl: |idt|::ClauseDeclaration,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= nodes.length
+    requires count <= node_args.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    nodes[idx] = |idt|::ScalarTermNode {
+                        kind: |idt|::SCALAR_LITERAL,
+                        scalar_type: 64u64,
+                        value_id: 0u64,
+                        decl: decl,
+                        arg_start: 0u64,
+                        arg_count: 0u64
+                    };
+                },
+                false -> {
+                    node_args[idx] = idx - 1u64;
+                    nodes[idx] = |idt|::ScalarTermNode {
+                        kind: |idt|::SCALAR_DECL_APP,
+                        scalar_type: 64u64,
+                        value_id: 0u64,
+                        decl: decl,
+                        arg_start: idx,
+                        arg_count: 1u64
+                    };
+                }
+            };
+            init_scalar_chain_step(nodes, node_args, decl, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_clause_chain_step(
+    values: @mutable [|idt|::ClauseValue],
+    args: @mutable [u64],
+    carrier: |idt|::ClauseCarrier,
+    decl: |idt|::ClauseDeclaration,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= values.length
+    requires count <= args.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            match idx == 0u64 {
+                true -> {
+                    values[idx] = |idt|::ClauseValue {
+                        carrier: carrier,
+                        op_kind: |idt|::OP_INPUT,
+                        scalar_node: 0u64,
+                        decl: decl,
+                        case_id: 0u64,
+                        subject: 0u64,
+                        arg_start: 0u64,
+                        arg_count: 0u64,
+                        input_root: 10u64,
+                        input_has_path: false,
+                        formal_pos: 0u64
+                    };
+                },
+                false -> {
+                    args[idx] = idx - 1u64;
+                    values[idx] = |idt|::ClauseValue {
+                        carrier: carrier,
+                        op_kind: |idt|::OP_APPLICATION,
+                        scalar_node: 0u64,
+                        decl: decl,
+                        case_id: 0u64,
+                        subject: 0u64,
+                        arg_start: idx,
+                        arg_count: 1u64,
+                        input_root: 0u64,
+                        input_has_path: false,
+                        formal_pos: 0u64
+                    };
+                }
+            };
+            init_clause_chain_step(values, args, carrier, decl, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_law_inputs_step(
+    structural_params: @mutable [u64],
+    scalar_params: @mutable [u64],
+    nodes: @mutable [|idt|::ScalarTermNode],
+    values: @mutable [|idt|::ClauseValue],
+    decl: |idt|::ClauseDeclaration,
+    carrier: |idt|::ClauseCarrier,
+    idx: u64
+)
+    requires idx <= 72u64
+    requires structural_params.length >= 36u64
+    requires scalar_params.length >= 72u64
+    requires nodes.length >= 72u64
+    requires values.length >= 72u64
+    terminates by 72u64 - idx
+{
+    match idx == 72u64 {
+        true -> {},
+        false -> {
+            scalar_params[idx] = 1000u64 + idx;
+            nodes[idx] = |idt|::ScalarTermNode {
+                kind: |idt|::SCALAR_VALUE,
+                scalar_type: 64u64,
+                value_id: 1000u64 + idx,
+                decl: decl,
+                arg_start: 0u64,
+                arg_count: 0u64
+            };
+            match idx < 36u64 {
+                true -> {
+                    structural_params[idx] = 500u64 + idx;
+                    values[idx] = |idt|::ClauseValue {
+                        carrier: carrier,
+                        op_kind: |idt|::OP_INPUT,
+                        scalar_node: 0u64,
+                        decl: decl,
+                        case_id: 0u64,
+                        subject: 0u64,
+                        arg_start: 0u64,
+                        arg_count: 0u64,
+                        input_root: 500u64 + idx,
+                        input_has_path: false,
+                        formal_pos: 0u64
+                    };
+                },
+                false -> {
+                    // Mention the upper 36 scalar params (indices 36..71, crossing the 64-bit mask boundary).
+                    values[idx] = |idt|::ClauseValue {
+                        carrier: carrier,
+                        op_kind: |idt|::OP_SCALAR,
+                        scalar_node: idx,
+                        decl: decl,
+                        case_id: 0u64,
+                        subject: 0u64,
+                        arg_start: 0u64,
+                        arg_count: 0u64,
+                        input_root: 0u64,
+                        input_has_path: false,
+                        formal_pos: 0u64
+                    };
+                }
+            };
+            init_law_inputs_step(structural_params, scalar_params, nodes, values, decl, carrier, idx + 1u64)
+        }
+    }
+}
+
+machine init_wide_domains_step(
+    domains: @mutable [|idt|::ClauseCarrier],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 1024u64
+    requires count <= domains.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            domains[idx] = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 100u64 + idx };
+            init_wide_domains_step(domains, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_many_contracts_step(
+    binding_instances: @mutable [u64],
+    contracts: @mutable [|idt|::LawContractSpec],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 1024u64
+    requires count <= binding_instances.length
+    requires count <= contracts.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            let inst_id: u64 = 200u64 + idx;
+            binding_instances[idx] = inst_id;
+            contracts[idx] = |idt|::LawContractSpec {
+                instance: inst_id,
+                requires_count: 0u64,
+                structural_start: 0u64,
+                structural_count: 1u64,
+                scalar_param_start: 0u64,
+                scalar_param_count: 0u64,
+                ensures_start: 0u64,
+                ensures_count: 1u64
+            };
+            init_many_contracts_step(binding_instances, contracts, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_identity_tables_unbounded_slice_flattening_and_mentions()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    let decl_step: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
+        kind: |idt|::DECL_SOURCE,
+        decl_id: 21u64,
+        has_supplier: true,
+        supplier: 1u64
+    };
+    let scalar_u64: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 64u64 };
+
+    // 1. mentions_value_slice beyond old 128-node / 64-stack caps with dirty visited scratch.
+    mutable nodes: [|idt|::ScalarTermNode; 140];
+    mutable node_args: [u64; 140];
+    init_scalar_chain_step(@mutable nodes[..], @mutable node_args[..], decl_step, 140u64, 0u64);
+
+    mutable m_stack: [u64; 140];
+    mutable m_visited: [bool; 140];
+    fill_bool_slice_step(@mutable m_visited[..], true, 0u64);
+    require_true(!|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
+
+    // Fail-closed negative twin: undersized visited scratch must return true.
+    mutable small_visited: [bool; 100];
+    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable small_visited[..]));
+
+    // Flip leaf to SCALAR_VALUE -> must report true even with dirty visited scratch.
+    nodes[0u64] = |idt|::ScalarTermNode {
+        kind: |idt|::SCALAR_VALUE,
+        scalar_type: 64u64,
+        value_id: 99u64,
+        decl: decl_step,
+        arg_start: 0u64,
+        arg_count: 0u64
+    };
+    fill_bool_slice_step(@mutable m_visited[..], true, 0u64);
+    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 139u64, @mutable m_stack[..], @mutable m_visited[..]));
+
+    // 2. flatten_identity_slice beyond old 64-slot cap with dirty remap_present.
+    mutable in_values: [|idt|::ClauseValue; 72];
+    mutable in_args: [u64; 72];
+    init_clause_chain_step(@mutable in_values[..], @mutable in_args[..], scalar_u64, decl_step, 72u64, 0u64);
+
+    mutable out_values: [|idt|::ClauseValue; 160];
+    mutable out_args: [u64; 160];
+    mutable remap_present: [bool; 80];
+    mutable remap_pos: [u64; 80];
+    mutable frame_slot: [u64; 80];
+    mutable frame_next_arg: [u64; 80];
+    mutable scalar_frame_node: [u64; 48];
+    mutable scalar_frame_next_arg: [u64; 48];
+    mutable scalar_frame_buf_base: [u64; 48];
+    mutable scalar_arg_buf: [u64; 160];
+    fill_bool_slice_step(@mutable remap_present[..], true, 0u64);
+
+    let big_span: |idt|::ClauseIdentitySpan = |idt|::ClauseIdentitySpan {
+        value_start: 0u64,
+        value_count: 72u64,
+        left: 71u64,
+        right: 0u64,
+        is_float_meaning: false
+    };
+    let flat_big: |idt|::FlattenResult = |idt|::flatten_identity_slice(
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        big_span,
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
+    );
+    require_true(flat_big.ok);
+    require_true(flat_big.value_count == 72u64);
+    require_true(flat_big.left == 71u64);
+    require_true(flat_big.right == 0u64);
+
+    // Fail-closed negative twin: undersized remap_present rejects 72-slot span.
+    mutable small_remap_present: [bool; 64];
+    let flat_too_small: |idt|::FlattenResult = |idt|::flatten_identity_slice(
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        big_span,
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64,
+        @mutable small_remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
+    );
+    require_true(!flat_too_small.ok);
+
+    // 3. Deep scalar term (>32 frames) lowered via identity_from_proposition_slice.
+    let prop_deep_scalar: |idt|::PropositionRecord = |idt|::PropositionRecord {
+        kind: |idt|::PROP_EQUAL,
+        identity: big_span,
+        left_scalar: 39u64,
+        right_scalar: 0u64
+    };
+    let flat_deep: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
+        prop_deep_scalar,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
+    );
+    require_true(flat_deep.ok);
+    require_true(flat_deep.value_count == 41u64);
+
+    // Fail-closed negative twin: 32-frame scalar stack rejects 40-deep scalar term.
+    mutable small_scalar_frames: [u64; 32];
+    let flat_deep_small: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
+        prop_deep_scalar,
+        @in_values[..],
+        @in_args[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_values[..],
+        @mutable out_args[..],
+        0u64,
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable small_scalar_frames[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
+    );
+    require_true(!flat_deep_small.ok);
+}
+
+public machine test_identity_tables_unbounded_slice_laws_and_table()
+    satisfies Stage05CompilationTests::run
+    crashes? Trap
+{
+    let decl_op: |idt|::ClauseDeclaration = |idt|::ClauseDeclaration {
+        kind: |idt|::DECL_SOURCE,
+        decl_id: 77u64,
+        has_supplier: true,
+        supplier: 1u64
+    };
+    let scalar_u64: |idt|::ClauseCarrier = |idt|::ClauseCarrier { kind: |idt|::CARRIER_SCALAR, id: 64u64 };
+
+    // 1. build_law_over_values_slice with 36 structural + 36 named scalars out of 72 scalar params
+    //    (exceeding the old 64-bit mask and 32-entry structural/named caps) with dirty scratch.
+    mutable structural_params: [u64; 36];
+    mutable scalar_params: [u64; 72];
+    mutable nodes: [|idt|::ScalarTermNode; 72];
+    mutable node_args: [u64; 1];
+    mutable law_values: [|idt|::ClauseValue; 72];
+    init_law_inputs_step(@mutable structural_params[..], @mutable scalar_params[..], @mutable nodes[..], @mutable law_values[..], decl_op, scalar_u64, 0u64);
+
+    let big_contract: |idt|::LawContractSpec = |idt|::LawContractSpec {
+        instance: 900u64,
+        requires_count: 0u64,
+        structural_start: 0u64,
+        structural_count: 36u64,
+        scalar_param_start: 0u64,
+        scalar_param_count: 72u64,
+        ensures_start: 0u64,
+        ensures_count: 0u64
+    };
+    mutable out_formals: [|idt|::ClauseCarrier; 80];
+    mutable mentioned_flags: [bool; 72];
+    mutable named_scalars: [u64; 40];
+    mutable formal_present: [bool; 80];
+    mutable formal_carriers: [|idt|::ClauseCarrier; 80];
+    mutable mentions_stack: [u64; 80];
+    mutable mentions_visited: [bool; 80];
+
+    // Fail-closed negative twin: undersized named_scalars (35 < 36) must fail closed without dropping.
+    mutable small_named: [u64; 35];
+    let bad_law: |idt|::BuildLawOut = |idt|::build_law_over_values_slice(
+        big_contract,
+        @structural_params[..],
+        @scalar_params[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable law_values[..],
+        0u64,
+        72u64,
+        @mutable out_formals[..],
+        0u64,
+        @mutable mentioned_flags[..],
+        @mutable small_named[..],
+        @mutable formal_present[..],
+        @mutable formal_carriers[..],
+        @mutable mentions_stack[..],
+        @mutable mentions_visited[..]
+    );
+    require_true(!bad_law.ok);
+
+    // Positive test with dirty boolean scratch pre-filled to true.
+    fill_bool_slice_step(@mutable mentioned_flags[..], true, 0u64);
+    fill_bool_slice_step(@mutable formal_present[..], true, 0u64);
+    let ok_law: |idt|::BuildLawOut = |idt|::build_law_over_values_slice(
+        big_contract,
+        @structural_params[..],
+        @scalar_params[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable law_values[..],
+        0u64,
+        72u64,
+        @mutable out_formals[..],
+        0u64,
+        @mutable mentioned_flags[..],
+        @mutable named_scalars[..],
+        @mutable formal_present[..],
+        @mutable formal_carriers[..],
+        @mutable mentions_stack[..],
+        @mutable mentions_visited[..]
+    );
+    require_true(ok_law.ok);
+    require_true(ok_law.formal_count == 72u64);
+    require_true(law_values[71u64].op_kind == |idt|::OP_FORMAL);
+    require_true(law_values[71u64].formal_pos == 71u64);
+
+    // 2. build_identity_table_of_form_slice with 70 instance-supplier pairs (>64)
+    //    and a 20-domain forwarded operation (>16 domains, no silent truncation).
+    mutable bindings: [|idt|::StaticBindingSpec; 1];
+    bindings[0u64] = |idt|::StaticBindingSpec {
+        parameter: 1u64,
+        applied_start: 0u64,
+        applied_count: 1u64,
+        instance_start: 0u64,
+        instance_count: 70u64
+    };
+    mutable applied_ops: [|idt|::IdentityOperation; 1];
+    applied_ops[0u64] = |idt|::IdentityOperation {
+        decl: decl_op,
+        domain_start: 0u64,
+        domain_count: 20u64,
+        result: scalar_u64
+    };
+    mutable applied_domains: [|idt|::ClauseCarrier; 20];
+    init_wide_domains_step(@mutable applied_domains[..], 20u64, 0u64);
+
+    mutable binding_instances: [u64; 70];
+    mutable contracts: [|idt|::LawContractSpec; 70];
+    init_many_contracts_step(@mutable binding_instances[..], @mutable contracts[..], 70u64, 0u64);
+
+    mutable forwards: [|idt|::ForwardedBinderSpec; 1];
+    forwards[0u64] = |idt|::ForwardedBinderSpec { from_supplier: 1u64, to_supplier: 2u64 };
+
+    mutable one_struct_param: [u64; 1];
+    one_struct_param[0u64] = 500u64;
+    mutable in_vals: [|idt|::ClauseValue; 1];
+    in_vals[0u64] = |idt|::ClauseValue {
+        carrier: scalar_u64,
+        op_kind: |idt|::OP_INPUT,
+        scalar_node: 0u64,
+        decl: decl_op,
+        case_id: 0u64,
+        subject: 0u64,
+        arg_start: 0u64,
+        arg_count: 0u64,
+        input_root: 500u64,
+        input_has_path: false,
+        formal_pos: 0u64
+    };
+    mutable in_args_tbl: [u64; 1];
+    mutable ensures: [|idt|::PropositionRecord; 1];
+    ensures [0u64] = |idt|::PropositionRecord {
+        kind: |idt|::PROP_DECL_IDENTITY,
+        identity: |idt|::ClauseIdentitySpan {
+            value_start: 0u64,
+            value_count: 1u64,
+            left: 0u64,
+            right: 0u64,
+            is_float_meaning: false
+        },
+        left_scalar: 0u64,
+        right_scalar: 0u64
+    };
+
+    mutable out_suppliers: [u64; 8];
+    mutable out_carriers: [|idt|::ClauseCarrier; 32];
+    mutable out_ops: [|idt|::IdentityOperation; 8];
+    mutable out_op_domains: [|idt|::ClauseCarrier; 64];
+    mutable out_laws: [|idt|::IdentityLaw; 80];
+    mutable out_law_formals: [|idt|::ClauseCarrier; 80];
+    mutable out_law_values: [|idt|::ClauseValue; 80];
+    mutable out_law_args: [u64; 80];
+
+    mutable pairs: [|idt|::InstanceSupplierPair; 72];
+    mutable remap_present: [bool; 8];
+    mutable remap_pos: [u64; 8];
+    mutable frame_slot: [u64; 8];
+    mutable frame_next_arg: [u64; 8];
+    mutable scalar_frame_node: [u64; 8];
+    mutable scalar_frame_next_arg: [u64; 8];
+    mutable scalar_frame_buf_base: [u64; 8];
+    mutable scalar_arg_buf: [u64; 16];
+    mutable tmp_domains: [|idt|::ClauseCarrier; 24];
+    mutable scratch_values: [|idt|::ClauseValue; 8];
+
+    let tbl: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
+        10u64,
+        0u64,
+        @bindings[..],
+        @applied_ops[..],
+        @applied_domains[..],
+        @binding_instances[..],
+        @forwards[..],
+        @contracts[..],
+        @one_struct_param[..],
+        @scalar_params[..],
+        @ensures [..],
+        @in_vals[..],
+        @in_args_tbl[..],
+        @nodes[..],
+        @node_args[..],
+        @mutable out_suppliers[..],
+        @mutable out_carriers[..],
+        @mutable out_ops[..],
+        @mutable out_op_domains[..],
+        @mutable out_laws[..],
+        @mutable out_law_formals[..],
+        @mutable out_law_values[..],
+        @mutable out_law_args[..],
+        @mutable pairs[..],
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..],
+        @mutable mentioned_flags[..],
+        @mutable named_scalars[..],
+        @mutable formal_present[..],
+        @mutable formal_carriers[..],
+        @mutable mentions_stack[..],
+        @mutable mentions_visited[..],
+        @mutable tmp_domains[..],
+        @mutable scratch_values[..]
+    );
+    require_true(tbl.has_table);
+    require_true(tbl.op_count == 2u64);
+    require_true(tbl.domain_count == 40u64);
+    require_true(out_ops[1u64].domain_count == 20u64);
+    require_true(out_ops[1u64].decl.supplier == 2u64);
+    require_true(tbl.law_count == 70u64);
+}
