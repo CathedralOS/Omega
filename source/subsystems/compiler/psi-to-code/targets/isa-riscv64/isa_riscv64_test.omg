@@ -1,6 +1,7 @@
 use encoding.omg as enc;
 use binding.omg as bnd;
 use program.omg as prog;
+use float_selection.omg as fsel;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -458,4 +459,103 @@ public machine test_rv64_program_optimize_and_selection_helpers()
     let fgt: u64 = |entry|::riscv64_select_float_compare_into(@mutable sel[..], 0u64, v3, |enc|::FP_DOUBLE, |prog|::FCMP_GT, v1, v2);
     require_true(fgt == 1u64 && sel[0u64].op == |prog|::OP_FLOAT_COMPARE && sel[0u64].aux1 == |enc|::FP_CMP_LT && sel[0u64].left.value_id == 2u64
         && sel[0u64].right.value_id == 1u64);
+}
+
+public machine test_rv64_float_selection_tables_and_emitters()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. Float predicate fclass bitmasks and conversion tables.
+    require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_NAN) == 768i64);
+    require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_INFINITE) == 129i64);
+    require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_FINITE) == 126i64);
+    require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_NORMAL) == 66i64);
+    require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_SUBNORMAL) == 36i64);
+    require_true(|entry|::riscv64_float_predicate_mask(99u8) == 0i64);
+
+    require_true(|fsel|::rv_float_from_int_convert_op(|enc|::FP_SINGLE, true) == |enc|::FP_CVT_S_L);
+    require_true(|fsel|::rv_float_from_int_convert_op(|enc|::FP_DOUBLE, false) == |enc|::FP_CVT_D_LU);
+    require_true(|fsel|::rv_float_to_int_convert_op(|enc|::FP_SINGLE, false) == |enc|::FP_CVT_LU_S);
+    require_true(|fsel|::rv_float_to_int_convert_op(|enc|::FP_DOUBLE, true) == |enc|::FP_CVT_L_D);
+
+    // 2. Exact IEEE-754 trapping float-to-integer range bounds.
+    let f32_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_SINGLE, true, 32u8);
+    require_true(f32_i32.valid && !f32_i32.lower_strict && f32_i32.lower_bits == -822083584i64 && f32_i32.upper_bits == 1325400064i64);
+    let f64_i32: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, true, 32u8);
+    require_true(f64_i32.valid && f64_i32.lower_strict && f64_i32.lower_bits == -4476578029604175872i64 && f64_i32.upper_bits == 4746794007248502784i64);
+    let f64_u64: |fsel|::RvFloatRangeBounds = |entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, false, 64u8);
+    require_true(f64_u64.valid && f64_u64.lower_strict && f64_u64.lower_bits == -4616189618054758400i64 && f64_u64.upper_bits == 4895412794951729152i64);
+    require_true(!|entry|::riscv64_trapping_float_to_int_bounds(|enc|::FP_DOUBLE, true, 12u8).valid);
+
+    // 3. Optimized 1-branch float predicate lowering (6 selected items: fclass, andi, beq, const 1, label, copy).
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v3: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 3u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v4: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 4u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable sel: [|bnd|::RvSelectedInst; 8] = [blank, blank, blank, blank, blank, blank, blank, blank];
+    let p_len: u64 = |entry|::riscv64_select_float_predicate_into(@mutable sel[..], 0u64, v2, v1, |enc|::FP_DOUBLE, |fsel|::FPRED_IS_NAN, 42u64);
+    require_true(p_len == 6u64);
+    require_true(sel[0u64].op == |fsel|::OP_FLOAT_CLASSIFY && sel[0u64].aux0 == |enc|::FP_DOUBLE);
+    require_true(sel[1u64].op == |fsel|::OP_AND_IMM && sel[1u64].imm == 768i64);
+    require_true(sel[2u64].op == |fsel|::OP_BRANCH && sel[2u64].aux0 == |enc|::COND_EQ && sel[2u64].slot_index == 42u64);
+    require_true(sel[3u64].op == |bnd|::OP_CONSTANT && sel[3u64].imm == 1i64);
+    require_true(sel[4u64].op == |fsel|::OP_LABEL && sel[4u64].slot_index == 42u64);
+    require_true(sel[5u64].op == |bnd|::OP_ADD_IMM && sel[5u64].dest.value_id == 2u64);
+
+    // 4. Nearest/directed float arithmetic emitters (FMA, MultiplyThenAdd, Negate, ConvertFormat, FromInt).
+    let fma_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+        @mutable sel[..],
+        0u64,
+        |fsel|::FARITH_FMA,
+        |enc|::FP_DOUBLE,
+        |enc|::RM_TOWARD_ZERO,
+        v4,
+        v1,
+        v2,
+        v3
+    );
+    require_true(fma_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_FMA && sel[0u64].aux1 == |enc|::RM_TOWARD_ZERO && sel[0u64].third.value_id == 3u64);
+
+    let mta_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+        @mutable sel[..],
+        0u64,
+        |fsel|::FARITH_MUL_THEN_ADD,
+        |enc|::FP_SINGLE,
+        |enc|::RM_NEAREST_EVEN,
+        v4,
+        v1,
+        v2,
+        v3
+    );
+    require_true(mta_len == 2u64 && sel[0u64].aux1 == |enc|::FP_BIN_MUL && sel[1u64].aux1 == |enc|::FP_BIN_ADD);
+
+    let cvt_len: u64 = |entry|::riscv64_select_float_nearest_op_into(
+        @mutable sel[..],
+        0u64,
+        |fsel|::FARITH_CONVERT_FORMAT,
+        |enc|::FP_DOUBLE,
+        |enc|::RM_NEAREST_EVEN,
+        v2,
+        v1,
+        zero,
+        zero
+    );
+    require_true(cvt_len == 1u64 && sel[0u64].op == |fsel|::OP_FLOAT_CONVERT && sel[0u64].aux0 == |enc|::FP_CVT_D_S);
 }

@@ -25,6 +25,123 @@ const fn rounding_mode(direction: IeeeFloatRoundingDirection) -> RoundingMode {
     }
 }
 
+const fn float_predicate_mask(operation: IeeeFloatArithmeticOperation) -> Option<i16> {
+    match operation {
+        IeeeFloatArithmeticOperation::IsNan => Some(0x300),
+        IeeeFloatArithmeticOperation::IsInfinite => Some(0x081),
+        IeeeFloatArithmeticOperation::IsFinite => Some(0x07e),
+        IeeeFloatArithmeticOperation::IsNormal => Some(0x042),
+        IeeeFloatArithmeticOperation::IsSubnormal => Some(0x024),
+        _ => None,
+    }
+}
+
+const fn float_from_int_convert_op(format: IeeeFloatFormat, is_signed: bool) -> FloatConvertOp {
+    match (format, is_signed) {
+        (IeeeFloatFormat::Binary32, true) => FloatConvertOp::SingleFromLong,
+        (IeeeFloatFormat::Binary32, false) => FloatConvertOp::SingleFromUnsignedLong,
+        (IeeeFloatFormat::Binary64, true) => FloatConvertOp::DoubleFromLong,
+        (IeeeFloatFormat::Binary64, false) => FloatConvertOp::DoubleFromUnsignedLong,
+    }
+}
+
+const fn float_to_int_convert_op(format: IeeeFloatFormat, is_signed: bool) -> FloatConvertOp {
+    match (format, is_signed) {
+        (IeeeFloatFormat::Binary32, true) => FloatConvertOp::LongFromSingle,
+        (IeeeFloatFormat::Binary32, false) => FloatConvertOp::UnsignedLongFromSingle,
+        (IeeeFloatFormat::Binary64, true) => FloatConvertOp::LongFromDouble,
+        (IeeeFloatFormat::Binary64, false) => FloatConvertOp::UnsignedLongFromDouble,
+    }
+}
+
+const fn trapping_float_to_int_bounds(
+    format: IeeeFloatFormat,
+    is_signed: bool,
+    bits: u16,
+) -> Option<(i64, bool, i64)> {
+    Some(match (format, is_signed, bits) {
+        (IeeeFloatFormat::Binary32, false, 8) => (
+            (-1.0f32).to_bits() as i32 as i64,
+            true,
+            256.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, false, 16) => (
+            (-1.0f32).to_bits() as i32 as i64,
+            true,
+            65536.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, false, 32) => (
+            (-1.0f32).to_bits() as i32 as i64,
+            true,
+            4294967296.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, false, 64) => (
+            (-1.0f32).to_bits() as i32 as i64,
+            true,
+            18446744073709551616.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary64, false, 8) => {
+            ((-1.0f64).to_bits() as i64, true, 256.0f64.to_bits() as i64)
+        }
+        (IeeeFloatFormat::Binary64, false, 16) => (
+            (-1.0f64).to_bits() as i64,
+            true,
+            65536.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary64, false, 32) => (
+            (-1.0f64).to_bits() as i64,
+            true,
+            4294967296.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary64, false, 64) => (
+            (-1.0f64).to_bits() as i64,
+            true,
+            18446744073709551616.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary32, true, 8) => (
+            (-129.0f32).to_bits() as i32 as i64,
+            true,
+            128.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, true, 16) => (
+            (-32769.0f32).to_bits() as i32 as i64,
+            true,
+            32768.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, true, 32) => (
+            (-2147483648.0f32).to_bits() as i32 as i64,
+            false,
+            2147483648.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary32, true, 64) => (
+            (-9223372036854775808.0f32).to_bits() as i32 as i64,
+            false,
+            9223372036854775808.0f32.to_bits() as i32 as i64,
+        ),
+        (IeeeFloatFormat::Binary64, true, 8) => (
+            (-129.0f64).to_bits() as i64,
+            true,
+            128.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary64, true, 16) => (
+            (-32769.0f64).to_bits() as i64,
+            true,
+            32768.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary64, true, 32) => (
+            (-2147483649.0f64).to_bits() as i64,
+            true,
+            2147483648.0f64.to_bits() as i64,
+        ),
+        (IeeeFloatFormat::Binary64, true, 64) => (
+            (-9223372036854775808.0f64).to_bits() as i64,
+            false,
+            9223372036854775808.0f64.to_bits() as i64,
+        ),
+        _ => return None,
+    })
+}
+
 impl Selector<'_> {
     pub(super) fn float_copy(&mut self, destination: Register, source: Register) {
         self.emit(
@@ -447,12 +564,7 @@ impl Selector<'_> {
                 };
                 // Narrow integers are already sign- or zero-normalized in 64-bit registers,
                 // so converting from 64-bit signed/unsigned is exact for all 8/16/32/64 carriers.
-                let op = match (format, carrier.is_signed()) {
-                    (IeeeFloatFormat::Binary32, true) => FloatConvertOp::SingleFromLong,
-                    (IeeeFloatFormat::Binary32, false) => FloatConvertOp::SingleFromUnsignedLong,
-                    (IeeeFloatFormat::Binary64, true) => FloatConvertOp::DoubleFromLong,
-                    (IeeeFloatFormat::Binary64, false) => FloatConvertOp::DoubleFromUnsignedLong,
-                };
+                let op = float_from_int_convert_op(format, carrier.is_signed());
                 self.unary(
                     Operation::FloatConvert(op, RoundingMode::NearestEven),
                     destination,
@@ -473,27 +585,12 @@ impl Selector<'_> {
                 let [operand] = *arguments else {
                     return Err("RISC-V float predicate requires 1 argument".into());
                 };
-                let mask = match realization.operation {
-                    IeeeFloatArithmeticOperation::IsNan => 0x300,
-                    IeeeFloatArithmeticOperation::IsInfinite => 0x081,
-                    IeeeFloatArithmeticOperation::IsFinite => 0x07e,
-                    IeeeFloatArithmeticOperation::IsNormal => 0x042,
-                    IeeeFloatArithmeticOperation::IsSubnormal => 0x024,
-                    _ => unreachable!(),
-                };
+                let mask = float_predicate_mask(realization.operation)
+                    .expect("classified float predicate");
                 self.unary(Operation::FloatClassify(prec), TEMP, Value(operand));
                 self.unary(Operation::AndImmediate(mask), TEMP, TEMP);
-                let is_true = self.label();
                 let done = self.label();
-                self.emit(
-                    Operation::Branch(Condition::NotEqual, is_true),
-                    NONE,
-                    TEMP,
-                    NONE,
-                );
-                self.constant(TEMP, 0);
-                self.simple(Operation::Jump(done));
-                self.simple(Operation::Label(is_true));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
                 self.constant(TEMP, 1);
                 self.simple(Operation::Label(done));
                 self.copy(destination, TEMP);
@@ -525,12 +622,7 @@ impl Selector<'_> {
         let prec = precision(format);
         let is_signed = target.is_signed();
         let bits = target.bits();
-        let cvt = match (format, is_signed) {
-            (IeeeFloatFormat::Binary32, true) => FloatConvertOp::LongFromSingle,
-            (IeeeFloatFormat::Binary32, false) => FloatConvertOp::UnsignedLongFromSingle,
-            (IeeeFloatFormat::Binary64, true) => FloatConvertOp::LongFromDouble,
-            (IeeeFloatFormat::Binary64, false) => FloatConvertOp::UnsignedLongFromDouble,
-        };
+        let cvt = float_to_int_convert_op(format, is_signed);
         match domain {
             IeeeFloatToIntegerDomain::Exact => {
                 self.unary(
@@ -633,59 +725,9 @@ impl Selector<'_> {
                 // - Unsigned: must have source > -1.0 (i.e., trunc(source) >= 0) and source < 2^bits.
                 // - Signed: must have source > -(2^(bits-1)) - 1.0 (for bits < 64, or >= -2^63 for i64)
                 //   and source < 2^(bits-1).
-                let (lower_bits, lower_strict, upper_bits): (i64, bool, i64) =
-                    match (format, is_signed, bits) {
-                        (IeeeFloatFormat::Binary32, false, b) => {
-                            let upper = ((1u32 << 23) as f32).powf(0.0); // unused, compute exact f32 bits below
-                            let _ = upper;
-                            let upper_f32: f32 = match b {
-                                8 => 256.0,
-                                16 => 65536.0,
-                                32 => 4294967296.0,
-                                64 => 18446744073709551616.0,
-                                _ => unreachable!(),
-                            };
-                            (
-                                (-1.0f32).to_bits() as i32 as i64,
-                                true,
-                                upper_f32.to_bits() as i32 as i64,
-                            )
-                        }
-                        (IeeeFloatFormat::Binary64, false, b) => {
-                            let upper_f64: f64 = match b {
-                                8 => 256.0,
-                                16 => 65536.0,
-                                32 => 4294967296.0,
-                                64 => 18446744073709551616.0,
-                                _ => unreachable!(),
-                            };
-                            ((-1.0f64).to_bits() as i64, true, upper_f64.to_bits() as i64)
-                        }
-                        (IeeeFloatFormat::Binary32, true, b) => {
-                            let (lo, strict, hi): (f32, bool, f32) = match b {
-                                8 => (-129.0, true, 128.0),
-                                16 => (-32769.0, true, 32768.0),
-                                32 => (-2147483648.0, false, 2147483648.0),
-                                64 => (-9223372036854775808.0, false, 9223372036854775808.0),
-                                _ => unreachable!(),
-                            };
-                            (
-                                lo.to_bits() as i32 as i64,
-                                strict,
-                                hi.to_bits() as i32 as i64,
-                            )
-                        }
-                        (IeeeFloatFormat::Binary64, true, b) => {
-                            let (lo, strict, hi): (f64, bool, f64) = match b {
-                                8 => (-129.0, true, 128.0),
-                                16 => (-32769.0, true, 32768.0),
-                                32 => (-2147483649.0, true, 2147483648.0),
-                                64 => (-9223372036854775808.0, false, 9223372036854775808.0),
-                                _ => unreachable!(),
-                            };
-                            (lo.to_bits() as i64, strict, hi.to_bits() as i64)
-                        }
-                    };
+                let (lower_bits, lower_strict, upper_bits) =
+                    trapping_float_to_int_bounds(format, is_signed, bits)
+                        .expect("fixed integer carrier width");
                 // Lower bound check: if strict, require lower < source; else require lower <= source.
                 self.float_constant(F_TEMP0, format, lower_bits);
                 let lower_cmp = if lower_strict {
@@ -734,5 +776,72 @@ impl Selector<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn float_predicate_masks_and_conversion_tables_match_rv64fd() {
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::IsNan),
+            Some(0x300)
+        );
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::IsInfinite),
+            Some(0x081)
+        );
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::IsFinite),
+            Some(0x07e)
+        );
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::IsNormal),
+            Some(0x042)
+        );
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::IsSubnormal),
+            Some(0x024)
+        );
+        assert_eq!(
+            float_predicate_mask(IeeeFloatArithmeticOperation::Add),
+            None
+        );
+
+        assert_eq!(
+            float_from_int_convert_op(IeeeFloatFormat::Binary32, true),
+            FloatConvertOp::SingleFromLong
+        );
+        assert_eq!(
+            float_from_int_convert_op(IeeeFloatFormat::Binary64, false),
+            FloatConvertOp::DoubleFromUnsignedLong
+        );
+        assert_eq!(
+            float_to_int_convert_op(IeeeFloatFormat::Binary32, false),
+            FloatConvertOp::UnsignedLongFromSingle
+        );
+        assert_eq!(
+            float_to_int_convert_op(IeeeFloatFormat::Binary64, true),
+            FloatConvertOp::LongFromDouble
+        );
+
+        assert_eq!(
+            trapping_float_to_int_bounds(IeeeFloatFormat::Binary32, true, 32),
+            Some((-822_083_584, false, 1_325_400_064))
+        );
+        assert_eq!(
+            trapping_float_to_int_bounds(IeeeFloatFormat::Binary64, true, 32),
+            Some((-4_476_578_029_604_175_872, true, 4_746_794_007_248_502_784))
+        );
+        assert_eq!(
+            trapping_float_to_int_bounds(IeeeFloatFormat::Binary64, false, 64),
+            Some((-4_616_189_618_054_758_400, true, 4_895_412_794_951_729_152))
+        );
+        assert_eq!(
+            trapping_float_to_int_bounds(IeeeFloatFormat::Binary64, true, 12),
+            None
+        );
     }
 }

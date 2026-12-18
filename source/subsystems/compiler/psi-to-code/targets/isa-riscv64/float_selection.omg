@@ -1,0 +1,611 @@
+// 1:1 port of `targets/isa-riscv64/selection/float.rs`: RV64FD predicate
+// bitmasks, integer-float conversion op tables, trapping float-to-integer
+// IEEE-754 range bounds, optimized 1-branch float predicate lowering, and
+// nearest/directed float arithmetic emitters.
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+use program.omg as prog;
+
+// Additional float selection operation tags extending `program.omg`.
+public const OP_AND_IMM: u8 = 23u8;
+public const OP_FLOAT_SQRT: u8 = 24u8;
+public const OP_FLOAT_FMA: u8 = 25u8;
+public const OP_FLOAT_CLASSIFY: u8 = 26u8;
+public const OP_FLOAT_CONVERT: u8 = 27u8;
+public const OP_BRANCH: u8 = 28u8;
+public const OP_LABEL: u8 = 29u8;
+
+// Float predicate operation tags.
+public const FPRED_IS_NAN: u8 = 0u8;
+public const FPRED_IS_INFINITE: u8 = 1u8;
+public const FPRED_IS_FINITE: u8 = 2u8;
+public const FPRED_IS_NORMAL: u8 = 3u8;
+public const FPRED_IS_SUBNORMAL: u8 = 4u8;
+
+// Nearest / directed float arithmetic operation tags.
+public const FARITH_ADD: u8 = 0u8;
+public const FARITH_SUB: u8 = 1u8;
+public const FARITH_MUL: u8 = 2u8;
+public const FARITH_DIV: u8 = 3u8;
+public const FARITH_SQRT: u8 = 4u8;
+public const FARITH_NEGATE: u8 = 5u8;
+public const FARITH_MUL_THEN_ADD: u8 = 6u8;
+public const FARITH_FMA: u8 = 7u8;
+public const FARITH_CONVERT_FORMAT: u8 = 8u8;
+public const FARITH_FROM_INT_SIGNED: u8 = 9u8;
+public const FARITH_FROM_INT_UNSIGNED: u8 = 10u8;
+
+public data RvFloatRangeBounds [copy] {
+    valid: bool;
+    lower_strict: bool;
+    lower_bits: i64;
+    upper_bits: i64;
+}
+
+machine fixed_int_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+}
+
+machine fixed_float_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_FLOAT, reg_num: reg }
+}
+
+machine push_selected(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    inst: |bnd|::RvSelectedInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition count < out.length {
+        true -> {
+            out[count] = inst;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+// 1:1 port of `selection/float.rs::float_predicate_mask`.
+// Returns 0 for unknown predicate tags.
+public machine rv_float_predicate_mask(
+    pred_op: u8
+) -> i64 {
+    match pred_op {
+        0u8 -> 768i64,
+        1u8 -> 129i64,
+        2u8 -> 126i64,
+        3u8 -> 66i64,
+        4u8 -> 36i64,
+        _ -> 0i64
+    }
+}
+
+// 1:1 port of `selection/float.rs::float_from_int_convert_op`.
+public machine rv_float_from_int_convert_op(
+    precision: u8,
+    is_signed: bool
+) -> u8 {
+    match precision == |enc|::FP_SINGLE {
+        true ->
+            match is_signed {
+                true -> |enc|::FP_CVT_S_L,
+                false -> |enc|::FP_CVT_S_LU
+            },
+        false ->
+            match is_signed {
+                true -> |enc|::FP_CVT_D_L,
+                false -> |enc|::FP_CVT_D_LU
+            }
+    }
+}
+
+// 1:1 port of `selection/float.rs::float_to_int_convert_op`.
+public machine rv_float_to_int_convert_op(
+    precision: u8,
+    is_signed: bool
+) -> u8 {
+    match precision == |enc|::FP_SINGLE {
+        true ->
+            match is_signed {
+                true -> |enc|::FP_CVT_L_S,
+                false -> |enc|::FP_CVT_LU_S
+            },
+        false ->
+            match is_signed {
+                true -> |enc|::FP_CVT_L_D,
+                false -> |enc|::FP_CVT_LU_D
+            }
+    }
+}
+
+// 1:1 port of `selection/float.rs::trapping_float_to_int_bounds`.
+public machine rv_trapping_float_to_int_bounds(
+    precision: u8,
+    is_signed: bool,
+    bits: u8
+) -> RvFloatRangeBounds {
+    let invalid: RvFloatRangeBounds = RvFloatRangeBounds {
+        valid: false,
+        lower_strict: false,
+        lower_bits: 0i64,
+        upper_bits: 0i64
+    };
+    match precision == |enc|::FP_SINGLE {
+        true ->
+            match is_signed {
+                false ->
+                    match bits {
+                        8u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -1082130432i64,
+                                upper_bits: 1132462080i64
+                            },
+                        16u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -1082130432i64,
+                                upper_bits: 1199570944i64
+                            },
+                        32u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -1082130432i64,
+                                upper_bits: 1333788672i64
+                            },
+                        64u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -1082130432i64,
+                                upper_bits: 1602224128i64
+                            },
+                        _ -> invalid
+                    },
+                true ->
+                    match bits {
+                        8u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -1023344640i64,
+                                upper_bits: 1124073472i64
+                            },
+                        16u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -956301056i64,
+                                upper_bits: 1191182336i64
+                            },
+                        32u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: false,
+                                lower_bits: -822083584i64,
+                                upper_bits: 1325400064i64
+                            },
+                        64u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: false,
+                                lower_bits: -553648128i64,
+                                upper_bits: 1593835520i64
+                            },
+                        _ -> invalid
+                    }
+            },
+        false ->
+            match is_signed {
+                false ->
+                    match bits {
+                        8u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4616189618054758400i64,
+                                upper_bits: 4643211215818981376i64
+                            },
+                        16u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4616189618054758400i64,
+                                upper_bits: 4679240012837945344i64
+                            },
+                        32u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4616189618054758400i64,
+                                upper_bits: 4751297606875873280i64
+                            },
+                        64u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4616189618054758400i64,
+                                upper_bits: 4895412794951729152i64
+                            },
+                        _ -> invalid
+                    },
+                true ->
+                    match bits {
+                        8u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4584629236291076096i64,
+                                upper_bits: 4638707616191610880i64
+                            },
+                        16u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4548635486205247488i64,
+                                upper_bits: 4674736413210574848i64
+                            },
+                        32u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: true,
+                                lower_bits: -4476578029604175872i64,
+                                upper_bits: 4746794007248502784i64
+                            },
+                        64u8 -> RvFloatRangeBounds {
+                                valid: true,
+                                lower_strict: false,
+                                lower_bits: -4332462841530417152i64,
+                                upper_bits: 4890909195324358656i64
+                            },
+                        _ -> invalid
+                    }
+            }
+    }
+}
+
+// 1:1 port of optimized `selection/float.rs` predicate lowering:
+// `fclass t0, src; andi t0, t0, mask; beq t0, zero, done; li t0, 1; done: mv dest, t0`.
+public machine rv_select_float_predicate_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    precision: u8,
+    pred_op: u8,
+    done_label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let mask: i64 = rv_float_predicate_mask(pred_op);
+    transition mask == 0i64 {
+        true -> count,
+        _ -> {
+            let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let c1: u64 = push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: temp_reg,
+                    left: src,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_FLOAT_CLASSIFY,
+                    aux0: precision,
+                    aux1: 0u8,
+                    aux2: 0u8
+                }
+            );
+            let c2: u64 = push_selected(
+                out,
+                c1,
+                |bnd|::RvSelectedInst {
+                    imm: mask,
+                    slot_index: 0u64,
+                    dest: temp_reg,
+                    left: temp_reg,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_AND_IMM,
+                    aux0: 0u8,
+                    aux1: 0u8,
+                    aux2: 0u8
+                }
+            );
+            let c3: u64 = push_selected(
+                out,
+                c2,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: done_label_id,
+                    dest: zero_reg,
+                    left: temp_reg,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_BRANCH,
+                    aux0: |enc|::COND_EQ,
+                    aux1: |prog|::LABEL_LOCAL,
+                    aux2: 0u8
+                }
+            );
+            let c4: u64 = push_selected(
+                out,
+                c3,
+                |bnd|::RvSelectedInst {
+                    imm: 1i64,
+                    slot_index: 0u64,
+                    dest: temp_reg,
+                    left: zero_reg,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: |bnd|::OP_CONSTANT,
+                    aux0: 0u8,
+                    aux1: 0u8,
+                    aux2: 0u8
+                }
+            );
+            let c5: u64 = push_selected(
+                out,
+                c4,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: done_label_id,
+                    dest: zero_reg,
+                    left: zero_reg,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_LABEL,
+                    aux0: |prog|::LABEL_LOCAL,
+                    aux1: 0u8,
+                    aux2: 0u8
+                }
+            );
+            push_selected(
+                out,
+                c5,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: temp_reg,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: |bnd|::OP_ADD_IMM,
+                    aux0: 0u8,
+                    aux1: 0u8,
+                    aux2: 0u8
+                }
+            )
+        }
+    }
+}
+
+// 1:1 port of `selection/float.rs::nearest_float_arithmetic` straight-line emitters.
+public machine rv_select_float_nearest_op_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    arith_op: u8,
+    precision: u8,
+    rounding: u8,
+    dest: |bnd|::RvRegSpec,
+    arg0: |bnd|::RvRegSpec,
+    arg1: |bnd|::RvRegSpec,
+    arg2: |bnd|::RvRegSpec
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
+    match arith_op {
+        0u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg1,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_ADD,
+                    aux2: rounding
+                }
+            ),
+        1u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg1,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_SUB,
+                    aux2: rounding
+                }
+            ),
+        2u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg1,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_MUL,
+                    aux2: rounding
+                }
+            ),
+        3u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg1,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_DIV,
+                    aux2: rounding
+                }
+            ),
+        4u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_FLOAT_SQRT,
+                    aux0: precision,
+                    aux1: rounding,
+                    aux2: 0u8
+                }
+            ),
+        5u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg0,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_SGNJN,
+                    aux2: |enc|::RM_NEAREST_EVEN
+                }
+            ),
+        6u8 -> {
+            let c1: u64 = push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: ftemp,
+                    left: arg0,
+                    right: arg1,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_MUL,
+                    aux2: |enc|::RM_NEAREST_EVEN
+                }
+            );
+            push_selected(
+                out,
+                c1,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: ftemp,
+                    right: arg2,
+                    third: zero_reg,
+                    op: |bnd|::OP_FLOAT_BINARY,
+                    aux0: precision,
+                    aux1: |enc|::FP_BIN_ADD,
+                    aux2: |enc|::RM_NEAREST_EVEN
+                }
+            )
+        },
+        7u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: arg1,
+                    third: arg2,
+                    op: OP_FLOAT_FMA,
+                    aux0: precision,
+                    aux1: rounding,
+                    aux2: 0u8
+                }
+            ),
+        8u8 -> {
+            let cvt: u8 = match precision == |enc|::FP_SINGLE {
+                true -> |enc|::FP_CVT_S_D,
+                false -> |enc|::FP_CVT_D_S
+            };
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_FLOAT_CONVERT,
+                    aux0: cvt,
+                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux2: 0u8
+                }
+            )
+        },
+        9u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_FLOAT_CONVERT,
+                    aux0: rv_float_from_int_convert_op(precision, true),
+                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux2: 0u8
+                }
+            ),
+        10u8 ->
+            push_selected(
+                out,
+                count,
+                |bnd|::RvSelectedInst {
+                    imm: 0i64,
+                    slot_index: 0u64,
+                    dest: dest,
+                    left: arg0,
+                    right: zero_reg,
+                    third: zero_reg,
+                    op: OP_FLOAT_CONVERT,
+                    aux0: rv_float_from_int_convert_op(precision, false),
+                    aux1: |enc|::RM_NEAREST_EVEN,
+                    aux2: 0u8
+                }
+            ),
+        _ -> count
+    }
+}
