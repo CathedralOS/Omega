@@ -30,6 +30,7 @@ use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/checked_paths.omg as checked;
 use {build_entry}/host/dependency_scope.omg as scope;
 use {build_entry}/host/package_closure.omg as packages;
+use {build_entry}/product/dependency_reach.omg as reach;
 use {build_entry}/host/successor_plan.omg as joined;
 use {build_entry}/host/successor_imports.omg as supplied;
 use {build_entry}/host/successor_batch.omg as pages;
@@ -3354,6 +3355,14 @@ public machine prepare_application(
                             product.machine_id = 0;
                             fail_child(command, root_display, "Build inputs still require Product provider admission")
                         },
+                        !registered && product.planning.validated.service_count != 0 -> {
+                            product.machine_id = 0;
+                            fail_child(command, root_display, "Product service calls still require dependency reach admission")
+                        },
+                        !admit_reach(command, root_display, @child.query.inputs.packages, registered, product, @mutable child.publication.publication.input) -> {
+                            product.machine_id = 0;
+                            false
+                        },
                         child.library_count != 0 && (used == 0 || used > product.pool.length || !|build_sources|::frozen_product(inputs, product.files.files[0], @product.pool[..used])) -> {
                             product.machine_id = 0;
                             fail_child(command, root_display, "successor Product differs from captured package")
@@ -3361,6 +3370,94 @@ public machine prepare_application(
                         _ -> {
                             |usage|::warn(prefix, product);
                             true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The last child has returned. Reuse its publication scratch to spell
+// service identities exactly as in the Build that reflected them.
+machine admit_reach(
+    command: SourceCommand,
+    path: @[u8],
+    packages: @|packages|::Closure,
+    registered: bool,
+    product: @|bound|::Workspace,
+    scratch: @mutable |canonical|::CanonicalPublishInput
+) -> bool
+    reaches |process|::StandardError
+{
+    let result: |reach|::Result = |reach|::check(
+        packages,
+        registered,
+        @product.checked.resolved,
+        @product.checked.typed,
+        @product.checked.lowered,
+        @product.checked.verdict,
+        product.machine_id,
+        scratch
+    );
+    transition result {
+        |reach|::Result::Admitted -> true,
+        |reach|::Result::Unresolved -> fail_child(command, path, "unresolved Product dependency reach"),
+        |reach|::Result::Unbacked { member } -> {
+            source_error(
+                command,
+                "boundary requirement `",
+                spelling(@product.checked.resolved, member),
+                "` has no provider on target `",
+                |targets|::profile_target_name(product.slot.owner),
+                "`"
+            );
+            false
+        },
+        |reach|::Result::Exceeded { edge, service, caller, callee } -> {
+            transition {
+                edge >= packages.length || edge >= packages.edges.length -> fail_child(command, path, "invalid Product dependency edge"),
+                caller >= product.checked.lowered.machines.length || callee == 0 || callee > product.checked.resolved.symbol_count ->
+                    fail_child(command, path, "invalid Product call edge"),
+                _ -> {
+                    let start: u64 = packages.edges[edge].alias_offset;
+                    let end: u64 = start +| packages.edges[edge].alias_len;
+                    transition {
+                        start >= end || end > packages.aliases.length -> fail_child(command, path, "invalid Product dependency alias"),
+                        _ -> {
+                            let resolved: @|symbols|::ResolvedSyntaxSideTable = @product.checked.resolved;
+                            let alias: @[u8] = @packages.aliases[start..end];
+                            source_error(command, "dependency `", alias, "` exceeds its reach ceiling with service `", spelling(resolved, service), "`");
+                            |err|::ErrorConsole::write("  note: call path: ");
+                            |err|::ErrorConsole::write(spelling(resolved, product.checked.lowered.machines[caller].sym_id));
+                            |err|::ErrorConsole::write(" -> ");
+                            |err|::ErrorConsole::write_line(spelling(resolved, callee));
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine spelling(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> @[u8] {
+        let slot: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> "",
+            _ -> {
+                let name: u64 = resolved.symbol_name[slot] as u64;
+                let index: u64 = name -| 1;
+                transition {
+                    name == 0 || name >(resolved.names.count as u64) || index >= resolved.names.starts.length || index >= resolved.names.lengths.length -> "",
+                    _ -> {
+                        let first: u64 = resolved.names.starts[index] as u64;
+                        let limit: u64 = first +| (resolved.names.lengths[index] as u64);
+                        transition first <= limit && limit <= (resolved.names.byte_len as u64) && limit <= resolved.names.bytes.length {
+                            true -> @resolved.names.bytes[first..limit],
+                            false -> ""
                         }
                     }
                 }
@@ -3443,14 +3540,7 @@ machine prepare_bound_member<'stage, 'library>(
                     };
                     transition prepared in |bound|::Preparation::Ready {
                         false -> prepared,
-                        true ->
-                            |bound|::select_entry(
-                                @inputs.files[0],
-                                @inputs.pool[alias.start..alias.start + alias.len],
-                                target,
-                                pages.packages.requires_empty_reach,
-                                product
-                            )
+                        true -> |bound|::select_entry(@inputs.files[0], @inputs.pool[alias.start..alias.start + alias.len], target, product)
                     }
                 }
             }

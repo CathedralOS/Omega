@@ -1,3 +1,4 @@
+use product/dependency_reach_test.omg as reach;
 use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/query_answers_test.omg as query_answers;
@@ -137,10 +138,19 @@ machine build(
             location: "../../../subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices"
         })
     );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
+    );
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|query_answers|::QueryAnswerTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|local|::LocalProductTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|provider_names|::ProviderDeclarationTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|reach|::DependencyReachTests::run>();
     _ = builder.tests.group::<|local|::LocalPlanTests::run>();
     _ = builder.tests.group::<|local|::LocalCaptureTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
