@@ -429,3 +429,245 @@ public machine test_wired_package_entries_and_bindings_entrypoints()
     assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 0u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_OK);
     assert_true(|entrypoints|::verify_build_entries_capture(@empty_bytes[..], @empty_entries[..], 1u64, @empty_captured[..]) == |entries|::BUILD_ENTRIES_ERR_CAPTURE_MISMATCH);
 }
+
+machine fill_reverse_suppliers_with_duplicates(
+    buffer: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let reverse_slot: u64 = (count - 1u64) - index;
+            buffer[index] = 100u64 + (reverse_slot % 32u64);
+            fill_reverse_suppliers_with_duplicates(buffer, count, index + 1u64)
+        }
+    }
+}
+
+machine fill_reverse_unique_suppliers(
+    buffer: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            buffer[index] = 100u64 + ((count - 1u64) - index);
+            fill_reverse_unique_suppliers(buffer, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_ascending_suppliers(
+    buffer: @[u64],
+    count: u64,
+    base_value: u64,
+    index: u64
+)
+    requires count <= 128u64
+    requires base_value <= 1000u64
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            assert_true(buffer[index] == base_value + index);
+            verify_ascending_suppliers(buffer, count, base_value, index + 1u64)
+        }
+    }
+}
+
+machine fill_indexed_build_entry_fixtures(
+    name_pool: @mutable [u8],
+    captured_files: @mutable [|entries|::CapturedBuildFileRow],
+    declarations: @mutable [|entries|::SelectedBuildDeclarationRow],
+    incoming_rows: @mutable [|entries|::PackageBuildEntryRow],
+    digest: [u8; 32],
+    count: u64,
+    index: u64
+)
+    requires count <= 64u64
+    requires name_pool.length >= 512u64
+    requires count <= captured_files.length
+    requires count <= declarations.length
+    requires count <= incoming_rows.length
+    requires index <= count
+    terminates by count - index
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let reverse_number: u64 = (count - 1u64) - index;
+            let name_offset: u64 = index * 7u64;
+            let tens_digit: u8 = (48u64 + (reverse_number / 10u64)) as u8;
+            let ones_digit: u8 = (48u64 + (reverse_number % 10u64)) as u8;
+            name_pool[name_offset] = 101u8;
+            name_pool[name_offset + 1u64] = tens_digit;
+            name_pool[name_offset + 2u64] = ones_digit;
+            name_pool[name_offset + 3u64] = 46u8;
+            name_pool[name_offset + 4u64] = 111u8;
+            name_pool[name_offset + 5u64] = 109u8;
+            name_pool[name_offset + 6u64] = 103u8;
+
+            let start_u32: u32 = name_offset as u32;
+            captured_files[index] = |entries|::CapturedBuildFileRow {
+                name_start: start_u32,
+                name_length: 7u32,
+                is_canonical_path: true,
+                content_digest: digest,
+                span_text_is_build: true
+            };
+            declarations[index] = |entries|::SelectedBuildDeclarationRow {
+                is_default_toolchain_build: false,
+                is_machine_kind: true,
+                is_user_origin: true,
+                is_build_scope: true,
+                matches_package_root: true,
+                name_start: start_u32,
+                name_length: 7u32,
+                content_digest: digest,
+                span_start: 8u32,
+                span_end: 13u32
+            };
+            incoming_rows[index] = |entries|::PackageBuildEntryRow {
+                name_start: start_u32,
+                name_length: 7u32,
+                content_digest: digest,
+                span_start: 8u32,
+                span_end: 13u32
+            };
+            fill_indexed_build_entry_fixtures(name_pool, captured_files, declarations, incoming_rows, digest, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_entry_offsets(
+    sorted_rows: @[|entries|::PackageBuildEntryRow],
+    count: u64,
+    index: u64
+)
+    requires count <= 64u64
+    requires count <= sorted_rows.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            let expected_start: u32 = (((count - 1u64) - index) * 7u64) as u32;
+            assert_true(sorted_rows[index].name_start == expected_start);
+            assert_true(sorted_rows[index].name_length == 7u32);
+            verify_sorted_entry_offsets(sorted_rows, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_large_reverse_suppliers_and_entries_heapsort()
+    satisfies BuildPackageEntriesAndBindingsTests::run
+    crashes? Trap
+{
+    // 1. 64 reverse-ordered suppliers with duplicates -> 32 sorted unique suppliers.
+    mutable suppliers_with_dups: [u64; 64];
+    fill_reverse_suppliers_with_duplicates(@mutable suppliers_with_dups[..], 64u64, 0u64);
+    let dedup_count: u64 = |bindings|::normalize_independent_suppliers(@mutable suppliers_with_dups[..], 64u64);
+    assert_true(dedup_count == 32u64);
+    verify_ascending_suppliers(@suppliers_with_dups[..], 32u64, 100u64, 0u64);
+
+    // 2. 64 reverse-ordered unique suppliers -> read_sorted_unique_suppliers + negative twins.
+    mutable incoming_unique: [u64; 64];
+    fill_reverse_unique_suppliers(@mutable incoming_unique[..], 64u64, 0u64);
+    mutable decoded_suppliers: [u64; 64];
+    let supplier_ok: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable decoded_suppliers[..]);
+    assert_true(supplier_ok.status == |bindings|::BINDING_OK && supplier_ok.supplier_count == 64u64);
+    verify_ascending_suppliers(@decoded_suppliers[..], 64u64, 100u64, 0u64);
+
+    // Negative twin: capacity exceeded when all prefix entries are unique.
+    mutable small_suppliers_out: [u64; 32];
+    let supplier_cap: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable small_suppliers_out[..]);
+    assert_true(supplier_cap.status == |bindings|::BINDING_ERR_CAPACITY_EXCEEDED && supplier_cap.supplier_count == 32u64);
+
+    // Negative twin: duplicate within prefix refuses with BINDING_ERR_DUPLICATE_SUPPLIER.
+    incoming_unique[63u64] = incoming_unique[10u64];
+    let supplier_dup: |bindings|::SupplierListOutcome = |bindings|::read_sorted_unique_suppliers(@incoming_unique[..], @mutable decoded_suppliers[..]);
+    assert_true(supplier_dup.status == |bindings|::BINDING_ERR_DUPLICATE_SUPPLIER);
+
+    // 3. 64 reverse-ordered build entries via both build_entries_from_selected and read_sorted_unique_build_entries.
+    let shared_digest: [u8; 32] = |dde|::content_identity("large-heapsort");
+    mutable name_pool: [u8; 512];
+    mutable captured_files: [|entries|::CapturedBuildFileRow; 64];
+    mutable declarations: [|entries|::SelectedBuildDeclarationRow; 65];
+    mutable incoming_rows: [|entries|::PackageBuildEntryRow; 64];
+    fill_indexed_build_entry_fixtures(
+        @mutable name_pool[..],
+        @mutable captured_files[..],
+        @mutable declarations[..],
+        @mutable incoming_rows[..],
+        shared_digest,
+        64u64,
+        0u64
+    );
+    // Append an identical duplicate of entry 19 to test sort + dedup compaction.
+    declarations[64u64] = declarations[19u64];
+    mutable selected_out: [|entries|::PackageBuildEntryRow; 65];
+    let selected_ok: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_pool[..],
+        @declarations[..],
+        @captured_files[..],
+        @mutable selected_out[..]
+    );
+    assert_true(selected_ok.status == |entries|::BUILD_ENTRIES_OK && selected_ok.entry_count == 64u64);
+    verify_sorted_entry_offsets(@selected_out[..], 64u64, 0u64);
+    assert_true(|entries|::package_build_entries_contains(@name_pool[..], @selected_out[..], 64u64, @name_pool[0..7]));
+    assert_true(|entries|::package_build_entries_contains(@name_pool[..], @selected_out[..], 64u64, @name_pool[441..448]));
+
+    // Negative twin: competing source span on duplicate entry 19.
+    declarations[64u64].span_start = 99u32;
+    let selected_conflict: |entries|::BuildEntriesOutcome = |entries|::build_entries_from_selected(
+        @name_pool[..],
+        @declarations[..],
+        @captured_files[..],
+        @mutable selected_out[..]
+    );
+    assert_true(selected_conflict.status == |entries|::BUILD_ENTRIES_ERR_COMPETING_SOURCE);
+
+    // 4. read_sorted_unique_build_entries on 64 reverse-ordered entries + capacity & duplicate negative twins.
+    mutable decoded_entries: [|entries|::PackageBuildEntryRow; 64];
+    let entries_ok: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
+        @name_pool[..],
+        @incoming_rows[..],
+        @mutable decoded_entries[..]
+    );
+    assert_true(entries_ok.status == |entries|::BUILD_ENTRIES_OK && entries_ok.entry_count == 64u64);
+    verify_sorted_entry_offsets(@decoded_entries[..], 64u64, 0u64);
+
+    mutable small_entries_out: [|entries|::PackageBuildEntryRow; 32];
+    let entries_cap: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
+        @name_pool[..],
+        @incoming_rows[..],
+        @mutable small_entries_out[..]
+    );
+    assert_true(entries_cap.status == |entries|::BUILD_ENTRIES_ERR_CAPACITY_EXCEEDED && entries_cap.entry_count == 32u64);
+
+    incoming_rows[63u64] = incoming_rows[12u64];
+    let entries_dup: |entries|::BuildEntriesOutcome = |entries|::read_sorted_unique_build_entries(
+        @name_pool[..],
+        @incoming_rows[..],
+        @mutable decoded_entries[..]
+    );
+    assert_true(entries_dup.status == |entries|::BUILD_ENTRIES_ERR_DUPLICATE_KEY);
+}
