@@ -66,68 +66,177 @@ public machine classify_root_grant_subject(
     }
 }
 
-machine insert_sorted_unique_target(
-    items: @mutable [u64],
-    current_count: u64,
+machine lower_bound_u64(
+    items: @[u64],
+    lo: u64,
+    span: u64,
     value: u64
-) -> GrantTargetCollectOutcome
+) -> u64
     reaches none
-    requires current_count <= items.length
-    ensures result.count <= items.length
+    requires lo <= items.length && span <= items.length - lo
+    ensures result <= items.length
+    terminates by span
 {
-    let insert_pos: u64 = find_pos(@items[..], current_count, 0u64, value);
-    match insert_pos < current_count && items[insert_pos] == value {
-        true -> GrantTargetCollectOutcome { count: current_count, overflowed: false },
-        false ->
-            match current_count >= items.length {
-                true -> GrantTargetCollectOutcome { count: current_count, overflowed: true },
-                false -> {
-                    shift_right(items, current_count, insert_pos);
-                    items[insert_pos] = value;
-                    GrantTargetCollectOutcome { count: current_count + 1u64, overflowed: false }
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < items.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match items[mid] < value {
+                        true -> lower_bound_u64(items, mid + 1u64, span_m1 - half, value),
+                        false -> lower_bound_u64(items, lo, half, value)
+                    }
                 }
             }
-    }
-
-    machine find_pos(
-        items: @[u64],
-        count: u64,
-        scan_index: u64,
-        value: u64
-    ) -> u64
-        reaches none
-        requires count <= items.length
-        requires scan_index <= count
-        ensures result <= count
-        terminates by count - scan_index
-    {
-        match scan_index == count {
-            true -> count,
-            false ->
-                match items[scan_index] >= value {
-                    true -> scan_index,
-                    false -> find_pos(items, count, scan_index + 1u64, value)
-                }
         }
     }
+}
 
-    machine shift_right(
-        items: @mutable [u64],
-        write_index: u64,
-        stop_index: u64
-    )
-        reaches none
-        requires write_index < items.length
-        requires stop_index <= write_index
-        terminates by write_index - stop_index
-    {
-        match write_index == stop_index {
-            true -> {},
-            false -> {
-                let prev_index: u64 = write_index - 1u64;
-                items[write_index] = items[prev_index];
-                shift_right(items, prev_index, stop_index)
+machine shift_right_u64(
+    items: @mutable [u64],
+    write_index: u64,
+    stop_index: u64
+)
+    reaches none
+    requires write_index < items.length
+    requires stop_index <= write_index
+    terminates by write_index - stop_index
+{
+    match write_index == stop_index {
+        true -> {},
+        false -> {
+            let prev_index: u64 = write_index - 1u64;
+            items[write_index] = items[prev_index];
+            shift_right_u64(items, prev_index, stop_index)
+        }
+    }
+}
+
+machine sift_down_u64(
+    items: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    steps_left: u64
+)
+    reaches none
+    requires heap_len <= items.length && root < heap_len
+    terminates by steps_left
+{
+    transition steps_left > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root + root + 1u64;
+            transition left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_child: u64 = match right < heap_len {
+                        true ->
+                            match items[left] < items[right] {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match items[root] < items[best_child] {
+                        true -> {
+                            let tmp: u64 = items[root];
+                            items[root] = items[best_child];
+                            items[best_child] = tmp;
+                            sift_down_u64(items, best_child, heap_len, steps_left - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
             }
+        }
+    }
+}
+
+machine build_heap_u64(
+    items: @mutable [u64],
+    next_root_plus_one: u64,
+    heap_len: u64
+)
+    reaches none
+    requires heap_len <= items.length && next_root_plus_one <= heap_len
+    terminates by next_root_plus_one
+{
+    transition next_root_plus_one == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_root_plus_one - 1u64;
+            sift_down_u64(items, root, heap_len, 64u64);
+            build_heap_u64(items, root, heap_len)
+        }
+    }
+}
+
+machine extract_heap_u64(
+    items: @mutable [u64],
+    end_index: u64
+)
+    reaches none
+    requires end_index <= items.length
+    terminates by end_index
+{
+    transition end_index <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end_index - 1u64;
+            let tmp: u64 = items[0u64];
+            items[0u64] = items[last];
+            items[last] = tmp;
+            sift_down_u64(items, 0u64, last, 64u64);
+            extract_heap_u64(items, last)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    items: @mutable [u64],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    reaches none
+    requires count <= items.length && read_idx <= count && write_idx <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: u64 = items[read_idx];
+            match write_idx > 0u64 && items[write_idx - 1u64] == cur {
+                true -> dedup_sorted_u64(items, count, read_idx + 1u64, write_idx),
+                false -> {
+                    items[write_idx] = cur;
+                    dedup_sorted_u64(items, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_and_dedup_u64(
+    items: @mutable [u64],
+    count: u64
+) -> u64
+    reaches none
+    requires count <= items.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false -> {
+            build_heap_u64(items, count / 2u64, count);
+            extract_heap_u64(items, count);
+            dedup_sorted_u64(items, count, 0u64, 0u64)
         }
     }
 }
@@ -143,7 +252,7 @@ public machine collect_grant_selected_targets_into(
 {
     match grant_subject_kind != GRANT_SUBJECT_PROVIDER {
         true -> GrantTargetCollectOutcome { count: 0u64, overflowed: false },
-        false -> walk(provider_declaration_id, selections, 0u64, out_target_ids, 0u64)
+        false -> walk(provider_declaration_id, selections, 0u64, out_target_ids, 0u64, true)
     }
 
     machine walk(
@@ -151,7 +260,8 @@ public machine collect_grant_selected_targets_into(
         selections: @[ProviderSelectionTargetRow],
         selection_index: u64,
         out_ids: @mutable [u64],
-        count: u64
+        count: u64,
+        strictly_sorted: bool
     ) -> GrantTargetCollectOutcome
         reaches none
         requires selection_index <= selections.length
@@ -160,22 +270,74 @@ public machine collect_grant_selected_targets_into(
         terminates by selections.length - selection_index
     {
         match selection_index == selections.length {
-            true -> GrantTargetCollectOutcome { count: count, overflowed: false },
+            true -> {
+                let final_count: u64 = match strictly_sorted {
+                    true -> count,
+                    false -> sort_and_dedup_u64(out_ids, count)
+                };
+                GrantTargetCollectOutcome { count: final_count, overflowed: false }
+            },
             false -> {
                 let row: ProviderSelectionTargetRow = selections[selection_index];
                 match row.provider_symbol_id != provider_declaration_id {
-                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count),
+                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count, strictly_sorted),
                     false ->
                         match !row.has_target {
                             // Any target-agnostic selection makes the grant universal (empty target list).
                             true -> GrantTargetCollectOutcome { count: 0u64, overflowed: false },
-                            false -> {
-                                let step: GrantTargetCollectOutcome = insert_sorted_unique_target(out_ids, count, row.target_id);
-                                match step.overflowed {
-                                    true -> GrantTargetCollectOutcome { count: count, overflowed: true },
-                                    false -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, step.count)
+                            false ->
+                                match count > 0u64 && out_ids[count - 1u64] == row.target_id {
+                                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count, strictly_sorted),
+                                    false ->
+                                        match count < out_ids.length {
+                                            true -> {
+                                                let next_sorted: bool = strictly_sorted && (count == 0u64 || out_ids[count - 1u64] < row.target_id);
+                                                out_ids[count] = row.target_id;
+                                                walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count + 1u64, next_sorted)
+                                            },
+                                            false -> {
+                                                let compacted: u64 = match strictly_sorted {
+                                                    true -> count,
+                                                    false -> sort_and_dedup_u64(out_ids, count)
+                                                };
+                                                let slot: u64 = lower_bound_u64(@out_ids[0u64..compacted], 0u64, compacted, row.target_id);
+                                                match slot < compacted && out_ids[slot] == row.target_id {
+                                                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, compacted, true),
+                                                    false ->
+                                                        match compacted >= out_ids.length {
+                                                            true -> GrantTargetCollectOutcome { count: compacted, overflowed: true },
+                                                            false ->
+                                                                match compacted <= out_ids.length / 2u64 {
+                                                                    true -> {
+                                                                        let next_sorted: bool = compacted == 0u64 || out_ids[compacted - 1u64] < row.target_id;
+                                                                        out_ids[compacted] = row.target_id;
+                                                                        walk(
+                                                                            provider_declaration_id,
+                                                                            selections,
+                                                                            selection_index + 1u64,
+                                                                            out_ids,
+                                                                            compacted + 1u64,
+                                                                            next_sorted
+                                                                        )
+                                                                    },
+                                                                    false -> {
+                                                                        shift_right_u64(out_ids, compacted, slot);
+                                                                        out_ids[slot] = row.target_id;
+                                                                        walk(
+                                                                            provider_declaration_id,
+                                                                            selections,
+                                                                            selection_index + 1u64,
+                                                                            out_ids,
+                                                                            compacted + 1u64,
+                                                                            true
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
                                 }
-                            }
                         }
                 }
             }

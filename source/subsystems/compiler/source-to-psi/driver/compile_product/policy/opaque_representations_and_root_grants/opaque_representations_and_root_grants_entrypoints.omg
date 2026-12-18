@@ -24,6 +24,54 @@ public machine validate_inert_carrier(
     |opaque|::validate_inert_carrier(nodes, root_node_index, copy_disposition)
 }
 
+public machine validate_inert_carrier_with_scratch(
+    nodes: @[|opaque|::CarrierTypeNode],
+    root_node_index: u64,
+    copy_disposition: u8,
+    pending_nodes: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    active_nodes: @mutable [u64],
+    checked_nodes: @mutable [u64],
+    step_budget: u64
+) -> u8
+    reaches none
+{
+    |opaque|::validate_inert_carrier_with_scratch(
+        nodes,
+        root_node_index,
+        copy_disposition,
+        pending_nodes,
+        pending_leaving,
+        active_nodes,
+        checked_nodes,
+        step_budget
+    )
+}
+
+public machine validate_inert_carrier_csr_with_scratch(
+    nodes: @[|opaque|::CarrierTypeCsrNode],
+    child_indices: @[u64],
+    root_node_index: u64,
+    copy_disposition: u8,
+    pending_nodes: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    visit_state: @mutable [u8],
+    step_budget: u64
+) -> u8
+    reaches none
+{
+    |opaque|::validate_inert_carrier_csr_with_scratch(
+        nodes,
+        child_indices,
+        root_node_index,
+        copy_disposition,
+        pending_nodes,
+        pending_leaving,
+        visit_state,
+        step_budget
+    )
+}
+
 // --- root_grants.omg ---
 
 public machine classify_root_grant_subject(
@@ -32,6 +80,18 @@ public machine classify_root_grant_subject(
     reaches none
 {
     |grants|::classify_root_grant_subject(input)
+}
+
+public machine collect_grant_selected_targets_into(
+    grant_subject_kind: u8,
+    provider_declaration_id: u64,
+    selections: @[|grants|::ProviderSelectionTargetRow],
+    out_target_ids: @mutable [u64]
+) -> |grants|::GrantTargetCollectOutcome
+    reaches none
+    ensures result.count <= out_target_ids.length
+{
+    |grants|::collect_grant_selected_targets_into(grant_subject_kind, provider_declaration_id, selections, out_target_ids)
 }
 
 public machine collect_grant_selected_targets(

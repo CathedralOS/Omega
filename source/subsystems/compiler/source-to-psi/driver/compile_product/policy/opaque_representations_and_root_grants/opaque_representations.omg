@@ -372,3 +372,286 @@ public machine validate_inert_carrier(
         256u64
     )
 }
+
+public data CarrierTypeCsrNode [copy] {
+    is_valid: bool;
+    node_kind: u8;
+    domain_is_plain_no_cleanup_no_alias: bool;
+    base_type_index: u64;
+    fixed_array_has_closed_length: bool;
+    element_type_index: u64;
+    is_closed_checked_shape: bool;
+    has_cleanup_selection: bool;
+    multiplicity: u8;
+    runtime_child_start: u64;
+    runtime_child_count: u64;
+}
+
+const CSR_VISIT_UNVISITED: u8 = 0u8;
+const CSR_VISIT_ACTIVE: u8 = 1u8;
+const CSR_VISIT_CHECKED: u8 = 2u8;
+
+// O(V + E) 3-color iterative DFS inert-carrier validator over CSR child spans:
+// lifts both the `MAX_CHILD_FIELDS = 4` record child cap and O(V^2) linear
+// `list_contains` membership scans. Clears `visit_state[0..nodes.length]` on
+// entry for dirty-scratch reuse and fails closed on undersized scratch or OOB spans.
+public machine validate_inert_carrier_csr_with_scratch(
+    nodes: @[CarrierTypeCsrNode],
+    child_indices: @[u64],
+    root_node_index: u64,
+    copy_disposition: u8,
+    pending_nodes: @mutable [u64],
+    pending_leaving: @mutable [bool],
+    visit_state: @mutable [u8],
+    step_budget: u64
+) -> u8
+    reaches none
+{
+    match pending_nodes.length == 0u64 || pending_leaving.length == 0u64 || visit_state.length < nodes.length {
+        true -> CARRIER_CAPACITY_EXCEEDED,
+        false -> {
+            clear_visit_state(visit_state, 0u64, nodes.length);
+            pending_nodes[0u64] = root_node_index;
+            pending_leaving[0u64] = false;
+            dfs_csr(nodes, child_indices, copy_disposition, pending_nodes, pending_leaving, 1u64, visit_state, step_budget)
+        }
+    }
+
+    machine clear_visit_state(
+        visit_state: @mutable [u8],
+        idx: u64,
+        limit: u64
+    )
+        reaches none
+        requires idx <= limit && limit <= visit_state.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                visit_state[idx] = CSR_VISIT_UNVISITED;
+                clear_visit_state(visit_state, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine push_csr_children(
+        child_indices: @[u64],
+        start: u64,
+        offset: u64,
+        count: u64,
+        pending_nodes: @mutable [u64],
+        pending_leaving: @mutable [bool],
+        pending_len: u64
+    ) -> PushChildrenResult
+        reaches none
+        requires start <= child_indices.length
+        requires count <= child_indices.length - start
+        requires offset <= count
+        requires pending_len <= pending_nodes.length
+        requires pending_len <= pending_leaving.length
+        ensures result.pending_len <= pending_nodes.length
+        ensures result.pending_len <= pending_leaving.length
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> PushChildrenResult { ok: true, pending_len: pending_len },
+            true ->
+                match pending_len >= pending_nodes.length || pending_len >= pending_leaving.length {
+                    true -> PushChildrenResult { ok: false, pending_len: pending_len },
+                    false -> {
+                        pending_nodes[pending_len] = child_indices[start + offset];
+                        pending_leaving[pending_len] = false;
+                        push_csr_children(child_indices, start, offset + 1u64, count, pending_nodes, pending_leaving, pending_len + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine dfs_csr(
+        nodes: @[CarrierTypeCsrNode],
+        child_indices: @[u64],
+        copy_disposition: u8,
+        pending_nodes: @mutable [u64],
+        pending_leaving: @mutable [bool],
+        pending_len: u64,
+        visit_state: @mutable [u8],
+        steps_remaining: u64
+    ) -> u8
+        reaches none
+        requires visit_state.length >= nodes.length
+        requires pending_len <= pending_nodes.length
+        requires pending_len <= pending_leaving.length
+        terminates by steps_remaining
+    {
+        transition pending_len == 0u64 {
+            true -> CARRIER_OK,
+            false -> {
+                transition steps_remaining == 0u64 {
+                    true -> CARRIER_CAPACITY_EXCEEDED,
+                    false -> {
+                        let popped_len: u64 = pending_len - 1u64;
+                        let current_index: u64 = pending_nodes[popped_len];
+                        let is_leaving: bool = pending_leaving[popped_len];
+                        match is_leaving {
+                            true ->
+                                match current_index < nodes.length {
+                                    false -> CARRIER_UNRESOLVED,
+                                    true -> {
+                                        visit_state[current_index] = CSR_VISIT_CHECKED;
+                                        dfs_csr(
+                                            nodes,
+                                            child_indices,
+                                            copy_disposition,
+                                            pending_nodes,
+                                            pending_leaving,
+                                            popped_len,
+                                            visit_state,
+                                            steps_remaining - 1u64
+                                        )
+                                    }
+                                },
+                            false ->
+                                match current_index >= nodes.length || !nodes[current_index].is_valid {
+                                    true -> CARRIER_UNRESOLVED,
+                                    false -> {
+                                        let color: u8 = visit_state[current_index];
+                                        match color == CSR_VISIT_CHECKED {
+                                            true ->
+                                                dfs_csr(
+                                                    nodes,
+                                                    child_indices,
+                                                    copy_disposition,
+                                                    pending_nodes,
+                                                    pending_leaving,
+                                                    popped_len,
+                                                    visit_state,
+                                                    steps_remaining - 1u64
+                                                ),
+                                            false ->
+                                                match color == CSR_VISIT_ACTIVE {
+                                                    true -> CARRIER_RECURSIVE,
+                                                    false -> {
+                                                        visit_state[current_index] = CSR_VISIT_ACTIVE;
+                                                        pending_nodes[popped_len] = current_index;
+                                                        pending_leaving[popped_len] = true;
+                                                        let base_pending_len: u64 = popped_len + 1u64;
+                                                        let node: CarrierTypeCsrNode = nodes[current_index];
+                                                        match node.node_kind {
+                                                            0u8 ->
+                                                                dfs_csr(
+                                                                    nodes,
+                                                                    child_indices,
+                                                                    copy_disposition,
+                                                                    pending_nodes,
+                                                                    pending_leaving,
+                                                                    base_pending_len,
+                                                                    visit_state,
+                                                                    steps_remaining - 1u64
+                                                                ),
+                                                            1u8 ->
+                                                                dfs_csr(
+                                                                    nodes,
+                                                                    child_indices,
+                                                                    copy_disposition,
+                                                                    pending_nodes,
+                                                                    pending_leaving,
+                                                                    base_pending_len,
+                                                                    visit_state,
+                                                                    steps_remaining - 1u64
+                                                                ),
+                                                            2u8 ->
+                                                                match !node.domain_is_plain_no_cleanup_no_alias {
+                                                                    true -> CARRIER_DOMAIN_CLEANUP_OR_ALIAS,
+                                                                    false ->
+                                                                        match base_pending_len >= pending_nodes.length || base_pending_len >= pending_leaving.length {
+                                                                            true -> CARRIER_CAPACITY_EXCEEDED,
+                                                                            false -> {
+                                                                                pending_nodes[base_pending_len] = node.base_type_index;
+                                                                                pending_leaving[base_pending_len] = false;
+                                                                                dfs_csr(
+                                                                                    nodes,
+                                                                                    child_indices,
+                                                                                    copy_disposition,
+                                                                                    pending_nodes,
+                                                                                    pending_leaving,
+                                                                                    base_pending_len + 1u64,
+                                                                                    visit_state,
+                                                                                    steps_remaining - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                },
+                                                            3u8 ->
+                                                                match !node.fixed_array_has_closed_length {
+                                                                    true -> CARRIER_UNSUPPORTED_STORAGE,
+                                                                    false ->
+                                                                        match base_pending_len >= pending_nodes.length || base_pending_len >= pending_leaving.length {
+                                                                            true -> CARRIER_CAPACITY_EXCEEDED,
+                                                                            false -> {
+                                                                                pending_nodes[base_pending_len] = node.element_type_index;
+                                                                                pending_leaving[base_pending_len] = false;
+                                                                                dfs_csr(
+                                                                                    nodes,
+                                                                                    child_indices,
+                                                                                    copy_disposition,
+                                                                                    pending_nodes,
+                                                                                    pending_leaving,
+                                                                                    base_pending_len + 1u64,
+                                                                                    visit_state,
+                                                                                    steps_remaining - 1u64
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                },
+                                                            4u8 ->
+                                                                match !node.is_closed_checked_shape || node.has_cleanup_selection || node.multiplicity == MULTIPLICITY_LINEAR {
+                                                                    true -> CARRIER_FIELD_OWNERSHIP_OR_CLEANUP,
+                                                                    false ->
+                                                                        match copy_disposition == COPY_CHECKED_SEMANTIC && node.multiplicity != MULTIPLICITY_UNRESTRICTED {
+                                                                            true -> CARRIER_NOT_STRUCTURALLY_COPYABLE,
+                                                                            false ->
+                                                                                match node.runtime_child_start <= child_indices.length && node.runtime_child_count <= child_indices.length - node.runtime_child_start {
+                                                                                    false -> CARRIER_CAPACITY_EXCEEDED,
+                                                                                    true -> {
+                                                                                        let pushed: PushChildrenResult = push_csr_children(
+                                                                                            child_indices,
+                                                                                            node.runtime_child_start,
+                                                                                            0u64,
+                                                                                            node.runtime_child_count,
+                                                                                            pending_nodes,
+                                                                                            pending_leaving,
+                                                                                            base_pending_len
+                                                                                        );
+                                                                                        match !pushed.ok {
+                                                                                            true -> CARRIER_CAPACITY_EXCEEDED,
+                                                                                            false ->
+                                                                                                dfs_csr(
+                                                                                                    nodes,
+                                                                                                    child_indices,
+                                                                                                    copy_disposition,
+                                                                                                    pending_nodes,
+                                                                                                    pending_leaving,
+                                                                                                    pushed.pending_len,
+                                                                                                    visit_state,
+                                                                                                    steps_remaining - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                },
+                                                            _ -> CARRIER_UNSUPPORTED_STORAGE
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
