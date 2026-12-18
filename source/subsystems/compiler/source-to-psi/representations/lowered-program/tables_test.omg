@@ -407,10 +407,51 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     ));
     require_true(!|lpir|::param_field_bound_index_ready(@bufs.program));
 
-    // Epoch bump via init_lowered_program clears both chains in O(1).
+    // Guard index: FIFO per-machine chaining, record-level machine_id=0 exclusion,
+    // direct mutation invalidation/rebuild, and out-of-range machine_id fail-closed fallback.
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    bufs.program.machine_count = 3u32;
+    require_true(|lpir|::guard_index_ready(@bufs.program));
+    require_true(|lpir|::first_guard_for_machine(@bufs.program, 1u32) == 0u64);
+    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 2u32, carrier: 10u32,.. }, 2u32));
+    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 0u32, carrier: 11u32,.. }, 0u32));
+    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 1u32, carrier: 12u32,.. }, 1u32));
+    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 2u32, carrier: 13u32,.. }, 2u32));
+    require_true(|lpir|::guard_index_ready(@bufs.program));
+    let g2_first: u64 = |lpir|::first_guard_for_machine(@bufs.program, 2u32);
+    let g2_second: u64 = |lpir|::next_guard_for_machine(@bufs.program, g2_first);
+    require_true(g2_first == 1u64 && g2_second == 4u64 && |lpir|::next_guard_for_machine(@bufs.program, g2_second) == 0u64);
+    let g1_first: u64 = |lpir|::first_guard_for_machine(@bufs.program, 1u32);
+    require_true(g1_first == 3u64 && |lpir|::next_guard_for_machine(@bufs.program, g1_first) == 0u64);
+    require_true(|lpir|::first_guard_for_machine(@bufs.program, 0u32) == 0u64);
+    require_true(|lpir|::first_guard_for_machine(@bufs.program, 3u32) == 0u64);
+
+    // Direct mutation invalidates readiness; rebuild restores it.
+    bufs.program.guards[4u64] = |lpir|::EntryGuard { machine_id: 1u32, carrier: 14u32, .. };
+    bufs.program.guard_count = 5u64;
+    require_true(!|lpir|::guard_index_ready(@bufs.program));
+    |lpir|::rebuild_guard_index(@mutable bufs.program);
+    require_true(|lpir|::guard_index_ready(@bufs.program));
+    require_true(|lpir|::next_guard_for_machine(@bufs.program, |lpir|::first_guard_for_machine(@bufs.program, 1u32)) == 5u64);
+
+    // Out-of-range machine_id keeps guard_index_ready false so Stage 06 runs its linear scan.
+    require_true(|lpir|::append_guard(
+        @mutable bufs.program,
+        |lpir|::EntryGuard {
+            machine_id: (|lpir|::MAX_LOWERED_MACHINES as u32) + 1u32,
+            carrier: 15u32,
+            ..
+        },
+        0u32
+    ));
+    require_true(!|lpir|::guard_index_ready(@bufs.program));
+
+    // Epoch bump via init_lowered_program clears all chains in O(1).
     |lpir|::init_lowered_program(@mutable bufs.program);
     require_true(|lpir|::field_bound_index_ready(@bufs.program));
     require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+    require_true(|lpir|::guard_index_ready(@bufs.program));
     require_true(|lpir|::first_field_bound_for_owner(@bufs.program, 10u32) == 0u64);
     require_true(|lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64) == 0u64);
+    require_true(|lpir|::first_guard_for_machine(@bufs.program, 2u32) == 0u64);
 }
