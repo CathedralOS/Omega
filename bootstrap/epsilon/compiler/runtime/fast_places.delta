@@ -1,0 +1,91 @@
+(def epsilon_runtime_append_path ((path EpsilonRuntimePath)
+  (projection EpsilonRuntimeProjection)) EpsilonRuntimePath
+  (match path
+    (NoEpsilonRuntimePath (MoreEpsilonRuntimePath projection NoEpsilonRuntimePath))
+    ((MoreEpsilonRuntimePath head rest)
+      (MoreEpsilonRuntimePath head (epsilon_runtime_append_path rest projection)))))
+
+(def epsilon_runtime_concat_path ((prefix EpsilonRuntimePath)
+  (suffix EpsilonRuntimePath)) EpsilonRuntimePath
+  (match prefix
+    (NoEpsilonRuntimePath suffix)
+    ((MoreEpsilonRuntimePath head rest)
+      (MoreEpsilonRuntimePath head (epsilon_runtime_concat_path rest suffix)))))
+
+(def epsilon_runtime_project_place ((place EpsilonRuntimePlace)
+  (projection EpsilonRuntimeProjection) (childType EpsilonType))
+  EpsilonRuntimePlace
+  (match place
+    ((EpsilonRuntimePlaceAt identifier path leafType)
+      (EpsilonRuntimePlaceAt identifier
+        (epsilon_runtime_append_path path projection)
+        childType))))
+
+(def epsilon_runtime_read_path ((value EpsilonRuntimeValue)
+  (path EpsilonRuntimePath)) EpsilonRuntimeValueLookup
+  (match path
+    (NoEpsilonRuntimePath (SomeEpsilonRuntimeValue value))
+    ((MoreEpsilonRuntimePath projection rest)
+      (match value
+        ((EpsilonRuntimeAggregate typeValue children)
+          (match projection
+            ((EpsilonRuntimeField key fieldType)
+              (match children
+                ((EpsilonRuntimeRecordChildren fields)
+                  (epsilon_runtime_read_path
+                    (epsilon_runtime_read_field_key key fields fieldType) rest))
+                (NoEpsilonRuntimeChildren
+                  (match typeValue
+                    ((EpsilonNamedType start end name)
+                      (epsilon_runtime_read_path (epsilon_runtime_zero_value fieldType) rest))
+                    ((EpsilonI32Type start end) NoEpsilonRuntimeValue)
+                    ((EpsilonU8Type start end) NoEpsilonRuntimeValue)
+                    ((EpsilonNeverType start end) NoEpsilonRuntimeValue)
+                    ((EpsilonArrayType start end element lengthValue) NoEpsilonRuntimeValue)
+                    ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
+                ((EpsilonRuntimeIndexedChildren extent tree) NoEpsilonRuntimeValue)))
+            ((EpsilonRuntimeIndex index)
+              (match (epsilon_runtime_read_array_child typeValue index children)
+                (NoEpsilonRuntimeValue NoEpsilonRuntimeValue)
+                ((SomeEpsilonRuntimeValue child)
+                  (epsilon_runtime_read_path child rest))))))
+        ((EpsilonRuntimeInteger integer) NoEpsilonRuntimeValue)
+        ((EpsilonRuntimeSumValue caseValue payloads) NoEpsilonRuntimeValue)
+        ((EpsilonRuntimeViewValue view) NoEpsilonRuntimeValue)))))
+
+(def epsilon_runtime_same_integer ((previous EpsilonRuntimeValue) (value EpsilonRuntimeValue)) Int
+  (match value
+    ((EpsilonRuntimeInteger n)
+      (match previous
+        ((EpsilonRuntimeInteger old) (eq n old))
+        ((EpsilonRuntimeAggregate typeValue children) 0)
+        ((EpsilonRuntimeViewValue view) 0)
+        ((EpsilonRuntimeSumValue tag payloads) 0)))
+    ((EpsilonRuntimeAggregate typeValue children) 0)
+    ((EpsilonRuntimeViewValue view) 0)
+    ((EpsilonRuntimeSumValue tag payloads) 0)))
+
+(def epsilon_runtime_rebuild_parents ((value EpsilonRuntimeValue)
+  (parents EpsilonRuntimeParents)) EpsilonRuntimePathUpdate
+  (match parents
+    (NoEpsilonRuntimeParents (EpsilonRuntimePathChanged value))
+    ((MoreEpsilonRuntimeParents projection parent rest)
+      (match (epsilon_runtime_rebuild_child parent projection value)
+        (NoEpsilonRuntimeValue EpsilonRuntimePathInvalid)
+        ((SomeEpsilonRuntimeValue updated)
+          (epsilon_runtime_rebuild_parents updated rest))))))
+
+(def epsilon_runtime_replace_path ((previous EpsilonRuntimeValue)
+  (path EpsilonRuntimePath) (value EpsilonRuntimeValue)
+  (parents EpsilonRuntimeParents)) EpsilonRuntimePathUpdate
+  (match path
+    (NoEpsilonRuntimePath
+      (if (epsilon_runtime_same_integer previous value)
+        EpsilonRuntimePathUnchanged
+        (epsilon_runtime_rebuild_parents value parents)))
+    ((MoreEpsilonRuntimePath projection rest)
+      (match (epsilon_runtime_project previous projection)
+        (NoEpsilonRuntimeValue EpsilonRuntimePathInvalid)
+        ((SomeEpsilonRuntimeValue child)
+          (epsilon_runtime_replace_path child rest value
+            (MoreEpsilonRuntimeParents projection previous parents)))))))

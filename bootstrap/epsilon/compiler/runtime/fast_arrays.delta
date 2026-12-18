@@ -1,0 +1,111 @@
+; Compiled Epsilon array trees are built exclusively by epsilon_runtime_array_insert,
+; so lookup trusts branch splits and window bounds without midpoint re-validation.
+(def epsilon_runtime_array_midpoint ((lower Int) (upper Int)) Int
+  (+ lower (/ (- upper lower) 2)))
+
+(def epsilon_runtime_array_leaf_valid ((lower Int) (upper Int) (index Int)) Int
+  (if (lt index lower) 0 (lt index upper)))
+
+(def epsilon_runtime_array_lookup ((index Int) (tree EpsilonRuntimeArrayTree)
+  (element EpsilonType)) EpsilonRuntimeValue
+  (match tree
+    ((BranchEpsilonRuntimeArrayTree split left right)
+      (if (lt index split)
+        (epsilon_runtime_array_lookup index left element)
+        (epsilon_runtime_array_lookup index right element)))
+    ((LeafEpsilonRuntimeArrayTree storedIndex value)
+      (if (eq index storedIndex) value (epsilon_runtime_zero_value element)))
+    ((WindowEpsilonRuntimeArrayTree lo hi inner)
+      (if (lt index lo) (epsilon_runtime_zero_value element)
+        (if (lt index hi)
+          (epsilon_runtime_array_lookup index inner element)
+          (epsilon_runtime_zero_value element))))
+    (EmptyEpsilonRuntimeArrayTree (epsilon_runtime_zero_value element))))
+
+(def epsilon_runtime_array_window ((lower Int) (upper Int) (lo Int) (hi Int)
+  (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
+  (if (if (eq lo lower) (eq hi upper) 0) tree
+    (match tree
+      ((BranchEpsilonRuntimeArrayTree split left right) (WindowEpsilonRuntimeArrayTree lo hi tree))
+      ((LeafEpsilonRuntimeArrayTree index value) tree)
+      ((WindowEpsilonRuntimeArrayTree start end inner) tree)
+      (EmptyEpsilonRuntimeArrayTree tree))))
+
+(def epsilon_runtime_array_join ((lower Int) (upper Int) (start Int) (end Int)
+  (index Int) (leaf EpsilonRuntimeArrayTree) (lo Int) (hi Int)
+  (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
+  (let split Int (epsilon_runtime_array_midpoint start end)
+    (if (lt index split)
+      (if (lt lo split)
+        (epsilon_runtime_array_join lower upper start split index leaf lo hi tree)
+        (epsilon_runtime_array_window lower upper start end
+          (BranchEpsilonRuntimeArrayTree split leaf
+            (epsilon_runtime_array_window split end lo hi tree))))
+      (if (lt lo split)
+        (epsilon_runtime_array_window lower upper start end
+          (BranchEpsilonRuntimeArrayTree split
+            (epsilon_runtime_array_window start split lo hi tree) leaf))
+        (epsilon_runtime_array_join lower upper split end index leaf lo hi tree)))))
+
+(def epsilon_runtime_array_insert ((index Int) (value EpsilonRuntimeValue)
+  (lower Int) (upper Int) (tree EpsilonRuntimeArrayTree)) EpsilonRuntimeArrayTree
+  (match tree
+    ((BranchEpsilonRuntimeArrayTree split left right)
+      (if (lt index split)
+        (BranchEpsilonRuntimeArrayTree split
+          (epsilon_runtime_array_insert index value lower split left) right)
+        (BranchEpsilonRuntimeArrayTree split left
+          (epsilon_runtime_array_insert index value split upper right))))
+    ((LeafEpsilonRuntimeArrayTree storedIndex previous)
+      (if (eq index storedIndex) (LeafEpsilonRuntimeArrayTree index value)
+        (epsilon_runtime_array_join lower upper lower upper index (LeafEpsilonRuntimeArrayTree index value)
+          storedIndex (+ storedIndex 1) tree)))
+    ((WindowEpsilonRuntimeArrayTree lo hi inner)
+      (if (epsilon_runtime_array_leaf_valid lo hi index)
+        (WindowEpsilonRuntimeArrayTree lo hi (epsilon_runtime_array_insert index value lo hi inner))
+        (epsilon_runtime_array_join lower upper lower upper index
+          (LeafEpsilonRuntimeArrayTree index value) lo hi inner)))
+    (EmptyEpsilonRuntimeArrayTree (LeafEpsilonRuntimeArrayTree index value))))
+
+(def epsilon_runtime_array_extent ((typeValue EpsilonType)) Int
+  (match typeValue
+    ((EpsilonArrayType start end element lengthValue)
+      (epsilon_integer_literal_value lengthValue))
+    ((EpsilonI32Type start end) 0)
+    ((EpsilonU8Type start end) 0)
+    ((EpsilonNeverType start end) 0)
+    ((EpsilonNamedType start end name) 0)
+    ((EpsilonViewType start end element) 0)))
+
+(def epsilon_runtime_read_array_child ((typeValue EpsilonType) (index Int)
+  (children EpsilonRuntimeChildren)) EpsilonRuntimeValueLookup
+  (match typeValue
+    ((EpsilonArrayType start end element lengthValue)
+      (let extent Int (epsilon_integer_literal_value lengthValue)
+        (if (if (lt index 0) 0 (lt index extent))
+          (match children
+            ((EpsilonRuntimeIndexedChildren storedExtent tree)
+              (if (eq extent storedExtent)
+                (SomeEpsilonRuntimeValue (epsilon_runtime_array_lookup index tree element))
+                NoEpsilonRuntimeValue))
+            (NoEpsilonRuntimeChildren (SomeEpsilonRuntimeValue (epsilon_runtime_zero_value element)))
+            ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue))
+          NoEpsilonRuntimeValue)))
+    ((EpsilonI32Type start end) NoEpsilonRuntimeValue)
+    ((EpsilonU8Type start end) NoEpsilonRuntimeValue)
+    ((EpsilonNeverType start end) NoEpsilonRuntimeValue)
+    ((EpsilonNamedType start end name) NoEpsilonRuntimeValue)
+    ((EpsilonViewType start end element) NoEpsilonRuntimeValue)))
+
+(def epsilon_runtime_rebuild_array_child ((typeValue EpsilonType) (index Int)
+  (value EpsilonRuntimeValue) (children EpsilonRuntimeChildren)) EpsilonRuntimeValueLookup
+  (match children
+    ((EpsilonRuntimeIndexedChildren extent tree)
+      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
+        (EpsilonRuntimeIndexedChildren extent
+          (epsilon_runtime_array_insert index value 0 extent tree)))))
+    (NoEpsilonRuntimeChildren
+      (SomeEpsilonRuntimeValue (EpsilonRuntimeAggregate typeValue
+        (EpsilonRuntimeIndexedChildren (epsilon_runtime_array_extent typeValue)
+          (LeafEpsilonRuntimeArrayTree index value)))))
+    ((EpsilonRuntimeRecordChildren fields) NoEpsilonRuntimeValue)))
