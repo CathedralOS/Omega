@@ -41,17 +41,23 @@ public data Workspace {
 
 // The per-issuer batch can have been reused. Only the verified snapshot
 // and its original inventory live for the whole command.
-public machine lookup(
-    workspace: @Workspace,
+public data View<'library> [copy] {
+    snapshot: |toolchain|::Snapshot;
+    bytes: @'library [u8];
+    records: @'library [|member|::Entry];
+}
+
+public machine lookup<'library>(
+    view: View<'library>,
     key: @[u8; 32],
     directory: u64,
     name: @[u8],
     path: @[u8]
 ) -> |member|::FileLookup {
-    transition workspace.library {
+    transition view.snapshot {
         |toolchain|::Snapshot::Verified { count, used, identity } ->
-            match workspace.opened && count <= workspace.audit.records.length && used <= workspace.bytes.length {
-                true -> |libraries|::lookup(key, identity, directory, name, @workspace.bytes[..used], @workspace.audit.records[..count], path),
+            match count <= view.records.length && used <= view.bytes.length {
+                true -> |libraries|::lookup(key, identity, directory, name, @view.bytes[..used], @view.records[..count], path),
                 false -> |member|::FileLookup::Invalid
             },
         _ -> |member|::FileLookup::Invalid
