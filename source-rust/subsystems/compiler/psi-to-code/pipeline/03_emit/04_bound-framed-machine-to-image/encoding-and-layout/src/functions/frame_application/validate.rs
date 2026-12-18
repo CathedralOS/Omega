@@ -164,7 +164,7 @@ fn validate_function(
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
     next_machine: Option<MachineId>,
 ) -> Result<FunctionFrameBranchOrigins, FunctionFragmentFrameApplicationError> {
-    let (reordered, resolved_controls) = if run_pgo_layout {
+    let (reordered, mut resolved_controls) = if run_pgo_layout {
         crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?
     } else {
         (
@@ -179,7 +179,7 @@ fn validate_function(
             &reordered,
             architecture,
             Some(crate::post_alloc_opt::PlacementContext {
-                controls: &resolved_controls,
+                controls: &mut resolved_controls,
                 contracts,
                 next_machine,
             }),

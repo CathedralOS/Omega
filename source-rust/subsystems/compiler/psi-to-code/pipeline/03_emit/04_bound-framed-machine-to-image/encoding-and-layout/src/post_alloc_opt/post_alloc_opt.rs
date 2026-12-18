@@ -46,9 +46,8 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct PlacementContext<'a> {
-    pub controls: &'a crate::pgo_layout::ResolvedControls,
+    pub controls: &'a mut crate::pgo_layout::ResolvedControls,
     pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>,
     pub next_machine: Option<semantic_vocabulary::MachineId>,
 }
@@ -61,7 +60,7 @@ pub(crate) fn optimize_function_fragment(
     fragment: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    placement: Option<PlacementContext<'_>>,
+    mut placement: Option<PlacementContext<'_>>,
     frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if !matches!(architecture, Architecture::Aarch64 | Architecture::X86_64) {
@@ -102,11 +101,14 @@ pub(crate) fn optimize_function_fragment(
     changed |= elide_fallthrough_jumps(fragment);
     if architecture == Architecture::Aarch64 {
         changed |= aarch64_control::fold_tests(fragment, &successors);
-        if let Some(contracts) = placement.and_then(|context| context.contracts) {
-            changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+        if let Some(context) = placement.as_mut() {
+            changed |= aarch64_control::rotate_register_tests(fragment, context.controls);
+            if let Some(contracts) = context.contracts {
+                changed |= aarch64_arguments::shorten_tail_copies(fragment, contracts);
+            }
         }
-    } else if let Some(PlacementContext { controls, .. }) = placement {
-        changed |= shorten_x86_64_conditional_branches(fragment, controls);
+    } else if let Some(context) = placement.as_ref() {
+        changed |= shorten_x86_64_conditional_branches(fragment, context.controls);
     }
     if changed {
         rebuild_fragment_layout(fragment, epilogues)?;
@@ -586,18 +588,24 @@ impl ForeignSiteSet {
     }
 }
 
-fn is_region_eligible(
+fn has_instruction_boundary(
     row: &FunctionFragmentInstructionSpan,
-    architecture: Architecture,
     foreign_sites: &ForeignSiteSet,
 ) -> bool {
-    if row.branch.is_some()
+    row.branch.is_some()
         || row.internal_machine_fixup.is_some()
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
         || (!foreign_sites.is_empty() && foreign_sites.matches_row(row))
-    {
+}
+
+fn is_region_eligible(
+    row: &FunctionFragmentInstructionSpan,
+    architecture: Architecture,
+    foreign_sites: &ForeignSiteSet,
+) -> bool {
+    if has_instruction_boundary(row, foreign_sites) {
         return false;
     }
     match architecture {

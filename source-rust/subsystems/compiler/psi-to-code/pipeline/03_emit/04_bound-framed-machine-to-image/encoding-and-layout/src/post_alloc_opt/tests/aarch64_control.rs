@@ -37,7 +37,6 @@ enum Exit {
 }
 
 use Exit::{FusedCbnz, If, Jump, Return};
-use Predicate::{NonZeroV1, U64GreaterOrEqualV1, U64LessThanV1};
 
 fn placed(blocks: &[(&[u32], Exit)]) -> FunctionFragment {
     let physical = validated_aarch64_physical_register_model();
@@ -79,7 +78,7 @@ fn placed(blocks: &[(&[u32], Exit)]) -> FunctionFragment {
             let (target, predicate) = match exit {
                 Jump(target) => (target, None),
                 If(predicate, target) => (target, Some(predicate)),
-                FusedCbnz(target) => (target, Some(NonZeroV1)),
+                FusedCbnz(target) => (target, Some(Predicate::NonZeroV1)),
                 Return => unreachable!(),
             };
             let family = predicate.map_or(Family::Jump, family_for_predicate);
@@ -173,16 +172,35 @@ fn placed(blocks: &[(&[u32], Exit)]) -> FunctionFragment {
             instructions,
         });
     }
-    let controls = ResolvedControls::unchanged(EncodedControlIndex::new(&controls).unwrap());
+    let mut controls = ResolvedControls::unchanged(EncodedControlIndex::new(&controls).unwrap());
     let architecture = Architecture::Aarch64;
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
-    let placement = Some(crate::post_alloc_opt::PlacementContext {
-        controls: &controls,
-        contracts: None,
-        next_machine: None,
-    });
-    let replay = replay_optimized_source(&fragment, architecture, placement, None).unwrap();
-    optimize_function_fragment(&mut fragment, &mut [], architecture, placement, None).unwrap();
+    fn placement(
+        controls: &mut ResolvedControls,
+    ) -> Option<crate::post_alloc_opt::PlacementContext<'_>> {
+        Some(crate::post_alloc_opt::PlacementContext {
+            controls,
+            contracts: None,
+            next_machine: None,
+        })
+    }
+    let mut replay_controls = controls.clone();
+    let replay = replay_optimized_source(
+        &fragment,
+        architecture,
+        placement(&mut replay_controls),
+        None,
+    )
+    .unwrap();
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        architecture,
+        placement(&mut controls),
+        None,
+    )
+    .unwrap();
+    assert_eq!(controls, replay_controls);
     assert_eq!(fragment, replay);
     patch_branches(&mut fragment, &mut [], architecture, &controls).unwrap();
     fragment
@@ -212,7 +230,7 @@ fn fallthrough_and_countdown_compact_the_placed_loop() {
         (&[add_imm(3, 4, 0)], Jump(1)),
         (
             &[sub_imm(3, 3, 1), compare_immediate(3, 0)],
-            If(NonZeroV1, 1),
+            If(Predicate::NonZeroV1, 1),
         ),
         (&[], Return),
     ]);
@@ -268,7 +286,7 @@ fn countdown_preserves_live_carry_on_either_edge_and_nonzero_cutoffs() {
         let update = sub_imm(3, 3, 1);
         let mut body = before.to_vec();
         body.extend([update, compare_immediate(3, 0)]);
-        let fragment = placed(&[(&body, If(NonZeroV1, 0)), (after, Return)]);
+        let fragment = placed(&[(&body, If(Predicate::NonZeroV1, 0)), (after, Return)]);
         assert_eq!(fragment.blocks[0].byte_count, 4 * (body.len() as u64 + 1));
         assert_eq!(
             fragment.blocks[0].instructions[before.len()].bytes,
@@ -276,9 +294,21 @@ fn countdown_preserves_live_carry_on_either_edge_and_nonzero_cutoffs() {
         );
     }
     for (update, compare, predicate) in [
-        (sub_imm(3, 3, 1), compare_immediate(3, 0), U64LessThanV1),
-        (sub_imm(3, 3, 1), compare_immediate(3, 1), NonZeroV1),
-        (add_imm(3, 3, 64), compare_immediate(3, 964), U64LessThanV1),
+        (
+            sub_imm(3, 3, 1),
+            compare_immediate(3, 0),
+            Predicate::U64LessThanV1,
+        ),
+        (
+            sub_imm(3, 3, 1),
+            compare_immediate(3, 1),
+            Predicate::NonZeroV1,
+        ),
+        (
+            add_imm(3, 3, 64),
+            compare_immediate(3, 964),
+            Predicate::U64LessThanV1,
+        ),
     ] {
         let fragment = placed(&[(&[update, compare], If(predicate, 0)), (&[], Return)]);
         assert_eq!(
@@ -294,7 +324,7 @@ fn identical_subtraction_preserves_all_flags_unless_an_input_was_overwritten() {
     for destination in [9, 1, 3] {
         let update = subs_reg(destination, 1, 3) & !(1 << 29);
         let fragment = placed(&[
-            (&[update, compare], If(U64LessThanV1, 0)),
+            (&[update, compare], If(Predicate::U64LessThanV1, 0)),
             (&[csel_eq(4, 5, 6)], Return),
         ]);
         let body = &fragment.blocks[0].instructions;
@@ -314,10 +344,10 @@ fn repeated_range_test_routes_exhaustion_to_return_and_short_ranges_to_scalar() 
     let difference = subs_reg(9, 1, 3) & !(1 << 29);
     let short = compare_immediate(9, 4);
     let fragment = placed(&[
-        (&[range], If(U64GreaterOrEqualV1, 3)),
-        (&[difference, short], If(U64LessThanV1, 3)),
+        (&[range], If(Predicate::U64GreaterOrEqualV1, 3)),
+        (&[difference, short], If(Predicate::U64LessThanV1, 3)),
         (&[], Return),
-        (&[range], If(U64GreaterOrEqualV1, 5)),
+        (&[range], If(Predicate::U64GreaterOrEqualV1, 5)),
         (&[add_imm(3, 3, 1)], Jump(0)),
         (&[], Return),
     ]);
@@ -344,10 +374,13 @@ fn scalar_shortcut_requires_a_unique_predecessor_unchanged_inputs_and_dead_flags
         (add_imm(9, 9, 1), add_imm(9, 9, 1), Jump(1)),
     ] {
         let fragment = placed(&[
-            (&[range], If(U64GreaterOrEqualV1, 3)),
-            (&[operation, compare_immediate(9, 4)], If(U64LessThanV1, 3)),
+            (&[range], If(Predicate::U64GreaterOrEqualV1, 3)),
+            (
+                &[operation, compare_immediate(9, 4)],
+                If(Predicate::U64LessThanV1, 3),
+            ),
             (&[], other_exit),
-            (&[range], If(U64GreaterOrEqualV1, 5)),
+            (&[range], If(Predicate::U64GreaterOrEqualV1, 5)),
             (&[scalar], Return),
             (&[], Return),
         ]);
@@ -362,8 +395,8 @@ fn scalar_shortcut_requires_a_unique_predecessor_unchanged_inputs_and_dead_flags
 fn fused_register_branch_does_not_test_the_preceding_compare() {
     let compare = compare_immediate(3, 0);
     for (first, repeated) in [
-        (FusedCbnz(2), If(NonZeroV1, 4)),
-        (If(NonZeroV1, 2), FusedCbnz(4)),
+        (FusedCbnz(2), If(Predicate::NonZeroV1, 4)),
+        (If(Predicate::NonZeroV1, 2), FusedCbnz(4)),
     ] {
         let fragment = placed(&[
             (&[compare], first),
@@ -376,5 +409,66 @@ fn fused_register_branch_does_not_test_the_preceding_compare() {
             conditional(&fragment, 0).when_taken_block,
             SelectedBlockId(2)
         );
+    }
+}
+
+#[test]
+fn countdown_may_widen_the_zero_test_but_cannot_truncate_it() {
+    let subtract = sub_imm(3, 3, 1);
+    let compare = compare_immediate(3, 0);
+    let narrow = !(1 << 31);
+    for (arithmetic, test, folded) in [
+        (subtract & narrow, compare & narrow, true),
+        (subtract & narrow, compare, true),
+        (subtract, compare & narrow, false),
+    ] {
+        let fragment = placed(&[
+            (&[arithmetic, test], If(Predicate::NonZeroV1, 0)),
+            (&[], Return),
+        ]);
+        assert_eq!(fragment.blocks[0].instructions[1].bytes.is_empty(), folded);
+    }
+}
+
+#[test]
+fn inverted_guard_takes_the_repeated_tests_fallthrough() {
+    let compare = compare_immediate(3, 4);
+    let fragment = placed(&[
+        (&[compare], If(Predicate::U64GreaterOrEqualV1, 2)),
+        (&[], Return),
+        (&[compare], If(Predicate::U64LessThanV1, 4)),
+        (&[], Return),
+        (&[], Return),
+    ]);
+    assert_eq!(
+        conditional(&fragment, 0).when_taken_block,
+        SelectedBlockId(3)
+    );
+}
+
+#[test]
+fn rotate_only_a_register_test_with_an_adjacent_exit() {
+    let decrement = sub_imm(5, 5, 1);
+    let fragment = placed(&[(&[], FusedCbnz(2)), (&[decrement], Jump(0)), (&[], Return)]);
+    let latch = conditional(&fragment, 1);
+    assert_eq!(latch.predicate, Predicate::ZeroV1);
+    assert_eq!(latch.when_taken_block, SelectedBlockId(1));
+    assert_eq!(latch.when_fallthrough_block, SelectedBlockId(2));
+    assert_eq!(latch.byte_displacement, -4);
+    assert_eq!(
+        fragment.blocks[1].instructions[1].bytes,
+        0xb4ff_ffe5u32.to_le_bytes()
+    );
+    for (prefix, exit) in [(&[add_imm(3, 3, 1)][..], 2), (&[][..], 3)] {
+        let fragment = placed(&[
+            (prefix, FusedCbnz(exit)),
+            (&[decrement], Jump(0)),
+            (&[], Return),
+            (&[], Return),
+        ]);
+        assert!(matches!(
+            fragment.blocks[1].instructions[1].branch.as_deref(),
+            Some(Branch::Jump(_))
+        ));
     }
 }

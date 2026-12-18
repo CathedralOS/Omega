@@ -186,7 +186,7 @@ pub(super) fn emit_functions(
         } else {
             None
         };
-        let resolved_controls = if run_pgo_layout {
+        let mut resolved_controls = if run_pgo_layout {
             crate::pgo_layout::reorder_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
@@ -226,7 +226,7 @@ pub(super) fn emit_functions(
                 &mut frame.epilogues,
                 selected.target.architecture,
                 Some(crate::post_alloc_opt::PlacementContext {
-                    controls: &resolved_controls,
+                    controls: &mut resolved_controls,
                     contracts: Some(&program.context.contracts),
                     next_machine: selected
                         .functions

@@ -5,6 +5,8 @@
 use super::aarch64_decode::{REG_FLAGS, decode_aarch64, read_u32_le};
 use super::spill_reload::SuccessorGraph;
 use super::{ForeignSiteSet, is_region_eligible};
+use crate::pgo_layout::ResolvedControls;
+use crate::pgo_layout::branch_flip::{invert_control_alternatives, invert_predicate};
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan as Block, FunctionFragmentBranchEvidence as Branch,
     FunctionFragmentConditionalBranchEvidence as Conditional,
@@ -95,9 +97,11 @@ fn subtract_and_test(
     {
         return Some(combined);
     }
+    // A write to Wn zero-extends into Xn. Testing only Wn after an Xn
+    // subtraction can lose nonzero high bits.
     let width = subtraction & (1 << 31);
     let compare_zero = width | 0x7100_001f | (destination << 5);
-    (compare == compare_zero
+    ((compare == compare_zero || compare == compare_zero | (1 << 31))
         && matches!(predicate, Predicate::ZeroV1 | Predicate::NonZeroV1)
         && flags_dead())
     .then_some(combined)
@@ -169,7 +173,12 @@ fn guard(block: &Block) -> Option<(u32, &Conditional)> {
 }
 
 fn leaves_inputs_unchanged(row: &Row, inputs: u128) -> bool {
-    if !matches!(row.control, Control::None) || row.branch.is_some() {
+    if !matches!(row.control, Control::None)
+        || row.branch.is_some()
+        || row.internal_machine_fixup.is_some()
+        || row.normalized_foreign_call_fixup.is_some()
+        || row.image_address_fixup.is_some()
+    {
         return false;
     }
     let Some(word) = read_u32_le(&row.bytes) else {
@@ -204,9 +213,15 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         let Some((repeated, test)) = guard(&blocks[target]) else {
             continue;
         };
-        if comparison == repeated && condition.predicate == test.predicate {
-            redirects.push((source, test.when_taken_block));
-            continue;
+        if comparison == repeated {
+            if condition.predicate == test.predicate {
+                redirects.push((source, test.when_taken_block));
+                continue;
+            }
+            if condition.predicate == invert_predicate(test.predicate) {
+                redirects.push((source, test.when_fallthrough_block));
+                continue;
+            }
         }
         let Some(previous) = source.checked_sub(1) else {
             continue;
@@ -257,4 +272,70 @@ fn thread_repeated_tests(blocks: &mut [Block], successors: &SuccessorGraph) -> b
         }
     }
     redirected
+}
+
+/// A loop headed by a register test alone can repeat that test at the latch.
+/// The original guard still rejects zero trips. The latch now branches directly
+/// to the body and falls through to the adjacent exit. Both paths still take
+/// the original unconditional Psi edge. Neither CBZ nor CBNZ modifies NZCV.
+pub(super) fn rotate_register_tests(
+    fragment: &mut FunctionFragment,
+    controls: &mut ResolvedControls,
+) -> bool {
+    let mut backedges = Vec::new();
+    for index in 1..fragment.blocks.len().saturating_sub(1) {
+        let [header, body, exit] = &mut fragment.blocks[index - 1..=index + 1] else {
+            continue;
+        };
+        let [test] = header.instructions.as_slice() else {
+            continue;
+        };
+        let Some(latch) = body.instructions.last_mut() else {
+            continue;
+        };
+        let (Some(Branch::Conditional(condition)), Some(Branch::Jump(jump))) =
+            (test.branch.as_deref(), latch.branch.as_deref())
+        else {
+            continue;
+        };
+        if jump.target_block != header.block
+            || condition.when_taken_block != exit.block
+            || condition.when_fallthrough_block != body.block
+            || condition.decoded_register_reads.len() != 1
+            || !read_u32_le(&test.bytes).is_some_and(|word| word & 0x7e00_0000 == 0x3400_0000)
+            || latch.bytes.len() != 4
+            || latch.internal_machine_fixup.is_some()
+            || latch.image_address_fixup.is_some()
+            || latch.normalized_foreign_call_fixup.is_some()
+        {
+            continue;
+        }
+        let predicate = invert_predicate(condition.predicate);
+        let Some(forms) = controls.get(test.instruction).and_then(|original| {
+            invert_control_alternatives(Architecture::Aarch64, original, predicate)
+        }) else {
+            continue;
+        };
+        let template = &forms.baseline;
+        if template.bytes.len() != 4
+            || template.footprint.register_reads != condition.decoded_register_reads
+            || template.footprint.encoded != condition.decoded_effects
+        {
+            continue;
+        }
+        let mut backedge = condition.clone();
+        backedge.source_block = body.block;
+        backedge.predicate = predicate;
+        backedge.when_taken_edge = jump.target_edge;
+        backedge.when_fallthrough_edge = jump.target_edge;
+        backedge.when_taken_block = body.block;
+        backedge.when_fallthrough_block = exit.block;
+        latch.branch = Some(Box::new(Branch::Conditional(backedge)));
+        latch.alternative = template.alternative;
+        latch.bytes.copy_from_slice(&template.bytes);
+        backedges.push((latch.instruction, forms));
+    }
+    let changed = !backedges.is_empty();
+    controls.extend_backedges(backedges);
+    changed
 }

@@ -14,7 +14,7 @@ use machine_code::{
 use selected_instructions::{MachineAlternativeFamily as Family, SelectedInstructionId};
 use target::Architecture;
 
-/// Control-alternative lookup that layers PGO-inverted conditional branch forms
+/// Control-alternative lookup that layers inverted guards and rotated backedges
 /// over the immutable `EncodedControlIndex` issued by stage 11.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedControls {
@@ -36,6 +36,20 @@ impl ResolvedControls {
     ) -> Self {
         overrides.sort_unstable_by_key(|(id, _)| *id);
         Self { base, overrides }
+    }
+
+    /// Layout only flips conditionals. A rotated backedge replaces a distinct
+    /// unconditional jump, so its instruction cannot already have an override.
+    pub(crate) fn extend_backedges(
+        &mut self,
+        backedges: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
+    ) {
+        if !backedges.is_empty() {
+            self.overrides.extend(backedges);
+            self.overrides
+                .sort_unstable_by_key(|(instruction, _)| *instruction);
+            debug_assert!(self.overrides.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        }
     }
 
     pub(crate) fn get(

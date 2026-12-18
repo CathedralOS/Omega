@@ -5,14 +5,13 @@
 //! for cycles, where the scratch register may be necessary.
 
 use super::aarch64_decode::read_u32_le;
-use super::{ForeignSiteSet, is_region_eligible};
+use super::{ForeignSiteSet, has_instruction_boundary};
 use calling_conventions::{CallPlan, MachineRegister};
 use machine_code::{
     FunctionFragment, FunctionFragmentControlProvenance as Control,
     FunctionFragmentInstructionSpan as Row,
 };
 use selected_instructions::{SelectedCallTarget, SelectedProgramContracts};
-use target::Architecture;
 
 pub(super) fn shorten_tail_copies(
     fragment: &mut FunctionFragment,
@@ -46,8 +45,8 @@ pub(super) fn shorten_tail_copies(
             .iter()
             .rev()
             .take_while(|row| {
-                is_region_eligible(row, Architecture::Aarch64, &foreign_sites)
-                    && copy(row).is_some()
+                !has_instruction_boundary(row, &foreign_sites)
+                    && (row.bytes.is_empty() || copy(row).is_some())
             })
             .count();
         if count >= 2 {
@@ -99,7 +98,11 @@ fn copy(row: &Row) -> Option<(usize, usize)> {
 fn reschedule(rows: &mut [Row], scratch: u32) -> bool {
     let mut origin: [usize; 32] = std::array::from_fn(|index| index);
     let mut pending = 0u32;
-    for row in rows.iter() {
+    // Copies coalesced by allocation can have zero-width evidence. Leave
+    // those slots empty when writing the scheduled instructions.
+    let mut original_length = 0;
+    for row in rows.iter().filter(|row| !row.bytes.is_empty()) {
+        original_length += 1;
         let Some((destination, source)) = copy(row) else {
             return false;
         };
@@ -139,10 +142,14 @@ fn reschedule(rows: &mut [Row], scratch: u32) -> bool {
             ready |= pending & (1 << source);
         }
     }
-    if pending != 0 || length >= rows.len() {
+    if pending != 0 || length >= original_length {
         return false;
     }
-    for (index, row) in rows.iter_mut().enumerate() {
+    for (index, row) in rows
+        .iter_mut()
+        .filter(|row| !row.bytes.is_empty())
+        .enumerate()
+    {
         if index < length {
             row.bytes.copy_from_slice(&schedule[index].to_le_bytes());
         } else {
@@ -175,6 +182,47 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn protect_hidden_result_and_extended_parameter_registers() {
+        use calling_conventions::{
+            CallSignature, CallingPolicy, ValueShape, evaluate_call_plan,
+            evaluate_direct_only_call_plan,
+        };
+        let argument = ValueShape::integer(8, 8);
+        let indirect = evaluate_call_plan(
+            CallingPolicy::Aapcs64,
+            &CallSignature {
+                parameters: vec![argument],
+                result: Some(ValueShape::integer(32, 16)),
+            },
+        )
+        .unwrap();
+        assert_eq!(disposable(&indirect) & (1 | 1 << 8), 0);
+        assert_ne!(disposable(&indirect) & (1 << 6), 0);
+        let extended = evaluate_direct_only_call_plan(
+            CallingPolicy::DarwinAapcs64,
+            &CallSignature {
+                parameters: vec![argument; 9],
+                result: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(disposable(&extended) & (1 << 9), 0);
+    }
+
+    #[test]
+    fn leave_coalesced_copy_evidence_empty() {
+        let mut rows = copies(&[(6, 1), (3, 3), (1, 31), (2, 6)]);
+        rows[1].bytes.clear();
+        assert!(reschedule(&mut rows, 1 << 6));
+        assert!(rows[1].bytes.is_empty());
+        assert_eq!(
+            rows.iter().filter_map(copy).collect::<Vec<_>>(),
+            [(2, 1), (1, 31)]
+        );
+        assert!(!reschedule(&mut rows, 1 << 6));
     }
 
     #[test]
