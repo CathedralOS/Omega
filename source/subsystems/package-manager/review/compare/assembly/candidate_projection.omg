@@ -66,126 +66,220 @@ machine review_lt(
     }
 }
 
-machine sort_reviews_inner(
-    reviews: @mutable [CandidateReviewRow; 16],
-    j: u64,
-    key: CandidateReviewRow
-) -> u64
-    terminates by j
-{
-    transition (j > 0u64 && j < 16u64) {
-        true -> {
-            let prev: u64 = j - 1u64;
-            let pr: CandidateReviewRow = reviews[prev];
-            transition (review_lt(key, pr)) {
-                true -> {
-                    reviews[j] = pr;
-                    sort_reviews_inner(reviews, prev, key)
-                },
-                false -> {
-                    reviews[j] = key;
-                    0u64
-                }
-            }
-        },
-        false -> {
-            transition (j < 16u64) {
-                true -> {
-                    reviews[j] = key;
-                    0u64
-                },
-                false -> {
-                    0u64
-                }
-            }
-        }
-    }
-}
-
-machine sort_reviews_loop(
-    reviews: @mutable [CandidateReviewRow; 16],
-    i: u64,
+machine reviews_already_sorted(
+    reviews: @[CandidateReviewRow],
+    idx: u64,
     count: u64
-) -> u64
-    requires i <= 16u64
-    terminates by 16u64 - i
+) -> bool
+    requires count <= reviews.length && idx <= count
+    terminates by count - idx
 {
-    transition (i < count && i < 16u64) {
-        true -> {
-            let key: CandidateReviewRow = reviews[i];
-            _ = sort_reviews_inner(reviews, i, key);
-            sort_reviews_loop(reviews, i + 1u64, count)
-        },
-        false -> {
-            0u64
-        }
+    transition idx < count && idx > 0u64 {
+        true ->
+            match review_lt(reviews[idx], reviews[idx - 1u64]) {
+                true -> false,
+                false -> reviews_already_sorted(reviews, idx + 1u64, count)
+            },
+        false -> true
     }
 }
 
-machine sort_custodies_inner(
-    custodies: @mutable [CustodyRow; 16],
-    j: u64,
-    key: CustodyRow
-) -> u64
-    terminates by j
-{
-    transition (j > 0u64 && j < 16u64) {
-        true -> {
-            let prev: u64 = j - 1u64;
-            let pc: CustodyRow = custodies[prev];
-            transition (key.key_id < pc.key_id) {
-                true -> {
-                    custodies[j] = pc;
-                    sort_custodies_inner(custodies, prev, key)
-                },
-                false -> {
-                    custodies[j] = key;
-                    0u64
-                }
-            }
-        },
-        false -> {
-            transition (j < 16u64) {
-                true -> {
-                    custodies[j] = key;
-                    0u64
-                },
-                false -> {
-                    0u64
-                }
-            }
-        }
-    }
-}
-
-machine sort_custodies_loop(
-    custodies: @mutable [CustodyRow; 16],
-    i: u64,
+machine custodies_already_sorted(
+    custodies: @[CustodyRow],
+    idx: u64,
     count: u64
-) -> u64
-    requires i <= 16u64
-    terminates by 16u64 - i
+) -> bool
+    requires count <= custodies.length && idx <= count
+    terminates by count - idx
 {
-    transition (i < count && i < 16u64) {
-        true -> {
-            let key: CustodyRow = custodies[i];
-            _ = sort_custodies_inner(custodies, i, key);
-            sort_custodies_loop(custodies, i + 1u64, count)
-        },
+    transition idx < count && idx > 0u64 {
+        true ->
+            match custodies[idx].key_id < custodies[idx - 1u64].key_id {
+                true -> false,
+                false -> custodies_already_sorted(custodies, idx + 1u64, count)
+            },
+        false -> true
+    }
+}
+
+machine sift_down_reviews(
+    reviews: @mutable [CandidateReviewRow],
+    start: u64,
+    end: u64,
+    remaining: u64
+)
+    requires end <= reviews.length && end <= 1000000000u64 && start < end
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
         false -> {
-            0u64
+            let left: u64 = (start * 2u64) + 1u64;
+            transition left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match review_lt(reviews[start], reviews[left]) {
+                        true -> left,
+                        false -> start
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match review_lt(reviews[best_l], reviews[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best > start && best < end {
+                        true -> {
+                            let tmp: CandidateReviewRow = reviews[start];
+                            reviews[start] = reviews[best];
+                            reviews[best] = tmp;
+                            sift_down_reviews(reviews, best, end, remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
         }
+    }
+}
+
+machine heapify_reviews(
+    reviews: @mutable [CandidateReviewRow],
+    rem: u64,
+    count: u64
+)
+    requires count <= reviews.length && count <= 1000000000u64 && rem <= count
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            sift_down_reviews(reviews, rem - 1u64, count, count);
+            heapify_reviews(reviews, rem - 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine extract_reviews(
+    reviews: @mutable [CandidateReviewRow],
+    end: u64
+)
+    requires end <= reviews.length && end <= 1000000000u64
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: CandidateReviewRow = reviews[0u64];
+            reviews[0u64] = reviews[last];
+            reviews[last] = tmp;
+            sift_down_reviews(reviews, 0u64, last, last);
+            extract_reviews(reviews, last)
+        },
+        false -> {}
+    }
+}
+
+machine sift_down_custodies(
+    custodies: @mutable [CustodyRow],
+    start: u64,
+    end: u64,
+    remaining: u64
+)
+    requires end <= custodies.length && end <= 1000000000u64 && start < end
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = (start * 2u64) + 1u64;
+            transition left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_l: u64 = match custodies[start].key_id < custodies[left].key_id {
+                        true -> left,
+                        false -> start
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match custodies[best_l].key_id < custodies[right].key_id {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best > start && best < end {
+                        true -> {
+                            let tmp: CustodyRow = custodies[start];
+                            custodies[start] = custodies[best];
+                            custodies[best] = tmp;
+                            sift_down_custodies(custodies, best, end, remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_custodies(
+    custodies: @mutable [CustodyRow],
+    rem: u64,
+    count: u64
+)
+    requires count <= custodies.length && count <= 1000000000u64 && rem <= count
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true -> {
+            sift_down_custodies(custodies, rem - 1u64, count, count);
+            heapify_custodies(custodies, rem - 1u64, count)
+        },
+        false -> {}
+    }
+}
+
+machine extract_custodies(
+    custodies: @mutable [CustodyRow],
+    end: u64
+)
+    requires end <= custodies.length && end <= 1000000000u64
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: CustodyRow = custodies[0u64];
+            custodies[0u64] = custodies[last];
+            custodies[last] = tmp;
+            sift_down_custodies(custodies, 0u64, last, last);
+            extract_custodies(custodies, last)
+        },
+        false -> {}
     }
 }
 
 machine maybe_sort_reviews(
-    reviews: @mutable [CandidateReviewRow; 16],
+    reviews: @mutable [CandidateReviewRow],
     count: u64
-) -> u64 {
+) -> u64
+    requires count <= reviews.length && count <= 1000000000u64
+{
     transition (count > 1u64) {
         true -> {
-            _ = sort_reviews_loop(reviews, 1u64, count);
-            1u64
+            match reviews_already_sorted(@reviews[..], 1u64, count) {
+                true -> 1u64,
+                false -> {
+                    heapify_reviews(reviews, count / 2u64, count);
+                    extract_reviews(reviews, count);
+                    1u64
+                }
+            }
         },
         false -> {
             0u64
@@ -194,13 +288,21 @@ machine maybe_sort_reviews(
 }
 
 machine maybe_sort_custodies(
-    custodies: @mutable [CustodyRow; 16],
+    custodies: @mutable [CustodyRow],
     count: u64
-) -> u64 {
+) -> u64
+    requires count <= custodies.length && count <= 1000000000u64
+{
     transition (count > 1u64) {
         true -> {
-            _ = sort_custodies_loop(custodies, 1u64, count);
-            1u64
+            match custodies_already_sorted(@custodies[..], 1u64, count) {
+                true -> 1u64,
+                false -> {
+                    heapify_custodies(custodies, count / 2u64, count);
+                    extract_custodies(custodies, count);
+                    1u64
+                }
+            }
         },
         false -> {
             0u64
@@ -214,14 +316,14 @@ data CheckError [copy] {
 }
 
 machine check_duplicates_loop(
-    reviews: @[CandidateReviewRow; 16],
+    reviews: @[CandidateReviewRow],
     idx: u64,
     count: u64
 ) -> CheckError
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires count <= reviews.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64 && idx > 0u64) {
+    transition (idx < count && idx > 0u64) {
         true -> {
             let prev: CandidateReviewRow = reviews[idx - 1u64];
             let cur: CandidateReviewRow = reviews[idx];
@@ -241,14 +343,14 @@ machine check_duplicates_loop(
 }
 
 machine check_duplicate_custodies_loop(
-    custodies: @[CustodyRow; 16],
+    custodies: @[CustodyRow],
     idx: u64,
     count: u64
 ) -> CheckError
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires count <= custodies.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64 && idx > 0u64) {
+    transition (idx < count && idx > 0u64) {
         true -> {
             let prev: CustodyRow = custodies[idx - 1u64];
             let cur: CustodyRow = custodies[idx];
@@ -268,17 +370,17 @@ machine check_duplicate_custodies_loop(
 }
 
 machine check_reviews_loop(
-    reviews: @[CandidateReviewRow; 16],
+    reviews: @[CandidateReviewRow],
     idx: u64,
     count: u64,
     target_profile: u64,
     has_exec: bool,
     exec_profile: u64
 ) -> CheckError
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires count <= reviews.length && idx <= count
+    terminates by count - idx
 {
-    transition (idx < count && idx < 16u64) {
+    transition (idx < count) {
         true -> {
             let r: CandidateReviewRow = reviews[idx];
             transition (r.policy_owner_id != r.key_id) {
@@ -361,7 +463,7 @@ data SkipUnexpectedOutcome [copy] {
 }
 
 machine skip_smaller_reviews_loop(
-    reviews: @[CandidateReviewRow; 16],
+    reviews: @[CandidateReviewRow],
     ri: u64,
     rcount: u64,
     custody_key: u64,
@@ -369,11 +471,11 @@ machine skip_smaller_reviews_loop(
     unexp_key: u64,
     steps: u64
 ) -> SkipUnexpectedOutcome
-    requires ri <= 16u64
-    ensures result.ri <= 16u64
-    terminates by 16u64 - ri
+    requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
+    ensures result.ri <= rcount && result.steps <= result.ri
+    terminates by rcount - ri
 {
-    transition (ri < rcount && ri < 16u64 && steps < 64u64) {
+    transition (ri < rcount) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
             transition (r.key_id < custody_key) {
@@ -425,18 +527,18 @@ data MatchCustodyOutcome [copy] {
 }
 
 machine match_equal_reviews_loop(
-    reviews: @[CandidateReviewRow; 16],
+    reviews: @[CandidateReviewRow],
     ri: u64,
     rcount: u64,
     custody_key: u64,
     custody_res: u64,
     steps: u64
 ) -> MatchCustodyOutcome
-    requires ri <= 16u64
-    ensures result.ri <= 16u64
-    terminates by 16u64 - ri
+    requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
+    ensures result.ri <= rcount && (result.status != PROJ_OK || result.steps <= result.ri)
+    terminates by rcount - ri
 {
-    transition (ri < rcount && ri < 16u64 && steps < 64u64) {
+    transition (ri < rcount) {
         true -> {
             let r: CandidateReviewRow = reviews[ri];
             transition (r.key_id == custody_key) {
@@ -462,10 +564,10 @@ machine match_equal_reviews_loop(
 }
 
 machine merge_custodies_and_reviews_loop(
-    custodies: @[CustodyRow; 16],
+    custodies: @[CustodyRow],
     ci: u64,
     ccount: u64,
-    reviews: @[CandidateReviewRow; 16],
+    reviews: @[CandidateReviewRow],
     ri: u64,
     rcount: u64,
     has_unexp: bool,
@@ -474,11 +576,12 @@ machine merge_custodies_and_reviews_loop(
     review_sorts: u64,
     custody_sorts: u64
 ) -> ProjectionOutcome
-    requires ci <= 16u64
-    requires ri <= 16u64
-    terminates by 16u64 - ci
+    requires ccount <= custodies.length && rcount <= reviews.length
+    requires ccount <= 1000000000u64 && rcount <= 1000000000u64
+    requires ci <= ccount && ri <= rcount && steps <= ri
+    terminates by ccount - ci
 {
-    transition (ci < ccount && ci < 16u64 && steps < 64u64) {
+    transition (ci < ccount) {
         true -> {
             let c: CustodyRow = custodies[ci];
             let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, c.key_id, has_unexp, unexp_key, steps);
@@ -536,7 +639,7 @@ machine merge_custodies_and_reviews_loop(
                     }
                 },
                 false -> {
-                    transition (ri < rcount && ri < 16u64) {
+                    transition (ri < rcount) {
                         true -> {
                             ProjectionOutcome {
                                 status: ERR_UNEXPECTED_REVIEW,
@@ -562,23 +665,34 @@ machine merge_custodies_and_reviews_loop(
     }
 }
 
-public machine validate_candidate_reviews(
-    reviews: @mutable [CandidateReviewRow; 16],
+/// Unbounded slice-backed counterpart of `validate_candidate_reviews`: lifts
+/// the fixed-16 array and 64-step merge caps and sorts reviews/custodies in
+/// O(N log N) via in-place heapsort (skipping sort on already-sorted inputs).
+public machine validate_candidate_reviews_in_slice(
+    reviews: @mutable [CandidateReviewRow],
     review_count: u64,
-    custodies: @mutable [CustodyRow; 16],
+    custodies: @mutable [CustodyRow],
     custody_count: u64,
     roster_occurrence_count: u64,
     target_profile: u64,
     maximum_packages: u64
 ) -> ProjectionOutcome {
-    transition (maximum_packages <= 16u64 && custody_count <= maximum_packages && review_count <= maximum_packages * 2u64 && review_count <= 16u64) {
+    transition (maximum_packages <= 500000000u64 && custody_count <= maximum_packages && custody_count <= custodies.length && review_count <= maximum_packages * 2u64
+            && review_count <= reviews.length) {
         true -> {
             let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
             let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
-            let dup: CheckError = check_duplicates_loop(reviews, 1u64, review_count);
+            let dup: CheckError = match review_count > 1u64 {
+                true -> check_duplicates_loop(@reviews[..], 1u64, review_count),
+                false -> CheckError { status: PROJ_OK, key: 0u64 }
+            };
             let cust_dup: CheckError = match dup.status != PROJ_OK {
                 true -> dup,
-                false -> check_duplicate_custodies_loop(custodies, 1u64, custody_count)
+                false ->
+                    match custody_count > 1u64 {
+                        true -> check_duplicate_custodies_loop(@custodies[..], 1u64, custody_count),
+                        false -> CheckError { status: PROJ_OK, key: 0u64 }
+                    }
             };
             transition (cust_dup.status != PROJ_OK) {
                 true -> {
@@ -602,9 +716,15 @@ public machine validate_candidate_reviews(
                             }
                         },
                         false -> {
-                            let first_has_exec: bool = review_count > 0u64 && reviews[0].has_exec_profile;
-                            let first_exec_id: u64 = select_first_u64(review_count > 0u64, reviews[0].exec_profile_id, 0u64);
-                            let rev_err: CheckError = check_reviews_loop(reviews, 0u64, review_count, target_profile, first_has_exec, first_exec_id);
+                            let first_has_exec: bool = match review_count > 0u64 {
+                                true -> reviews[0u64].has_exec_profile,
+                                false -> false
+                            };
+                            let first_exec_id: u64 = match review_count > 0u64 {
+                                true -> reviews[0u64].exec_profile_id,
+                                false -> 0u64
+                            };
+                            let rev_err: CheckError = check_reviews_loop(@reviews[..], 0u64, review_count, target_profile, first_has_exec, first_exec_id);
                             transition (rev_err.status != PROJ_OK) {
                                 true -> {
                                     ProjectionOutcome {
@@ -617,10 +737,10 @@ public machine validate_candidate_reviews(
                                 },
                                 false -> {
                                     merge_custodies_and_reviews_loop(
-                                        custodies,
+                                        @custodies[..],
                                         0u64,
                                         custody_count,
-                                        reviews,
+                                        @reviews[..],
                                         0u64,
                                         review_count,
                                         false,
@@ -645,5 +765,35 @@ public machine validate_candidate_reviews(
                 merge_steps: 0u64
             }
         }
+    }
+}
+
+public machine validate_candidate_reviews(
+    reviews: @mutable [CandidateReviewRow; 16],
+    review_count: u64,
+    custodies: @mutable [CustodyRow; 16],
+    custody_count: u64,
+    roster_occurrence_count: u64,
+    target_profile: u64,
+    maximum_packages: u64
+) -> ProjectionOutcome {
+    transition (maximum_packages <= 16u64) {
+        false -> ProjectionOutcome {
+                status: ERR_LIMIT_EXCEEDED,
+                offending_key: 0u64,
+                review_sorts: 0u64,
+                custody_sorts: 0u64,
+                merge_steps: 0u64
+            },
+        true ->
+            validate_candidate_reviews_in_slice(
+                @mutable reviews[..],
+                review_count,
+                @mutable custodies[..],
+                custody_count,
+                roster_occurrence_count,
+                target_profile,
+                maximum_packages
+            )
     }
 }

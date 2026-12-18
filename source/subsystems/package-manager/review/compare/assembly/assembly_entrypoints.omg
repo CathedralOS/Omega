@@ -21,3 +21,47 @@ public machine assembly_count_shared_sorted_packages(
 ) -> |pca|::UnionCountOutcome {
     |pca|::count_shared_sorted_packages(old_pkgs, old_count, new_pkgs, new_count)
 }
+
+public machine assembly_validate_candidate_reviews_in_slice(
+    reviews: @mutable [|cp|::CandidateReviewRow],
+    review_count: u64,
+    custodies: @mutable [|cp|::CustodyRow],
+    custody_count: u64,
+    roster_occurrence_count: u64,
+    target_profile: u64,
+    maximum_packages: u64
+) -> |cp|::ProjectionOutcome {
+    |cp|::validate_candidate_reviews_in_slice(reviews, review_count, custodies, custody_count, roster_occurrence_count, target_profile, maximum_packages)
+}
+
+public machine assembly_count_shared_sorted_packages_in_slice(
+    old_pkgs: @[|pca|::PackageSnapshotRow],
+    old_count: u64,
+    new_pkgs: @[|pca|::PackageSnapshotRow],
+    new_count: u64
+) -> |pca|::UnionCountOutcome {
+    |pca|::count_shared_sorted_packages_in_slice(old_pkgs, old_count, new_pkgs, new_count)
+}
+
+public machine assembly_assemble_package_changes_into(
+    old_pkgs: @[|pca|::PackageSnapshotRow],
+    old_count: u64,
+    new_pkgs: @[|pca|::PackageSnapshotRow],
+    new_count: u64,
+    has_accepted_lock: bool,
+    out: @mutable [|pca|::PackageChangeSummary]
+) -> u64 {
+    |pca|::assemble_package_changes_into(old_pkgs, old_count, new_pkgs, new_count, has_accepted_lock, out)
+}
+
+public machine assembly_assemble_package_changes_with_subject_fast_path_into(
+    old_pkgs: @[|pca|::PackageSnapshotRow],
+    old_count: u64,
+    new_pkgs: @[|pca|::PackageSnapshotRow],
+    new_count: u64,
+    has_accepted_lock: bool,
+    same_source_subject: bool,
+    out: @mutable [|pca|::PackageChangeSummary]
+) -> u64 {
+    |pca|::assemble_package_changes_with_subject_fast_path_into(old_pkgs, old_count, new_pkgs, new_count, has_accepted_lock, same_source_subject, out)
+}
