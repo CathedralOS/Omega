@@ -51,7 +51,6 @@ machine check_rest_owners(
     prev_has_own: bool,
     prev_own_id: u64
 ) -> CohortSiteCheck
-    requires observations.length <= 4096u64
     requires cursor <= observations.length
     terminates by observations.length - cursor
 {
@@ -127,9 +126,7 @@ machine check_rest_owners(
 // operand/synthesis consistency validation without re-querying owner 0.
 public machine evaluate_cohort_equality_owners(
     observations: @[OwnerSiteObservation]
-) -> CohortSiteCheck
-    requires observations.length <= 4096u64
-{
+) -> CohortSiteCheck {
     transition observations.length == 0u64 {
         true ->
             CohortSiteCheck {
@@ -193,11 +190,10 @@ machine fold_variants_loop(
     and_nodes: u64,
     or_nodes: u64
 ) -> StructuralFoldSummary
-    requires variants.length <= 4096u64
     requires cursor <= variants.length
-    requires live_variants <= cursor
-    requires and_nodes <= cursor * 65536u64
-    requires or_nodes <= cursor
+    requires live_variants <= 4294967295u64
+    requires and_nodes <= 4294967295u64
+    requires or_nodes <= 4294967295u64
     terminates by variants.length - cursor
 {
     transition cursor == variants.length {
@@ -218,17 +214,22 @@ machine fold_variants_loop(
                 false -> {
                     // Direct left-associative fold for this variant:
                     // `left_tag && right_tag && payload_0 && ... && payload_{k-1}`
-                    // uses `1 + k` AND nodes (capped safely by payload_count <= 4096).
-                    let payload_k: u64 = match v.non_erased_payload_count <= 4096u32 {
-                        true -> v.non_erased_payload_count as u64,
-                        false -> 4096u64
+                    // uses `1 + k` AND nodes, saturating cleanly at `u32::MAX`.
+                    let u32_max: u64 = 4294967295u64;
+                    let variant_ands: u64 = 1u64 + (v.non_erased_payload_count as u64);
+                    let next_and: u64 = match variant_ands <= u32_max - and_nodes {
+                        true -> and_nodes + variant_ands,
+                        false -> u32_max
                     };
-                    let variant_ands: u64 = 1u64 + payload_k;
-                    let next_or: u64 = match live_variants > 0u64 {
+                    let next_live: u64 = match live_variants < u32_max {
+                        true -> live_variants + 1u64,
+                        false -> u32_max
+                    };
+                    let next_or: u64 = match live_variants > 0u64 && or_nodes < u32_max {
                         true -> or_nodes + 1u64,
                         false -> or_nodes
                     };
-                    fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, live_variants + 1u64, and_nodes + variant_ands, next_or)
+                    fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, next_live, next_and, next_or)
                 }
             }
         }
@@ -242,8 +243,6 @@ public machine fold_structural_variants(
     variants: @[VariantCompareRow],
     left_literal_case: u32,
     right_literal_case: u32
-) -> StructuralFoldSummary
-    requires variants.length <= 4096u64
-{
+) -> StructuralFoldSummary {
     fold_variants_loop(variants, left_literal_case, right_literal_case, 0u64, 0u64, 0u64, 0u64)
 }

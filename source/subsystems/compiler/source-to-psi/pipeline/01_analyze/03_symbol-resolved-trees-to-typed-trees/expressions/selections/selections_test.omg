@@ -676,3 +676,94 @@ public machine test_wired_all_stage03_selections_entrypoints()
     };
     require_true(|sel_ep|::sel_classify_operator_selection_outcome(zero_counts) == |opc|::OP_MEANING_NONE);
 }
+
+machine init_observations_4200(
+    obs: @mutable [|elf|::OwnerSiteObservation],
+    idx: u64
+)
+    requires obs.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            obs[idx] = |elf|::OwnerSiteObservation {
+                has_left: true,
+                left_identity: 101u64,
+                left_is_plain_builtin: false,
+                has_right: true,
+                right_identity: 202u64,
+                right_is_plain_builtin: false,
+                has_own_synthesis: true,
+                own_synthesis_identity: 303u64
+            };
+            init_observations_4200(obs, idx + 1u64)
+        }
+    }
+}
+
+machine init_variants_4200(
+    rows: @mutable [|elf|::VariantCompareRow],
+    idx: u64
+)
+    requires rows.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            // Variants 0..4198 have 1 payload each (2 ANDs each -> 4199 * 2 = 8398);
+            // variant 4199 has 5,000 payloads (> old 4,096 clamp -> 5,001 ANDs; total 13,399 ANDs).
+            rows[idx] = |elf|::VariantCompareRow {
+                variant_symbol: (idx + 1u64) as u32,
+                non_erased_payload_count: match idx == 4199u64 {
+                    true -> 5000u32,
+                    false -> 1u32
+                }
+            };
+            init_variants_4200(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_equality_lowering_and_folding_above_4096()
+    satisfies Stage03SelectionsTests::run
+    crashes? Trap
+{
+    // 1. `evaluate_cohort_equality_owners` beyond old 4,096 cap (consistent + 3 negative twins).
+    mutable obs: [|elf|::OwnerSiteObservation; 4200];
+    init_observations_4200(@mutable obs[..], 0u64);
+
+    let ok_check: |elf|::CohortSiteCheck = |sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]);
+    require_true(ok_check.status == |elf|::COHORT_SITE_PROCEED && ok_check.has_both_operands && ok_check.left_identity == 101u64 && ok_check.right_identity == 202u64
+        && ok_check.has_own_synthesis && ok_check.own_synthesis_identity == 303u64);
+
+    // Negative twin 1: conflicting operand at tail index 4,199.
+    obs[4199u64].right_identity = 999u64;
+    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_OPERANDS);
+
+    // Negative twin 2: conflicting synthesis at tail index 4,199.
+    obs[4199u64].right_identity = 202u64;
+    obs[4199u64].own_synthesis_identity = 404u64;
+    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_SYNTHESIS);
+
+    // Negative twin 3: invalid zero identity at tail index 4,199.
+    obs[4199u64].own_synthesis_identity = 303u64;
+    obs[4199u64].left_identity = 0u64;
+    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_INVALID_IDENTITY);
+
+    // 2. `fold_structural_variants` beyond old 4,096 variant and payload caps.
+    mutable variants: [|elf|::VariantCompareRow; 4200];
+    init_variants_4200(@mutable variants[..], 0u64);
+
+    let dyn_sum: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 0u32, 0u32);
+    require_true(dyn_sum.emitted_any && dyn_sum.live_variants == 4200u32 && dyn_sum.or_nodes == 4199u32 && dyn_sum.and_nodes == 13399u32);
+
+    // Single literal match selects variant 4200 (5,000 payloads -> 5,001 ANDs, 0 ORs).
+    let tail_lit: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 4200u32, 0u32);
+    require_true(tail_lit.emitted_any && tail_lit.live_variants == 1u32 && tail_lit.or_nodes == 0u32 && tail_lit.and_nodes == 5001u32);
+
+    // Negative twin: disjoint literals yield 0 live variants and emitted_any == false.
+    let disjoint: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 1u32, 4200u32);
+    require_true(!disjoint.emitted_any && disjoint.live_variants == 0u32 && disjoint.and_nodes == 0u32 && disjoint.or_nodes == 0u32);
+}

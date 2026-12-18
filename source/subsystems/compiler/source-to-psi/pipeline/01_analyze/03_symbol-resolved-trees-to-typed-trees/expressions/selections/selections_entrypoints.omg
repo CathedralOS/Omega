@@ -25,10 +25,16 @@ public machine sel_select_unique_domain_occurrence(
 
 public machine sel_evaluate_cohort_equality_owners(
     observations: @[|sel_elf|::OwnerSiteObservation]
-) -> |sel_elf|::CohortSiteCheck
-    requires observations.length <= 4096u64
-{
+) -> |sel_elf|::CohortSiteCheck {
     |sel_elf|::evaluate_cohort_equality_owners(observations)
+}
+
+public machine sel_fold_structural_variants(
+    variants: @[|sel_elf|::VariantCompareRow],
+    left_literal_case: u32,
+    right_literal_case: u32
+) -> |sel_elf|::StructuralFoldSummary {
+    |sel_elf|::fold_structural_variants(variants, left_literal_case, right_literal_case)
 }
 
 public machine sel_select_visible_equality_conformance(
