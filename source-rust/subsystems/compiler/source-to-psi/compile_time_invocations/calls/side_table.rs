@@ -102,12 +102,12 @@ pub fn lower_side_table_invocation(
     context: &SideTableContext<'_>,
     entry_specialization: SpecId,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
-    lower_invocation(context, entry_specialization, None)
+    lower_invocation(context, Some(entry_specialization), None)
 }
 
 fn lower_invocation(
     context: &SideTableContext<'_>,
-    entry_specialization: SpecId,
+    entry_specialization: Option<SpecId>,
     initializer: Option<syntax_trees::item::ItemHandle>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
     if !context.prepared.is_ok() {
@@ -130,7 +130,7 @@ fn lower_invocation(
         resolved: context.resolved,
         typed: context.typed,
         prepared: context.prepared,
-        entry_specialization: Some(entry_specialization),
+        entry_specialization,
     };
     match initializer {
         Some(item) => lower_from_side_tables_initializer(input, item),
@@ -163,7 +163,7 @@ pub fn execute_side_table_invocation(
 
 pub(crate) fn execute_initializer(
     context: &SideTableContext<'_>,
-    entry_specialization: SpecId,
+    entry_specialization: Option<SpecId>,
     item: syntax_trees::item::ItemHandle,
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
     let elaboration = lower_invocation(context, entry_specialization, Some(item))?;

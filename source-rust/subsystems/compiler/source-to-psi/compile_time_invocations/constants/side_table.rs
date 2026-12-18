@@ -121,7 +121,14 @@ pub fn prepare_constants_from_side_tables(
         }
         // The initializer is the checked caller. Seed its compilation from
         // a prepared callee, and let lowering root all of its applications.
-        let Some(entry_specialization) = prepared.initializer_callees(symbol_id).next() else {
+        let entry_specialization = prepared.initializer_callees(symbol_id).next();
+        if entry_specialization.is_none()
+            && !matches!(
+                syntax.expressions.expression(constant.value()),
+                syntax_trees::expression::ExpressionNode::StructLiteral(_)
+                    | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+            )
+        {
             pending_values = true;
             continue;
         };
