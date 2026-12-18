@@ -287,13 +287,15 @@ fn recover_over_unsealed(
             let effective_legality = refined.as_deref().unwrap_or(legality.as_ref());
             let mut local_pressure = Vec::new();
             match crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
-                    0,
-                    effective_legality,
-                    ranges,
-                    selected,
-                    physical,
-                    avoid_mask,
-                    avoid_views,
+                    crate::allocation::assignment::home_assignment::compute::PlacementInputs {
+                        function: 0,
+                        legality: effective_legality,
+                        ranges,
+                        selected,
+                        physical,
+                        avoid_mask,
+                        avoid_views,
+                    },
                     Some(&mut local_pressure),
                     home_reuse.scratch_mut(),
                 ) {

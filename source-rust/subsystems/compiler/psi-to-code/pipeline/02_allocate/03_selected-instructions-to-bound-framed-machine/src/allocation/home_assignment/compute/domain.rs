@@ -21,18 +21,17 @@ impl<'a> AllocationDomain<'a> {
         self.leader_member.virtual_register
     }
 
-    pub(crate) fn materialize_candidates(&self) -> Vec<RegisterViewId> {
+    pub(crate) fn push_candidates_into(&self, out: &mut Vec<RegisterViewId>) {
         if !self.candidates.is_empty() {
-            return self.candidates.clone();
+            out.extend_from_slice(&self.candidates);
+            return;
         }
-        let mut out = Vec::with_capacity(self.candidates_mask.count_ones() as usize);
         let mut mask = self.candidates_mask;
         while mask != 0 {
             let bit = mask.trailing_zeros() as u16;
             mask &= mask - 1;
             out.push(RegisterViewId(bit));
         }
-        out
     }
 }
 

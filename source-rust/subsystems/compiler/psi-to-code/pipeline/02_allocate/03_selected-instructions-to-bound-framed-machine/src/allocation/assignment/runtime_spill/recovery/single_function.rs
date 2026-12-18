@@ -443,13 +443,15 @@ fn recover_single_function_pass(
         let homes = match home_reuse.take_cached(0) {
             Some(homes) => homes,
             None => crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
-                0,
-                &legality,
-                &ranges,
-                Some(function.as_ref()),
-                environment.physical(),
-                0,
-                &[],
+                crate::allocation::assignment::home_assignment::compute::PlacementInputs {
+                    function: 0,
+                    legality: &legality,
+                    ranges: &ranges,
+                    selected: Some(function.as_ref()),
+                    physical: environment.physical(),
+                    avoid_mask: 0,
+                    avoid_views: &[],
+                },
                 None,
                 home_reuse.scratch_mut(),
             )
