@@ -618,6 +618,14 @@ impl BigInt {
     }
 
     fn from_decimal_parts(negative: bool, whole: &str, fraction: &str) -> Option<Self> {
+        // Size the numerator by its significant digits. The caller retains
+        // the original fractional scale, including any leading zeros.
+        let whole = whole.trim_start_matches('0');
+        let fraction = if whole.is_empty() {
+            fraction.trim_start_matches('0')
+        } else {
+            fraction
+        };
         let total_digits = whole.len() + fraction.len();
         if total_digits <= 19 {
             let mut value = 0u64;

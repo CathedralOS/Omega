@@ -571,33 +571,31 @@ pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Magnitu
         }
         return product_limbs;
     }
-    let mut product_limbs = Magnitude::zeroed(outer_limbs.len() + inner_limbs.len());
-    {
-        let product_slice = product_limbs.as_mut_slice();
-        for (outer_limb_index, &outer_limb) in outer_limbs.iter().enumerate() {
-            if outer_limb == 0 {
-                continue;
-            }
-            let outer_limb = u128::from(outer_limb);
-            let product_tail = &mut product_slice[outer_limb_index..];
-            let mut carry = 0u128;
-            for (product_limb, &inner_limb) in product_tail[..inner_limbs.len()]
-                .iter_mut()
-                .zip(inner_limbs)
-            {
-                let product =
-                    outer_limb * u128::from(inner_limb) + u128::from(*product_limb) + carry;
-                *product_limb = product as u64;
-                carry = product >> 64;
-            }
-            for product_limb in &mut product_tail[inner_limbs.len()..] {
-                if carry == 0 {
-                    break;
-                }
-                let sum = u128::from(*product_limb) + carry;
-                *product_limb = sum as u64;
-                carry = sum >> 64;
-            }
+    // Only the final carry can require limb 17. For larger products reserve
+    // the full width up front so a carry never reallocates a heap buffer.
+    let width = outer_limbs.len() + inner_limbs.len();
+    let mut product_limbs = Magnitude::zeroed(if width == INLINE_LIMBS + 1 {
+        INLINE_LIMBS
+    } else {
+        width
+    });
+    for (offset, &outer_limb) in outer_limbs.iter().enumerate() {
+        if outer_limb == 0 {
+            continue;
+        }
+        let outer_limb = u128::from(outer_limb);
+        let (row, tail) = product_limbs.as_mut_slice()[offset..].split_at_mut(inner_limbs.len());
+        let mut carry = 0u128;
+        for (product_limb, &inner_limb) in row.iter_mut().zip(inner_limbs) {
+            let product = outer_limb * u128::from(inner_limb) + u128::from(*product_limb) + carry;
+            *product_limb = product as u64;
+            carry = product >> 64;
+        }
+        // Earlier rows end before this slot, so it cannot already hold a partial sum.
+        if let Some(high) = tail.first_mut() {
+            *high = carry as u64;
+        } else if carry != 0 {
+            product_limbs.push(carry as u64);
         }
     }
     product_limbs.normalize();
