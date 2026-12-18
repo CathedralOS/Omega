@@ -685,11 +685,21 @@ public data CallRestorationLookup [copy] {
     restored_count: u64;
 }
 
+public data CallRestorationSliceState [copy] {
+    entry_count: u64;
+    promoted: bool;
+}
+
 public data CallRestorationTable [copy] {
     entries: [CallRestorationRow; 64];
     entry_count: u64;
     slots: [u16; 128];
     promoted: bool;
+}
+
+public machine call_restoration_slice_state_new(
+) -> CallRestorationSliceState {
+    CallRestorationSliceState { entry_count: 0u64, promoted: false }
 }
 
 public machine call_restoration_table_new(
@@ -720,14 +730,266 @@ machine call_restoration_find_inline(
     row_index: u64
 ) -> u64
     requires row_index <= entry_count && entry_count <= entries.length
+    ensures result <= entry_count
     terminates by entry_count - row_index
 {
     transition row_index == entry_count {
-        true -> CALL_RESTORE_MAX_ENTRIES,
+        true -> entry_count,
         false ->
             match call_restoration_pos_eq(entries[row_index].position, position) {
                 true -> row_index,
                 false -> call_restoration_find_inline(entries, entry_count, position, row_index + 1u64)
+            }
+    }
+}
+
+machine call_restoration_next_slot(
+    slot_position: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_position < slot_count
+    ensures result < slot_count
+{
+    match slot_position + 1u64 < slot_count {
+        true -> slot_position + 1u64,
+        false -> 0u64
+    }
+}
+
+machine call_restoration_clear_slots_u64(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx == slots.length {
+        true -> {},
+        false -> {
+            slots[idx] = 0u64;
+            call_restoration_clear_slots_u64(slots, idx + 1u64)
+        }
+    }
+}
+
+machine call_restoration_probe_slot_u64(
+    entries: @[CallRestorationRow],
+    entry_count: u64,
+    slots: @[u64],
+    position: CallRestorationPosition,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
+    ensures result <= slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> slots.length,
+        false -> {
+            let encoded: u64 = slots[slot_position];
+            match encoded > 0u64 {
+                false -> slot_position,
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    match entry_index < entry_count && entry_index < entries.length && call_restoration_pos_eq(entries[entry_index].position, position) {
+                        true -> slot_position,
+                        false -> {
+                            let next_slot: u64 = call_restoration_next_slot(slot_position, slots.length);
+                            call_restoration_probe_slot_u64(entries, entry_count, slots, position, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_restoration_place_slot_u64(
+    slots: @mutable [u64],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+)
+    requires entry_index < 18446744073709551615u64 && slots.length > 0u64 && slot_position < slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> {},
+        false ->
+            match slots[slot_position] == 0u64 {
+                true -> {
+                    slots[slot_position] = entry_index + 1u64;
+                },
+                false -> {
+                    let next_slot: u64 = call_restoration_next_slot(slot_position, slots.length);
+                    call_restoration_place_slot_u64(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine call_restoration_promote_slice_loop(
+    entries: @[CallRestorationRow],
+    entry_count: u64,
+    slots: @mutable [u64],
+    entry_index: u64
+)
+    requires entry_count <= entries.length && entry_index <= entry_count && slots.length > 0u64
+    terminates by entry_count - entry_index
+{
+    transition entry_index == entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_call_restoration_pos(entries[entry_index].position) % slots.length;
+            call_restoration_place_slot_u64(slots, entry_index, start_slot, slots.length);
+            call_restoration_promote_slice_loop(entries, entry_count, slots, entry_index + 1u64)
+        }
+    }
+}
+
+/// Caller-owned unbounded slice variant of `call_restoration_table_get`, lifting the
+/// 64-entry, 128-slot power-of-two, and 16-bit slot index caps.
+public machine call_restoration_table_get_slice(
+    state: CallRestorationSliceState,
+    entries: @[CallRestorationRow],
+    slots: @[u64],
+    position: CallRestorationPosition
+) -> CallRestorationLookup {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> CallRestorationLookup { found: false, restored_count: 0u64 },
+        false ->
+            match !state.promoted {
+                true -> {
+                    let found_index: u64 = call_restoration_find_inline(entries, entry_count, position, 0u64);
+                    match found_index < entry_count {
+                        true -> CallRestorationLookup {
+                                found: true,
+                                restored_count: entries[found_index].restored_count
+                            },
+                        false -> CallRestorationLookup { found: false, restored_count: 0u64 }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_call_restoration_pos(position) % slots.length;
+                    let slot: u64 = call_restoration_probe_slot_u64(entries, entry_count, slots, position, start_slot, slots.length);
+                    match slot < slots.length {
+                        false -> CallRestorationLookup { found: false, restored_count: 0u64 },
+                        true -> {
+                            let encoded: u64 = slots[slot];
+                            match encoded > 0u64 && encoded - 1u64 < entry_count {
+                                true -> CallRestorationLookup {
+                                        found: true,
+                                        restored_count: entries[encoded - 1u64].restored_count
+                                    },
+                                false -> CallRestorationLookup { found: false, restored_count: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+/// Caller-owned unbounded slice variant of `call_restoration_table_record`, supporting
+/// arbitrary entry counts and non-power-of-two `u64` open-addressing `slots` slices.
+/// Fails closed (`false`) without mutating state on overflow or undersized `entries`/`slots`.
+public machine call_restoration_table_record_slice(
+    state: @mutable CallRestorationSliceState,
+    entries: @mutable [CallRestorationRow],
+    slots: @mutable [u64],
+    position: CallRestorationPosition,
+    added_rows: u64
+) -> bool {
+    let entry_count: u64 = state.entry_count;
+    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+        true -> false,
+        false ->
+            match !state.promoted {
+                true -> {
+                    let existing_index: u64 = call_restoration_find_inline(@entries[..], entry_count, position, 0u64);
+                    match existing_index < entry_count {
+                        true -> {
+                            let existing_count: u64 = entries[existing_index].restored_count;
+                            let updated: CheckedU64 = checked_add_u64(existing_count, added_rows);
+                            match updated.ok {
+                                true -> {
+                                    entries[existing_index].restored_count = updated.value;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        false ->
+                            match entry_count < entries.length {
+                                false -> false,
+                                true -> {
+                                    let next_count: u64 = entry_count + 1u64;
+                                    let needs_promote: bool = next_count > CALL_RESTORE_INLINE_LIMIT;
+                                    match needs_promote && slots.length <= next_count {
+                                        true -> false,
+                                        false -> {
+                                            entries[entry_count] = CallRestorationRow { position: position, restored_count: added_rows };
+                                            state.entry_count = next_count;
+                                            match needs_promote {
+                                                true -> {
+                                                    call_restoration_clear_slots_u64(slots, 0u64);
+                                                    state.promoted = true;
+                                                    call_restoration_promote_slice_loop(@entries[..], next_count, slots, 0u64);
+                                                },
+                                                false -> {}
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    let start_slot: u64 = hash_call_restoration_pos(position) % slots.length;
+                    let slot: u64 = call_restoration_probe_slot_u64(@entries[..], entry_count, @slots[..], position, start_slot, slots.length);
+                    match slot < slots.length {
+                        false -> false,
+                        true -> {
+                            let encoded: u64 = slots[slot];
+                            match encoded > 0u64 {
+                                true ->
+                                    match encoded - 1u64 < entry_count {
+                                        true -> {
+                                            let existing_count: u64 = entries[encoded - 1u64].restored_count;
+                                            let updated: CheckedU64 = checked_add_u64(existing_count, added_rows);
+                                            match updated.ok {
+                                                true -> {
+                                                    entries[encoded - 1u64].restored_count = updated.value;
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> false
+                                    },
+                                false ->
+                                    match entry_count < entries.length {
+                                        false -> false,
+                                        true -> {
+                                            let next_count: u64 = entry_count + 1u64;
+                                            match slots.length <= next_count {
+                                                true -> false,
+                                                false -> {
+                                                    entries[entry_count] = CallRestorationRow { position: position, restored_count: added_rows };
+                                                    state.entry_count = next_count;
+                                                    slots[slot] = next_count;
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
             }
     }
 }

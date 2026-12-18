@@ -257,3 +257,68 @@ public machine test_fail_closed_privacy_and_restoration_invariants()
     require_true(wide.found && wide.restored_count == 10000000000u64);
     require_true(!|pp|::call_restoration_table_record(@mutable table, pos, 18446744073709551615u64));
 }
+
+public machine test_call_restoration_table_unbounded_slices()
+    satisfies PrivateParametersTests::run
+    crashes? Trap
+{
+    mutable state: |pp|::CallRestorationSliceState = |pp|::call_restoration_slice_state_new();
+    mutable entries: [|pp|::CallRestorationRow; 80] = zero_value::<[|pp|::CallRestorationRow; 80]>();
+    mutable slots: [u64; 163] = zero_value::<[u64; 163]>();
+
+    // First 16 entries stay inline; entries 17..80 promote and exceed the legacy 64-entry / 128-slot caps.
+    fill_slice_loop(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 16u64);
+    require_true(!state.promoted && state.entry_count == 16u64);
+    fill_slice_loop(@mutable state, @mutable entries[..], @mutable slots[..], 16u64, 80u64);
+    require_true(state.promoted && state.entry_count == 80u64);
+
+    let pos0: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 1u64, operation_index: 0u64 };
+    let pos79: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 80u64, operation_index: 158u64 };
+    let pos_extra: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: 999u64, operation_index: 999u64 };
+
+    // Full table allows in-place checked increment on existing key, rejects u64 overflow and new distinct key.
+    require_true(|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos79, 9u64));
+    let hit79: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get_slice(state, @entries[..], @slots[..], pos79);
+    require_true(hit79.found && hit79.restored_count == 10u64);
+    let hit0: |pp|::CallRestorationLookup = |pp|::call_restoration_table_get_slice(state, @entries[..], @slots[..], pos0);
+    require_true(hit0.found && hit0.restored_count == 1u64);
+    require_true(!|pp|::call_restoration_table_get_slice(state, @entries[..], @slots[..], pos_extra).found);
+    require_true(!|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos79, 18446744073709551615u64));
+    require_true(!|pp|::call_restoration_table_record_slice(@mutable state, @mutable entries[..], @mutable slots[..], pos_extra, 1u64));
+    require_true(state.entry_count == 80u64);
+
+    // Fail-closed promotion when slots slice is undersized (17 entries need >= 18 slots).
+    mutable small_state: |pp|::CallRestorationSliceState = |pp|::call_restoration_slice_state_new();
+    mutable small_entries: [|pp|::CallRestorationRow; 20] = zero_value::<[|pp|::CallRestorationRow; 20]>();
+    mutable small_slots: [u64; 17] = zero_value::<[u64; 17]>();
+    fill_slice_loop(@mutable small_state, @mutable small_entries[..], @mutable small_slots[..], 0u64, 16u64);
+    require_true(!small_state.promoted && small_state.entry_count == 16u64);
+    require_true(!|pp|::call_restoration_table_record_slice(@mutable small_state, @mutable small_entries[..], @mutable small_slots[..], pos_extra, 1u64));
+    require_true(!small_state.promoted && small_state.entry_count == 16u64);
+
+    // Fail-closed corrupt entry_count (> entries.length).
+    mutable bad_state: |pp|::CallRestorationSliceState = |pp|::CallRestorationSliceState { entry_count: 81u64, promoted: true };
+    require_true(!|pp|::call_restoration_table_get_slice(bad_state, @entries[..], @slots[..], pos0).found);
+    require_true(!|pp|::call_restoration_table_record_slice(@mutable bad_state, @mutable entries[..], @mutable slots[..], pos0, 1u64));
+
+    machine fill_slice_loop(
+        state: @mutable |pp|::CallRestorationSliceState,
+        entries: @mutable [|pp|::CallRestorationRow],
+        slots: @mutable [u64],
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 80u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                let pos: |pp|::CallRestorationPosition = |pp|::CallRestorationPosition { block_id: step + 1u64, operation_index: step * 2u64 };
+                require_true(|pp|::call_restoration_table_record_slice(state, entries, slots, pos, 1u64));
+                fill_slice_loop(state, entries, slots, step + 1u64, limit)
+            }
+        }
+    }
+}
