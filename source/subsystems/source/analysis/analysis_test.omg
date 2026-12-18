@@ -2431,3 +2431,149 @@ public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
     );
     require_true(!miss.found);
 }
+
+machine fill_rev_claims_loop(
+    claims: @mutable [|allocation|::ActivationClaim],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && count <= claims.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            claims[idx] = |allocation|::ActivationClaim {
+                machine_id: rev / 4u64,
+                operation_id: rev % 4u64,
+                bound: 1024u64,
+                has_requested: false,
+                requested: 0u64,
+                has_parameter_ordinal: false,
+                parameter_ordinal: 0u64,
+                callee_name: |model|::empty_text_slice()
+            };
+            fill_rev_claims_loop(claims, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_rev_findings_loop(
+    findings: @mutable [|model|::Finding],
+    base_finding: |model|::Finding,
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && count <= findings.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let rev: u64 = count - 1u64 - idx;
+            mutable f: |model|::Finding = base_finding;
+            f.subject_id = 1000u64 + rev;
+            f.allocation.operation = rev;
+            findings[idx] = f;
+            fill_rev_findings_loop(findings, base_finding, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_mixed_placements_loop(
+    fields: @mutable [|ordering|::Placement],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count && count <= 64u64 && count <= fields.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            let align: u32 = match idx % 4u64 {
+                0u64 -> 1u32,
+                1u64 -> 2u32,
+                2u64 -> 4u32,
+                _ -> 8u32
+            };
+            fields[idx] = |ordering|::Placement {
+                field_id: idx,
+                ordinal: idx as u32,
+                offset: 0u32,
+                size: align,
+                alignment: align
+            };
+            fill_mixed_placements_loop(fields, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_source_analysis_64_item_heapsorts_claims_findings_layout()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap
+{
+    // 1. 64 reverse-ordered ActivationClaims sorted by (machine_id, operation_id).
+    mutable claims: [|allocation|::ActivationClaim; 64];
+    fill_rev_claims_loop(@mutable claims[..], 64u64, 0u64);
+    |allocation|::sort_activation_claims(@mutable claims[..], 0u64, 64u64);
+    require_true(claims[0u64].machine_id == 0u64 && claims[0u64].operation_id == 0u64);
+    require_true(claims[63u64].machine_id == 15u64 && claims[63u64].operation_id == 3u64);
+
+    // 2. 64 reverse-ordered Findings sorted by display order and wire-encoded (exercising wire string & identity heapsorts).
+    mutable pool: [u8; 64];
+    mutable pool_used: u32 = 0u32;
+    let s_sub: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "fn");
+    let base_f: |model|::Finding = |model|::Finding {
+        subject_id: 0u64,
+        subject: s_sub,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_ALLOCATION,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::empty_sparse_evidence(),
+        allocation: |model|::AllocationEvidence {
+            has_max_visits: false,
+            max_visits: 0u64,
+            block: 1u64,
+            operation: 0u64,
+            cycle: 1u64,
+            kind: |model|::ALLOCATION_ACTIVATION,
+            has_requested: true,
+            requested: 32u64,
+            has_bound: true,
+            bound: 64u64,
+            has_via: false,
+            via: |model|::empty_text_slice(),
+            lifetime: |model|::LIFETIME_ACTIVATION
+        }
+    };
+    mutable findings: [|model|::Finding; 64];
+    fill_rev_findings_loop(@mutable findings[..], base_f, 64u64, 0u64);
+    let empty_fields: [|model|::Field; 1] = [|model|::Field { name: |model|::empty_text_slice(), offset: 0u32, size: 0u32, alignment: 1u32 }];
+    let empty_orders: [u32; 1] = [0u32];
+    let empty_sparse: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+    |analysis|::sort_findings_display_order(@pool[..], @empty_fields[..], @empty_orders[..], @empty_sparse[..], @mutable findings[..], 0u64, 64u64);
+    require_true(findings[0u64].subject_id == 1000u64 && findings[63u64].subject_id == 1063u64);
+
+    // 3. 64 mixed-alignment fields sorted by (alignment desc, index asc) in layout/ordering.
+    mutable placements: [|ordering|::Placement; 64];
+    fill_mixed_placements_loop(@mutable placements[..], 64u64, 0u64);
+    mutable out_order: [u32; 64];
+    mutable dp_scratch: [|ordering|::SubsetBest; 2];
+    let ord: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
+        @placements[..],
+        64u64,
+        8u32,
+        240u32,
+        @mutable out_order[..],
+        @mutable dp_scratch[..],
+        0u64
+    );
+    require_true(ord.ok && ord.size == 240u32);
+    // First 16 slots are alignment-8 fields (indices 3, 7, ..., 63); last 16 are alignment-1 (indices 0, 4, ..., 60).
+    require_true(out_order[0u64] == 3u32 && out_order[15u64] == 63u32 && out_order[48u64] == 0u32 && out_order[63u64] == 60u32);
+}

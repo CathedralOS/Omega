@@ -145,29 +145,106 @@ machine claim_precedes(
     }
 }
 
-machine insert_claim_sorted(
-    claims: @mutable [ActivationClaim],
-    slot: u64,
-    candidate: ActivationClaim
-)
-    requires slot < claims.length
-    terminates by slot
+machine claims_non_decreasing_loop(
+    claims: @[ActivationClaim],
+    claim_count: u64,
+    index: u64
+) -> bool
+    requires claim_count <= claims.length
+    requires index <= claim_count
+    terminates by claim_count - index
 {
-    transition slot == 0u64 {
+    transition index < claim_count {
+        false -> true,
         true -> {
-            claims[0u64] = candidate;
-        },
+            transition index > 0u64 && claim_precedes(claims[index], claims[index - 1u64]) {
+                true -> false,
+                false -> claims_non_decreasing_loop(claims, claim_count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_claims_loop(
+    claims: @mutable [ActivationClaim],
+    root: u64,
+    end: u64,
+    fuel: u64
+)
+    requires end <= claims.length
+    requires root < end
+    terminates by fuel
+{
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: ActivationClaim = claims[slot - 1u64];
-            transition claim_precedes(candidate, previous) {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    claims[slot] = previous;
-                    insert_claim_sorted(claims, slot - 1u64, candidate)
-                },
-                false -> {
-                    claims[slot] = candidate;
+                    let best_l: u64 = match claim_precedes(claims[root], claims[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match claim_precedes(claims[best_l], claims[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: ActivationClaim = claims[root];
+                            claims[root] = claims[best];
+                            claims[best] = tmp;
+                            sift_down_claims_loop(claims, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_claims_heap_loop(
+    claims: @mutable [ActivationClaim],
+    claim_count: u64,
+    next_start: u64
+)
+    requires claim_count <= claims.length
+    requires next_start <= claim_count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_claims_loop(claims, root, claim_count, 64u64);
+            build_claims_heap_loop(claims, claim_count, root)
+        }
+    }
+}
+
+machine drain_claims_heap_loop(
+    claims: @mutable [ActivationClaim],
+    end: u64
+)
+    requires end <= claims.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: ActivationClaim = claims[0u64];
+            claims[0u64] = claims[last];
+            claims[last] = top;
+            sift_down_claims_loop(claims, 0u64, last, 64u64);
+            drain_claims_heap_loop(claims, last)
         }
     }
 }
@@ -179,15 +256,14 @@ public machine sort_activation_claims(
 )
     requires claim_count <= claims.length
     requires cursor <= claim_count
-    terminates by claim_count - cursor
 {
-    transition cursor == claim_count {
-        true -> {},
-        false -> {
-            let candidate: ActivationClaim = claims[cursor];
-            insert_claim_sorted(claims, cursor, candidate);
-            sort_activation_claims(claims, cursor + 1u64, claim_count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition claim_count > 1u64 && !claims_non_decreasing_loop(@claims[..], claim_count, 1u64) {
+        true -> {
+            build_claims_heap_loop(claims, claim_count, claim_count / 2u64);
+            drain_claims_heap_loop(claims, claim_count);
+        },
+        false -> {}
     }
 }
 

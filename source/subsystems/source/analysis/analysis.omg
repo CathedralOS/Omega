@@ -209,33 +209,143 @@ public machine findings_are_duplicate(
     }
 }
 
-machine insert_finding_sorted(
+machine findings_non_decreasing_loop(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    findings: @[|model|::Finding],
+    finding_count: u64,
+    index: u64
+) -> bool
+    requires finding_count <= findings.length
+    requires index <= finding_count
+    terminates by finding_count - index
+{
+    transition index < finding_count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && |model|::compare_findings_display_order(
+                    text_pool,
+                    padding_fields,
+                    padding_orders,
+                    sparse_fields,
+                    findings[index],
+                    findings[index - 1u64]
+                ) == |model|::ORDER_LESS {
+                true -> false,
+                false -> findings_non_decreasing_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_findings_loop(
     text_pool: @[u8],
     padding_fields: @[|model|::Field],
     padding_orders: @[u32],
     sparse_fields: @[|model|::TextSlice],
     findings: @mutable [|model|::Finding],
-    slot: u64,
-    candidate: |model|::Finding
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires slot < findings.length
-    terminates by slot
+    requires end <= findings.length
+    requires root < end
+    terminates by fuel
 {
-    transition slot == 0u64 {
-        true -> {
-            findings[0u64] = candidate;
-        },
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous: |model|::Finding = findings[slot - 1u64];
-            transition |model|::compare_findings_display_order(text_pool, padding_fields, padding_orders, sparse_fields, candidate, previous) == |model|::ORDER_LESS {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    findings[slot] = previous;
-                    insert_finding_sorted(text_pool, padding_fields, padding_orders, sparse_fields, findings, slot - 1u64, candidate)
-                },
-                false -> {
-                    findings[slot] = candidate;
+                    let best_l: u64 = match |model|::compare_findings_display_order(
+                            text_pool,
+                            padding_fields,
+                            padding_orders,
+                            sparse_fields,
+                            findings[root],
+                            findings[left]
+                        ) == |model|::ORDER_LESS {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match |model|::compare_findings_display_order(
+                                    text_pool,
+                                    padding_fields,
+                                    padding_orders,
+                                    sparse_fields,
+                                    findings[best_l],
+                                    findings[right]
+                                ) == |model|::ORDER_LESS {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: |model|::Finding = findings[root];
+                            findings[root] = findings[best];
+                            findings[best] = tmp;
+                            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_findings_heap_loop(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    findings: @mutable [|model|::Finding],
+    finding_count: u64,
+    next_start: u64
+)
+    requires finding_count <= findings.length
+    requires next_start <= finding_count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, root, finding_count, 64u64);
+            build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, root)
+        }
+    }
+}
+
+machine drain_findings_heap_loop(
+    text_pool: @[u8],
+    padding_fields: @[|model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|model|::TextSlice],
+    findings: @mutable [|model|::Finding],
+    end: u64
+)
+    requires end <= findings.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: |model|::Finding = findings[0u64];
+            findings[0u64] = findings[last];
+            findings[last] = top;
+            sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, 0u64, last, 64u64);
+            drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, last)
         }
     }
 }
@@ -251,15 +361,22 @@ public machine sort_findings_display_order(
 )
     requires finding_count <= findings.length
     requires cursor <= finding_count
-    terminates by finding_count - cursor
 {
-    transition cursor == finding_count {
-        true -> {},
-        false -> {
-            let candidate: |model|::Finding = findings[cursor];
-            insert_finding_sorted(text_pool, padding_fields, padding_orders, sparse_fields, findings, cursor, candidate);
-            sort_findings_display_order(text_pool, padding_fields, padding_orders, sparse_fields, findings, cursor + 1u64, finding_count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition finding_count > 1u64 && !findings_non_decreasing_loop(
+            text_pool,
+            padding_fields,
+            padding_orders,
+            sparse_fields,
+            @findings[..],
+            finding_count,
+            1u64
+        ) {
+        true -> {
+            build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, finding_count / 2u64);
+            drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count);
+        },
+        false -> {}
     }
 }
 

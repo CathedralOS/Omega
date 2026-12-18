@@ -121,30 +121,110 @@ machine order_key_precedes(
     }
 }
 
-machine insert_order_element(
+machine order_non_decreasing_loop(
+    fields: @[Placement],
+    order: @[u32],
+    field_count: u64,
+    index: u64
+) -> bool
+    requires field_count <= order.length
+    requires index <= field_count
+    terminates by field_count - index
+{
+    transition index < field_count {
+        false -> true,
+        true -> {
+            transition index > 0u64 && order_key_precedes(fields, order[index], order[index - 1u64]) {
+                true -> false,
+                false -> order_non_decreasing_loop(fields, order, field_count, index + 1u64)
+            }
+        }
+    }
+}
+
+machine sift_down_order_loop(
     fields: @[Placement],
     order: @mutable [u32],
-    slot: u64,
-    candidate_index: u32
+    root: u64,
+    end: u64,
+    fuel: u64
 )
-    requires slot < order.length
-    terminates by slot
+    requires end <= order.length
+    requires root < end
+    terminates by fuel
 {
-    transition slot == 0u64 {
-        true -> {
-            order[0u64] = candidate_index;
-        },
+    transition fuel == 0u64 || root >= 9223372036854775807u64 {
+        true -> {},
         false -> {
-            let previous_index: u32 = order[slot - 1u64];
-            transition order_key_precedes(fields, candidate_index, previous_index) {
+            let left: u64 = root * 2u64 + 1u64;
+            transition left < end {
+                false -> {},
                 true -> {
-                    order[slot] = previous_index;
-                    insert_order_element(fields, order, slot - 1u64, candidate_index)
-                },
-                false -> {
-                    order[slot] = candidate_index;
+                    let best_l: u64 = match order_key_precedes(fields, order[root], order[left]) {
+                        true -> left,
+                        false -> root
+                    };
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < end && best_l < end {
+                        true ->
+                            match order_key_precedes(fields, order[best_l], order[right]) {
+                                true -> right,
+                                false -> best_l
+                            },
+                        false -> best_l
+                    };
+                    transition best != root && best < end {
+                        false -> {},
+                        true -> {
+                            let tmp: u32 = order[root];
+                            order[root] = order[best];
+                            order[best] = tmp;
+                            sift_down_order_loop(fields, order, best, end, fuel - 1u64)
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine build_order_heap_loop(
+    fields: @[Placement],
+    order: @mutable [u32],
+    field_count: u64,
+    next_start: u64
+)
+    requires field_count <= order.length
+    requires next_start <= field_count
+    terminates by next_start
+{
+    transition next_start == 0u64 {
+        true -> {},
+        false -> {
+            let root: u64 = next_start - 1u64;
+            sift_down_order_loop(fields, order, root, field_count, 64u64);
+            build_order_heap_loop(fields, order, field_count, root)
+        }
+    }
+}
+
+machine drain_order_heap_loop(
+    fields: @[Placement],
+    order: @mutable [u32],
+    end: u64
+)
+    requires end <= order.length
+    terminates by end
+{
+    transition end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u32 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            sift_down_order_loop(fields, order, 0u64, last, 64u64);
+            drain_order_heap_loop(fields, order, last)
         }
     }
 }
@@ -157,15 +237,14 @@ machine sort_order_by_alignment(
 )
     requires field_count <= order.length
     requires cursor <= field_count
-    terminates by field_count - cursor
 {
-    transition cursor == field_count {
-        true -> {},
-        false -> {
-            let candidate_index: u32 = order[cursor];
-            insert_order_element(fields, order, cursor, candidate_index);
-            sort_order_by_alignment(fields, order, cursor + 1u64, field_count)
-        }
+    let _unused_cursor: u64 = cursor;
+    transition field_count > 1u64 && !order_non_decreasing_loop(fields, @order[..], field_count, 1u64) {
+        true -> {
+            build_order_heap_loop(fields, order, field_count, field_count / 2u64);
+            drain_order_heap_loop(fields, order, field_count);
+        },
+        false -> {}
     }
 }
 
