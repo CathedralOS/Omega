@@ -258,6 +258,13 @@ machine emit(
                         false -> {}
                     };
                 },
+                (Pass::Machines, |parser|::Root::Trait { declaration }) -> {
+                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                    match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
+                        true -> lower_defaults(source, decoded, roots, resolved, typed, prepared, declaration.machines, owner, program, 0),
+                        false -> {}
+                    }
+                },
                 (Pass::Machines, |parser|::Root::Conformance { declaration }) -> {
                     let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
                     match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
@@ -529,6 +536,53 @@ machine emit(
                     };
                     lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
+            }
+        }
+    }
+
+    machine lower_defaults(
+        source: @[u8],
+        decoded: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        signatures: |rel|::PageHandleSpan,
+        owner: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        offset: u32
+    )
+        requires offset <= signatures.count
+        terminates by signatures.count - offset
+    {
+        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = at -| 1;
+        transition {
+            offset == signatures.count || !|lpir|::is_ok(program) -> {},
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
+                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            _ -> {
+                let member: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
+                let declaration: |machine_decl|::Machine = roots.signatures.items[slot];
+                match {
+                    declaration.bodyless || |rside|::body_deferred(resolved, member) || !|pside|::body_prepared(resolved, prepared, member) -> {},
+                    member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    _ ->
+                        |stage05|::lower_machine(
+                            source,
+                            decoded,
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            @roots.parameters,
+                            @roots.clauses,
+                            declaration,
+                            member,
+                            program
+                        )
+                };
+                lower_defaults(source, decoded, roots, resolved, typed, prepared, signatures, owner, program, offset + 1)
             }
         }
     }

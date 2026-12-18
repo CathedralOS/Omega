@@ -292,6 +292,36 @@ public machine test_constant_reads_toolchain_literal_filter(
     require_ok(!|cr|::should_omit_constant_read(@zom_const, @exprs[..], @children[..]));
 }
 
+public machine test_default_specialization_distinguishes_identical_provider_arguments(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    let actual: [u32; 1] = [12u32];
+    let empty_flags: [bool; 0] = [];
+    let empty_values: [u64; 0] = [];
+    let left: |pst|::MachineTemplate = |pst|::MachineTemplate { symbol: 7, provider: 8 };
+    let right: |pst|::MachineTemplate = |pst|::MachineTemplate { symbol: 7, provider: 9 };
+    let first: u32 = |pst|::register_specialization(@mutable bufs.side_table, left, 2, false, 5, @actual[..], @actual[..0], @empty_flags[..], @empty_values[..]);
+    let second: u32 = |pst|::register_specialization(
+        @mutable bufs.side_table,
+        right,
+        2,
+        false,
+        5,
+        @actual[..],
+        @actual[..0],
+        @empty_flags[..],
+        @empty_values[..]
+    );
+    require_ok(first == 1 && second == 2);
+    require_ok(|pst|::register_specialization(@mutable bufs.side_table, left, 2, false, 5, @actual[..], @actual[..0], @empty_flags[..], @empty_values[..]) == first);
+    require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 7, 5, @actual[..]) == |pst|::SPEC_NONE);
+    bufs.side_table.specs.indexed_count = 0;
+    require_ok(|pst|::register_specialization(@mutable bufs.side_table, right, 2, false, 5, @actual[..], @actual[..0], @empty_flags[..], @empty_values[..]) == second);
+}
+
 public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     bufs: @mutable PreparedTestBufs
 )
@@ -440,9 +470,19 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(|pst|::open_call_index_ready(@bufs.side_table));
 
-    require_ok(|pst|::append_open_call(@mutable bufs.side_table, 10u32, 100u32, |pst|::OpenTarget::Machine { symbol: 50u32, first: 0u32, count: 0u32 }));
+    require_ok(|pst|::append_open_call(
+        @mutable bufs.side_table,
+        10u32,
+        100u32,
+        |pst|::OpenTarget::Machine { provider: 0, symbol: 50u32, first: 0u32, count: 0u32 }
+    ));
     require_ok(|pst|::append_open_call(@mutable bufs.side_table, 20u32, 200u32, |pst|::OpenTarget::Boundary { application: 7u32 }));
-    require_ok(|pst|::append_open_call(@mutable bufs.side_table, 10u32, 101u32, |pst|::OpenTarget::Machine { symbol: 51u32, first: 0u32, count: 0u32 }));
+    require_ok(|pst|::append_open_call(
+        @mutable bufs.side_table,
+        10u32,
+        101u32,
+        |pst|::OpenTarget::Machine { provider: 0, symbol: 51u32, first: 0u32, count: 0u32 }
+    ));
     require_ok(bufs.side_table.open_count == 3u32 && bufs.side_table.open_call_indexed_count == 3u32);
 
     // Caller 10 visits slots 1 -> 3 in exact insertion order; caller 20 visits slot 2; caller 30 is empty.
@@ -460,7 +500,7 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
     bufs.side_table.open_calls[3u64] = |pst|::OpenCall {
         caller: 20u32,
         site: 201u32,
-        target: |pst|::OpenTarget::Machine { symbol: 60u32, first: 0u32, count: 0u32 }
+        target: |pst|::OpenTarget::Machine { provider: 0, symbol: 60u32, first: 0u32, count: 0u32 }
     };
     bufs.side_table.open_count = 4u32;
     require_ok(!|pst|::open_call_index_ready(@bufs.side_table));

@@ -284,11 +284,17 @@ machine prepare_roots(
                         true -> {
                             let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
                             match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
-                                true -> prepare_boundary_requirements(roots, resolved, typed, declaration.machines, owner, declarations, 0u32, prepared),
+                                true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, true, phase, 0u32, prepared),
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false -> {
+                            let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
+                            match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                                true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, false, phase, 0u32, prepared),
+                                false -> {}
+                            }
+                        }
                     },
                 _ -> {}
             };
@@ -312,13 +318,14 @@ machine prepare_roots(
         sym
     }
 
-    machine prepare_boundary_requirements(
+    machine prepare_requirements(
         roots: @|parser|::ParsedRootItems,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         signatures: |rel|::PageHandleSpan,
         owner: u32,
-        declarations: bool,
+        boundary: bool,
+        phase: Pass,
         offset: u32,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
@@ -337,13 +344,28 @@ machine prepare_roots(
                 let requirement: |machine_decl|::Machine = roots.signatures.items[slot];
                 match {
                     id == 0 || id > typed.boundary_owner.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                    declarations && typed.boundary_owner[id - 1] == 0 ->
+                    !boundary && (requirement.bodyless || |rside|::body_deferred(resolved, symbol)) -> {},
+                    !boundary && declares(phase) -> {
+                        let parent: u64 = owner as u64;
+                        match parent > 0 && parent <= resolved.type_parameters.length {
+                            true -> |pside|::set_sym_enclosing_generic_param_count(prepared, symbol, resolved.type_parameters[parent - 1].count),
+                            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                        };
+                        |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, requirement, symbol, slot as u32, prepared);
+                    },
+                    !boundary -> {
+                        match take_body(resolved, symbol, phase, prepared) {
+                            true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
+                            false -> {}
+                        }
+                    },
+                    declares(phase) && typed.boundary_owner[id - 1] == 0 ->
                         |stage04_prepare|::register_boundary_contract(@roots.tables, resolved, requirement, symbol, prepared),
-                    !declarations && typed.boundary_owner[id - 1] == owner && requirement.clauses.count > 0 ->
+                    !declares(phase) && typed.boundary_owner[id - 1] == owner && requirement.clauses.count > 0 ->
                         |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
                     _ -> {}
                 };
-                prepare_boundary_requirements(roots, resolved, typed, signatures, owner, declarations, offset + 1u32, prepared)
+                prepare_requirements(roots, resolved, typed, signatures, owner, boundary, phase, offset + 1u32, prepared)
             }
         }
     }

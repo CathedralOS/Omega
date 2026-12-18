@@ -982,7 +982,8 @@ public machine prepare_machine_spec(
                         },
                         _ -> {
                             let arity: u32 = static_arity(tables, declaration.generics.type_parameters, machine_sym, prepared);
-                            let has_callable_params: bool = |spec_app|::machine_has_callable_parameters(arity as u64, 0u64);
+                            let enclosing: u32 = |pside|::get_sym_enclosing_generic_param_count(prepared, machine_sym);
+                            let has_callable_params: bool = |spec_app|::machine_has_callable_parameters((arity as u64) + (enclosing as u64), 0u64);
                             match has_callable_params {
                                 false -> register_closed_machine(typed, machine_sym, decl_index, false, prepared),
                                 true -> validate_generic_machine_template(resolved, typed, declaration, machine_sym, prepared)
@@ -2277,11 +2278,6 @@ machine extract_call_static_type_args(
     pending: @mutable [PendingApplication],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    requires MAX_SPEC_TYPE_ARGS <= type_args_out.length
-        && MAX_SPEC_TYPE_ARGS <= structures.length
-        && MAX_SPEC_TYPE_ARGS <= has_const_out.length
-        && MAX_SPEC_TYPE_ARGS <= const_vals_out.length
-        && MAX_SPEC_TYPE_ARGS <= pending.length
     ensures result <= MAX_SPEC_TYPE_ARGS
 {
     transition static_span.count == 0u32 {
@@ -2296,7 +2292,9 @@ machine extract_call_static_type_args(
                     let base_slot: u64 = (static_span.start.arena_index - 1u32) as u64;
                     let argument_count: u64 = static_span.count as u64;
                     transition base_slot <= tables.expressions.static_arguments.length && argument_count <= tables.expressions.static_arguments.length - base_slot
-                            && argument_count <= MAX_SPEC_TYPE_ARGS && base_slot + argument_count <= (tables.expressions.static_count as u64) {
+                            && argument_count <= MAX_SPEC_TYPE_ARGS && argument_count <= type_args_out.length && argument_count <= structures.length
+                            && argument_count <= has_const_out.length && argument_count <= const_vals_out.length && argument_count <= pending.length
+                            && base_slot + argument_count <= (tables.expressions.static_count as u64) {
                         false -> {
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                             0u64
@@ -3375,6 +3373,16 @@ machine prepare_call_expression(
                 resolved,
                 receiver_symbol
             ) == parent;
+            // A concrete receiver has already selected its default body.
+            // Its trait arguments precede the member's written arguments.
+            let application: u32 = typed.default_trait_applications[expr_slot];
+            let provider: u32 = match application != |tside|::TYPE_NONE && parent_is_trait && call_value.target_is_static && |tside|::type_data_a(
+                    @typed.pool,
+                    application
+                ) == parent && receiver_symbol > 0 && (receiver_symbol as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(receiver_symbol - 1) as u64] == |rside|::KIND_CONFORMANCE {
+                true -> receiver_symbol,
+                false -> |rside|::SYMBOL_NONE
+            };
             let expected_generic_count: u32 = match requirement && target_sym > 0 && (target_sym as u64) <= resolved.type_parameters.length {
                 true -> resolved.type_parameters[(target_sym - 1) as u64].count,
                 false -> |pside|::get_sym_generic_param_count(prepared, target_sym)
@@ -3409,11 +3417,11 @@ machine prepare_call_expression(
                 || (body_enclosing_generics > 0u32 && caller_generic_owner != |rside|::SYMBOL_NONE && body_generic_owner == caller_generic_owner));
 
             match {
-                parent_is_trait && !requirement && supplied_static_count != 0 ->
+                parent_is_trait && !requirement && provider == 0 && supplied_static_count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
-                parent_is_trait && !requirement ->
+                parent_is_trait && !requirement && provider == 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                requirement && (call_value.evidence_count != 0 || call_value.lifetime_count != 0) ->
+                (requirement || provider != 0) && (call_value.evidence_count != 0 || call_value.lifetime_count != 0) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym),
                 nested_enclosing_call -> {
                     match runtime_arity_mismatch {
@@ -3426,7 +3434,7 @@ machine prepare_call_expression(
                                             prepared,
                                             caller,
                                             expr_slot as u32,
-                                            |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                            |pside|::OpenTarget::Machine { provider: 0, symbol: body_sym, first: 0u32, count: 0u32 }
                                         ) {
                                         true -> {
                                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
@@ -3444,7 +3452,7 @@ machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, body_sym),
                 !requirement && |pside|::value_formals(prepared, body_sym) != 0 ->
                     value_arguments(tables, resolved, typed, body_sym, member_arguments, expr_slot, span_start, span_end, prepared),
-                requirement || expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
+                requirement || provider != 0 || expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
                     match supplied_static_count != expected_generic_count || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
                             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
@@ -3459,7 +3467,20 @@ machine prepare_call_expression(
                                     mutable has_consts: [bool; MAX_SPEC_TYPE_ARGS] = zero_value::<[bool; MAX_SPEC_TYPE_ARGS]>();
                                     mutable const_vals: [u64; MAX_SPEC_TYPE_ARGS] = zero_value::<[u64; MAX_SPEC_TYPE_ARGS]>();
                                     mutable pending: [PendingApplication; MAX_SPEC_TYPE_ARGS] = zero_value::<[PendingApplication; MAX_SPEC_TYPE_ARGS]>();
-                                    let extracted_count: u64 = match inferred == 0 {
+                                    let captured: u64 = match provider != 0 && |tside|::type_kind(@typed.pool, application) == |tside|::TY_KIND_GENERIC_INSTANCE {
+                                        true ->
+                                            extract_inferred_arguments(
+                                                resolved,
+                                                typed,
+                                                caller,
+                                                application,
+                                                @mutable static_type_args[..],
+                                                @mutable structures[..],
+                                                prepared
+                                            ),
+                                        false -> 0
+                                    };
+                                    let own: u64 = match inferred == 0 {
                                         true ->
                                             extract_call_static_type_args(
                                                 tables,
@@ -3468,11 +3489,11 @@ machine prepare_call_expression(
                                                 caller,
                                                 target_sym,
                                                 member_arguments,
-                                                @mutable static_type_args[..],
-                                                @mutable structures[..],
-                                                @mutable has_consts[..],
-                                                @mutable const_vals[..],
-                                                @mutable pending[..],
+                                                @mutable static_type_args[captured..],
+                                                @mutable structures[captured..],
+                                                @mutable has_consts[captured..],
+                                                @mutable const_vals[captured..],
+                                                @mutable pending[captured..],
                                                 prepared
                                             ),
                                         false ->
@@ -3481,16 +3502,17 @@ machine prepare_call_expression(
                                                 typed,
                                                 caller,
                                                 inferred,
-                                                @mutable static_type_args[..],
-                                                @mutable structures[..],
+                                                @mutable static_type_args[captured..],
+                                                @mutable structures[captured..],
                                                 prepared
                                             )
                                     };
+                                    let extracted_count: u64 = captured +| own;
                                     match {
                                         !|pside|::is_ok(prepared) -> {},
-                                        extracted_count != (expected_generic_count as u64) || target_sym == 0u32 ->
+                                        extracted_count > MAX_SPEC_TYPE_ARGS || own != (expected_generic_count as u64) || target_sym == 0u32 ->
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
-                                        defer_open_call(resolved, typed, caller, target_sym, expr_slot, match requirement { true -> receiver_symbol, false -> 0 }, call_value.arity, @static_type_args[..extracted_count], @structures[..extracted_count], @has_consts[..extracted_count], @const_vals[..extracted_count], @pending[..extracted_count], prepared) -> {},
+                                        defer_open_call(resolved, typed, caller, target_sym, expr_slot, match requirement { true -> receiver_symbol, false -> 0 }, provider, call_value.arity, @static_type_args[..extracted_count], @structures[..extracted_count], @has_consts[..extracted_count], @const_vals[..extracted_count], @pending[..extracted_count], prepared) -> {},
                                         requirement ->
                                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, target_sym),
                                         _ -> {
@@ -3506,9 +3528,9 @@ machine prepare_call_expression(
                                                 true -> resolved.symbol_decl_index[target_slot],
                                                 false -> 0u32
                                             };
-                                            let spec_id: u32 = |pside|::register_application_with_consts(
+                                            let spec_id: u32 = |pside|::register_specialization(
                                                 prepared,
-                                                target_sym,
+                                                |pside|::MachineTemplate { symbol: target_sym, provider: provider },
                                                 target_decl_idx,
                                                 false,
                                                 key_hash,
@@ -3585,7 +3607,7 @@ machine prepare_call_expression(
                                     prepared,
                                     caller,
                                     expr_slot as u32,
-                                    |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                    |pside|::OpenTarget::Machine { provider: 0, symbol: body_sym, first: 0u32, count: 0u32 }
                                 ) {
                                 true -> {
                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
@@ -5740,6 +5762,7 @@ machine defer_open_call(
     target: u32,
     site: u64,
     receiver: u32,
+    provider: u32,
     arity: u32,
     symbols: @[u32],
     structures: @[u32],
@@ -5763,7 +5786,12 @@ machine defer_open_call(
             let base: u64 = prepared.open_argument_count as u64;
             let count: u64 = symbols.length;
             let destination: |pside|::OpenTarget = match receiver == |rside|::SYMBOL_NONE {
-                true -> |pside|::OpenTarget::Machine { symbol: target, first: base as u32, count: count as u32 },
+                true -> |pside|::OpenTarget::Machine {
+                        provider: provider,
+                        symbol: target,
+                        first: base as u32,
+                        count: count as u32
+                    },
                 false -> |pside|::OpenTarget::Requirement {
                         symbol: target,
                         receiver: receiver,
@@ -5983,8 +6011,8 @@ machine close_one(
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller),
         false -> {
             let target: |pside|::CallTarget = match row.target {
-                |pside|::OpenTarget::Machine { symbol, first, count } ->
-                    close_machine(resolved, typed, cursor, row.caller, symbol, first, count as u64, prepared),
+                |pside|::OpenTarget::Machine { symbol, provider, first, count } ->
+                    close_machine(resolved, typed, cursor, row.caller, symbol, provider, first, count as u64, prepared),
                 |pside|::OpenTarget::Requirement { symbol, receiver, first, count, arity } -> {
                     let selected: u32 = select_method(resolved, @prepared.specs, cursor, row.caller, symbol, receiver);
                     let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, selected);
@@ -5993,7 +6021,7 @@ machine close_one(
                             |pside|::CallTarget::Missing,
                         count == 0 && spec != |pside|::SPEC_NONE -> |pside|::CallTarget::Machine { spec: spec },
                         count > 0 && |pside|::has_sym_flag_bits(prepared, selected, |pside|::SYM_FLAG_COPYABLE) ->
-                            close_machine(resolved, typed, cursor, row.caller, selected, first, count as u64, prepared),
+                            close_machine(resolved, typed, cursor, row.caller, selected, 0, first, count as u64, prepared),
                         _ -> |pside|::CallTarget::Missing
                     }
                 },
@@ -6166,6 +6194,7 @@ machine close_machine(
     cursor: u64,
     caller: u32,
     symbol: u32,
+    provider: u32,
     first: u32,
     count: u64,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -6220,11 +6249,11 @@ machine close_machine(
                         @has_consts[..parent_count],
                         @const_vals[..parent_count]
                     );
-                    let spec: u32 = |pside|::register_application_with_consts(
+                    let spec: u32 = |pside|::register_specialization(
                         prepared,
-                        symbol,
+                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
                         decl_index,
-                        target_is_nested,
+                        target_is_nested && provider == 0,
                         key,
                         @closed[..parent_count],
                         @structures[..parent_count],
@@ -6266,11 +6295,11 @@ machine close_machine(
                 false -> |pside|::CallTarget::Missing,
                 true -> {
                     let key: u64 = application_hash_with_consts(symbol, @closed[..count], @structures[..count], @has_consts[..count], @const_vals[..count]);
-                    let spec: u32 = |pside|::register_application_with_consts(
+                    let spec: u32 = |pside|::register_specialization(
                         prepared,
-                        symbol,
+                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
                         decl_index,
-                        target_is_nested,
+                        target_is_nested && provider == 0,
                         key,
                         @closed[..count],
                         @structures[..count],
@@ -6594,11 +6623,19 @@ machine extract_inferred_arguments(
     structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    requires MAX_SPEC_TYPE_ARGS <= result_symbols.length && MAX_SPEC_TYPE_ARGS <= structures.length
     ensures result <= MAX_SPEC_TYPE_ARGS
 {
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
-    transition count <= MAX_SPEC_TYPE_ARGS && fill(resolved, typed, caller, |tside|::type_data_b(@typed.pool, instance), 0, count, result_symbols, structures) {
+    transition count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length && fill(
+            resolved,
+            typed,
+            caller,
+            |tside|::type_data_b(@typed.pool, instance),
+            0,
+            count,
+            result_symbols,
+            structures
+        ) {
         true -> count,
         false -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);

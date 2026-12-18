@@ -133,9 +133,17 @@ public data PreparedMetrics [copy] {
     template_checks_count: u32;
 }
 
+// A default body is declared once on its trait and supplied by a
+// particular conformance. Both symbols participate in specialization.
+public data MachineTemplate [copy] {
+    symbol: u32;
+    provider: u32;
+}
+
 public data SpecializationTable {
     count: u32;
     template_sym: [u32; MAX_SPECS];
+    provider: [u32; MAX_SPECS];
     decl_index: [u32; MAX_SPECS];
     is_nested: [bool; MAX_SPECS];
     arg_start: [u32; MAX_SPECS];
@@ -258,7 +266,7 @@ public data OpenArgument [copy] {
 }
 
 public data OpenTarget [copy] {
-    case Machine(symbol: u32, first: u32, count: u32);
+    case Machine(symbol: u32, provider: u32, first: u32, count: u32);
     // Select the implementation with the receiver binder, then specialize
     // the selected method with its own (separate) ordered operands.
     case Requirement(symbol: u32, receiver: u32, first: u32, count: u32, arity: u32);
@@ -690,7 +698,7 @@ public machine find_monomorphic_spec(
                     true -> SPEC_NONE,
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        transition slot < limit && specs.template_sym[slot] == template_sym && specs.arg_count[slot] == 0u32 {
+                        transition slot < limit && specs.template_sym[slot] == template_sym && specs.provider[slot] == 0 && specs.arg_count[slot] == 0u32 {
                             true -> entry as u32,
                             false -> probe(specs, template_sym, limit, (bucket + 1u64) & SPEC_HASH_MASK, steps + 1u64)
                         }
@@ -711,7 +719,7 @@ public machine find_monomorphic_spec(
     {
         transition slot < limit {
             true -> {
-                transition specs.template_sym[slot] == template_sym && specs.arg_count[slot] == 0u32 {
+                transition specs.template_sym[slot] == template_sym && specs.provider[slot] == 0 && specs.arg_count[slot] == 0u32 {
                     true -> (slot + 1u64) as u32,
                     false -> scan(specs, template_sym, slot + 1u64, limit)
                 }
@@ -740,6 +748,7 @@ public machine register_monomorphic_spec(
                 true -> {
                     let spec_id: u32 = (slot + 1u64) as u32;
                     prepared.specs.template_sym[slot] = template_sym;
+                    prepared.specs.provider[slot] = 0;
                     prepared.specs.decl_index[slot] = decl_index;
                     prepared.specs.is_nested[slot] = is_nested;
                     prepared.specs.arg_start[slot] = 0u32;
@@ -846,13 +855,13 @@ public machine find_parameterized_spec(
 ) -> u32 {
     let empty_bools: [bool; 0] = [];
     let empty_u64s: [u64; 0] = [];
-    find_application(specs, spec_hashes, template_sym, key_hash, type_args, @type_args[..0], @empty_bools[..], @empty_u64s[..])
+    find_application(specs, spec_hashes, MachineTemplate { symbol: template_sym,.. }, key_hash, type_args, @type_args[..0], @empty_bools[..], @empty_u64s[..])
 }
 
 machine find_application(
     specs: @SpecializationTable,
     spec_hashes: @[u64],
-    template_sym: u32,
+    template: MachineTemplate,
     key_hash: u64,
     type_args: @[u32],
     structures: @[u32],
@@ -861,20 +870,20 @@ machine find_application(
 ) -> u32 {
     let limit: u64 = specs.count as u64;
     transition {
-        limit > MAX_SPECS || limit > spec_hashes.length || template_sym == 0u32 -> SPEC_NONE,
+        limit > MAX_SPECS || limit > spec_hashes.length || template.symbol == 0u32 -> SPEC_NONE,
         spec_index_fresh(specs) && type_args.length == 0u64 ->
             probe(
                 @specs.mono_buckets[..],
                 specs,
                 spec_hashes,
-                template_sym,
+                template,
                 key_hash,
                 type_args,
                 structures,
                 has_const,
                 const_vals,
                 limit,
-                mono_spec_bucket(template_sym),
+                mono_spec_bucket(template.symbol),
                 0u64
             ),
         spec_index_fresh(specs) ->
@@ -882,23 +891,23 @@ machine find_application(
                 @specs.app_buckets[..],
                 specs,
                 spec_hashes,
-                template_sym,
+                template,
                 key_hash,
                 type_args,
                 structures,
                 has_const,
                 const_vals,
                 limit,
-                app_spec_bucket(template_sym, key_hash),
+                app_spec_bucket(template.symbol, key_hash),
                 0u64
             ),
-        _ -> scan(specs, spec_hashes, template_sym, key_hash, type_args, structures, has_const, const_vals, 0u64, limit)
+        _ -> scan(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, 0u64, limit)
     }
 
     machine slot_matches(
         specs: @SpecializationTable,
         spec_hashes: @[u64],
-        template_sym: u32,
+        template: MachineTemplate,
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
@@ -910,7 +919,7 @@ machine find_application(
         requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length
     {
         let hash_matches: bool = spec_hashes[slot] == key_hash;
-        let header_matches: bool = hash_matches && specs.template_sym[slot] == template_sym && (specs.arg_count[slot] as u64) == type_args.length;
+        let header_matches: bool = hash_matches && specs.template_sym[slot] == template.symbol && specs.provider[slot] == template.provider && (specs.arg_count[slot] as u64) == type_args.length;
         match header_matches {
             false -> false,
             true -> {
@@ -927,7 +936,7 @@ machine find_application(
         buckets: @[u32],
         specs: @SpecializationTable,
         spec_hashes: @[u64],
-        template_sym: u32,
+        template: MachineTemplate,
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
@@ -953,7 +962,7 @@ machine find_application(
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
                         let matched: bool = match slot < limit {
-                            true -> slot_matches(specs, spec_hashes, template_sym, key_hash, type_args, structures, has_const, const_vals, slot, limit),
+                            true -> slot_matches(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot, limit),
                             false -> false
                         };
                         transition matched {
@@ -963,7 +972,7 @@ machine find_application(
                                     buckets,
                                     specs,
                                     spec_hashes,
-                                    template_sym,
+                                    template,
                                     key_hash,
                                     type_args,
                                     structures,
@@ -983,7 +992,7 @@ machine find_application(
     machine scan(
         specs: @SpecializationTable,
         spec_hashes: @[u64],
-        template_sym: u32,
+        template: MachineTemplate,
         key_hash: u64,
         type_args: @[u32],
         structures: @[u32],
@@ -998,9 +1007,9 @@ machine find_application(
         transition slot < limit {
             false -> SPEC_NONE,
             true -> {
-                match slot_matches(specs, spec_hashes, template_sym, key_hash, type_args, structures, has_const, const_vals, slot, limit) {
+                match slot_matches(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot, limit) {
                     true -> (slot + 1u64) as u32,
-                    false -> scan(specs, spec_hashes, template_sym, key_hash, type_args, structures, has_const, const_vals, slot + 1u64, limit)
+                    false -> scan(specs, spec_hashes, template, key_hash, type_args, structures, has_const, const_vals, slot + 1u64, limit)
                 }
             }
         }
@@ -1043,7 +1052,32 @@ public machine register_application_with_consts(
     has_const: @[bool],
     const_vals: @[u64]
 ) -> u32 {
-    let existing: u32 = find_application(@prepared.specs, @prepared.spec_hashes[..], template_sym, key_hash, type_args, structures, has_const, const_vals);
+    register_specialization(
+        prepared,
+        MachineTemplate { symbol: template_sym, .. },
+        decl_index,
+        is_nested,
+        key_hash,
+        type_args,
+        structures,
+        has_const,
+        const_vals
+    )
+}
+
+public machine register_specialization(
+    prepared: @mutable PreparedSyntaxSideTable,
+    template: MachineTemplate,
+    decl_index: u32,
+    is_nested: bool,
+    key_hash: u64,
+    type_args: @[u32],
+    structures: @[u32],
+    has_const: @[bool],
+    const_vals: @[u64]
+) -> u32 {
+    let template_sym: u32 = template.symbol;
+    let existing: u32 = find_application(@prepared.specs, @prepared.spec_hashes[..], template, key_hash, type_args, structures, has_const, const_vals);
     transition {
         (structures.length != 0 && structures.length != type_args.length) || (has_const.length != 0 && has_const.length != type_args.length) || (const_vals.length != 0 && const_vals.length != type_args.length) -> {
             record_refusal(prepared, PREP_REFUSAL_INVALID_HANDLE, 0, 0, template_sym);
@@ -1062,6 +1096,7 @@ public machine register_application_with_consts(
                     let spec_id: u32 = (slot + 1u64) as u32;
                     copy_spec_type_args(@mutable prepared.specs, arg_base, type_args, structures, has_const, const_vals, 0u64);
                     prepared.specs.template_sym[slot] = template_sym;
+                    prepared.specs.provider[slot] = template.provider;
                     prepared.specs.decl_index[slot] = decl_index;
                     prepared.specs.is_nested[slot] = is_nested;
                     prepared.specs.arg_start[slot] = arg_base as u32;
