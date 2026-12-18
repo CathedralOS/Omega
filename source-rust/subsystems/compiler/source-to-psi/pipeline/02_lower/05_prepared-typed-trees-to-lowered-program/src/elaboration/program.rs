@@ -793,6 +793,7 @@ pub(super) fn lower_program_with_parallel(
         predicate_sources: Vec::new(),
         clause_applications,
         build_selection_calls,
+        callback_bound_violations: Vec::new(),
     };
     crate::side_table_lowering::publish_machine_declarations(
         declarations,

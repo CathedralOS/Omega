@@ -878,6 +878,29 @@ pub(crate) fn lower_machine_contracts(
         &mut authored_crash_routes,
     )?;
 
+    let evidence_bindings: Vec<(String, String)> = if !spec_type_args.is_empty() {
+        context
+            .syntax
+            .items
+            .type_parameters(machine_decl.type_parameters)
+            .iter()
+            .zip(spec_type_args.iter())
+            .filter_map(|(param, &raw_arg)| {
+                let TypeParameterKind::Const { type_reference } = param.kind else {
+                    return None;
+                };
+                let item_handle = context.service_implementation(raw_arg, type_reference)?;
+                let Item::Conformance(conf) = context.syntax.items.item(item_handle) else {
+                    return None;
+                };
+                let bound_name = conf.alias.as_ref()?.as_str(context.syntax).to_owned();
+                Some((param.name.as_str(context.syntax).to_owned(), bound_name))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let mut requires_texts: Vec<Option<crate::ClauseText>> = vec![None; requires_clauses.len()];
     let mut ensures_texts: Vec<Option<crate::ClauseText>> = vec![None; ensures_clauses.len()];
 
@@ -891,6 +914,7 @@ pub(crate) fn lower_machine_contracts(
                         context.syntax,
                         &requires_scope.formal_names,
                         &requires_scope.const_bindings,
+                        &evidence_bindings,
                         false,
                         &fact,
                     );
@@ -915,6 +939,7 @@ pub(crate) fn lower_machine_contracts(
                         context.syntax,
                         &ensures_scope.formal_names,
                         &ensures_scope.const_bindings,
+                        &evidence_bindings,
                         true,
                         &fact,
                     );
@@ -1053,6 +1078,7 @@ fn clause_text_from_proof_fact(
     syntax: &syntax_trees::SyntaxTrees,
     formal_names: &[String],
     const_bindings: &[(String, ScalarTerm, ScalarType)],
+    evidence_bindings: &[(String, String)],
     is_ensures: bool,
     fact: &ProofFact,
 ) -> crate::ClauseText {
@@ -1064,6 +1090,7 @@ fn clause_text_from_proof_fact(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 *handle,
                 &mut out,
@@ -1076,6 +1103,7 @@ fn clause_text_from_proof_fact(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 membership.value,
                 &mut out,
@@ -1099,6 +1127,7 @@ fn write_clause_text_from_syntax(
     syntax: &syntax_trees::SyntaxTrees,
     formal_names: &[String],
     const_bindings: &[(String, ScalarTerm, ScalarType)],
+    evidence_bindings: &[(String, String)],
     is_ensures: bool,
     handle: syntax_trees::expression::ExpressionHandle,
     out: &mut crate::ClauseText,
@@ -1144,6 +1173,21 @@ fn write_clause_text_from_syntax(
                         _ => {}
                     }
                 }
+                if let Some((_, bound)) = evidence_bindings.iter().find(|(param, _)| param == name)
+                {
+                    out.push_text(bound);
+                    return;
+                }
+            }
+            if parts.len() == 2
+                && let Some((_, bound)) = evidence_bindings
+                    .iter()
+                    .find(|(param, _)| param == parts[0].as_str(syntax))
+            {
+                out.push_text(bound);
+                out.push_text(".");
+                out.push_text(parts[1].as_str(syntax));
+                return;
             }
             out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
         }
@@ -1152,6 +1196,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 binary.left,
                 out,
@@ -1164,6 +1209,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 binary.right,
                 out,
@@ -1182,6 +1228,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 unary.operand,
                 out,
@@ -1195,6 +1242,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 member.receiver,
                 out,
@@ -1210,6 +1258,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 indexed.collection,
                 out,
@@ -1219,6 +1268,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 indexed.index,
                 out,
@@ -1232,6 +1282,7 @@ fn write_clause_text_from_syntax(
                     syntax,
                     formal_names,
                     const_bindings,
+                    evidence_bindings,
                     is_ensures,
                     range.start,
                     out,
@@ -1243,6 +1294,7 @@ fn write_clause_text_from_syntax(
                     syntax,
                     formal_names,
                     const_bindings,
+                    evidence_bindings,
                     is_ensures,
                     range.end,
                     out,
@@ -1255,6 +1307,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 borrow.target,
                 out,
@@ -1265,6 +1318,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 cast.value,
                 out,
@@ -1285,6 +1339,7 @@ fn write_clause_text_from_syntax(
                 syntax,
                 formal_names,
                 const_bindings,
+                evidence_bindings,
                 is_ensures,
                 membership.value,
                 out,
@@ -1302,15 +1357,39 @@ fn write_clause_text_from_syntax(
         }
         ExpressionNode::Call(call) => {
             if call.receiver.is_valid() {
-                write_clause_text_from_syntax(
-                    syntax,
-                    formal_names,
-                    const_bindings,
-                    is_ensures,
-                    call.receiver,
-                    out,
-                );
-                out.push_text(if call.target_is_static { "::" } else { "." });
+                let bound_receiver = match syntax.expressions.expression(call.receiver) {
+                    ExpressionNode::Name {
+                        members,
+                        application,
+                    } if application.is_none() => {
+                        let parts = syntax.expressions.identifier_path_members(*members);
+                        if let [single] = parts {
+                            let name = single.as_str(syntax);
+                            evidence_bindings
+                                .iter()
+                                .find(|(param, _)| param == name)
+                                .map(|(_, bound)| bound.as_str())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(bound) = bound_receiver {
+                    out.push_text(bound);
+                    out.push_text(".");
+                } else {
+                    write_clause_text_from_syntax(
+                        syntax,
+                        formal_names,
+                        const_bindings,
+                        evidence_bindings,
+                        is_ensures,
+                        call.receiver,
+                        out,
+                    );
+                    out.push_text(if call.target_is_static { "::" } else { "." });
+                }
             }
             out.push_text(call.target.as_str(syntax));
             out.push_text("(");
@@ -1323,6 +1402,7 @@ fn write_clause_text_from_syntax(
                     syntax,
                     formal_names,
                     const_bindings,
+                    evidence_bindings,
                     is_ensures,
                     arg,
                     out,
@@ -3391,7 +3471,7 @@ fn lookup_const_item_scalar(
 }
 
 fn inherit_enclosing_conformance_trait_contracts(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     machine_id: MachineId,
     conformance: Option<syntax_trees::item::ItemHandle>,
     machine_decl: &Machine,
@@ -3435,6 +3515,15 @@ fn inherit_enclosing_conformance_trait_contracts(
         return Ok(());
     };
     let state_sig = context.syntax.items.state_signature(sig_handle);
+    if matches!(signature.reaches, crate::body::Ceiling::Inferred) {
+        if !state_sig.service_reaches.is_empty() {
+            signature.reaches = crate::body::Ceiling::Authored(
+                context.lower_service_reaches(state_sig.service_reaches),
+            );
+        } else if !state_sig.service_reach_keyword_source_spans.is_empty() {
+            signature.reaches = crate::body::Ceiling::Authored(Vec::new());
+        }
+    }
     let sig_contracts: Vec<CapabilityContract> = context
         .syntax
         .items

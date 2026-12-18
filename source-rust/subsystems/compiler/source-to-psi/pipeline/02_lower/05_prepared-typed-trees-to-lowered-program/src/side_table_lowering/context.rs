@@ -426,6 +426,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) structural_laws: Vec<(&'a Machine, u32, MachineId, u32)>,
     pub(super) machine_contract_texts:
         Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
+    pub(super) callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
     pub(super) layout_storage_records: Vec<LoweredLayoutStorageRecord>,
     pub(super) explicit_entry_spec: Option<SpecId>,
@@ -591,6 +592,7 @@ impl<'a> SideTableContext<'a> {
             explicit_entry_spec: None,
             structural_laws: Vec::new(),
             machine_contract_texts: Vec::new(),
+            callback_bound_violations: Vec::new(),
             target: super::SideTableTarget::default(),
             indexed: Default::default(),
             syntax,

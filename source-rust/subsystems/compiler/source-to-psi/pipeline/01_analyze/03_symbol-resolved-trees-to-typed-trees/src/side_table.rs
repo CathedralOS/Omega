@@ -10096,11 +10096,17 @@ impl<'input> SideTableTyper<'input> {
                         && let Some(supplied) = self.known_supplied_domain(arg_handle)
                         && supplied != Some(*expected_domain)
                     {
-                        self.record_refusal(
+                        let message = self.domain_constraint_message(
+                            Some(*expected_domain),
+                            supplied,
+                            Destination::Argument,
+                        );
+                        self.record_diagnostic(
                             TypeRefusalKind::DomainConstraint,
                             self.ast.expressions.source_span(arg_handle),
                             None,
                             None,
+                            message,
                         );
                     }
                 }
