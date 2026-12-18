@@ -77,6 +77,16 @@ impl RetainedTargetOperations {
         let original = &self.0.publication;
         original.same_target_audit(publication) && original == publication
     }
+
+    /// A direct executable has no object header to join to the retained target.
+    /// Check its architecture here without exposing the working program.
+    pub fn belongs_to_target(
+        &self,
+        publication: &SemanticEmissionFacts,
+        target: target::NativeTarget,
+    ) -> bool {
+        self.0.working.target == target && self.belongs_to(publication)
+    }
 }
 
 impl TargetOperationsForReplay {

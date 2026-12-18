@@ -65,13 +65,12 @@ impl StageValidator {
                 let original = retained_inputs.scalar_target().ok_or_else(|| {
                     Diagnostic::error("missing retained RISC-V target operations")
                 })?;
-                let plan = original.target_for_correspondence().execution_plan().plan();
-                if executable
+                let facts = executable
                     .audit_publication()
-                    .is_none_or(|facts| !original.belongs_to(facts))
-                    || plan.psi != executable.psi_artifact().view().identity()
-                    || plan.entry != executable.entry()
-                    || plan.target != target::NativeTarget::linux_riscv64()
+                    .ok_or_else(|| Diagnostic::error("missing RISC-V target publication"))?;
+                if !original.belongs_to_target(facts, target::NativeTarget::linux_riscv64())
+                    || facts.program.psi != executable.psi_artifact().view().identity()
+                    || facts.program.entry != executable.entry()
                 {
                     return Err(Diagnostic::error(
                         "RISC-V target plan belongs to a different executable",
