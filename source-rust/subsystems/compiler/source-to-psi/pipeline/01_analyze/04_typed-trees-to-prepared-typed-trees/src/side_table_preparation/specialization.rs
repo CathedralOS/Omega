@@ -101,7 +101,7 @@ pub(super) fn close_specializations(
         let mut maximum_slot = 0u32;
         let guard_value = |guard| {
             specialized_type_guard(
-                syntax,
+                inputs,
                 guard,
                 &effective_caller_type_params,
                 &active_spec_args,

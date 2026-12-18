@@ -395,3 +395,28 @@ fn type_requirement(syntax: &SyntaxTrees, expression: ExpressionHandle, paramete
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visitor_guard_distinguishes_applied_types_from_runtime_values() {
+        for (operand, expected) in [("Wrapper<u64>", true), ("value.field", false)] {
+            let source =
+                format!("machine inspect<Kind>(value: u64) requires Kind == {operand} {{}}");
+            let tokens = crate::frontend_fixture::Lexer::new(&source)
+                .tokenize()
+                .unwrap();
+            let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(
+                source_text::SourceId(1),
+                &tokens,
+            )
+            .unwrap();
+            let comparison = syntax.expressions.iter_expressions()
+                .find_map(|(handle, node)| matches!(node, ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::Equal).then_some(handle))
+                .expect("visitor type guard");
+            assert_eq!(type_requirement(&syntax, comparison, "Kind"), expected);
+        }
+    }
+}

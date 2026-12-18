@@ -7788,3 +7788,40 @@ fn retained_mutable_loan_restores_nested_array_field_domain_invariants() {
         "reading buffer while retained mutable loan is still live must fail closed"
     );
 }
+
+#[test]
+fn constant_record_array_checks_each_domain_cast() {
+    let source = r#"
+        domain u64::Small requires self <= 100 && self != 42;
+        data Cell [copy] { value: u64 in Small; }
+        const VALUES: [Cell; 2] = [Cell { value: 1u64 as +Small }, Cell { value: 100u64 as +Small }];
+        machine main() -> u64 { VALUES[1].value as -Small }
+    "#;
+    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    for invalid in ["101u64", "42u64"] {
+        let errors = check_additive_pipeline(&source.replace("100u64", invalid))
+            .err()
+            .expect("invalid element");
+        assert!(errors.iter().any(|error| error.message.contains("constant `VALUES` evaluation: cannot prove the value of this cast is in the domain it adds") && error.message.contains("self <= 100 && self != 42")), "{errors:?}");
+    }
+}
+
+#[test]
+fn stored_scalar_domain_bounds_a_fresh_read() {
+    let source = r#"
+        domain u64::Small requires self <= 100;
+        data Box [copy] { number: u64 in Small; }
+        machine consume(boxed: Box) -> u64 { 100u64 - (boxed.number as -Small) }
+        machine main() -> u64 { consume(Box { number: 1u64 as +Small }) }
+    "#;
+    check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let errors = check_additive_pipeline(&source.replace("100u64", "99u64"))
+        .err()
+        .expect("100 is still possible");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("may overflow")),
+        "{errors:?}"
+    );
+}

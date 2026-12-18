@@ -502,6 +502,16 @@ fn check_service_limit(
     concrete: &[ServiceId],
     open: bool,
 ) -> Checked<()> {
+    check_named_service_limit(site, required, concrete, open, |_| None)
+}
+
+fn check_named_service_limit<'name>(
+    site: RefusalSite,
+    required: &StaticServiceCeiling,
+    concrete: &[ServiceId],
+    open: bool,
+    names: impl FnOnce(ServiceId) -> Option<(&'name str, &'name str)>,
+) -> Checked<()> {
     if let StaticServiceCeiling::Closed(ceiling) = required {
         if open {
             return Err(Refusal::at(
@@ -510,15 +520,19 @@ fn check_service_limit(
                 "an open callback dependency cannot establish the static requirement's finite service ceiling",
             ));
         }
-        if concrete
+        if let Some(&service) = concrete
             .iter()
-            .any(|service| ceiling.binary_search(service).is_err())
+            .find(|service| ceiling.binary_search(service).is_err())
         {
-            return Err(Refusal::at(
-                RefusalReason::Conflict,
-                site,
-                "implementation exceeds the static requirement's authored service ceiling",
-            ));
+            let mut detail =
+                "implementation exceeds the static requirement's authored service ceiling"
+                    .to_owned();
+            if let Some((implementation, contributor)) = names(service) {
+                detail.push_str(&format!(
+                    ", its call of `{implementation}` contributes `{contributor}`"
+                ));
+            }
+            return Err(Refusal::at(RefusalReason::Conflict, site, detail));
         }
     }
     Ok(())
@@ -625,6 +639,14 @@ fn machine_operations<'a>(
     question: &terminal_check_tables::contracts::StaticConformanceQuestion,
 ) -> Checked<CallableOperationalView<'a>> {
     let limit = &question.envelope.service_reach;
+    let check_reach = |services: &[ServiceId], open| {
+        check_named_service_limit(site, limit, services, open, |service| {
+            Some((
+                &elaboration.names.get(body.id)?.machine,
+                elaboration.service_display_name(service)?,
+            ))
+        })
+    };
     if body.declaration.is_some() {
         let runtime = elaboration
             .module
@@ -637,30 +659,7 @@ fn machine_operations<'a>(
                     "static implementation lost its published operational contract",
                 )
             })?;
-        check_service_limit(site, limit, &runtime.service_reach, false).map_err(
-            |mut refusal| {
-                if let StaticServiceCeiling::Closed(ceiling) = limit
-                    && let Some(provider) = &question.provider
-                    && let Some(service) = runtime
-                        .service_reach
-                        .iter()
-                        .find(|service| ceiling.binary_search(service).is_err())
-                    && let Some(row) = elaboration
-                        .module
-                        .interfaces
-                        .services
-                        .iter()
-                        .find(|row| row.id == *service)
-                    && let Some(name) = elaboration.module.identities.text(row.identity)
-                {
-                    refusal.detail.push_str(&format!(
-                        ": its call of `{}` contributes `{name}`",
-                        provider.source_candidate
-                    ));
-                }
-                refusal
-            },
-        )?;
+        check_reach(&runtime.service_reach, false)?;
         return Ok(CallableOperationalView::from(runtime));
     }
     let generic = elaboration
@@ -689,7 +688,7 @@ fn machine_operations<'a>(
     let reach =
         terminal_semantics::static_reach::substitute(&generic.reach, &argument.arguments, summary)
             .map_err(|reason| fault(site, reason))?;
-    check_service_limit(site, limit, &reach.concrete, !reach.parameters.is_empty())?;
+    check_reach(&reach.concrete, !reach.parameters.is_empty())?;
     Ok(operational(&generic.envelope))
 }
 
@@ -1805,6 +1804,27 @@ fn order_provider_candidates(
 
 #[cfg(test)]
 mod provider_order_tests {
+    #[test]
+    fn service_ceiling_names_the_contributing_implementation() {
+        use super::{RefusalSite, ServiceId, StaticServiceCeiling, check_named_service_limit};
+        let console = ServiceId::new(1).unwrap();
+        let disk = ServiceId::new(2).unwrap();
+        let limit = StaticServiceCeiling::Closed(vec![console]);
+        let check = |service| {
+            check_named_service_limit(RefusalSite::Program, &limit, &[service], false, |excess| {
+                assert_eq!(excess, disk);
+                Some(("Device::log", "Disk"))
+            })
+        };
+        check(console).unwrap();
+        assert!(
+            check(disk)
+                .unwrap_err()
+                .detail
+                .contains("its call of `Device::log` contributes `Disk`")
+        );
+    }
+
     use super::order_provider_candidates;
     use terminal_psi::{
         NominalDeclarationIdentity, ProviderCandidateConformance, ProviderRefinement,

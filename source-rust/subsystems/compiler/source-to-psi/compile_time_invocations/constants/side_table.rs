@@ -125,13 +125,14 @@ pub fn prepare_constants_from_side_tables(
         if entry_specialization.is_none()
             && !matches!(
                 syntax.expressions.expression(constant.value()),
-                syntax_trees::expression::ExpressionNode::StructLiteral(_)
-                    | syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                syntax_trees::expression::ExpressionNode::ArrayLiteral(_)
+                    | syntax_trees::expression::ExpressionNode::StructLiteral(_)
+                    | syntax_trees::expression::ExpressionNode::Cast(_)
             )
         {
             pending_values = true;
             continue;
-        };
+        }
         let request = SideTableExecutionRequest::Initializer {
             symbol_id,
             item_handle,

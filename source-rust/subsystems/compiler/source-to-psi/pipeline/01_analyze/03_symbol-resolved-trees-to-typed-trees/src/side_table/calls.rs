@@ -2219,6 +2219,13 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        // A forwarded slice can become the inferred payload of a nested
+        // call. Stage 04 has a read-only pool when it closes that application.
+        for &(_, argument) in &bindings {
+            if self.typed.type_pool.kind(argument) != Some(TypeKind::GenericParam) {
+                self.typed.type_pool.intern_slice(argument);
+            }
+        }
         let raw_return = TypeId::new(signature_row.data_third)?;
         Some(self.substitute_and_expand_aliases(raw_return, &bindings, span))
     }
