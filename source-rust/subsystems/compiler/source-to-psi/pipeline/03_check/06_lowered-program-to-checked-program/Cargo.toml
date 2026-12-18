@@ -55,7 +55,5 @@ source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }
 syntax-trees = { path = "../../../representations/syntax-trees" }
 tokens = { path = "../../../representations/tokens" }
 prepared-typed-trees-to-lowered-program = { path = "../../02_lower/05_prepared-typed-trees-to-lowered-program", features = ["test-support"] }
-source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../../representations/symbol-resolved-trees/symbol-table" }
-typed-trees = { path = "../../../representations/typed-trees" }
 access-admission = { path = "../../../../psi/access/validated-placements" }
