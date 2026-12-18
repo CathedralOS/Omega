@@ -1,5 +1,5 @@
 use published_objects_test.omg as test;
-use obj_verify_test.omg as ovtest;
+use containers/obj_verify_test.omg as ovtest;
 
 machine build(
     builder: @mutable BuildPlan

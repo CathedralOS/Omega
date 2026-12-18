@@ -1,4 +1,4 @@
-use obj_verify.omg as ov;
+use containers/obj_verify.omg as ov;
 
 public trait ObjVerifyTests {
     machine run()
