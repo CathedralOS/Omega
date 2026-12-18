@@ -1,0 +1,137 @@
+use physics.omg;
+use integrator.omg;
+use telemetry.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+// Expected exit: 0
+data Flight {
+    state: |physics|::State;
+    integral: |physics|::Gimbal;
+    ring: [|telemetry|::Frame; 8];
+    report: |telemetry|::Report;
+}
+
+// Small-angle transverse quaternion feedback with derivative on measured rate.
+machine pid(
+    error: f64,
+    integral: f64,
+    rate: f64
+) -> f64 {
+    let demand: f64 = 0.16 * error + 0.012 * integral - 0.14 * rate;
+    transition demand > 0.04 {
+        true -> 0.04,
+        false -> lower(demand)
+    }
+    machine lower(
+        demand: f64
+    ) -> f64 {
+        transition demand < -0.04 {
+            true -> -0.04,
+            false -> demand
+        }
+    }
+}
+machine guide(
+    flight: @mutable Flight,
+    time: f64,
+    duration: f64
+) -> |physics|::Gimbal {
+    transition time < 12.0 {
+        true -> steer(flight, duration, 0.045, 0.08),
+        false -> upper(flight, time, duration)
+    }
+    machine upper(
+        flight: @mutable Flight,
+        time: f64,
+        duration: f64
+    ) -> |physics|::Gimbal {
+        transition time < 22.0 {
+            true -> steer(flight, duration, 0.08, 0.16),
+            false -> idle()
+        }
+    }
+    machine idle(
+    ) -> |physics|::Gimbal {
+        |physics|::Gimbal { roll: 0.0, pitch: 0.0 }
+    }
+    machine steer(
+        flight: @mutable Flight,
+        duration: f64,
+        roll: f64,
+        pitch: f64
+    ) -> |physics|::Gimbal {
+        let roll_error: f64 = roll - 2.0 * flight.state.attitude.roll;
+        let pitch_error: f64 = pitch - 2.0 * flight.state.attitude.pitch;
+        flight.integral.roll = flight.integral.roll + duration * roll_error;
+        flight.integral.pitch = flight.integral.pitch + duration * pitch_error;
+        |physics|::Gimbal {
+            roll: pid(roll_error, flight.integral.roll, flight.state.spin.roll),
+            pitch: pid(pitch_error, flight.integral.pitch, flight.state.spin.pitch)
+        }
+    }
+}
+
+machine entry_start()
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    mutable flight: Flight;
+    flight.state.attitude.scalar = 1.0;
+    flight.state.spin.yaw = 0.03;
+    transition {
+        _ -> advance(@mutable flight, 0.0, 0, 7)
+    }
+    machine advance(
+        flight: @mutable Flight,
+        time: f64,
+        slot: u64,
+        previous: u64
+    )
+        requires slot < 8 && previous < 8
+        terminates?
+    {
+        let duration: f64 = 0.25;
+        let motor: |physics|::Engine = |physics|::engine(time);
+        let command: |physics|::Gimbal = guide(flight, time, duration);
+        let updated: |physics|::State = |integrator|::step(@flight.state, @motor, @command, duration);
+        flight.state = updated;
+        let next_time: f64 = time + duration;
+        |telemetry|::record(@mutable flight.ring, slot, next_time, @flight.state);
+        |telemetry|::observe(@mutable flight.report, @flight.ring, slot, previous);
+        transition next_time < 80.0 {
+            true -> rotate(flight, next_time, slot),
+            false -> finish(flight)
+        }
+    }
+    machine rotate(
+        flight: @mutable Flight,
+        time: f64,
+        slot: u64
+    )
+        requires slot < 8
+        terminates?
+    {
+        transition slot < 7 {
+            true -> advance(flight, time, slot + 1, slot),
+            false -> advance(flight, time, 0, slot)
+        }
+    }
+    machine finish(
+        flight: @mutable Flight
+    )
+        terminates?
+    {
+        |telemetry|::print(@flight.report);
+        transition flight.state.velocity.up < 0.0 && flight.state.position.up > 0.0 && flight.report.apogee.time > 22.0 {
+            true -> success(),
+            false -> failure()
+        }
+    }
+    machine success() {
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine failure() {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}

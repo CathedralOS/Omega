@@ -1,0 +1,153 @@
+use {omega}/language/core/float/float_operations.omg;
+
+public data Vector [copy] {
+    east: f64;
+    north: f64;
+    up: f64;
+}
+public data Quaternion [copy] {
+    scalar: f64;
+    roll: f64;
+    pitch: f64;
+    yaw: f64;
+}
+public data Rates [copy] {
+    roll: f64;
+    pitch: f64;
+    yaw: f64;
+}
+public data State [copy] {
+    position: Vector;
+    velocity: Vector;
+    attitude: Quaternion;
+    spin: Rates;
+}
+public data Engine [copy] {
+    mass: f64;
+    flow: f64;
+    thrust: f64;
+    drag_area: f64;
+    inertia: f64;
+    arm: f64;
+}
+public data Gimbal [copy] {
+    roll: f64;
+    pitch: f64;
+}
+
+// Select once per step so even the last RK stage uses the left limit at burnout.
+public machine engine(
+    time: f64
+) -> Engine {
+    transition time < 12.0 {
+        true -> booster(time),
+        false -> upper(time)
+    }
+    machine booster(
+        time: f64
+    ) -> Engine {
+        Engine {
+            mass: 1000.0 - 16.0 * time,
+            flow: 16.0,
+            thrust: 34000.0,
+            drag_area: 0.24,
+            inertia: 3000.0,
+            arm: 2.0
+        }
+    }
+    machine upper(
+        time: f64
+    ) -> Engine {
+        transition time < 22.0 {
+            true -> firing(time),
+            false -> coast()
+        }
+    }
+    machine firing(
+        time: f64
+    ) -> Engine {
+        Engine {
+            mass: 508.0 - 6.0 * (time - 12.0),
+            flow: 6.0,
+            thrust: 12500.0,
+            drag_area: 0.12,
+            inertia: 900.0,
+            arm: 1.2
+        }
+    }
+    machine coast(
+    ) -> Engine {
+        Engine {
+            mass: 448.0,
+            flow: 0.0,
+            thrust: 0.0,
+            drag_area: 0.12,
+            inertia: 900.0,
+            arm: 1.2
+        }
+    }
+}
+
+// Approximate an 8.5 km scale height by a power law in still air.
+public machine pressure(
+    state: @State
+) -> f64 {
+    let factor: f64 = 1.0 + state.position.up / 68000.0;
+    let square: f64 = factor * factor;
+    let fourth: f64 = square * square;
+    0.6125 * speed_squared(@state.velocity) / (fourth * fourth)
+}
+machine speed_squared(
+    velocity: @Vector
+) -> f64 {
+    velocity.east * velocity.east + velocity.north * velocity.north + velocity.up * velocity.up
+}
+
+// Rotate the body thrust into east/north/up. The nozzle lies on the negative
+// body third axis. Its lateral forces also supply the two transverse moments.
+public machine derivative(
+    state: @State,
+    motor: @Engine,
+    command: @Gimbal,
+    offset: f64
+) -> State {
+    let scalar: f64 = state.attitude.scalar;
+    let roll: f64 = state.attitude.roll;
+    let pitch: f64 = state.attitude.pitch;
+    let yaw: f64 = state.attitude.yaw;
+    let roll_rate: f64 = state.spin.roll;
+    let pitch_rate: f64 = state.spin.pitch;
+    let yaw_rate: f64 = state.spin.yaw;
+    let lateral: f64 = 0.0 - motor.thrust * command.pitch;
+    let normal: f64 = motor.thrust * command.roll;
+    let axial: f64 = motor.thrust * |float_operations|::F64::square_root(1.0 - command.roll * command.roll - command.pitch * command.pitch);
+    let east_force: f64 = (1.0 - 2.0 * (pitch * pitch + yaw * yaw)) * lateral + 2.0 * (roll * pitch - scalar * yaw) * normal + 2.0 * (roll * yaw + scalar * pitch) * axial;
+    let north_force: f64 = 2.0 * (roll * pitch + scalar * yaw) * lateral + (1.0 - 2.0 * (roll * roll + yaw * yaw)) * normal + 2.0 * (pitch * yaw - scalar * roll) * axial;
+    let up_force: f64 = 2.0 * (roll * yaw - scalar * pitch) * lateral + 2.0 * (pitch * yaw + scalar * roll) * normal + (1.0 - 2.0 * (roll * roll + pitch * pitch)) * axial;
+    let mass: f64 = motor.mass - offset * motor.flow;
+    let drag: f64 = pressure(state) * motor.drag_area / |float_operations|::F64::square_root(speed_squared(@state.velocity) + 0.000000000001);
+    let acceleration: Vector = Vector {
+        east: (east_force - drag * state.velocity.east) / mass,
+        north: (north_force - drag * state.velocity.north) / mass,
+        up: (up_force - drag * state.velocity.up) / mass - 9.81
+    };
+    // Quaternion derivative = half the Hamilton product with the body rate.
+    let change: Quaternion = Quaternion {
+        scalar: -0.5 * (roll * roll_rate + pitch * pitch_rate + yaw * yaw_rate),
+        roll: 0.5 * (scalar * roll_rate + pitch * yaw_rate - yaw * pitch_rate),
+        pitch: 0.5 * (scalar * pitch_rate + yaw * roll_rate - roll * yaw_rate),
+        yaw: 0.5 * (scalar * yaw_rate + roll * pitch_rate - pitch * roll_rate)
+    };
+    // Axisymmetric Euler equations with axial inertia 10% of transverse.
+    let angular: Rates = Rates {
+        roll: motor.arm * normal / motor.inertia + 0.9 * pitch_rate * yaw_rate,
+        pitch: (0.0 - motor.arm * lateral) / motor.inertia - 0.9 * roll_rate * yaw_rate,
+        yaw: -0.04 * yaw_rate
+    };
+    State {
+        position: state.velocity,
+        velocity: acceleration,
+        attitude: change,
+        spin: angular
+    }
+}

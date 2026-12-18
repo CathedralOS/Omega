@@ -1,0 +1,4 @@
+separation ms,m 12000 1746
+max-Q ms,Pa 22000 42094
+apogee ms,m 49250 8917
+checksum -1712213705
