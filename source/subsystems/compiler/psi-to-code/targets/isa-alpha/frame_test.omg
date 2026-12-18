@@ -11,6 +11,14 @@ public trait AlphaFrameTests {
         crashes? Trap;
 }
 
+public data AlphaFrameTestFn = machine() crashes? Trap;
+
+public machine run_alpha_frame_test<const Test: AlphaFrameTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )

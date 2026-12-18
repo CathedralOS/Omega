@@ -5,6 +5,14 @@ public trait BackendWasmEmitAndComponentWrapTests {
         crashes? Trap;
 }
 
+public data BackendWasmEmitAndComponentWrapTestFn = machine() crashes? Trap;
+
+public machine run_wasm_emit_and_component_wrap_test<const Test: BackendWasmEmitAndComponentWrapTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

@@ -14,6 +14,14 @@ public trait AlphaBindingTests {
         crashes? Trap;
 }
 
+public data AlphaBindingTestFn = machine() crashes? Trap;
+
+public machine run_alpha_binding_test<const Test: AlphaBindingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

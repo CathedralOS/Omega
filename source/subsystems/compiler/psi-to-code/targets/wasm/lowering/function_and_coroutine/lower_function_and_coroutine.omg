@@ -447,7 +447,7 @@ public machine toposort_worker_machines_csr(
                 true -> WorkerTopoOutcome { ok: true, ordered_count: 0u64 },
                 false -> {
                     let scan: WorkerDepScan = validate_csr_deps(nodes, dep_ids.length, 0u64, 0u64);
-                    match !scan.ok || stack_buf.length == 0u64 {
+                    match !scan.ok || stack_buf.length == 0u64 || scan.total_deps > 1073741824u64 {
                         true -> invalid,
                         false -> {
                             mutable stack_count: u64 = 0u64;
@@ -647,18 +647,19 @@ public machine toposort_worker_machines_csr(
                 $stack_count_ref = top_index;
                 let frame: WorkerVisitFrame = stack_buf[top_index];
                 match frame.node_index < count {
-                    false -> step_postorder(
-                        rows,
-                        dep_ids,
-                        count,
-                        state_buf,
-                        stack_buf,
-                        stack_count_ref,
-                        out_ordered_ids,
-                        ordered_count_ref,
-                        ok_ref,
-                        remaining_steps - 1u64
-                    ),
+                    false ->
+                        step_postorder(
+                            rows,
+                            dep_ids,
+                            count,
+                            state_buf,
+                            stack_buf,
+                            stack_count_ref,
+                            out_ordered_ids,
+                            ordered_count_ref,
+                            ok_ref,
+                            remaining_steps - 1u64
+                        ),
                     true ->
                         match frame.is_finish {
                             true -> {
@@ -693,18 +694,19 @@ public machine toposort_worker_machines_csr(
                             },
                             false ->
                                 match state_buf[frame.node_index] != 0u8 {
-                                    true -> step_postorder(
-                                        rows,
-                                        dep_ids,
-                                        count,
-                                        state_buf,
-                                        stack_buf,
-                                        stack_count_ref,
-                                        out_ordered_ids,
-                                        ordered_count_ref,
-                                        ok_ref,
-                                        remaining_steps - 1u64
-                                    ),
+                                    true ->
+                                        step_postorder(
+                                            rows,
+                                            dep_ids,
+                                            count,
+                                            state_buf,
+                                            stack_buf,
+                                            stack_count_ref,
+                                            out_ordered_ids,
+                                            ordered_count_ref,
+                                            ok_ref,
+                                            remaining_steps - 1u64
+                                        ),
                                     false -> {
                                         state_buf[frame.node_index] = 1u8;
                                         push_frame(WorkerVisitFrame { is_finish: true, node_index: frame.node_index }, stack_buf, stack_count_ref, ok_ref);

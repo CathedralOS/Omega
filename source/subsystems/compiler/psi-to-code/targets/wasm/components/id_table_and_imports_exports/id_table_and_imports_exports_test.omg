@@ -5,6 +5,14 @@ public trait BackendWasmIdTableAndImportsExportsTests {
         crashes? Trap;
 }
 
+public data BackendWasmIdTableAndImportsExportsTestFn = machine() crashes? Trap;
+
+public machine run_wasm_id_table_and_imports_exports_test<const Test: BackendWasmIdTableAndImportsExportsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )

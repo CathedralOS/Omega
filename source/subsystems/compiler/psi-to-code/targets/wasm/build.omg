@@ -19,5 +19,5 @@ machine build(
     _ = builder.tests.group::<|wtest|::WasmTests::run, |wtest|::with_wasm_bufs>();
     _ = builder.tests.group::<|simd_test|::WasmSimdEmitTests::run, |simd_test|::with_simd_emit_bufs>();
     _ = builder.tests.group::<|cv_test|::WasmComponentValidatorTests::run, |cv_test|::with_component_validator_bufs>();
-    _ = builder.tests.group::<|wasm_env_test|::WasmEnvelopeTests::run>();
+    _ = builder.tests.group::<|wasm_env_test|::WasmEnvelopeTests::run, |wasm_env_test|::run_wasm_envelope_test>();
 }

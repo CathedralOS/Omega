@@ -5,6 +5,14 @@ public trait BackendWasmLowerOpsTests {
         crashes? Trap;
 }
 
+public data BackendWasmLowerOpsTestFn = machine() crashes? Trap;
+
+public machine run_wasm_lower_ops_test<const Test: BackendWasmLowerOpsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     condition: bool
 )
