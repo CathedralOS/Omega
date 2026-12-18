@@ -27,3 +27,24 @@ public machine eval_nat_or(
 ) -> u64 {
     |bol|::eval_nat_or(left_value, right_value)
 }
+
+public machine bridge_verify_term_closed_into(
+    arena: @|bol|::BitwiseBridgeArena,
+    root_term: u32,
+    decl_limit: u32,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    |bbds|::bridge_verify_term_closed_into(arena, root_term, decl_limit, work_handles, work_depths, step_budget)
+}
+
+public machine verify_bitwise_bridge_signature_into(
+    arena: @|bol|::BitwiseBridgeArena,
+    theory: @|bol|::BitwiseBridgeTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64
+) -> |bol|::BridgeVerifyReport {
+    |bbds|::verify_bitwise_bridge_signature_into(arena, theory, work_handles, work_depths, term_step_budget)
+}

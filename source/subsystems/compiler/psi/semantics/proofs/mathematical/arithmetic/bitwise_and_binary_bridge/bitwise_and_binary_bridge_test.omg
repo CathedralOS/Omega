@@ -259,3 +259,117 @@ public machine test_bitwise_and_binary_bridge_entrypoints_wiring(
     require_true(|entry|::eval_nat_and(15u64, 6u64) == 6u64);
     require_true(|entry|::eval_nat_or(8u64, 3u64) == 11u64);
 }
+
+public machine test_bridge_proof_arena_unbounded_scratch_and_pi_peel(
+    buffers: @mutable BitwiseBridgeTestBufs
+)
+    satisfies BitwiseAndBinaryBridgeTests::run
+    crashes? Trap
+{
+    |bol|::bridge_arena_init(@mutable buffers.arena);
+    |bol|::bridge_theory_reset(@mutable buffers.theory);
+    let type0: u32 = |bol|::bterm_sort(@mutable buffers.arena, 0u32);
+    let two: u32 = |bol|::bterm_two(@mutable buffers.arena);
+
+    // 1. 140-binder Pi chain (> 64!) peels cleanly via `bridge_peel_pi_binders`.
+    let pi_140: u32 = push_bridge_pi_chain(@mutable buffers.arena, type0, two, 140u64);
+    let peeled: |bol|::BridgePiStripResult = |bbds|::bridge_peel_pi_binders(@buffers.arena, pi_140);
+    require_true(peeled.valid && peeled.binder_count == 140u8 && peeled.conclusion_term == two);
+
+    // 2. 150-deep right-nested Apply chain inside 1 Pi binder drives DFS stack depth to 151 (> 128!).
+    let v0: u32 = |bol|::bterm_var(@mutable buffers.arena, 0u32);
+    let deep_apply_v0: u32 = push_bridge_apply_chain(@mutable buffers.arena, two, v0, 150u64);
+    let closed_root: u32 = |bol|::bterm_pi(@mutable buffers.arena, type0, deep_apply_v0);
+
+    // Legacy 128-slot wrapper overflows its fixed work stack.
+    require_true(|bbds|::bridge_verify_term_closed(@buffers.arena, closed_root, 0u32) == |bol|::BRIDGE_STATUS_STACK_OVERFLOW);
+
+    // Caller-owned 256-slot scratch verifies cleanly.
+    mutable work_h: [u32; 256];
+    mutable work_d: [u32; 256];
+    require_true(|entry|::bridge_verify_term_closed_into(@buffers.arena, closed_root, 0u32, @mutable work_h[..], @mutable work_d[..], 4096u64) == |bol|::BRIDGE_STATUS_OK);
+
+    // Negative twin 1: unbound variable at depth 150 fails closed.
+    require_true(|entry|::bridge_verify_term_closed_into(@buffers.arena, deep_apply_v0, 0u32, @mutable work_h[..], @mutable work_d[..], 4096u64) == |bol|::BRIDGE_STATUS_UNBOUND_REFERENCE);
+
+    // Negative twin 2: undersized `work_handles` (< 4) or shorter `work_depths` fails closed.
+    mutable tiny_h: [u32; 3];
+    mutable tiny_d: [u32; 3];
+    mutable short_d: [u32; 16];
+    require_true(|entry|::bridge_verify_term_closed_into(@buffers.arena, closed_root, 0u32, @mutable tiny_h[..], @mutable tiny_d[..], 4096u64) == |bol|::BRIDGE_STATUS_STACK_OVERFLOW);
+    require_true(|entry|::bridge_verify_term_closed_into(@buffers.arena, closed_root, 0u32, @mutable work_h[..], @mutable short_d[..], 4096u64) == |bol|::BRIDGE_STATUS_STACK_OVERFLOW);
+
+    // 3. Signature verification with a declaration carrying the 140-binder type and 150-deep body.
+    let deep_decl: u32 = |bol|::bridge_push_decl(
+        @mutable buffers.arena,
+        |bol|::BridgeDeclaration {
+            level_arity: 0u32,
+            type_term: pi_140,
+            has_body: true,
+            body_term: closed_root,
+            kind: |bol|::DECL_DEFINITION,
+            layer_tag: 1u8,
+            expected_binder_count: 140u8,
+            conclusion_kind: |bol|::CONCL_VALUE_TYPE
+        }
+    );
+    require_true(deep_decl == 0u32);
+
+    // Legacy 128-slot signature verifier overflows on `closed_root`.
+    let legacy_sig: |bol|::BridgeVerifyReport = |bbds|::verify_bitwise_bridge_signature(@buffers.arena, @buffers.theory);
+    require_true(legacy_sig.status == |bol|::BRIDGE_STATUS_STACK_OVERFLOW && legacy_sig.failing_declaration == 0u32);
+
+    // Caller-owned 256-slot signature verifier succeeds with 0 assumptions.
+    let ok_sig: |bol|::BridgeVerifyReport = |entry|::verify_bitwise_bridge_signature_into(
+        @buffers.arena,
+        @buffers.theory,
+        @mutable work_h[..],
+        @mutable work_d[..],
+        4096u64
+    );
+    require_true(ok_sig.status == |bol|::BRIDGE_STATUS_OK && ok_sig.checked_declarations == 1u64 && ok_sig.assumption_count == 0u64);
+
+    // Negative twin: undersized scratch fails closed on signature verification.
+    let tiny_sig: |bol|::BridgeVerifyReport = |entry|::verify_bitwise_bridge_signature_into(
+        @buffers.arena,
+        @buffers.theory,
+        @mutable tiny_h[..],
+        @mutable tiny_d[..],
+        4096u64
+    );
+    require_true(tiny_sig.status == |bol|::BRIDGE_STATUS_STACK_OVERFLOW);
+
+    machine push_bridge_pi_chain(
+        arena: @mutable |bol|::BitwiseBridgeArena,
+        dom: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u32 = |bol|::bterm_pi(arena, dom, cur);
+                push_bridge_pi_chain(arena, dom, next, rem - 1u64)
+            }
+        }
+    }
+
+    machine push_bridge_apply_chain(
+        arena: @mutable |bol|::BitwiseBridgeArena,
+        fn_term: u32,
+        cur: u32,
+        rem: u64
+    ) -> u32
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u32 = |bol|::bterm_app(arena, fn_term, cur);
+                push_bridge_apply_chain(arena, fn_term, next, rem - 1u64)
+            }
+        }
+    }
+}

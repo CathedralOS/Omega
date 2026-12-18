@@ -653,7 +653,7 @@ public machine bridge_peel_pi_binders(
     arena: @|bol|::BitwiseBridgeArena,
     root_term: u32
 ) -> |bol|::BridgePiStripResult {
-    bpeel_pi_step(arena, root_term, 0u8, 64u64)
+    bpeel_pi_step(arena, root_term, 0u8, 256u64)
 }
 
 public machine classify_bridge_conclusion(
@@ -719,7 +719,7 @@ machine bverify_closed_loop(
     stack_len: u64,
     remaining_steps: u64
 ) -> u8
-    requires work_handles.length >= 4u64 && work_depths.length == work_handles.length
+    requires work_handles.length >= 4u64 && work_depths.length >= work_handles.length
     terminates by remaining_steps
 {
     match stack_len == 0u64 {
@@ -839,6 +839,24 @@ machine bverify_closed_loop(
     }
 }
 
+public machine bridge_verify_term_closed_into(
+    arena: @|bol|::BitwiseBridgeArena,
+    root_term: u32,
+    decl_limit: u32,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    step_budget: u64
+) -> u8 {
+    match work_handles.length < 4u64 || work_depths.length < work_handles.length {
+        true -> |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+        false -> {
+            work_handles[0u64] = root_term;
+            work_depths[0u64] = 0u32;
+            bverify_closed_loop(arena, decl_limit, work_handles, work_depths, 1u64, step_budget)
+        }
+    }
+}
+
 public machine bridge_verify_term_closed(
     arena: @|bol|::BitwiseBridgeArena,
     root_term: u32,
@@ -846,14 +864,15 @@ public machine bridge_verify_term_closed(
 ) -> u8 {
     mutable work_handles: [u32; 128];
     mutable work_depths: [u32; 128];
-    work_handles[0u64] = root_term;
-    work_depths[0u64] = 0u32;
-    bverify_closed_loop(arena, decl_limit, @mutable work_handles[..], @mutable work_depths[..], 1u64, 4096u64)
+    bridge_verify_term_closed_into(arena, root_term, decl_limit, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
 }
 
 machine verify_bridge_sig_step(
     arena: @|bol|::BitwiseBridgeArena,
     theory: @|bol|::BitwiseBridgeTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64,
     cursor: u64,
     assumption_count: u64,
     remaining_steps: u64
@@ -898,7 +917,7 @@ machine verify_bridge_sig_step(
                                 true -> assumption_count + 1u64,
                                 false -> assumption_count
                             };
-                            let ty_status: u8 = bridge_verify_term_closed(arena, entry.type_term, decl_index);
+                            let ty_status: u8 = bridge_verify_term_closed_into(arena, entry.type_term, decl_index, work_handles, work_depths, term_step_budget);
                             match ty_status != |bol|::BRIDGE_STATUS_OK {
                                 true ->
                                     |bol|::BridgeVerifyReport {
@@ -909,7 +928,7 @@ machine verify_bridge_sig_step(
                                     },
                                 false -> {
                                     let body_status: u8 = match entry.has_body {
-                                        true -> bridge_verify_term_closed(arena, entry.body_term, decl_index),
+                                        true -> bridge_verify_term_closed_into(arena, entry.body_term, decl_index, work_handles, work_depths, term_step_budget),
                                         false -> |bol|::BRIDGE_STATUS_OK
                                     };
                                     match body_status != |bol|::BRIDGE_STATUS_OK {
@@ -935,7 +954,17 @@ machine verify_bridge_sig_step(
                                                         assumption_count: next_assumptions,
                                                         failing_declaration: decl_index
                                                     },
-                                                true -> verify_bridge_sig_step(arena, theory, cursor + 1u64, next_assumptions, remaining_steps - 1u64)
+                                                true ->
+                                                    verify_bridge_sig_step(
+                                                        arena,
+                                                        theory,
+                                                        work_handles,
+                                                        work_depths,
+                                                        term_step_budget,
+                                                        cursor + 1u64,
+                                                        next_assumptions,
+                                                        remaining_steps - 1u64
+                                                    )
                                             }
                                         }
                                     }
@@ -948,9 +977,12 @@ machine verify_bridge_sig_step(
     }
 }
 
-public machine verify_bitwise_bridge_signature(
+public machine verify_bitwise_bridge_signature_into(
     arena: @|bol|::BitwiseBridgeArena,
-    theory: @|bol|::BitwiseBridgeTheory
+    theory: @|bol|::BitwiseBridgeTheory,
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
+    term_step_budget: u64
 ) -> |bol|::BridgeVerifyReport {
     match arena.status != |bol|::BRIDGE_STATUS_OK {
         true ->
@@ -969,7 +1001,26 @@ public machine verify_bitwise_bridge_signature(
                         assumption_count: 0u64,
                         failing_declaration: |bol|::BRIDGE_U32_SENTINEL
                     },
-                false -> verify_bridge_sig_step(arena, theory, 0u64, 0u64, |bol|::BRIDGE_DECL_CAPACITY)
+                false ->
+                    match work_handles.length < 4u64 || work_depths.length < work_handles.length {
+                        true ->
+                            |bol|::BridgeVerifyReport {
+                                status: |bol|::BRIDGE_STATUS_STACK_OVERFLOW,
+                                checked_declarations: 0u64,
+                                assumption_count: 0u64,
+                                failing_declaration: |bol|::BRIDGE_U32_SENTINEL
+                            },
+                        false -> verify_bridge_sig_step(arena, theory, work_handles, work_depths, term_step_budget, 0u64, 0u64, |bol|::BRIDGE_DECL_CAPACITY)
+                    }
             }
     }
+}
+
+public machine verify_bitwise_bridge_signature(
+    arena: @|bol|::BitwiseBridgeArena,
+    theory: @|bol|::BitwiseBridgeTheory
+) -> |bol|::BridgeVerifyReport {
+    mutable work_handles: [u32; 128];
+    mutable work_depths: [u32; 128];
+    verify_bitwise_bridge_signature_into(arena, theory, @mutable work_handles[..], @mutable work_depths[..], 4096u64)
 }
