@@ -7,7 +7,7 @@
 //! - `cargo xtask rust-producer-omission --manifest <path> [--steps <path>] [--root <dir>]`
 //! - `cargo xtask check-rules [--base <rev>] [--title <title>] [--body-file <path>]`
 //! - `cargo xtask check-portable-services [--observe] [--list]`
-//! - `cargo xtask sample-gate [--filter <fragments>] [--facts]`
+//! - `cargo xtask sample-gate [--canary] [--filter <fragments>] [--facts]`
 //! - `cargo xtask qualify --samples <paths> --output <new-directory> [--target <host>]`
 //! - `cargo xtask doctor [--json <path>]`
 //! - `mbx xtask claims <command> [options]` (work leases, PR overlap and handoffs)

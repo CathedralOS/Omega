@@ -113,12 +113,13 @@ mbx build --release -p omega < /dev/null  # for .omg-only work, reuse an existin
 mbx test --release -p <crate> --test <test> < /dev/null
 mbx xtask sample-gate --filter <sample_path> < /dev/null
 
-# Pre-push rules, formatting, lint, boundary, perf gate, and review packet:
+# Pre-push rules, formatting, lint, boundary, canary, perf gate, and review packet:
 omega source format <edited_source_omg>...
 mbx xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>
 mbx xtask fmt --check --base origin/main
 mbx clippy -p <crate> --all-targets -- -D warnings
 mbx xtask check-boundary
+mbx xtask sample-gate --canary < /dev/null
 mbx xtask bench gate --baseline wiki/benchmarks/data/<host>.json --only <workload>
 mbx xtask audit-diff --no-diff
 ```

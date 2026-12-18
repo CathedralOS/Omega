@@ -1681,7 +1681,7 @@ fn match_rejection_fragments(
     Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GateMode {
     Full,
     SavedPsi,
@@ -2018,6 +2018,174 @@ fn sample_evidence_directory(run_evidence: &Path, sample_rel_path: &str) -> Path
         .join(format!("{slug}-{}", &digest[..12]))
 }
 
+/// Representative high-signal samples run by `sample-gate --canary` to catch
+/// broad source-to-Psi regressions in ~10-15 seconds before merge.
+const CANARY_SAMPLES: &[&str] = &[
+    "samples/programs/algorithms/bubble_sort",
+    "samples/programs/algorithms/insertion_sort",
+    "samples/spec/layouts/fixed_layout_storage/local",
+    "samples/spec/build/foreign_retained_shared_borrow/local",
+    "samples/spec/build/generic_calling_policy/local",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+struct SampleGateOptions {
+    filters: Vec<String>,
+    exact: bool,
+    facts_only: bool,
+    facts_core_only: bool,
+    programs_only: bool,
+    jobs: usize,
+    compare_hosted: bool,
+    mode: GateMode,
+    use_cache: bool,
+    out: Option<PathBuf>,
+    cli_override: Option<PathBuf>,
+    target: String,
+    show_help: bool,
+}
+
+fn parse_sample_gate_options(
+    args: &[String],
+    default_jobs: usize,
+    default_target: &str,
+) -> Result<SampleGateOptions, String> {
+    let mut filters: Vec<String> = Vec::new();
+    let mut exact = false;
+    let mut canary = false;
+    let mut facts_only = false;
+    let mut facts_core_only = false;
+    let mut programs_only = false;
+    let mut jobs = default_jobs;
+    let mut compare_hosted = false;
+    let mut mode = GateMode::Full;
+    let mut use_cache = true;
+    let mut out: Option<PathBuf> = None;
+    let mut cli_override: Option<PathBuf> = None;
+    let mut target = default_target.to_owned();
+
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
+            "-h" | "--help" => {
+                return Ok(SampleGateOptions {
+                    filters,
+                    exact,
+                    facts_only,
+                    facts_core_only,
+                    programs_only,
+                    jobs,
+                    compare_hosted,
+                    mode,
+                    use_cache,
+                    out,
+                    cli_override,
+                    target,
+                    show_help: true,
+                });
+            }
+            "--canary" => {
+                if mode != GateMode::Full && mode != GateMode::SourceOnly {
+                    return Err("select one verification mode".into());
+                }
+                canary = true;
+                mode = GateMode::SourceOnly;
+                use_cache = false;
+                exact = true;
+            }
+            "--no-cache" => use_cache = false,
+            "--compare-hosted" => compare_hosted = true,
+            "--check-only" | "--source-only" | "--saved-psi" => {
+                let selected = match args[argument_index].as_str() {
+                    "--check-only" => GateMode::CheckOnly,
+                    "--source-only" => GateMode::SourceOnly,
+                    _ => GateMode::SavedPsi,
+                };
+                if mode != GateMode::Full && mode != selected {
+                    return Err("select one verification mode".into());
+                }
+                mode = selected;
+            }
+            "--exact" => exact = true,
+            "--facts" => facts_only = true,
+            "--facts-core" => facts_core_only = true,
+            "--programs-only" => programs_only = true,
+            "--jobs" => {
+                argument_index += 1;
+                jobs = args
+                    .get(argument_index)
+                    .and_then(|value| value.parse().ok())
+                    .filter(|jobs: &usize| *jobs > 0)
+                    .ok_or_else(|| "--jobs requires a positive number".to_owned())?;
+            }
+            "--out" => {
+                argument_index += 1;
+                out = Some(PathBuf::from(
+                    args.get(argument_index)
+                        .ok_or_else(|| "--out requires a path".to_owned())?,
+                ));
+            }
+            "--filter" => {
+                argument_index += 1;
+                let filter_value = args
+                    .get(argument_index)
+                    .ok_or_else(|| "--filter requires a value".to_owned())?;
+                filters.extend(
+                    filter_value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                );
+            }
+            "--target" => {
+                argument_index += 1;
+                target = args
+                    .get(argument_index)
+                    .cloned()
+                    .ok_or_else(|| "--target requires a value".to_owned())?;
+            }
+            "--cli" => {
+                argument_index += 1;
+                let path = args
+                    .get(argument_index)
+                    .ok_or_else(|| "--cli requires a path".to_owned())?;
+                cli_override = Some(PathBuf::from(path));
+            }
+            other => {
+                return Err(format!("unknown option `{other}`"));
+            }
+        }
+        argument_index += 1;
+    }
+
+    if canary {
+        if !filters.is_empty() || facts_only || facts_core_only || programs_only {
+            return Err(
+                "--canary cannot be combined with --filter, --facts, --facts-core, or --programs-only"
+                    .into(),
+            );
+        }
+        filters.extend(CANARY_SAMPLES.iter().map(|sample| (*sample).to_owned()));
+    }
+
+    Ok(SampleGateOptions {
+        filters,
+        exact,
+        facts_only,
+        facts_core_only,
+        programs_only,
+        jobs,
+        compare_hosted,
+        mode,
+        use_cache,
+        out,
+        cli_override,
+        target,
+        show_help: false,
+    })
+}
+
 pub fn run(args: &[String]) -> Result<(), u8> {
     #[cfg(target_os = "macos")]
     if let [mode, artifact, record] = args
@@ -2037,107 +2205,36 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         });
     }
     let repo = repo_root()?;
-    let mut filters: Vec<String> = Vec::new();
-    let mut exact = false;
-    let mut facts_only = false;
-    let mut facts_core_only = false;
-    let mut programs_only = false;
     let available = std::thread::available_parallelism().map_or(1, usize::from);
     let available = std::env::var("MBX_HOST_CEILING_CPUS")
         .ok()
         .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
         .map_or(available, |limit| available.min(limit.get()));
-    let mut jobs = available;
-    let mut compare_hosted = false;
-    let mut mode = GateMode::Full;
-    let mut use_cache = true;
-    let mut out: Option<PathBuf> = None;
-    let mut cli_override: Option<PathBuf> = None;
-    let mut target = host_target().to_owned();
-
-    let mut argument_index = 0;
-    while argument_index < args.len() {
-        match args[argument_index].as_str() {
-            "-h" | "--help" => {
-                println!(
-                    "usage: cargo xtask sample-gate [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--compare-hosted] [--check-only | --source-only | --saved-psi] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
-                );
-                return Ok(());
-            }
-            "--no-cache" => use_cache = false,
-            "--compare-hosted" => compare_hosted = true,
-            "--check-only" | "--source-only" | "--saved-psi" => {
-                let selected = match args[argument_index].as_str() {
-                    "--check-only" => GateMode::CheckOnly,
-                    "--source-only" => GateMode::SourceOnly,
-                    _ => GateMode::SavedPsi,
-                };
-                if mode != GateMode::Full && mode != selected {
-                    eprintln!("sample-gate: select one verification mode");
-                    return Err(2);
-                }
-                mode = selected;
-            }
-            "--exact" => exact = true,
-            "--facts" => facts_only = true,
-            "--facts-core" => facts_core_only = true,
-            "--programs-only" => programs_only = true,
-            "--jobs" => {
-                argument_index += 1;
-                jobs = args
-                    .get(argument_index)
-                    .and_then(|value| value.parse().ok())
-                    .filter(|jobs: &usize| *jobs > 0)
-                    .ok_or_else(|| {
-                        eprintln!("sample-gate: --jobs requires a positive number");
-                        2u8
-                    })?;
-            }
-            "--out" => {
-                argument_index += 1;
-                out = Some(PathBuf::from(args.get(argument_index).ok_or_else(
-                    || {
-                        eprintln!("sample-gate: --out requires a path");
-                        2u8
-                    },
-                )?));
-            }
-            "--filter" => {
-                argument_index += 1;
-                let filter_value = args.get(argument_index).ok_or_else(|| {
-                    eprintln!("sample-gate: --filter requires a value");
-                    2u8
-                })?;
-                filters.extend(
-                    filter_value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                );
-            }
-            "--target" => {
-                argument_index += 1;
-                target = args.get(argument_index).cloned().ok_or_else(|| {
-                    eprintln!("sample-gate: --target requires a value");
-                    2u8
-                })?;
-            }
-            "--cli" => {
-                argument_index += 1;
-                let path = args.get(argument_index).ok_or_else(|| {
-                    eprintln!("sample-gate: --cli requires a path");
-                    2u8
-                })?;
-                cli_override = Some(PathBuf::from(path));
-            }
-            other => {
-                eprintln!("sample-gate: unknown option `{other}`");
-                return Err(2);
-            }
-        }
-        argument_index += 1;
+    let options = parse_sample_gate_options(args, available, host_target()).map_err(|error| {
+        eprintln!("sample-gate: {error}");
+        2u8
+    })?;
+    if options.show_help {
+        println!(
+            "usage: cargo xtask sample-gate [--canary] [--filter <paths-or-fragments>] [--exact] [--facts | --facts-core] [--programs-only] [--target <target>] [--cli <path>] [--jobs <n>] [--compare-hosted] [--check-only | --source-only | --saved-psi] [--no-cache] [--out <file.json>]\n       cargo xtask sample-gate --summarize <file.json>"
+        );
+        return Ok(());
     }
+    let SampleGateOptions {
+        filters,
+        exact,
+        facts_only,
+        facts_core_only,
+        programs_only,
+        jobs,
+        compare_hosted,
+        mode,
+        use_cache,
+        out,
+        cli_override,
+        target,
+        show_help: _,
+    } = options;
 
     let search_root = if facts_core_only || facts_only {
         repo.join("samples/spec")
@@ -4674,5 +4771,68 @@ mod result_file_tests {
             "retained input path should stay well below Windows MAX_PATH: {}",
             retained_lock.display()
         );
+    }
+
+    #[test]
+    fn canary_preset_selects_source_only_no_cache_and_exact_five_samples() {
+        let args = vec!["--canary".to_owned()];
+        let options = parse_sample_gate_options(&args, 8, "linux_x86_64").unwrap();
+        assert_eq!(options.mode, GateMode::SourceOnly);
+        assert!(!options.use_cache);
+        assert!(options.exact);
+        assert_eq!(options.filters.len(), CANARY_SAMPLES.len());
+        assert_eq!(
+            options
+                .filters
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            CANARY_SAMPLES
+        );
+
+        let idempotent_args = vec![
+            "--canary".to_owned(),
+            "--source-only".to_owned(),
+            "--no-cache".to_owned(),
+            "--jobs".to_owned(),
+            "4".to_owned(),
+        ];
+        let idempotent = parse_sample_gate_options(&idempotent_args, 8, "linux_x86_64").unwrap();
+        assert_eq!(idempotent.mode, GateMode::SourceOnly);
+        assert!(!idempotent.use_cache);
+        assert_eq!(idempotent.jobs, 4);
+
+        for conflicting in [
+            vec!["--canary".to_owned(), "--check-only".to_owned()],
+            vec!["--check-only".to_owned(), "--canary".to_owned()],
+            vec!["--canary".to_owned(), "--saved-psi".to_owned()],
+            vec![
+                "--canary".to_owned(),
+                "--filter".to_owned(),
+                "bubble_sort".to_owned(),
+            ],
+            vec!["--canary".to_owned(), "--facts".to_owned()],
+            vec!["--canary".to_owned(), "--facts-core".to_owned()],
+            vec!["--canary".to_owned(), "--programs-only".to_owned()],
+        ] {
+            assert!(
+                parse_sample_gate_options(&conflicting, 8, "linux_x86_64").is_err(),
+                "expected conflict for {conflicting:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn canary_samples_all_exist_in_repository() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("xtask crate sits under tools/xtask");
+        let filters: Vec<String> = CANARY_SAMPLES
+            .iter()
+            .map(|sample| (*sample).to_owned())
+            .collect();
+        let discovered = discover_samples(&repo.join("samples"), repo, &filters, true).unwrap();
+        assert_eq!(discovered.len(), CANARY_SAMPLES.len());
     }
 }
