@@ -1,6 +1,6 @@
 use {source_lexer_literals}/numbers.omg;
 use {omega}/language/core/numeric/integer.omg as int_ops;
-use keywords.omg as kw;
+use keywords.omg as keywords_mod;
 use {omega}/language/core/numeric/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
@@ -206,23 +206,23 @@ public data SmallTokenStream {
 //   3. Read ts.tokens[1 ..= ts.count]; never trust tokens when ok == false.
 //   4. Reuse the same TokenStream for the next file/body via lex_slice (auto-resets).
 public machine lifecycle_example(
-    ts: @mutable TokenStream
+    stream: @mutable TokenStream
 ) -> bool {
-    let src: [u8; 10] = "let x = 1;";
-    let ok: bool = lex_slice(@src[..], ts);
+    let source: [u8; 10] = "let x = 1;";
+    let ok: bool = lex_slice(@source[..], stream);
     // Misuse note: reading ts.tokens[1] without checking `ok` would observe
     // partial tokens left behind by a failed scan. Always gate on `ok`.
-    ok && ts.count == 5 && ts.tokens[1].kind == TOK_LET
+    ok && stream.count == 5 && stream.tokens[1].kind == TOK_LET
 }
 
 public machine reset_tokens(
-    ts: @mutable TokenStream
+    stream: @mutable TokenStream
 ) {
-    ts.count = 0;
-    ts.err_pos = 0;
-    ts.err_len = 0;
-    ts.err_kind = 0;
-    ts.ok = false;
+    stream.count = 0;
+    stream.err_pos = 0;
+    stream.err_len = 0;
+    stream.err_kind = 0;
+    stream.ok = false;
 }
 
 // --- Internal helpers ---
@@ -469,15 +469,15 @@ const SPLAT_UNDER: [u8; 16] = [
 const BYTE_CLASS: [u8; 256] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\x08\x03\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x02\x07\x04\x41\x40\x07\x07\x05\x2a\x2b\x07\x07\x30\x07\x07\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x07\x2e\x07\x07\x07\x42\x32\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2c\x08\x2d\x3f\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x07\x29\x3e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08";
 
 machine is_digit(
-    b: u8
+    byte: u8
 ) -> bool {
-    b >= 48 && b <= 57
+    byte >= 48 && byte <= 57
 }
 
 machine is_hex_digit(
-    b: u8
+    byte: u8
 ) -> bool {
-    is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+    is_digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102)
 }
 
 public const INT_SUF_NONE: u8 = 0;
@@ -525,17 +525,17 @@ machine no_suffix(
 }
 
 machine suffix_at(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     end: u64
 ) -> IntegerSuffix {
-    transition start < end && end <= src.length && end - start <= 21 && (src[start] == 117 || src[start] == 105) {
+    transition start < end && end <= source.length && end - start <= 21 && (source[start] == 117 || source[start] == 105) {
         true -> {
-            let signed: bool = src[start] == 105;
+            let signed: bool = source[start] == 105;
             transition {
                 start + 1 == end -> IntegerSuffix { length: 1, width: 0, is_signed: signed },
-                start + 1 < end && src[start + 1] != 48 -> {
-                    let width: u64 = width_digits(src, start + 1, end, 0);
+                start + 1 < end && source[start + 1] != 48 -> {
+                    let width: u64 = width_digits(source, start + 1, end, 0);
                     transition width != 0 {
                         true -> IntegerSuffix { length: end - start, width: width, is_signed: signed },
                         _ -> no_suffix()
@@ -548,19 +548,19 @@ machine suffix_at(
     }
 
     machine width_digits(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
         acc: u64
     ) -> u64
-        requires i <= end, end <= src.length
-        terminates by end - i
+        requires byte_index <= end, end <= source.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                let next: ParsedInt = acc_radix_byte(acc, 10, src[i]);
+                let next: ParsedInt = accumulate_radix_byte(acc, 10, source[byte_index]);
                 transition next.ok {
-                    true -> width_digits(src, i + 1, end, next.val),
+                    true -> width_digits(source, byte_index + 1, end, next.val),
                     _ -> 0
                 }
             },
@@ -573,26 +573,26 @@ machine suffix_at(
 machine compact_suffix(
     suffix: IntegerSuffix
 ) -> u8 {
-    let w: u64 = suffix.width;
+    let bit_width: u64 = suffix.width;
     transition {
-        suffix.length == 0 || w > 64 -> INT_SUF_NONE,
+        suffix.length == 0 || bit_width > 64 -> INT_SUF_NONE,
         suffix.is_signed ->
-            match w {
+            match bit_width {
                 0 -> INT_SUF_I,
                 8 -> INT_SUF_I8,
                 16 -> INT_SUF_I16,
                 32 -> INT_SUF_I32,
                 64 -> INT_SUF_I64,
-                _ -> INT_SUF_IW_BASE + (w as u8)
+                _ -> INT_SUF_IW_BASE + (bit_width as u8)
             },
         _ ->
-            match w {
+            match bit_width {
                 0 -> INT_SUF_U,
                 8 -> INT_SUF_U8,
                 16 -> INT_SUF_U16,
                 32 -> INT_SUF_U32,
                 64 -> INT_SUF_U64,
-                _ -> INT_SUF_UW_BASE + (w as u8)
+                _ -> INT_SUF_UW_BASE + (bit_width as u8)
             }
     }
 }
@@ -600,28 +600,28 @@ machine compact_suffix(
 // On a validated token, look back at most one sign and 20 digits.
 // This is independent of the magnitude and does not copy the spelling.
 public machine integer_suffix(
-    src: @[u8],
+    source: @[u8],
     token: Token
 ) -> IntegerSuffix {
-    transition token.kind == TOK_INT && token.start <= src.length && token.len <= src.length - token.start {
-        true -> find(src, token.start, token.start + token.len, token.start + token.len),
+    transition token.kind == TOK_INT && token.start <= source.length && token.len <= source.length - token.start {
+        true -> scan_suffix_start(source, token.start, token.start + token.len, token.start + token.len),
         _ -> no_suffix()
     }
 
-    machine find(
-        src: @[u8],
+    machine scan_suffix_start(
+        source: @[u8],
         start: u64,
-        i: u64,
+        byte_index: u64,
         end: u64
     ) -> IntegerSuffix
-        requires i <= end, end <= src.length
-        terminates by i
+        requires byte_index <= end, end <= source.length
+        terminates by byte_index
     {
-        transition i > 0 && i - 1 > start && end - i < 21 {
+        transition byte_index > 0 && byte_index - 1 > start && end - byte_index < 21 {
             true ->
-                match is_digit(src[i - 1]) {
-                    true -> find(src, start, i - 1, end),
-                    _ -> suffix_at(src, i - 1, end)
+                match is_digit(source[byte_index - 1]) {
+                    true -> scan_suffix_start(source, start, byte_index - 1, end),
+                    _ -> suffix_at(source, byte_index - 1, end)
                 },
             _ -> no_suffix()
         }
@@ -629,19 +629,19 @@ public machine integer_suffix(
 }
 
 public machine integer_suffix_length(
-    src: @[u8],
+    source: @[u8],
     token: Token
 ) -> u64 {
-    let suffix: IntegerSuffix = integer_suffix(src, token);
+    let suffix: IntegerSuffix = integer_suffix(source, token);
     suffix.length
 }
 
-machine acc_radix_byte(
+machine accumulate_radix_byte(
     acc: u64,
     radix: u64,
-    b: u8
+    byte: u8
 ) -> ParsedInt {
-    let d: u64 = |numbers|::digit_value(b);
+    let d: u64 = |numbers|::digit_value(byte);
     transition {
         radix == 16 && d < 16 && acc <= 1152921504606846975 -> ParsedInt { val: acc * 16 + d, suf_kind: INT_SUF_NONE, ok: true },
         radix == 10 && d < 10 && acc < 1844674407370955161 -> ParsedInt { val: acc * 10 + d, suf_kind: INT_SUF_NONE, ok: true },
@@ -654,89 +654,93 @@ machine acc_radix_byte(
 
 // Parse decimal, 0x, 0b, 0o integer literal with `_` separators, exact u64 overflow check, and optional suffix.
 public machine parse_int_span(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     len: u64
 ) -> ParsedInt {
     transition {
-        len == 1 && start < src.length -> p1(src, start),
-        len == 2 && start < 1000000000 && start + 2 <= src.length -> p2(src, start),
-        len > 0 && start <= src.length && len <= src.length - start -> check_prefix(src, start, start + len),
+        len == 1 && start < source.length -> parse_single_digit(source, start),
+        len == 2 && start < 1000000000 && start + 2 <= source.length -> parse_two_digits(source, start),
+        len > 0 && start <= source.length && len <= source.length - start -> check_prefix(source, start, start + len),
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
     }
-    machine p1(
-        src: @[u8],
-        s: u64
+    machine parse_single_digit(
+        source: @[u8],
+        start: u64
     ) -> ParsedInt
-        requires s < src.length
+        requires start < source.length
     {
-        let b0: u8 = src[s];
-        transition b0 >= 48 && b0 <= 57 {
-            true -> ParsedInt { val: (b0 - 48) as u64, suf_kind: INT_SUF_NONE, ok: true },
-            _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
-        }
-    }
-    machine p2(
-        src: @[u8],
-        s: u64
-    ) -> ParsedInt
-        requires s < 1000000000, s + 2 <= src.length
-    {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        transition b0 >= 48 && b0 <= 57 && b1 >= 48 && b1 <= 57 {
+        let first_byte: u8 = source[start];
+        transition first_byte >= 48 && first_byte <= 57 {
             true -> ParsedInt {
-                    val: ((b0 - 48) as u64) * 10 + ((b1 - 48) as u64),
+                    val: (first_byte - 48) as u64,
                     suf_kind: INT_SUF_NONE,
                     ok: true
                 },
-            _ -> check_prefix(src, s, s + 2)
+            _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
+        }
+    }
+    machine parse_two_digits(
+        source: @[u8],
+        start: u64
+    ) -> ParsedInt
+        requires start < 1000000000, start + 2 <= source.length
+    {
+        let first_byte: u8 = source[start];
+        let second_byte: u8 = source[start + 1];
+        transition first_byte >= 48 && first_byte <= 57 && second_byte >= 48 && second_byte <= 57 {
+            true -> ParsedInt {
+                    val: ((first_byte - 48) as u64) * 10 + ((second_byte - 48) as u64),
+                    suf_kind: INT_SUF_NONE,
+                    ok: true
+                },
+            _ -> check_prefix(source, start, start + 2)
         }
     }
     machine check_prefix(
-        src: @[u8],
+        source: @[u8],
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, end <= src.length
+        requires start < end, end <= source.length
     {
-        transition start + 1 < end && src[start] == 48 {
-            true -> pick_radix(src, start, end),
-            _ -> walk(src, start, end, 10, 0, false)
+        transition start + 1 < end && source[start] == 48 {
+            true -> pick_radix(source, start, end),
+            _ -> scan_int_digits(source, start, end, 10, 0, false)
         }
     }
     machine pick_radix(
-        src: @[u8],
+        source: @[u8],
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, start + 1 < end, end <= src.length
+        requires start < end, start + 1 < end, end <= source.length
     {
-        let radix: u64 = |numbers|::prefix_radix(src[start + 1]);
+        let radix: u64 = |numbers|::prefix_radix(source[start + 1]);
         transition radix == 10 {
-            true -> walk(src, start, end, 10, 0, false),
-            _ -> walk(src, start + 2, end, radix, 0, false)
+            true -> scan_int_digits(source, start, end, 10, 0, false),
+            _ -> scan_int_digits(source, start + 2, end, radix, 0, false)
         }
     }
-    machine walk(
-        src: @[u8],
-        i: u64,
+    machine scan_int_digits(
+        source: @[u8],
+        byte_index: u64,
         end: u64,
         radix: u64,
         acc: u64,
         has_digit: bool
     ) -> ParsedInt
-        requires i <= end, end <= src.length
-        terminates by end - i
+        requires byte_index <= end, end <= source.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                let b: u8 = src[i];
-                let next_p: ParsedInt = acc_radix_byte(acc, radix, b);
+                let byte: u8 = source[byte_index];
+                let next_parsed: ParsedInt = accumulate_radix_byte(acc, radix, byte);
                 transition {
-                    b == 95 -> walk(src, i + 1, end, radix, acc, has_digit),
-                    next_p.ok -> walk(src, i + 1, end, radix, next_p.val, true),
-                    b == 117 || b == 105 -> finish_suffix(src, i, end, acc, has_digit),
+                    byte == 95 -> scan_int_digits(source, byte_index + 1, end, radix, acc, has_digit),
+                    next_parsed.ok -> scan_int_digits(source, byte_index + 1, end, radix, next_parsed.val, true),
+                    byte == 117 || byte == 105 -> finish_suffix(source, byte_index, end, acc, has_digit),
                     _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
                 }
             },
@@ -744,17 +748,17 @@ public machine parse_int_span(
         }
     }
     machine finish_suffix(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
         acc: u64,
         has_digit: bool
     ) -> ParsedInt
-        requires i < end, end <= src.length
+        requires byte_index < end, end <= source.length
     {
-        let sk: u8 = compact_suffix(suffix_at(src, i, end));
-        transition has_digit && sk != INT_SUF_NONE {
-            true -> ParsedInt { val: acc, suf_kind: sk, ok: true },
+        let suffix_kind: u8 = compact_suffix(suffix_at(source, byte_index, end));
+        transition has_digit && suffix_kind != INT_SUF_NONE {
+            true -> ParsedInt { val: acc, suf_kind: suffix_kind, ok: true },
             _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
         }
     }
@@ -763,32 +767,32 @@ public machine parse_int_span(
 // --- M15 IEEE 754 Float Suffix, Validation & Exact Pure-Integer Parser ---
 
 public machine parse_float_suffix_kind(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     len: u64
 ) -> u8 {
-    transition len == 3 && start < 1000000000 && start + 3 <= src.length {
-        true -> suf3(src, start),
+    transition len == 3 && start < 1000000000 && start + 3 <= source.length {
+        true -> match_three_byte_suffix(source, start),
         _ -> FLT_SUF_NONE
     }
-    machine suf3(
-        src: @[u8],
-        s: u64
+    machine match_three_byte_suffix(
+        source: @[u8],
+        start: u64
     ) -> u8
-        requires s < 1000000000, s + 3 <= src.length
+        requires start < 1000000000, start + 3 <= source.length
     {
-        let b0: u8 = src[s];
-        let b1: u8 = src[s + 1];
-        let b2: u8 = src[s + 2];
+        let first_byte: u8 = source[start];
+        let second_byte: u8 = source[start + 1];
+        let third_byte: u8 = source[start + 2];
         transition {
-            b0 == 102 && b1 == 51 && b2 == 50 -> FLT_SUF_F32, // "f32"
-            b0 == 102 && b1 == 54 && b2 == 52 -> FLT_SUF_F64, // "f64"
+            first_byte == 102 && second_byte == 51 && third_byte == 50 -> FLT_SUF_F32, // "f32"
+            first_byte == 102 && second_byte == 54 && third_byte == 52 -> FLT_SUF_F64, // "f64"
             _ -> FLT_SUF_NONE
         }
     }
 }
 
-machine shl_w(
+machine wrapping_shl_u64(
     x: u64,
     k: u64
 ) -> u64 {
@@ -799,25 +803,26 @@ machine shl_w(
     }
 }
 
-machine add_w(
+machine wrapping_add_u64(
     a: u64,
-    b: u64
+    byte: u64
 ) -> u64 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = byte as + |numeric_policy|::Wrapping;
     (aw + bw) as - |numeric_policy|::Wrapping
 }
 
 machine float_suffix_error(
-    src: @[u8],
-    i: u64,
+    source: @[u8],
+    byte_index: u64,
     end: u64
 ) -> u16
-    requires i < end, end <= src.length
+    requires byte_index < end, end <= source.length
 {
     transition {
-        parse_float_suffix_kind(src, i, end - i) != FLT_SUF_NONE -> 0,
-        end >= 4 && end - i == 4 && (src[i] == 114 || src[i] == 82) && src[end - 3] == 101 && src[end - 2] == 97 && src[end - 1] == 108 -> ERR_RETIRED_REAL,
+        parse_float_suffix_kind(source, byte_index, end - byte_index) != FLT_SUF_NONE -> 0,
+        end >= 4 && end - byte_index == 4 && (source[byte_index] == 114 || source[byte_index] == 82) && source[end - 3] == 101 && source[end - 2] == 97 && source[end - 1] == 108 ->
+            ERR_RETIRED_REAL,
         _ -> ERR_FLOAT_SUFFIX
     }
 }
@@ -832,200 +837,204 @@ data Norm128 [copy] {
 // Pure-integer decimal-to-IEEE-754 converter (binary32 & binary64, round-to-nearest-ties-to-even).
 // Zero host floating-point dependency so self-hosting is bit-identical across all hosts.
 public machine parse_float_span(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     len: u64,
     want_f64: bool
 ) -> ParsedFloat {
-    transition len > 0 && start <= src.length && len <= src.length - start {
-        true -> scan_int(src, start, start + len, 0, 0, 0, false, false, want_f64),
+    transition len > 0 && start <= source.length && len <= source.length - start {
+        true -> scan_int(source, start, start + len, 0, 0, 0, false, false, want_f64),
         _ -> ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
     }
 
-    machine fail_f(
+    machine invalid_float(
     ) -> ParsedFloat {
         ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
     }
 
     machine scan_int(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
-        ndig: u64,
+        significand: u64,
+        digit_count: u64,
         exp10: i64,
         trunc_nz: bool,
-        has_d: bool,
+        has_digits: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i <= end, end <= src.length
-        terminates by end - i
+        requires byte_index <= end, end <= source.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                let b: u8 = src[i];
+                let byte: u8 = source[byte_index];
                 transition {
-                    b == 95 -> scan_int(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_d, want_f64),
-                    b >= 48 && b <= 57 -> {
-                        let d: u64 = (b - 48) as u64;
+                    byte == 95 -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_digits, want_f64),
+                    byte >= 48 && byte <= 57 -> {
+                        let digit: u64 = (byte - 48) as u64;
                         transition {
-                            sig == 0 && d == 0 -> scan_int(src, i + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
-                            ndig < 19 && sig <= 1844674407370955160 -> scan_int(src, i + 1, end, sig * 10 + d, ndig + 1, exp10, trunc_nz, true, want_f64),
-                            exp10 < 1000000 -> scan_int(src, i + 1, end, sig, ndig, exp10 + 1, trunc_nz || (d != 0), true, want_f64),
-                            _ -> scan_int(src, i + 1, end, sig, ndig, exp10, trunc_nz || (d != 0), true, want_f64)
+                            significand == 0 && digit == 0 -> scan_int(source, byte_index + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
+                            digit_count < 19 && significand <= 1844674407370955160 ->
+                                scan_int(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10, trunc_nz, true, want_f64),
+                            exp10 < 1000000 ->
+                                scan_int(source, byte_index + 1, end, significand, digit_count, exp10 + 1, trunc_nz || (digit != 0), true, want_f64),
+                            _ -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
                         }
                     },
-                    b == 46 && has_d && i + 1 == end -> finish_dec(sig, exp10, trunc_nz, true, FLT_SUF_NONE, want_f64),
-                    b == 46 && i + 1 < end && is_digit(src[i + 1]) -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz, false, want_f64),
-                    (b == 101 || b == 69) && has_d -> start_exp(src, i + 1, end, sig, exp10, trunc_nz, want_f64),
-                    b == 102 && has_d -> finish_suf(src, i, end, sig, exp10, trunc_nz, want_f64),
-                    _ -> fail_f()
+                    byte == 46 && has_digits && byte_index + 1 == end -> finish_dec(significand, exp10, trunc_nz, true, FLT_SUF_NONE, want_f64),
+                    byte == 46 && byte_index + 1 < end && is_digit(source[byte_index + 1]) ->
+                        scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, false, want_f64),
+                    (byte == 101 || byte == 69) && has_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
+                    byte == 102 && has_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
+                    _ -> invalid_float()
                 }
             },
-            _ -> finish_dec(sig, exp10, trunc_nz, has_d, FLT_SUF_NONE, want_f64)
+            _ -> finish_dec(significand, exp10, trunc_nz, has_digits, FLT_SUF_NONE, want_f64)
         }
     }
 
     machine scan_frac(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
-        ndig: u64,
+        significand: u64,
+        digit_count: u64,
         exp10: i64,
         trunc_nz: bool,
-        has_fd: bool,
+        has_frac_digits: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i <= end, end <= src.length
-        terminates by end - i
+        requires byte_index <= end, end <= source.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                let b: u8 = src[i];
+                let byte: u8 = source[byte_index];
                 transition {
-                    b == 95 -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz, has_fd, want_f64),
-                    b >= 48 && b <= 57 -> {
-                        let d: u64 = (b - 48) as u64;
+                    byte == 95 -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_frac_digits, want_f64),
+                    byte >= 48 && byte <= 57 -> {
+                        let digit: u64 = (byte - 48) as u64;
                         transition {
-                            sig == 0 && d == 0 && exp10 > - 1000000 -> scan_frac(src, i + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
-                            ndig < 19 && sig <= 1844674407370955160 && exp10 > - 1000000 ->
-                                scan_frac(src, i + 1, end, sig * 10 + d, ndig + 1, exp10 - 1, trunc_nz, true, want_f64),
-                            _ -> scan_frac(src, i + 1, end, sig, ndig, exp10, trunc_nz || (d != 0), true, want_f64)
+                            significand == 0 && digit == 0 && exp10 > - 1000000 ->
+                                scan_frac(source, byte_index + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
+                            digit_count < 19 && significand <= 1844674407370955160 && exp10 > - 1000000 ->
+                                scan_frac(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10 - 1, trunc_nz, true, want_f64),
+                            _ -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
                         }
                     },
-                    (b == 101 || b == 69) && has_fd -> start_exp(src, i + 1, end, sig, exp10, trunc_nz, want_f64),
-                    b == 102 && has_fd -> finish_suf(src, i, end, sig, exp10, trunc_nz, want_f64),
-                    _ -> fail_f()
+                    (byte == 101 || byte == 69) && has_frac_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
+                    byte == 102 && has_frac_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
+                    _ -> invalid_float()
                 }
             },
-            _ -> finish_dec(sig, exp10, trunc_nz, has_fd, FLT_SUF_NONE, want_f64)
+            _ -> finish_dec(significand, exp10, trunc_nz, has_frac_digits, FLT_SUF_NONE, want_f64)
         }
     }
 
     machine start_exp(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i <= end, end <= src.length
+        requires byte_index <= end, end <= source.length
     {
-        transition i < end {
-            true -> chk_sign(src, i, end, sig, exp10, trunc_nz, want_f64),
-            _ -> fail_f()
+        transition byte_index < end {
+            true -> scan_exp_sign(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
+            _ -> invalid_float()
         }
     }
-    machine chk_sign(
-        src: @[u8],
-        i: u64,
+    machine scan_exp_sign(
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i < end, end <= src.length
+        requires byte_index < end, end <= source.length
     {
-        let b: u8 = src[i];
+        let byte: u8 = source[byte_index];
         transition {
-            b == 43 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, false, 0, false, want_f64),
-            b == 45 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, true, 0, false, want_f64),
-            _ -> scan_exp(src, i, end, sig, exp10, trunc_nz, false, 0, false, want_f64)
+            byte == 43 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, false, 0, false, want_f64),
+            byte == 45 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, true, 0, false, want_f64),
+            _ -> scan_exp(source, byte_index, end, significand, exp10, trunc_nz, false, 0, false, want_f64)
         }
     }
     machine scan_exp(
-        src: @[u8],
-        i: u64,
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
-        eneg: bool,
-        eval: i64,
-        has_ed: bool,
+        exp_negative: bool,
+        exp_value: i64,
+        has_exp_digits: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i <= end, end <= src.length
-        terminates by end - i
+        requires byte_index <= end, end <= source.length
+        terminates by end - byte_index
     {
-        transition i < end {
+        transition byte_index < end {
             true -> {
-                let b: u8 = src[i];
+                let byte: u8 = source[byte_index];
                 transition {
-                    b == 95 -> scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, eval, has_ed, want_f64),
-                    b >= 48 && b <= 57 -> {
-                        let d: i64 = (b - 48) as i64;
-                        let nv: i64 = match eval >= 0 && eval < 100000 {
-                            true -> eval * 10 + d,
+                    byte == 95 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, want_f64),
+                    byte >= 48 && byte <= 57 -> {
+                        let digit: i64 = (byte - 48) as i64;
+                        let next_exp_value: i64 = match exp_value >= 0 && exp_value < 100000 {
+                            true -> exp_value * 10 + digit,
                             _ -> 100000
                         };
-                        scan_exp(src, i + 1, end, sig, exp10, trunc_nz, eneg, nv, true, want_f64)
+                        scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, next_exp_value, true, want_f64)
                     },
-                    b == 102 && has_ed -> finish_exp_suf(src, i, end, sig, exp10, trunc_nz, eneg, eval, want_f64),
-                    _ -> fail_f()
+                    byte == 102 && has_exp_digits -> finish_exp_suffix(source, byte_index, end, significand, exp10, trunc_nz, exp_negative, exp_value, want_f64),
+                    _ -> invalid_float()
                 }
             },
-            _ -> apply_exp(sig, exp10, trunc_nz, eneg, eval, has_ed, FLT_SUF_NONE, want_f64)
+            _ -> apply_exp(significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, FLT_SUF_NONE, want_f64)
         }
     }
-    machine finish_exp_suf(
-        src: @[u8],
-        i: u64,
+    machine finish_exp_suffix(
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
-        eneg: bool,
-        eval: i64,
+        exp_negative: bool,
+        exp_value: i64,
         want_f64: bool
     ) -> ParsedFloat
-        requires i < end, end <= src.length
+        requires byte_index < end, end <= source.length
     {
-        let sk: u8 = parse_float_suffix_kind(src, i, end - i);
-        transition sk != FLT_SUF_NONE {
-            true -> apply_exp(sig, exp10, trunc_nz, eneg, eval, true, sk, want_f64),
-            _ -> fail_f()
+        let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
+        transition suffix_kind != FLT_SUF_NONE {
+            true -> apply_exp(significand, exp10, trunc_nz, exp_negative, exp_value, true, suffix_kind, want_f64),
+            _ -> invalid_float()
         }
     }
     machine apply_exp(
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
-        eneg: bool,
-        eval: i64,
-        has_ed: bool,
-        sk: u8,
+        exp_negative: bool,
+        exp_value: i64,
+        has_exp_digits: bool,
+        suffix_kind: u8,
         want_f64: bool
     ) -> ParsedFloat {
-        let delta: i64 = match eneg && eval >= 0 && eval <= 100000 {
-            true -> (0 - eval),
+        let delta: i64 = match exp_negative && exp_value >= 0 && exp_value <= 100000 {
+            true -> (0 - exp_value),
             _ ->
-                match eval >= 0 && eval <= 100000 {
-                    true -> eval,
+                match exp_value >= 0 && exp_value <= 100000 {
+                    true -> exp_value,
                     _ -> 100000
                 }
         };
@@ -1033,35 +1042,35 @@ public machine parse_float_span(
             true -> (exp10 + delta),
             _ -> exp10
         };
-        finish_dec(sig, total, trunc_nz, has_ed, sk, want_f64)
+        finish_dec(significand, total, trunc_nz, has_exp_digits, suffix_kind, want_f64)
     }
-    machine finish_suf(
-        src: @[u8],
-        i: u64,
+    machine finish_float_suffix(
+        source: @[u8],
+        byte_index: u64,
         end: u64,
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
         want_f64: bool
     ) -> ParsedFloat
-        requires i < end, end <= src.length
+        requires byte_index < end, end <= source.length
     {
-        let sk: u8 = parse_float_suffix_kind(src, i, end - i);
-        transition sk != FLT_SUF_NONE {
-            true -> finish_dec(sig, exp10, trunc_nz, true, sk, want_f64),
-            _ -> fail_f()
+        let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
+        transition suffix_kind != FLT_SUF_NONE {
+            true -> finish_dec(significand, exp10, trunc_nz, true, suffix_kind, want_f64),
+            _ -> invalid_float()
         }
     }
 
     machine finish_dec(
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
         ok_in: bool,
-        sk: u8,
+        suffix_kind: u8,
         want_f64: bool
     ) -> ParsedFloat {
-        let use_f64: bool = match sk {
+        let use_f64: bool = match suffix_kind {
             1 -> false,
             2 -> true,
             _ -> want_f64
@@ -1071,8 +1080,8 @@ public machine parse_float_span(
             _ -> 0
         };
         transition {
-            !ok_in -> fail_f(),
-            sig == 0 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: sk, ok: true },
+            !ok_in -> invalid_float(),
+            significand == 0 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: suffix_kind, ok: true },
             exp10 > 350 ->
                 ParsedFloat {
                     bits: match use_f64 {
@@ -1080,34 +1089,39 @@ public machine parse_float_span(
                         _ -> 2139095040u64
                     },
                     is_f64: f64_flag,
-                    suf_kind: sk,
+                    suf_kind: suffix_kind,
                     ok: true
                 },
-            exp10 < -350 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: sk, ok: true },
-            _ -> convert_dec(sig, exp10, trunc_nz, use_f64, sk)
+            exp10 < -350 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: suffix_kind, ok: true },
+            _ -> convert_dec(significand, exp10, trunc_nz, use_f64, suffix_kind)
         }
     }
 
     machine convert_dec(
-        sig: u64,
+        significand: u64,
         exp10: i64,
         trunc_nz: bool,
         use_f64: bool,
-        sk: u8
+        suffix_kind: u8
     ) -> ParsedFloat
-        requires sig > 0, exp10 >= -350, exp10 <= 350
+        requires significand > 0, exp10 >= -350, exp10 <= 350
     {
-        let n0: Norm128 = norm_u64(sig, 0, 0, trunc_nz);
-        let n1: Norm128 = scale_pow10(n0, exp10);
+        let initial_norm: Norm128 = norm_u64(significand, 0, 0, trunc_nz);
+        let scaled_norm: Norm128 = scale_pow10(initial_norm, exp10);
         let bits: u64 = match use_f64 {
-            true -> pack_f64(n1),
-            _ -> pack_f32(n1)
+            true -> pack_f64(scaled_norm),
+            _ -> pack_f32(scaled_norm)
         };
         let f64_flag: u8 = match use_f64 {
             true -> 1,
             _ -> 0
         };
-        ParsedFloat { bits: bits, is_f64: f64_flag, suf_kind: sk, ok: true }
+        ParsedFloat {
+            bits: bits,
+            is_f64: f64_flag,
+            suf_kind: suffix_kind,
+            ok: true
+        }
     }
 
     machine norm_u64(
@@ -1116,8 +1130,8 @@ public machine parse_float_span(
         exp2: i64,
         sticky: bool
     ) -> Norm128 {
-        walk(hi, lo, exp2, sticky, 0)
-        machine walk(
+        shift_until_msb_set(hi, lo, exp2, sticky, 0)
+        machine shift_until_msb_set(
             hi: u64,
             lo: u64,
             exp2: i64,
@@ -1128,7 +1142,7 @@ public machine parse_float_span(
             terminates by 128 - steps
         {
             transition (hi & 9223372036854775808u64) == 0 && (hi != 0 || lo != 0) && steps < 128 && exp2 > - 100000 {
-                true -> walk(shl_w(hi, 1) | (lo >> 63), shl_w(lo, 1), exp2 - 1, sticky, steps + 1),
+                true -> shift_until_msb_set(wrapping_shl_u64(hi, 1) | (lo >> 63), wrapping_shl_u64(lo, 1), exp2 - 1, sticky, steps + 1),
                 _ -> Norm128 { hi: hi, lo: lo, exp2: exp2, sticky: sticky }
             }
         }
@@ -1136,561 +1150,564 @@ public machine parse_float_span(
 
     // Multiply normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
     machine mul5_norm(
-        n: Norm128
+        norm: Norm128
     ) -> Norm128 {
         // Compute (hi, lo) * 5 = (hi, lo) * 4 + (hi, lo) with exact 131-bit result:
-        let lo_sh2: u64 = shl_w(n.lo, 2);
-        let lo_new: u64 = add_w(lo_sh2, n.lo);
-        let c_lo: u64 = match lo_new < lo_sh2 {
+        let lo_sh2: u64 = wrapping_shl_u64(norm.lo, 2);
+        let lo_new: u64 = wrapping_add_u64(lo_sh2, norm.lo);
+        let low_carry: u64 = match lo_new < lo_sh2 {
             true -> 1,
             _ -> 0
         };
-        let c_sh2: u64 = n.lo >> 62; // 0..3
-        let hi_sh2: u64 = shl_w(n.hi, 2) | c_sh2;
-        let top_bits: u64 = n.hi >> 62; // 2 or 3 (since bit 63 of n.hi is 1)
-        let h1: u64 = add_w(hi_sh2, n.hi);
-        let c1: u64 = match h1 < hi_sh2 {
+        let low_shift_carry: u64 = norm.lo >> 62; // 0..3
+        let hi_sh2: u64 = wrapping_shl_u64(norm.hi, 2) | low_shift_carry;
+        let top_bits: u64 = norm.hi >> 62; // 2 or 3 (since bit 63 of n.hi is 1)
+        let high_plus_orig: u64 = wrapping_add_u64(hi_sh2, norm.hi);
+        let high_carry_1: u64 = match high_plus_orig < hi_sh2 {
             true -> 1,
             _ -> 0
         };
-        let h2: u64 = add_w(h1, c_lo);
-        let c2: u64 = match h2 < h1 {
+        let high_plus_carry: u64 = wrapping_add_u64(high_plus_orig, low_carry);
+        let high_carry_2: u64 = match high_plus_carry < high_plus_orig {
             true -> 1,
             _ -> 0
         };
-        let top: u64 = top_bits + c1 + c2; // 2..5
+        let top: u64 = top_bits + high_carry_1 + high_carry_2; // 2..5
         // Shift right by sh = 2 (if top < 4) or 3 (if top >= 4):
-        let sh: u64 = match top >= 4 {
+        let shift_bits: u64 = match top >= 4 {
             true -> 3,
             _ -> 2
         };
-        let rsh: u64 = 64 - sh;
-        let out_hi: u64 = shl_w(top, rsh) | (h2 >> sh);
-        let out_lo: u64 = shl_w(h2, rsh) | (lo_new >> sh);
-        let lost_mask: u64 = match sh == 3 {
+        let inv_shift_bits: u64 = 64 - shift_bits;
+        let out_hi: u64 = wrapping_shl_u64(top, inv_shift_bits) | (high_plus_carry >> shift_bits);
+        let out_lo: u64 = wrapping_shl_u64(high_plus_carry, inv_shift_bits) | (lo_new >> shift_bits);
+        let lost_mask: u64 = match shift_bits == 3 {
             true -> 7,
             _ -> 3
         };
-        let out_sticky: bool = n.sticky || ((lo_new & lost_mask) != 0);
-        let ne: i64 = match n.exp2 < 100000 && n.exp2 > - 100000 {
-            true -> n.exp2 + (sh as i64) + 1,
-            _ -> n.exp2
+        let out_sticky: bool = norm.sticky || ((lo_new & lost_mask) != 0);
+        let next_exp2: i64 = match norm.exp2 < 100000 && norm.exp2 > - 100000 {
+            true -> norm.exp2 + (shift_bits as i64) + 1,
+            _ -> norm.exp2
         };
-        Norm128 { hi: out_hi, lo: out_lo, exp2: ne, sticky: out_sticky }
+        Norm128 { hi: out_hi, lo: out_lo, exp2: next_exp2, sticky: out_sticky }
     }
 
     // Divide normalized 128-bit (hi, lo) by 5 and re-normalize to bit 63 = 1.
     machine div5_norm(
-        n: Norm128
+        norm: Norm128
     ) -> Norm128 {
-        let q_hi: u64 = n.hi / 5;
-        let r_hi: u64 = n.hi % 5; // 0..4
-        let mid: u64 = shl_w(r_hi, 32) | (n.lo >> 32);
-        let q_mid: u64 = mid / 5;
-        let r_mid: u64 = mid % 5;
-        let bot: u64 = shl_w(r_mid, 32) | (n.lo & 4294967295u64);
-        let q_bot: u64 = bot / 5;
-        let r_bot: u64 = bot % 5;
-        let q_lo: u64 = shl_w(q_mid, 32) | q_bot;
-        let out_sticky: bool = n.sticky || (r_bot != 0);
-        let ne: i64 = match n.exp2 > - 100000 {
-            true -> n.exp2 - 1,
-            _ -> n.exp2
+        let quot_high: u64 = norm.hi / 5;
+        let rem_high: u64 = norm.hi % 5; // 0..4
+        let mid_word: u64 = wrapping_shl_u64(rem_high, 32) | (norm.lo >> 32);
+        let quot_mid: u64 = mid_word / 5;
+        let rem_mid: u64 = mid_word % 5;
+        let low_word: u64 = wrapping_shl_u64(rem_mid, 32) | (norm.lo & 4294967295u64);
+        let quot_low: u64 = low_word / 5;
+        let rem_low: u64 = low_word % 5;
+        let quot_full_low: u64 = wrapping_shl_u64(quot_mid, 32) | quot_low;
+        let out_sticky: bool = norm.sticky || (rem_low != 0);
+        let next_exp2: i64 = match norm.exp2 > - 100000 {
+            true -> norm.exp2 - 1,
+            _ -> norm.exp2
         };
-        norm_u64(q_hi, q_lo, ne, out_sticky)
+        norm_u64(quot_high, quot_full_low, next_exp2, out_sticky)
     }
 
     machine scale_pow10(
-        n: Norm128,
+        norm: Norm128,
         exp10: i64
     ) -> Norm128 {
         transition {
-            exp10 > 0 && exp10 <= 350 -> loop_pos(n, exp10 as u64),
-            exp10 < 0 && exp10 >= -350 -> loop_neg(n, (0 - exp10) as u64),
-            _ -> n
+            exp10 > 0 && exp10 <= 350 -> mul_pow5_loop(norm, exp10 as u64),
+            exp10 < 0 && exp10 >= -350 -> div_pow5_loop(norm, (0 - exp10) as u64),
+            _ -> norm
         }
-        machine loop_pos(
-            n: Norm128,
-            e: u64
+        machine mul_pow5_loop(
+            norm: Norm128,
+            remaining_steps: u64
         ) -> Norm128
-            requires e <= 350
-            terminates by e
+            requires remaining_steps <= 350
+            terminates by remaining_steps
         {
-            transition e > 0 {
-                true -> loop_pos(mul5_norm(n), e - 1),
-                _ -> n
+            transition remaining_steps > 0 {
+                true -> mul_pow5_loop(mul5_norm(norm), remaining_steps - 1),
+                _ -> norm
             }
         }
-        machine loop_neg(
-            n: Norm128,
-            e: u64
+        machine div_pow5_loop(
+            norm: Norm128,
+            remaining_steps: u64
         ) -> Norm128
-            requires e <= 350
-            terminates by e
+            requires remaining_steps <= 350
+            terminates by remaining_steps
         {
-            transition e > 0 {
-                true -> loop_neg(div5_norm(n), e - 1),
-                _ -> n
+            transition remaining_steps > 0 {
+                true -> div_pow5_loop(div5_norm(norm), remaining_steps - 1),
+                _ -> norm
             }
         }
     }
 
     // Pack normalized 128-bit value into IEEE 754 binary64 (round-to-nearest-ties-to-even).
     machine pack_f64(
-        n: Norm128
+        norm: Norm128
     ) -> u64 {
-        let e: i64 = match n.exp2 > - 100000 && n.exp2 < 100000 {
-            true -> n.exp2 + 63,
-            _ -> n.exp2
+        let exponent: i64 = match norm.exp2 > - 100000 && norm.exp2 < 100000 {
+            true -> norm.exp2 + 63,
+            _ -> norm.exp2
         };
         transition {
-            e > 1023 -> 9218868437227405312u64, // +inf
-            e >= -1022 -> pack_normal_f64(n, e),
-            e >= -1075 -> pack_sub_f64(n, e),
+            exponent > 1023 -> 9218868437227405312u64, // +inf
+            exponent >= -1022 -> pack_normal_f64(norm, exponent),
+            exponent >= -1075 -> pack_sub_f64(norm, exponent),
             _ -> 0u64
         }
         machine pack_normal_f64(
-            n: Norm128,
-            e: i64
+            norm: Norm128,
+            exponent: i64
         ) -> u64
-            requires e >= -1022, e <= 1023
+            requires exponent >= -1022, exponent <= 1023
         {
-            let m0: u64 = n.hi >> 11; // 53 bits, bit 52 == 1
-            let guard: u64 = (n.hi >> 10) & 1;
-            let rs: bool = ((n.hi & 1023) != 0) || (n.lo != 0) || n.sticky;
-            let m1: u64 = match guard == 1 && (rs || (m0 & 1) == 1) && m0 <= 9007199254740991u64 {
-                true -> m0 + 1,
-                _ -> m0
+            let raw_mantissa: u64 = norm.hi >> 11; // 53 bits, bit 52 == 1
+            let guard: u64 = (norm.hi >> 10) & 1;
+            let round_sticky: bool = ((norm.hi & 1023) != 0) || (norm.lo != 0) || norm.sticky;
+            let rounded_mantissa: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) && raw_mantissa <= 9007199254740991u64 {
+                true -> raw_mantissa + 1,
+                _ -> raw_mantissa
             };
-            let ovf: bool = m1 >= 9007199254740992u64; // 1 << 53
-            let mf: u64 = match ovf {
-                true -> (m1 >> 1),
-                _ -> m1
+            let mantissa_overflow: bool = rounded_mantissa >= 9007199254740992u64; // 1 << 53
+            let final_mantissa: u64 = match mantissa_overflow {
+                true -> (rounded_mantissa >> 1),
+                _ -> rounded_mantissa
             };
-            let ef: i64 = match ovf {
-                true -> (e + 1),
-                _ -> e
+            let final_exponent: i64 = match mantissa_overflow {
+                true -> (exponent + 1),
+                _ -> exponent
             };
-            transition ef > 1023 {
+            transition final_exponent > 1023 {
                 true -> 9218868437227405312u64,
-                _ -> (((ef + 1023) as u64) << 52) | (mf & 4503599627370495u64)
+                _ -> (((final_exponent + 1023) as u64) << 52) | (final_mantissa & 4503599627370495u64)
             }
         }
         machine pack_sub_f64(
-            n: Norm128,
-            e: i64
+            norm: Norm128,
+            exponent: i64
         ) -> u64
-            requires e >= -1075, e < -1022
+            requires exponent >= -1075, exponent < -1022
         {
             // Total right shift from 64-bit n.hi to 52-bit subnormal mantissa = 11 + (-1022 - e) = -1011 - e (12..64).
-            let sh: u64 = (-1011 - e) as u64;
-            transition sh < 64 {
-                true -> do_sub(n, sh),
+            let shift_bits: u64 = (-1011 - exponent) as u64;
+            transition shift_bits < 64 {
+                true -> round_subnormal_f64(norm, shift_bits),
                 _ ->
-                    match (n.hi > 9223372036854775808u64) || (n.hi == 9223372036854775808u64 && (n.lo != 0 || n.sticky)) {
+                    match (norm.hi > 9223372036854775808u64) || (norm.hi == 9223372036854775808u64 && (norm.lo != 0 || norm.sticky)) {
                         true -> 1u64,
                         _ -> 0u64
                     }
             }
         }
-        machine do_sub(
-            n: Norm128,
-            sh: u64
+        machine round_subnormal_f64(
+            norm: Norm128,
+            shift_bits: u64
         ) -> u64
-            requires sh >= 12, sh < 64
+            requires shift_bits >= 12, shift_bits < 64
         {
-            let m0: u64 = n.hi >> sh;
-            let g_sh: u64 = sh - 1;
-            let guard: u64 = (n.hi >> g_sh) & 1;
-            let low_mask: u64 = ((shl_w(1u64, g_sh) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-            let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
-            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) {
+            let raw_mantissa: u64 = norm.hi >> shift_bits;
+            let guard_shift: u64 = shift_bits - 1;
+            let guard: u64 = (norm.hi >> guard_shift) & 1;
+            let low_mask: u64 = ((wrapping_shl_u64(1u64, guard_shift) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            let round_sticky: bool = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_increment: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) {
                 true -> 1,
                 _ -> 0
             };
-            add_w(m0, inc)
+            wrapping_add_u64(raw_mantissa, round_increment)
         }
     }
 
     // Pack normalized 128-bit value into IEEE 754 binary32 (round-to-nearest-ties-to-even).
     machine pack_f32(
-        n: Norm128
+        norm: Norm128
     ) -> u64 {
-        let e: i64 = match n.exp2 > - 100000 && n.exp2 < 100000 {
-            true -> n.exp2 + 63,
-            _ -> n.exp2
+        let exponent: i64 = match norm.exp2 > - 100000 && norm.exp2 < 100000 {
+            true -> norm.exp2 + 63,
+            _ -> norm.exp2
         };
         transition {
-            e > 127 -> 2139095040u64, // +inf (0x7F80_0000)
-            e >= -126 -> pack_normal_f32(n, e),
-            e >= -150 -> pack_sub_f32(n, e),
+            exponent > 127 -> 2139095040u64, // +inf (0x7F80_0000)
+            exponent >= -126 -> pack_normal_f32(norm, exponent),
+            exponent >= -150 -> pack_sub_f32(norm, exponent),
             _ -> 0u64
         }
         machine pack_normal_f32(
-            n: Norm128,
-            e: i64
+            norm: Norm128,
+            exponent: i64
         ) -> u64
-            requires e >= -126, e <= 127
+            requires exponent >= -126, exponent <= 127
         {
-            let m0: u64 = n.hi >> 40; // 24 bits, bit 23 == 1
-            let guard: u64 = (n.hi >> 39) & 1;
-            let rs: bool = ((n.hi & 549755813887u64) != 0) || (n.lo != 0) || n.sticky;
-            let m1: u64 = match guard == 1 && (rs || (m0 & 1) == 1) && m0 <= 16777215u64 {
-                true -> m0 + 1,
-                _ -> m0
+            let raw_mantissa: u64 = norm.hi >> 40; // 24 bits, bit 23 == 1
+            let guard: u64 = (norm.hi >> 39) & 1;
+            let round_sticky: bool = ((norm.hi & 549755813887u64) != 0) || (norm.lo != 0) || norm.sticky;
+            let rounded_mantissa: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) && raw_mantissa <= 16777215u64 {
+                true -> raw_mantissa + 1,
+                _ -> raw_mantissa
             };
-            let ovf: bool = m1 >= 16777216u64; // 1 << 24
-            let mf: u64 = match ovf {
-                true -> (m1 >> 1),
-                _ -> m1
+            let mantissa_overflow: bool = rounded_mantissa >= 16777216u64; // 1 << 24
+            let final_mantissa: u64 = match mantissa_overflow {
+                true -> (rounded_mantissa >> 1),
+                _ -> rounded_mantissa
             };
-            let ef: i64 = match ovf {
-                true -> (e + 1),
-                _ -> e
+            let final_exponent: i64 = match mantissa_overflow {
+                true -> (exponent + 1),
+                _ -> exponent
             };
-            transition ef > 127 {
+            transition final_exponent > 127 {
                 true -> 2139095040u64,
-                _ -> (((ef + 127) as u64) << 23) | (mf & 8388607u64)
+                _ -> (((final_exponent + 127) as u64) << 23) | (final_mantissa & 8388607u64)
             }
         }
         machine pack_sub_f32(
-            n: Norm128,
-            e: i64
+            norm: Norm128,
+            exponent: i64
         ) -> u64
-            requires e >= -150, e < -126
+            requires exponent >= -150, exponent < -126
         {
             // Total right shift from 64-bit n.hi to 23-bit subnormal mantissa = 40 + (-126 - e) = -86 - e (41..64).
-            let sh: u64 = (-86 - e) as u64;
-            transition sh < 64 {
-                true -> do_sub(n, sh),
+            let shift_bits: u64 = (-86 - exponent) as u64;
+            transition shift_bits < 64 {
+                true -> round_subnormal_f32(norm, shift_bits),
                 _ ->
-                    match (n.hi > 9223372036854775808u64) || (n.hi == 9223372036854775808u64 && (n.lo != 0 || n.sticky)) {
+                    match (norm.hi > 9223372036854775808u64) || (norm.hi == 9223372036854775808u64 && (norm.lo != 0 || norm.sticky)) {
                         true -> 1u64,
                         _ -> 0u64
                     }
             }
         }
-        machine do_sub(
-            n: Norm128,
-            sh: u64
+        machine round_subnormal_f32(
+            norm: Norm128,
+            shift_bits: u64
         ) -> u64
-            requires sh >= 41, sh < 64
+            requires shift_bits >= 41, shift_bits < 64
         {
-            let m0: u64 = n.hi >> sh;
-            let g_sh: u64 = sh - 1;
-            let guard: u64 = (n.hi >> g_sh) & 1;
-            let low_mask: u64 = ((shl_w(1u64, g_sh) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-            let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
-            let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) {
+            let raw_mantissa: u64 = norm.hi >> shift_bits;
+            let guard_shift: u64 = shift_bits - 1;
+            let guard: u64 = (norm.hi >> guard_shift) & 1;
+            let low_mask: u64 = ((wrapping_shl_u64(1u64, guard_shift) as + |numeric_policy|::Wrapping) - (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+            let round_sticky: bool = ((norm.hi & low_mask) != 0) || (norm.lo != 0) || norm.sticky;
+            let round_increment: u64 = match guard == 1 && (round_sticky || (raw_mantissa & 1) == 1) {
                 true -> 1,
                 _ -> 0
             };
-            add_w(m0, inc)
+            wrapping_add_u64(raw_mantissa, round_increment)
         }
     }
 }
 
 // Length + first-byte bucketed keyword classification (fast O(1) rejection for non-keywords).
 public machine classify_keyword(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     len: u64
 ) -> u16
-    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= src.length, start + len <= src.length
+    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= source.length, start + len <= source.length
 {
-    let b0: u8 = src[start];
-    let b1: u8 = src[start + 1];
+    let first_byte: u8 = source[start];
+    let second_byte: u8 = source[start + 1];
     transition len {
-        2 -> kw2(b0, b1),
-        3 -> kw3(src, start, b0, b1),
-        4 -> kw4(src, start, b0, b1),
-        5 -> kw5(src, start, b0, b1),
-        6 -> kw6(src, start, b0, b1),
-        7 -> kw7(src, start, b0, b1),
-        8 -> kw8(src, start, b0, b1),
-        9 -> kw9(src, start, b0, b1),
-        _ -> kw10(src, start, b0, b1)
+        2 -> classify_len2_keyword(first_byte, second_byte),
+        3 -> classify_len3_keyword(source, start, first_byte, second_byte),
+        4 -> classify_len4_keyword(source, start, first_byte, second_byte),
+        5 -> classify_len5_keyword(source, start, first_byte, second_byte),
+        6 -> classify_len6_keyword(source, start, first_byte, second_byte),
+        7 -> classify_len7_keyword(source, start, first_byte, second_byte),
+        8 -> classify_len8_keyword(source, start, first_byte, second_byte),
+        9 -> classify_len9_keyword(source, start, first_byte, second_byte),
+        _ -> classify_len10_keyword(source, start, first_byte, second_byte)
     }
-    machine kw2(
-        b0: u8,
-        b1: u8
+    machine classify_len2_keyword(
+        first_byte: u8,
+        second_byte: u8
     ) -> u16 {
-        transition b0 {
+        transition first_byte {
             97 ->
-                match b1 == 115 {
+                match second_byte == 115 {
                     true -> TOK_AS,
                     _ -> TOK_IDENT
                 },
             105 ->
-                match b1 == 110 {
+                match second_byte == 110 {
                     true -> TOK_IN,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw3(
-        src: @[u8],
+    machine classify_len3_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
+        transition first_byte {
             97 ->
-                match b1 == 115 && start + 3 <= src.length && src[start + 2] == 109 {
+                match second_byte == 115 && start + 3 <= source.length && source[start + 2] == 109 {
                     true -> TOK_ASM,
                     _ -> TOK_IDENT
                 },
             108 ->
-                match b1 == 101 && start + 3 <= src.length && src[start + 2] == 116 {
+                match second_byte == 101 && start + 3 <= source.length && source[start + 2] == 116 {
                     true -> TOK_LET,
                     _ -> TOK_IDENT
                 },
             117 ->
-                match b1 == 115 && start + 3 <= src.length && src[start + 2] == 101 {
+                match second_byte == 115 && start + 3 <= source.length && source[start + 2] == 101 {
                     true -> TOK_USE,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw4(
-        src: @[u8],
+    machine classify_len4_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
+        transition first_byte {
             100 ->
-                match b1 == 97 && start + 4 <= src.length && src[start + 2] == 116 && src[start + 3] == 97 {
+                match second_byte == 97 && start + 4 <= source.length && source[start + 2] == 116 && source[start + 3] == 97 {
                     true -> TOK_DATA,
                     _ -> TOK_IDENT
                 },
             116 ->
-                match b1 == 114 && start + 4 <= src.length && src[start + 2] == 117 && src[start + 3] == 101 {
+                match second_byte == 114 && start + 4 <= source.length && source[start + 2] == 117 && source[start + 3] == 101 {
                     true -> TOK_TRUE,
                     _ -> TOK_IDENT
                 },
             99 ->
-                match b1 == 97 && start + 4 <= src.length && src[start + 2] == 115 && src[start + 3] == 101 {
+                match second_byte == 97 && start + 4 <= source.length && source[start + 2] == 115 && source[start + 3] == 101 {
                     true -> TOK_CASE,
                     _ -> TOK_IDENT
                 },
             109 ->
-                match b1 == 111 && start + 4 <= src.length && src[start + 2] == 118 && src[start + 3] == 101 {
+                match second_byte == 111 && start + 4 <= source.length && source[start + 2] == 118 && source[start + 3] == 101 {
                     true -> TOK_MOVE,
                     _ -> TOK_IDENT
                 },
             115 ->
-                match b1 == 111 && start + 4 <= src.length && src[start + 2] == 109 && src[start + 3] == 101 {
+                match second_byte == 111 && start + 4 <= source.length && source[start + 2] == 109 && source[start + 3] == 101 {
                     true -> TOK_SOME,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw5(
-        src: @[u8],
+    machine classify_len5_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
+        transition first_byte {
             102 ->
-                match b1 == 97 && start + 5 <= src.length && src[start + 2] == 108 && src[start + 3] == 115 && src[start + 4] == 101 {
+                match second_byte == 97 && start + 5 <= source.length && source[start + 2] == 108 && source[start + 3] == 115 && source[start + 4] == 101 {
                     true -> TOK_FALSE,
                     _ -> TOK_IDENT
                 },
             116 ->
-                match b1 == 114 && start + 5 <= src.length && src[start + 2] == 97 && src[start + 3] == 105 && src[start + 4] == 116 {
+                match second_byte == 114 && start + 5 <= source.length && source[start + 2] == 97 && source[start + 3] == 105 && source[start + 4] == 116 {
                     true -> TOK_TRAIT,
                     _ -> TOK_IDENT
                 },
-            99 -> kw5_c(src, start, b1),
+            99 -> classify_len5_c_keyword(source, start, second_byte),
             109 ->
-                match b1 == 97 && start + 5 <= src.length && src[start + 2] == 116 && src[start + 3] == 99 && src[start + 4] == 104 {
+                match second_byte == 97 && start + 5 <= source.length && source[start + 2] == 116 && source[start + 3] == 99 && source[start + 4] == 104 {
                     true -> TOK_MATCH,
                     _ -> TOK_IDENT
                 },
             119 ->
-                match b1 == 114 && start + 5 <= src.length && src[start + 2] == 105 && src[start + 3] == 116 && src[start + 4] == 101 {
+                match second_byte == 114 && start + 5 <= source.length && source[start + 2] == 105 && source[start + 3] == 116 && source[start + 4] == 101 {
                     true -> TOK_WRITE,
                     _ -> TOK_IDENT
                 },
             98 ->
-                match b1 == 108 && start + 5 <= src.length && src[start + 2] == 111 && src[start + 3] == 99 && src[start + 4] == 107 {
+                match second_byte == 108 && start + 5 <= source.length && source[start + 2] == 111 && source[start + 3] == 99 && source[start + 4] == 107 {
                     true -> TOK_BLOCK,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw5_c(
-        src: @[u8],
+    machine classify_len5_c_keyword(
+        source: @[u8],
         start: u64,
-        b1: u8
+        second_byte: u8
     ) -> u16
         requires start < 1000000000
     {
         transition {
-            b1 == 111 && start + 5 <= src.length && src[start + 2] == 110 && src[start + 3] == 115 && src[start + 4] == 116 -> TOK_CONST,
-            b1 == 114 && start + 5 <= src.length && src[start + 2] == 97 && src[start + 3] == 115 && src[start + 4] == 104 -> TOK_CRASH,
+            second_byte == 111 && start + 5 <= source.length && source[start + 2] == 110 && source[start + 3] == 115 && source[start + 4] == 116 -> TOK_CONST,
+            second_byte == 114 && start + 5 <= source.length && source[start + 2] == 97 && source[start + 3] == 115 && source[start + 4] == 104 -> TOK_CRASH,
             _ -> TOK_IDENT
         }
     }
-    machine kw6(
-        src: @[u8],
+    machine classify_len6_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
+        transition first_byte {
             112 ->
-                match b1 == 117 && start + 6 <= src.length && src[start + 2] == 98 && src[start + 3] == 108 && src[start + 4] == 105 && src[start + 5] == 99 {
+                match second_byte == 117 && start + 6 <= source.length && source[start + 2] == 98 && source[start + 3] == 108 && source[start + 4] == 105
+                        && source[start + 5] == 99 {
                     true -> TOK_PUBLIC,
                     _ -> TOK_IDENT
                 },
             98 ->
-                match b1 == 108 && start + 6 <= src.length && src[start + 2] == 111 && src[start + 3] == 99 && src[start + 4] == 107 && src[start + 5] == 115 {
+                match second_byte == 108 && start + 6 <= source.length && source[start + 2] == 111 && source[start + 3] == 99 && source[start + 4] == 107
+                        && source[start + 5] == 115 {
                     true -> TOK_BLOCKS,
                     _ -> TOK_IDENT
                 },
             100 ->
-                match b1 == 111 && start + 6 <= src.length && src[start + 2] == 109 && src[start + 3] == 97 && src[start + 4] == 105 && src[start + 5] == 110 {
+                match second_byte == 111 && start + 6 <= source.length && source[start + 2] == 109 && source[start + 3] == 97 && source[start + 4] == 105
+                        && source[start + 5] == 110 {
                     true -> TOK_DOMAIN,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw7(
-        src: @[u8],
+    machine classify_len7_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
-            109 -> kw7_m(src, start, b1),
+        transition first_byte {
+            109 -> classify_len7_m_keyword(source, start, second_byte),
             101 ->
-                match b1 == 110 && start + 7 <= src.length && src[start + 2] == 115 && src[start + 3] == 117 && src[start + 4] == 114 && src[start + 5] == 101
-                        && src[start + 6] == 115 {
+                match second_byte == 110 && start + 7 <= source.length && source[start + 2] == 115 && source[start + 3] == 117 && source[start + 4] == 114
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
                     true -> TOK_ENSURES,
                     _ -> TOK_IDENT
                 },
             114 ->
-                match b1 == 101 && start + 7 <= src.length && src[start + 2] == 97 && src[start + 3] == 99 && src[start + 4] == 104 && src[start + 5] == 101
-                        && src[start + 6] == 115 {
+                match second_byte == 101 && start + 7 <= source.length && source[start + 2] == 97 && source[start + 3] == 99 && source[start + 4] == 104
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
                     true -> TOK_REACHES,
                     _ -> TOK_IDENT
                 },
             99 ->
-                match b1 == 114 && start + 7 <= src.length && src[start + 2] == 97 && src[start + 3] == 115 && src[start + 4] == 104 && src[start + 5] == 101
-                        && src[start + 6] == 115 {
+                match second_byte == 114 && start + 7 <= source.length && source[start + 2] == 97 && source[start + 3] == 115 && source[start + 4] == 104
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
                     true -> TOK_CRASHES,
                     _ -> TOK_IDENT
                 },
             105 ->
-                match b1 == 110 && start + 7 <= src.length && src[start + 2] == 118 && src[start + 3] == 111 && src[start + 4] == 107 && src[start + 5] == 101
-                        && src[start + 6] == 115 {
+                match second_byte == 110 && start + 7 <= source.length && source[start + 2] == 118 && source[start + 3] == 111 && source[start + 4] == 107
+                        && source[start + 5] == 101 && source[start + 6] == 115 {
                     true -> TOK_INVOKES,
                     _ -> TOK_IDENT
                 },
             115 ->
-                match b1 == 117 && start + 7 <= src.length && src[start + 2] == 115 && src[start + 3] == 112 && src[start + 4] == 101 && src[start + 5] == 110
-                        && src[start + 6] == 100 {
+                match second_byte == 117 && start + 7 <= source.length && source[start + 2] == 115 && source[start + 3] == 112 && source[start + 4] == 101
+                        && source[start + 5] == 110 && source[start + 6] == 100 {
                     true -> TOK_SUSPEND,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw7_m(
-        src: @[u8],
+    machine classify_len7_m_keyword(
+        source: @[u8],
         start: u64,
-        b1: u8
+        second_byte: u8
     ) -> u16
         requires start < 1000000000
     {
         transition {
-            b1 == 97 && start + 7 <= src.length && src[start + 2] == 99 && src[start + 3] == 104 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 101 ->
+            second_byte == 97 && start + 7 <= source.length && source[start + 2] == 99 && source[start + 3] == 104 && source[start + 4] == 105 && source[start + 5] == 110 && source[start + 6] == 101 ->
                 TOK_MACHINE,
-            b1 == 117 && start + 7 <= src.length && src[start + 2] == 116 && src[start + 3] == 97 && src[start + 4] == 98 && src[start + 5] == 108 && src[start + 6] == 101 ->
+            second_byte == 117 && start + 7 <= source.length && source[start + 2] == 116 && source[start + 3] == 97 && source[start + 4] == 98 && source[start + 5] == 108 && source[start + 6] == 101 ->
                 TOK_MUTABLE,
             _ -> TOK_IDENT
         }
     }
-    machine kw8(
-        src: @[u8],
+    machine classify_len8_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        transition b0 {
+        transition first_byte {
             99 ->
-                match b1 == 108 && start + 8 <= src.length && src[start + 2] == 111 && src[start + 3] == 98 && src[start + 4] == 98 && src[start + 5] == 101
-                        && src[start + 6] == 114 && src[start + 7] == 115 {
+                match second_byte == 108 && start + 8 <= source.length && source[start + 2] == 111 && source[start + 3] == 98 && source[start + 4] == 98
+                        && source[start + 5] == 101 && source[start + 6] == 114 && source[start + 7] == 115 {
                     true -> TOK_CLOBBERS,
                     _ -> TOK_IDENT
                 },
             114 ->
-                match b1 == 101 && start + 8 <= src.length && src[start + 2] == 113 && src[start + 3] == 117 && src[start + 4] == 105 && src[start + 5] == 114
-                        && src[start + 6] == 101 && src[start + 7] == 115 {
+                match second_byte == 101 && start + 8 <= source.length && source[start + 2] == 113 && source[start + 3] == 117 && source[start + 4] == 105
+                        && source[start + 5] == 114 && source[start + 6] == 101 && source[start + 7] == 115 {
                     true -> TOK_REQUIRES,
                     _ -> TOK_IDENT
                 },
             98 ->
-                match b1 == 111 && start + 8 <= src.length && src[start + 2] == 117 && src[start + 3] == 110 && src[start + 4] == 100 && src[start + 5] == 97
-                        && src[start + 6] == 114 && src[start + 7] == 121 {
+                match second_byte == 111 && start + 8 <= source.length && source[start + 2] == 117 && source[start + 3] == 110 && source[start + 4] == 100
+                        && source[start + 5] == 97 && source[start + 6] == 114 && source[start + 7] == 121 {
                     true -> TOK_BOUNDARY,
                     _ -> TOK_IDENT
                 },
             115 ->
-                match b1 == 117 && start + 8 <= src.length && src[start + 2] == 115 && src[start + 3] == 112 && src[start + 4] == 101 && src[start + 5] == 110
-                        && src[start + 6] == 100 && src[start + 7] == 115 {
+                match second_byte == 117 && start + 8 <= source.length && source[start + 2] == 115 && source[start + 3] == 112 && source[start + 4] == 101
+                        && source[start + 5] == 110 && source[start + 6] == 100 && source[start + 7] == 115 {
                     true -> TOK_SUSPENDS,
                     _ -> TOK_IDENT
                 },
             _ -> TOK_IDENT
         }
     }
-    machine kw9(
-        src: @[u8],
+    machine classify_len9_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
-        match b0 == 115 && b1 == 97 && start + 9 <= src.length && src[start + 2] == 116 && src[start + 3] == 105 && src[start + 4] == 115 && src[start + 5] == 102
-                && src[start + 6] == 105 && src[start + 7] == 101 && src[start + 8] == 115 {
+        match first_byte == 115 && second_byte == 97 && start + 9 <= source.length && source[start + 2] == 116 && source[start + 3] == 105 && source[start + 4] == 115
+                && source[start + 5] == 102 && source[start + 6] == 105 && source[start + 7] == 101 && source[start + 8] == 115 {
             true -> TOK_SATISFIES,
             _ -> TOK_IDENT
         }
     }
-    machine kw10(
-        src: @[u8],
+    machine classify_len10_keyword(
+        source: @[u8],
         start: u64,
-        b0: u8,
-        b1: u8
+        first_byte: u8,
+        second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= src.length
+        requires start < 1000000000, start + 2 <= source.length
     {
         transition {
-            b0 == 116 && b1 == 114 && start + 10 <= src.length && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 ->
+            first_byte == 116 && second_byte == 114 && start + 10 <= source.length && source[start + 2] == 97 && source[start + 3] == 110 && source[start + 4] == 115 && source[start + 5] == 105 && source[start + 6] == 116 && source[start + 7] == 105 && source[start + 8] == 111 && source[start + 9] == 110 ->
                 TOK_TRANSITION,
-            b0 == 116 && b1 == 101 && start + 10 <= src.length && src[start + 2] == 114 && src[start + 3] == 109 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 97 && src[start + 7] == 116 && src[start + 8] == 101 && src[start + 9] == 115 ->
+            first_byte == 116 && second_byte == 101 && start + 10 <= source.length && source[start + 2] == 114 && source[start + 3] == 109 && source[start + 4] == 105 && source[start + 5] == 110 && source[start + 6] == 97 && source[start + 7] == 116 && source[start + 8] == 101 && source[start + 9] == 115 ->
                 TOK_TERMINATES,
             _ -> TOK_IDENT
         }
@@ -1714,14 +1731,14 @@ data LexStep [copy] {
 // intervening trivia. Expose the same identifier to every token consumer,
 // including contracts and types scanned with the compact buffer.
 machine resolve_file_qualifier(
-    src: @[u8],
+    source: @[u8],
     tokens: @mutable [Token],
     end: u64
 ) {
     match end >= 4 && end < tokens.length && tokens[end - 3].kind == TOK_PIPE && tokens[end - 1].kind == TOK_PIPE {
         true -> {
             let name: Token = tokens[end - 2];
-            match name.kind != TOK_IDENT && |kw|::is_identifier(src, name.start, name.len) {
+            match name.kind != TOK_IDENT && |keywords_mod|::is_identifier(source, name.start, name.len) {
                 true -> {
                     tokens[end - 2].kind = TOK_IDENT;
                 },
@@ -1741,83 +1758,83 @@ data ScanResult [copy] {
 }
 
 public machine lex_slice(
-    src: @[u8],
-    ts: @mutable TokenStream
+    source: @[u8],
+    stream: @mutable TokenStream
 ) -> bool {
-    let result: ScanResult = scan(src, @mutable ts.tokens[..]);
-    ts.count = result.count;
-    ts.err_pos = result.err_pos;
-    ts.err_len = result.err_len;
-    ts.err_kind = result.err_kind;
-    ts.ok = result.ok;
+    let result: ScanResult = scan(source, @mutable stream.tokens[..]);
+    stream.count = result.count;
+    stream.err_pos = result.err_pos;
+    stream.err_len = result.err_len;
+    stream.err_kind = result.err_kind;
+    stream.ok = result.ok;
     result.ok
 }
 
 public machine lex_slice_small(
-    src: @[u8],
-    ts: @mutable SmallTokenStream
+    source: @[u8],
+    stream: @mutable SmallTokenStream
 ) -> bool {
-    let result: ScanResult = scan(src, @mutable ts.tokens[..]);
-    ts.count = result.count;
-    ts.err_pos = result.err_pos;
-    ts.ok = result.ok;
+    let result: ScanResult = scan(source, @mutable stream.tokens[..]);
+    stream.count = result.count;
+    stream.err_pos = result.err_pos;
+    stream.ok = result.ok;
     result.ok
 }
 
 machine ident_simd_stops(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    byte_index: u64
 ) -> u32
-    requires idx < 1000000000, idx + 16 <= src.length
+    requires byte_index < 1000000000, byte_index + 16 <= source.length
 {
-    let s: @[u8] = @src[idx..idx + 16];
-    let vc: [u8; 16] = [
-        s[0],
-        s[1],
-        s[2],
-        s[3],
-        s[4],
-        s[5],
-        s[6],
-        s[7],
-        s[8],
-        s[9],
-        s[10],
-        s[11],
-        s[12],
-        s[13],
-        s[14],
-        s[15]
+    let window: @[u8] = @source[byte_index..byte_index + 16];
+    let chunk_vec: [u8; 16] = [
+        window[0],
+        window[1],
+        window[2],
+        window[3],
+        window[4],
+        window[5],
+        window[6],
+        window[7],
+        window[8],
+        window[9],
+        window[10],
+        window[11],
+        window[12],
+        window[13],
+        window[14],
+        window[15]
     ];
-    mutable vlow: [u8; 16];
-    mutable aoff: [u8; 16];
-    mutable amin: [u8; 16];
-    mutable is_a: [u8; 16];
-    mutable doff: [u8; 16];
-    mutable dmin: [u8; 16];
-    mutable is_d: [u8; 16];
-    mutable is_u: [u8; 16];
-    mutable is_ad: [u8; 16];
-    mutable is_id: [u8; 16];
-    mutable m: [u32; 1];
-    let vcase: [u8; 16] = SPLAT_CASE_BIT;
-    vpor(@write vlow, @vc, @vcase);
-    let va: [u8; 16] = SPLAT_LOWER_A;
-    vpsubb(@write aoff, @vlow, @va);
-    let vaspan: [u8; 16] = SPLAT_ALPHA_SPAN;
-    vpminub(@write amin, @aoff, @vaspan);
-    vpcmpeqb(@write is_a, @amin, @aoff);
-    let v0: [u8; 16] = SPLAT_DIGIT_0;
-    vpsubb(@write doff, @vc, @v0);
-    let vdspan: [u8; 16] = SPLAT_DIGIT_SPAN;
-    vpminub(@write dmin, @doff, @vdspan);
-    vpcmpeqb(@write is_d, @dmin, @doff);
-    vpor(@write is_ad, @is_a, @is_d);
-    let vu: [u8; 16] = SPLAT_UNDER;
-    vpcmpeqb(@write is_u, @vc, @vu);
-    vpor(@write is_id, @is_ad, @is_u);
-    vpmovmskb(@write m, @is_id);
-    m[0] ^ 65535u32
+    mutable lower_vec: [u8; 16];
+    mutable alpha_offset: [u8; 16];
+    mutable alpha_min: [u8; 16];
+    mutable is_alpha: [u8; 16];
+    mutable digit_offset: [u8; 16];
+    mutable digit_min: [u8; 16];
+    mutable is_digit_vec: [u8; 16];
+    mutable is_underscore: [u8; 16];
+    mutable is_alnum: [u8; 16];
+    mutable is_ident_char: [u8; 16];
+    mutable mask_buf: [u32; 1];
+    let case_bit_vec: [u8; 16] = SPLAT_CASE_BIT;
+    vpor(@write lower_vec, @chunk_vec, @case_bit_vec);
+    let lower_a_vec: [u8; 16] = SPLAT_LOWER_A;
+    vpsubb(@write alpha_offset, @lower_vec, @lower_a_vec);
+    let alpha_span_vec: [u8; 16] = SPLAT_ALPHA_SPAN;
+    vpminub(@write alpha_min, @alpha_offset, @alpha_span_vec);
+    vpcmpeqb(@write is_alpha, @alpha_min, @alpha_offset);
+    let digit_0_vec: [u8; 16] = SPLAT_DIGIT_0;
+    vpsubb(@write digit_offset, @chunk_vec, @digit_0_vec);
+    let digit_span_vec: [u8; 16] = SPLAT_DIGIT_SPAN;
+    vpminub(@write digit_min, @digit_offset, @digit_span_vec);
+    vpcmpeqb(@write is_digit_vec, @digit_min, @digit_offset);
+    vpor(@write is_alnum, @is_alpha, @is_digit_vec);
+    let underscore_vec: [u8; 16] = SPLAT_UNDER;
+    vpcmpeqb(@write is_underscore, @chunk_vec, @underscore_vec);
+    vpor(@write is_ident_char, @is_alnum, @is_underscore);
+    vpmovmskb(@write mask_buf, @is_ident_char);
+    mask_buf[0] ^ 65535u32
 }
 
 asm machine vpor(
@@ -1866,37 +1883,37 @@ asm machine vpmovmskb(
 
 // Inline 16-byte SIMD identifier scanner matching Rust's `identifier_tail_len`.
 machine ident_end(
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    byte_index: u64
 ) -> u64
-    requires idx <= src.length
-    ensures result >= idx && result <= src.length
-    terminates by src.length - idx
+    requires byte_index <= source.length
+    ensures result >= byte_index && result <= source.length
+    terminates by source.length - byte_index
 {
     transition {
-        idx < 1000000000 && idx + 16 <= src.length -> {
-            let stops: u32 = ident_simd_stops(src, idx);
+        byte_index < 1000000000 && byte_index + 16 <= source.length -> {
+            let stops: u32 = ident_simd_stops(source, byte_index);
             transition stops != 0u32 {
                 true -> {
-                    let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
-                    transition off < 16 && idx + off <= src.length {
+                    let stop_offset: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
+                    transition stop_offset < 16 && byte_index + stop_offset <= source.length {
                         true -> {
-                            idx + off
+                            byte_index + stop_offset
                         },
-                        _ -> idx
+                        _ -> byte_index
                     }
                 },
-                _ -> ident_end(src, idx + 16)
+                _ -> ident_end(source, byte_index + 16)
             }
         },
-        idx < src.length -> {
-            let c: u8 = src[idx];
-            transition (c >= 97 && c <= 122) || c == 95 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) {
-                true -> ident_end(src, idx + 1),
-                _ -> idx
+        byte_index < source.length -> {
+            let byte: u8 = source[byte_index];
+            transition (byte >= 97 && byte <= 122) || byte == 95 || (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) {
+                true -> ident_end(source, byte_index + 1),
+                _ -> byte_index
             }
         },
-        _ -> idx
+        _ -> byte_index
     }
 }
 
@@ -1904,55 +1921,56 @@ machine ident_end(
 // zero is reserved in both buffers. Fail at the first token that won't fit
 // and expose the successfully scanned prefix for diagnostics.
 machine scan(
-    src: @[u8],
+    source: @[u8],
     tokens: @mutable [Token]
 ) -> ScanResult {
-    next_tok(src, 0, tokens, 0)
+    next_tok(source, 0, tokens, 0)
 
     machine next_tok(
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        byte_index: u64,
         tokens: @mutable [Token],
         count: u64
     ) -> ScanResult
-        requires idx <= src.length
-        terminates by src.length - idx
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
     {
-        transition idx < src.length {
+        transition byte_index < source.length {
             true -> {
-                let st: LexStep = scan_one(src, idx, tokens, count);
-                let end_pos: u64 = st.end;
+                let step: LexStep = scan_one(source, byte_index, tokens, count);
+                let end_pos: u64 = step.end;
                 transition {
-                    st.status == STEP_SKIP && end_pos <= src.length && src.length - end_pos < src.length - idx -> next_tok(src, end_pos, tokens, count),
-                    st.status == STEP_EMIT && count < TOK_LAST && count + 1 < tokens.length && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx -> {
+                    step.status == STEP_SKIP && end_pos <= source.length && source.length - end_pos < source.length - byte_index ->
+                        next_tok(source, end_pos, tokens, count),
+                    step.status == STEP_EMIT && count < TOK_LAST && count + 1 < tokens.length && step.start <= end_pos && end_pos <= source.length && source.length - end_pos < source.length - byte_index -> {
                         let next: u64 = count + 1;
                         // A call or path named move differs from an ownership transfer.
-                        match count > 0 && count < tokens.length && (st.kind == TOK_LPAREN || st.kind == TOK_COLON2) && tokens[count].kind == TOK_MOVE {
+                        match count > 0 && count < tokens.length && (step.kind == TOK_LPAREN || step.kind == TOK_COLON2) && tokens[count].kind == TOK_MOVE {
                             true -> {
                                 tokens[count].kind = TOK_IDENT;
                             },
                             _ -> {}
                         };
-                        tokens[next].kind = st.kind;
-                        tokens[next].start = st.start;
-                        tokens[next].len = end_pos - st.start;
-                        match st.kind == TOK_COLON2 {
+                        tokens[next].kind = step.kind;
+                        tokens[next].start = step.start;
+                        tokens[next].len = end_pos - step.start;
+                        match step.kind == TOK_COLON2 {
                             true -> {
-                                resolve_file_qualifier(src, tokens, next);
+                                resolve_file_qualifier(source, tokens, next);
                             },
                             _ -> {}
                         };
-                        next_tok(src, end_pos, tokens, next)
+                        next_tok(source, end_pos, tokens, next)
                     },
-                    st.status == STEP_FAIL && end_pos >= st.start ->
+                    step.status == STEP_FAIL && end_pos >= step.start ->
                         ScanResult {
                             count: count,
-                            err_pos: st.start,
-                            err_len: end_pos - st.start,
-                            err_kind: st.kind,
+                            err_pos: step.start,
+                            err_len: end_pos - step.start,
+                            err_kind: step.kind,
                             ok: false
                         },
-                    _ -> ScanResult { count: count, err_pos: st.start, ok: false, .. }
+                    _ -> ScanResult { count: count, err_pos: step.start, ok: false, .. }
                 }
             },
             _ -> ScanResult { count: count, err_pos: 0, ok: true, .. }
@@ -1980,143 +1998,143 @@ machine scan(
     }
 
     machine scan_one(
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        byte_index: u64,
         tokens: @[Token],
         count: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        let b: u8 = src[idx];
-        let cls: u8 = BYTE_CLASS[b as u64];
+        let byte: u8 = source[byte_index];
+        let byte_class: u8 = BYTE_CLASS[byte as u64];
         transition {
-            cls == 2 || cls == 3 -> skip_step(skip_ws_after(src, idx + 1)),
-            cls == 0 -> emit_ident_step(src, idx, ident_end(src, idx + 1)),
-            cls >= 40 -> emit_step(idx, idx + 1, cls as u16),
-            cls == 7 -> scan_multi_punct(src, idx),
-            cls == 1 -> start_int(src, idx, tokens, count),
-            cls == 6 -> check_slash(src, idx),
-            cls == 4 -> scan_string(src, idx, idx + 1),
-            cls == 5 -> scan_tick_start(src, idx, idx + 1),
-            _ -> fail_step(idx)
+            byte_class == 2 || byte_class == 3 -> skip_step(skip_ws_after(source, byte_index + 1)),
+            byte_class == 0 -> emit_ident_step(source, byte_index, ident_end(source, byte_index + 1)),
+            byte_class >= 40 -> emit_step(byte_index, byte_index + 1, byte_class as u16),
+            byte_class == 7 -> scan_multi_punct(source, byte_index),
+            byte_class == 1 -> start_int(source, byte_index, tokens, count),
+            byte_class == 6 -> check_slash(source, byte_index),
+            byte_class == 4 -> scan_string(source, byte_index, byte_index + 1),
+            byte_class == 5 -> scan_tick_start(source, byte_index, byte_index + 1),
+            _ -> fail_step(byte_index)
         }
     }
 
     // Fast path for single spaces between tokens: check the next byte inline and
     // enter 16-byte SIMD loop only on multi-byte whitespace runs.
     machine skip_ws_after(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
+        requires byte_index <= source.length
+        ensures result >= byte_index && result <= source.length
     {
-        transition idx < src.length {
+        transition byte_index < source.length {
             true -> {
-                let b: u8 = src[idx];
-                transition b == 32 || b == 10 || b == 13 || b == 9 {
-                    true -> ws_loop(src, idx + 1),
-                    _ -> idx
+                let byte: u8 = source[byte_index];
+                transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
+                    true -> ws_loop(source, byte_index + 1),
+                    _ -> byte_index
                 }
             },
-            _ -> idx
+            _ -> byte_index
         }
     }
 
     machine ws_simd_stops(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u32
-        requires idx < 1000000000, idx + 16 <= src.length
+        requires byte_index < 1000000000, byte_index + 16 <= source.length
     {
-        let s: @[u8] = @src[idx..idx + 16];
-        let vc: [u8; 16] = [
-            s[0],
-            s[1],
-            s[2],
-            s[3],
-            s[4],
-            s[5],
-            s[6],
-            s[7],
-            s[8],
-            s[9],
-            s[10],
-            s[11],
-            s[12],
-            s[13],
-            s[14],
-            s[15]
+        let window: @[u8] = @source[byte_index..byte_index + 16];
+        let chunk_vec: [u8; 16] = [
+            window[0],
+            window[1],
+            window[2],
+            window[3],
+            window[4],
+            window[5],
+            window[6],
+            window[7],
+            window[8],
+            window[9],
+            window[10],
+            window[11],
+            window[12],
+            window[13],
+            window[14],
+            window[15]
         ];
         mutable eq_sp: [u8; 16];
         mutable eq_nl: [u8; 16];
         mutable eq_tb: [u8; 16];
         mutable eq_cr: [u8; 16];
-        mutable or0: [u8; 16];
-        mutable or1: [u8; 16];
+        mutable space_or_nl: [u8; 16];
+        mutable tab_or_cr: [u8; 16];
         mutable is_ws: [u8; 16];
-        mutable m: [u32; 1];
-        let vsp: [u8; 16] = SPLAT_SPACE;
-        vpcmpeqb(@write eq_sp, @vc, @vsp);
-        let vnl: [u8; 16] = SPLAT_NL;
-        vpcmpeqb(@write eq_nl, @vc, @vnl);
-        vpor(@write or0, @eq_sp, @eq_nl);
-        let vtb: [u8; 16] = SPLAT_TAB;
-        vpcmpeqb(@write eq_tb, @vc, @vtb);
-        let vcr: [u8; 16] = SPLAT_CR;
-        vpcmpeqb(@write eq_cr, @vc, @vcr);
-        vpor(@write or1, @eq_tb, @eq_cr);
-        vpor(@write is_ws, @or0, @or1);
-        vpmovmskb(@write m, @is_ws);
-        m[0] ^ 65535u32
+        mutable mask_buf: [u32; 1];
+        let space_vec: [u8; 16] = SPLAT_SPACE;
+        vpcmpeqb(@write eq_sp, @chunk_vec, @space_vec);
+        let nl_vec: [u8; 16] = SPLAT_NL;
+        vpcmpeqb(@write eq_nl, @chunk_vec, @nl_vec);
+        vpor(@write space_or_nl, @eq_sp, @eq_nl);
+        let tab_vec: [u8; 16] = SPLAT_TAB;
+        vpcmpeqb(@write eq_tb, @chunk_vec, @tab_vec);
+        let cr_vec: [u8; 16] = SPLAT_CR;
+        vpcmpeqb(@write eq_cr, @chunk_vec, @cr_vec);
+        vpor(@write tab_or_cr, @eq_tb, @eq_cr);
+        vpor(@write is_ws, @space_or_nl, @tab_or_cr);
+        vpmovmskb(@write mask_buf, @is_ws);
+        mask_buf[0] ^ 65535u32
     }
 
     machine ws_loop(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
+        requires byte_index <= source.length
+        ensures result >= byte_index && result <= source.length
+        terminates by source.length - byte_index
     {
         transition {
-            idx < 1000000000 && idx + 16 <= src.length -> {
-                let stops: u32 = ws_simd_stops(src, idx);
+            byte_index < 1000000000 && byte_index + 16 <= source.length -> {
+                let stops: u32 = ws_simd_stops(source, byte_index);
                 transition stops != 0u32 {
                     true -> {
-                        let off: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
-                        transition off < 16 && idx + off <= src.length {
+                        let stop_offset: u64 = ((|int_ops|::trailing_zeros_u32(stops)) as u64) & 15;
+                        transition stop_offset < 16 && byte_index + stop_offset <= source.length {
                             true -> {
-                                idx + off
+                                byte_index + stop_offset
                             },
-                            _ -> idx
+                            _ -> byte_index
                         }
                     },
-                    _ -> ws_loop(src, idx + 16)
+                    _ -> ws_loop(source, byte_index + 16)
                 }
             },
-            idx < src.length -> {
-                let b: u8 = src[idx];
-                transition b == 32 || b == 10 || b == 13 || b == 9 {
-                    true -> ws_loop(src, idx + 1),
-                    _ -> idx
+            byte_index < source.length -> {
+                let byte: u8 = source[byte_index];
+                transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
+                    true -> ws_loop(source, byte_index + 1),
+                    _ -> byte_index
                 }
             },
-            _ -> idx
+            _ -> byte_index
         }
     }
 
     machine emit_ident_step(
-        src: @[u8],
+        source: @[u8],
         start: u64,
         end: u64
     ) -> LexStep
-        requires start < end, end <= src.length
+        requires start < end, end <= source.length
     {
         let len: u64 = end - start;
-        let b0: u8 = src[start];
-        let kind: u16 = match len >= 2 && len <= 10 && b0 >= 97 && b0 <= 122 && start < 1000000000 {
-            true -> classify_keyword(src, start, len),
+        let first_byte: u8 = source[start];
+        let kind: u16 = match len >= 2 && len <= 10 && first_byte >= 97 && first_byte <= 122 && start < 1000000000 {
+            true -> classify_keyword(source, start, len),
             _ -> TOK_IDENT
         };
         emit_step(start, end, kind)
@@ -2124,34 +2142,34 @@ machine scan(
 
     machine is_in_use_path(
         tokens: @[Token],
-        n: u64
+        token_count: u64
     ) -> bool {
-        transition n > 0 && n < tokens.length {
+        transition token_count > 0 && token_count < tokens.length {
             true -> {
-                let k: u16 = tokens[n].kind;
+                let kind: u16 = tokens[token_count].kind;
                 transition {
-                    k == TOK_USE -> true,
-                    k == TOK_SLASH || k == TOK_MINUS -> walk(tokens, n - 1),
+                    kind == TOK_USE -> true,
+                    kind == TOK_SLASH || kind == TOK_MINUS -> walk_use_path_prefix(tokens, token_count - 1),
                     _ -> false
                 }
             },
             _ -> false
         }
-        machine walk(
+        machine walk_use_path_prefix(
             tokens: @[Token],
-            i: u64
+            token_index: u64
         ) -> bool
-            requires i < tokens.length
-            terminates by i
+            requires token_index < tokens.length
+            terminates by token_index
         {
-            transition i > 0 {
+            transition token_index > 0 {
                 true -> {
-                    let k: u16 = tokens[i].kind;
-                    let is_path_tok: bool = k == TOK_IDENT || k == TOK_INT || (k >= 10 && k <= 39 && k != TOK_AS) || k == TOK_SLASH || k == TOK_MINUS
-                        || k == TOK_DOT || k == TOK_LBRACE || k == TOK_RBRACE;
+                    let kind: u16 = tokens[token_index].kind;
+                    let is_path_tok: bool = kind == TOK_IDENT || kind == TOK_INT || (kind >= 10 && kind <= 39 && kind != TOK_AS) || kind == TOK_SLASH
+                        || kind == TOK_MINUS || kind == TOK_DOT || kind == TOK_LBRACE || kind == TOK_RBRACE;
                     transition {
-                        k == TOK_USE -> true,
-                        is_path_tok -> walk(tokens, i - 1),
+                        kind == TOK_USE -> true,
+                        is_path_tok -> walk_use_path_prefix(tokens, token_index - 1),
                         _ -> false
                     }
                 },
@@ -2161,35 +2179,35 @@ machine scan(
     }
 
     machine start_int(
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        byte_index: u64,
         tokens: @[Token],
         count: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
         transition {
-            is_in_use_path(tokens, count) -> emit_ident_step(src, idx, ident_end(src, idx + 1)),
-            _ -> emit_number(src, idx)
+            is_in_use_path(tokens, count) -> emit_ident_step(source, byte_index, ident_end(source, byte_index + 1)),
+            _ -> emit_number(source, byte_index)
         }
     }
 
     // --- Lifetime identifiers ('a, 'buf) ---
 
     machine scan_tick_start(
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        idx: u64
+        byte_index: u64
     ) -> LexStep
-        requires start <= idx, idx <= src.length
+        requires start <= byte_index, byte_index <= source.length
     {
-        transition idx < src.length {
+        transition byte_index < source.length {
             true -> {
-                let tb: u8 = src[idx];
-                transition (tb >= 97 && tb <= 122) || (tb >= 65 && tb <= 90) || tb == 95 {
+                let tick_byte: u8 = source[byte_index];
+                transition (tick_byte >= 97 && tick_byte <= 122) || (tick_byte >= 65 && tick_byte <= 90) || tick_byte == 95 {
                     true -> {
-                        let end: u64 = tick_cont_end(src, idx + 1);
-                        match end < src.length && src[end] == 39 && start < src.length {
+                        let end: u64 = tick_cont_end(source, byte_index + 1);
+                        match end < source.length && source[end] == 39 && start < source.length {
                             true -> LexStep {
                                     status: STEP_FAIL,
                                     kind: ERR_QUOTED_TICK,
@@ -2206,22 +2224,23 @@ machine scan(
         }
     }
     machine tick_cont_end(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
+        requires byte_index <= source.length
+        ensures result >= byte_index && result <= source.length
+        terminates by source.length - byte_index
     {
-        transition idx < src.length {
+        transition byte_index < source.length {
             true -> {
-                let tb: u8 = src[idx];
-                transition (tb >= 97 && tb <= 122) || (tb >= 65 && tb <= 90) || (tb >= 48 && tb <= 57) || tb == 95 {
-                    true -> tick_cont_end(src, idx + 1),
-                    _ -> idx
+                let tick_byte: u8 = source[byte_index];
+                transition (tick_byte >= 97 && tick_byte <= 122) || (tick_byte >= 65 && tick_byte <= 90) || (tick_byte >= 48 && tick_byte <= 57)
+                        || tick_byte == 95 {
+                    true -> tick_cont_end(source, byte_index + 1),
+                    _ -> byte_index
                 }
             },
-            _ -> idx
+            _ -> byte_index
         }
     }
 
@@ -2229,27 +2248,27 @@ machine scan(
 
     // The hosted token stream reports malformed literals at their full span.
     machine emit_number(
-        src: @[u8],
+        source: @[u8],
         start: u64
     ) -> LexStep
-        requires start < src.length
+        requires start < source.length
     {
-        let number: |numbers|::NumericSpan = |numbers|::scan_number(src, start);
-        let i: u64 = number.suffix_start;
+        let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
+        let suffix_start: u64 = number.suffix_start;
         let end: u64 = number.end_offset;
         let issue: u16 = match {
-            end <= start || end > src.length -> ERR_INTEGER,
+            end <= start || end > source.length -> ERR_INTEGER,
             number.empty_digits -> ERR_INTEGER,
             number.empty_exponent -> ERR_FLOAT,
-            i >= end -> 0,
+            suffix_start >= end -> 0,
             !number.is_float -> {
-                let suffix: IntegerSuffix = suffix_at(src, i, end);
+                let suffix: IntegerSuffix = suffix_at(source, suffix_start, end);
                 match suffix.length > 0 {
                     true -> 0,
                     _ -> ERR_INTEGER_SUFFIX
                 }
             },
-            _ -> float_suffix_error(src, i, end)
+            _ -> float_suffix_error(source, suffix_start, end)
         };
         transition issue == 0 {
             true ->
@@ -2268,116 +2287,116 @@ machine scan(
     // --- String literals ---
 
     machine str_simd_mask(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u32
-        requires idx < 1000000000, idx + 16 <= src.length
+        requires byte_index < 1000000000, byte_index + 16 <= source.length
     {
-        let s: @[u8] = @src[idx..idx + 16];
-        let vc: [u8; 16] = [
-            s[0],
-            s[1],
-            s[2],
-            s[3],
-            s[4],
-            s[5],
-            s[6],
-            s[7],
-            s[8],
-            s[9],
-            s[10],
-            s[11],
-            s[12],
-            s[13],
-            s[14],
-            s[15]
+        let window: @[u8] = @source[byte_index..byte_index + 16];
+        let chunk_vec: [u8; 16] = [
+            window[0],
+            window[1],
+            window[2],
+            window[3],
+            window[4],
+            window[5],
+            window[6],
+            window[7],
+            window[8],
+            window[9],
+            window[10],
+            window[11],
+            window[12],
+            window[13],
+            window[14],
+            window[15]
         ];
-        let vq: [u8; 16] = SPLAT_QUOTE;
-        let vbs: [u8; 16] = SPLAT_BSLASH;
-        let vnl: [u8; 16] = SPLAT_NL;
-        let vnul: [u8; 16] = SPLAT_ZERO;
+        let quote_vec: [u8; 16] = SPLAT_QUOTE;
+        let bslash_vec: [u8; 16] = SPLAT_BSLASH;
+        let nl_vec: [u8; 16] = SPLAT_NL;
+        let nul_vec: [u8; 16] = SPLAT_ZERO;
         mutable eq_q: [u8; 16];
         mutable eq_bs: [u8; 16];
         mutable eq_nl: [u8; 16];
         mutable eq_nul: [u8; 16];
-        mutable m1: [u32; 1];
-        mutable m2: [u32; 1];
-        mutable m3: [u32; 1];
-        mutable m4: [u32; 1];
-        vpcmpeqb(@write eq_q, @vc, @vq);
-        vpcmpeqb(@write eq_bs, @vc, @vbs);
-        vpcmpeqb(@write eq_nl, @vc, @vnl);
-        vpcmpeqb(@write eq_nul, @vc, @vnul);
-        vpmovmskb(@write m1, @eq_q);
-        vpmovmskb(@write m2, @eq_bs);
-        vpmovmskb(@write m3, @eq_nl);
-        vpmovmskb(@write m4, @eq_nul);
-        m1[0] | m2[0] | m3[0] | m4[0]
+        mutable quote_mask: [u32; 1];
+        mutable bslash_mask: [u32; 1];
+        mutable nl_mask: [u32; 1];
+        mutable nul_mask: [u32; 1];
+        vpcmpeqb(@write eq_q, @chunk_vec, @quote_vec);
+        vpcmpeqb(@write eq_bs, @chunk_vec, @bslash_vec);
+        vpcmpeqb(@write eq_nl, @chunk_vec, @nl_vec);
+        vpcmpeqb(@write eq_nul, @chunk_vec, @nul_vec);
+        vpmovmskb(@write quote_mask, @eq_q);
+        vpmovmskb(@write bslash_mask, @eq_bs);
+        vpmovmskb(@write nl_mask, @eq_nl);
+        vpmovmskb(@write nul_mask, @eq_nul);
+        quote_mask[0] | bslash_mask[0] | nl_mask[0] | nul_mask[0]
     }
 
     machine str_simd_find_special(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
+        requires byte_index <= source.length
+        ensures result >= byte_index && result <= source.length
+        terminates by source.length - byte_index
     {
-        transition idx < 1000000000 && idx + 16 <= src.length {
+        transition byte_index < 1000000000 && byte_index + 16 <= source.length {
             true -> {
-                let mask: u32 = str_simd_mask(src, idx);
+                let mask: u32 = str_simd_mask(source, byte_index);
                 transition mask != 0u32 {
                     true -> {
-                        let off: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
-                        transition off < 16 && idx + off <= src.length {
+                        let stop_offset: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
+                        transition stop_offset < 16 && byte_index + stop_offset <= source.length {
                             true -> {
-                                idx + off
+                                byte_index + stop_offset
                             },
-                            _ -> idx
+                            _ -> byte_index
                         }
                     },
-                    _ -> str_simd_find_special(src, idx + 16)
+                    _ -> str_simd_find_special(source, byte_index + 16)
                 }
             },
-            _ -> idx
+            _ -> byte_index
         }
     }
 
     machine scan_string(
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        idx: u64
+        byte_index: u64
     ) -> LexStep
-        requires start <= idx, idx <= src.length
-        terminates by src.length - idx
+        requires start <= byte_index, byte_index <= source.length
+        terminates by source.length - byte_index
     {
-        let p: u64 = str_simd_find_special(src, idx);
-        transition p >= idx && p < src.length {
+        let special_pos: u64 = str_simd_find_special(source, byte_index);
+        transition special_pos >= byte_index && special_pos < source.length {
             true -> {
-                let b: u8 = src[p];
+                let byte: u8 = source[special_pos];
                 transition {
-                    b == 34 -> emit_step(start, p + 1, TOK_STRING),
-                    b == 92 -> {
-                        let esc_pos: u64 = p + 1;
-                        transition esc_pos < src.length {
+                    byte == 34 -> emit_step(start, special_pos + 1, TOK_STRING),
+                    byte == 92 -> {
+                        let esc_pos: u64 = special_pos + 1;
+                        transition esc_pos < source.length {
                             true -> {
-                                let eb: u8 = src[esc_pos];
+                                let escape_byte: u8 = source[esc_pos];
                                 transition {
-                                    eb == 34 || eb == 92 || eb == 110 || eb == 114 || eb == 116 || eb == 48 -> {
+                                    escape_byte == 34 || escape_byte == 92 || escape_byte == 110 || escape_byte == 114 || escape_byte == 116 || escape_byte == 48 -> {
                                         let next_idx: u64 = esc_pos + 1;
-                                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
-                                            true -> scan_string(src, start, next_idx),
+                                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
+                                            true -> scan_string(source, start, next_idx),
                                             _ -> fail_step(start)
                                         }
                                     },
-                                    eb == 120 -> {
-                                        transition esc_pos + 1 < src.length && esc_pos + 2 < src.length {
+                                    escape_byte == 120 -> {
+                                        transition esc_pos + 1 < source.length && esc_pos + 2 < source.length {
                                             true -> {
-                                                transition is_hex_digit(src[esc_pos + 1]) && is_hex_digit(src[esc_pos + 2]) {
+                                                transition is_hex_digit(source[esc_pos + 1]) && is_hex_digit(source[esc_pos + 2]) {
                                                     true -> {
                                                         let next_idx: u64 = esc_pos + 3;
-                                                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
-                                                            true -> scan_string(src, start, next_idx),
+                                                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
+                                                            true -> scan_string(source, start, next_idx),
                                                             _ -> fail_step(start)
                                                         }
                                                     },
@@ -2393,11 +2412,11 @@ machine scan(
                             _ -> fail_step(start)
                         }
                     },
-                    b == 10 || b == 0 -> fail_step(p),
+                    byte == 10 || byte == 0 -> fail_step(special_pos),
                     _ -> {
-                        let next_idx: u64 = p + 1;
-                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
-                            true -> scan_string(src, start, next_idx),
+                        let next_idx: u64 = special_pos + 1;
+                        transition next_idx <= source.length && source.length - next_idx < source.length - byte_index {
+                            true -> scan_string(source, start, next_idx),
                             _ -> fail_step(start)
                         }
                     }
@@ -2410,125 +2429,125 @@ machine scan(
     // --- Comments & '/' ---
 
     machine check_slash(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        transition idx + 1 < src.length {
+        transition byte_index + 1 < source.length {
             true -> {
-                let n: u8 = src[idx + 1];
+                let next_byte: u8 = source[byte_index + 1];
                 transition {
-                    n == 47 -> skip_step(skip_line_comment(src, idx + 2)),
-                    n == 42 -> skip_block_comment(src, idx, idx + 2, 1),
-                    n == 37 -> emit_step(idx, idx + 2, TOK_SLASH_PCT),
-                    n == 124 -> emit_step(idx, idx + 2, TOK_SLASH_PIPE),
-                    n == 33 -> emit_step(idx, idx + 2, TOK_SLASH_BANG),
-                    _ -> emit_step(idx, idx + 1, TOK_SLASH)
+                    next_byte == 47 -> skip_step(skip_line_comment(source, byte_index + 2)),
+                    next_byte == 42 -> skip_block_comment(source, byte_index, byte_index + 2, 1),
+                    next_byte == 37 -> emit_step(byte_index, byte_index + 2, TOK_SLASH_PCT),
+                    next_byte == 124 -> emit_step(byte_index, byte_index + 2, TOK_SLASH_PIPE),
+                    next_byte == 33 -> emit_step(byte_index, byte_index + 2, TOK_SLASH_BANG),
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_SLASH)
                 }
             },
-            _ -> emit_step(idx, idx + 1, TOK_SLASH)
+            _ -> emit_step(byte_index, byte_index + 1, TOK_SLASH)
         }
     }
 
     machine line_simd_mask(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u32
-        requires idx < 1000000000, idx + 16 <= src.length
+        requires byte_index < 1000000000, byte_index + 16 <= source.length
     {
-        let s: @[u8] = @src[idx..idx + 16];
-        let vc: [u8; 16] = [
-            s[0],
-            s[1],
-            s[2],
-            s[3],
-            s[4],
-            s[5],
-            s[6],
-            s[7],
-            s[8],
-            s[9],
-            s[10],
-            s[11],
-            s[12],
-            s[13],
-            s[14],
-            s[15]
+        let window: @[u8] = @source[byte_index..byte_index + 16];
+        let chunk_vec: [u8; 16] = [
+            window[0],
+            window[1],
+            window[2],
+            window[3],
+            window[4],
+            window[5],
+            window[6],
+            window[7],
+            window[8],
+            window[9],
+            window[10],
+            window[11],
+            window[12],
+            window[13],
+            window[14],
+            window[15]
         ];
-        let nl: [u8; 16] = SPLAT_NL;
-        mutable eq: [u8; 16];
-        mutable m: [u32; 1];
-        vpcmpeqb(@write eq, @vc, @nl);
-        vpmovmskb(@write m, @eq);
-        m[0]
+        let nl_vec: [u8; 16] = SPLAT_NL;
+        mutable eq_nl: [u8; 16];
+        mutable mask_buf: [u32; 1];
+        vpcmpeqb(@write eq_nl, @chunk_vec, @nl_vec);
+        vpmovmskb(@write mask_buf, @eq_nl);
+        mask_buf[0]
     }
 
     machine skip_line_comment(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> u64
-        requires idx <= src.length
-        ensures result >= idx && result <= src.length
-        terminates by src.length - idx
+        requires byte_index <= source.length
+        ensures result >= byte_index && result <= source.length
+        terminates by source.length - byte_index
     {
         transition {
-            idx < 1000000000 && idx + 16 <= src.length -> {
-                let mask: u32 = line_simd_mask(src, idx);
+            byte_index < 1000000000 && byte_index + 16 <= source.length -> {
+                let mask: u32 = line_simd_mask(source, byte_index);
                 transition mask != 0u32 {
                     true -> {
-                        let off: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
-                        transition off < 16 && idx + off + 1 <= src.length {
+                        let nl_offset: u64 = ((|int_ops|::trailing_zeros_u32(mask)) as u64) & 15;
+                        transition nl_offset < 16 && byte_index + nl_offset + 1 <= source.length {
                             true -> {
-                                idx + off + 1
+                                byte_index + nl_offset + 1
                             },
-                            _ -> src.length
+                            _ -> source.length
                         }
                     },
-                    _ -> skip_line_comment(src, idx + 16)
+                    _ -> skip_line_comment(source, byte_index + 16)
                 }
             },
-            idx < src.length -> {
-                transition src[idx] == 10 {
+            byte_index < source.length -> {
+                transition source[byte_index] == 10 {
                     true -> {
-                        idx + 1
+                        byte_index + 1
                     },
-                    _ -> skip_line_comment(src, idx + 1)
+                    _ -> skip_line_comment(source, byte_index + 1)
                 }
             },
-            _ -> idx
+            _ -> byte_index
         }
     }
 
     // Fail closed if nested block comment depth exceeds 64.
     machine skip_block_comment(
-        src: @[u8],
+        source: @[u8],
         start: u64,
-        idx: u64,
+        byte_index: u64,
         depth: u64
     ) -> LexStep
-        requires idx <= src.length, depth > 0
-        terminates by src.length - idx
+        requires byte_index <= source.length, depth > 0
+        terminates by source.length - byte_index
     {
-        transition idx < src.length && idx + 1 < src.length {
+        transition byte_index < source.length && byte_index + 1 < source.length {
             true -> {
-                let b0: u8 = src[idx];
-                let b1: u8 = src[idx + 1];
+                let first_byte: u8 = source[byte_index];
+                let second_byte: u8 = source[byte_index + 1];
                 transition {
-                    b0 == 47 && b1 == 42 -> {
+                    first_byte == 47 && second_byte == 42 -> {
                         transition depth < 64 {
-                            true -> skip_block_comment(src, start, idx + 2, depth + 1),
-                            _ -> fail_step(idx)
+                            true -> skip_block_comment(source, start, byte_index + 2, depth + 1),
+                            _ -> fail_step(byte_index)
                         }
                     },
-                    b0 == 42 && b1 == 47 -> {
+                    first_byte == 42 && second_byte == 47 -> {
                         let next_depth: u64 = depth - 1;
                         transition next_depth == 0 {
-                            true -> skip_step(idx + 2),
-                            _ -> skip_block_comment(src, start, idx + 2, next_depth)
+                            true -> skip_step(byte_index + 2),
+                            _ -> skip_block_comment(source, start, byte_index + 2, next_depth)
                         }
                     },
-                    _ -> skip_block_comment(src, start, idx + 1, depth)
+                    _ -> skip_block_comment(source, start, byte_index + 1, depth)
                 }
             },
             _ -> fail_step(start)
@@ -2538,160 +2557,160 @@ machine scan(
     // --- Punctuation & multi-character operators ---
 
     machine scan_multi_punct(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        let b: u8 = src[idx];
-        transition b {
-            58 -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON),
-            61 -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ),
-            45 -> check_minus(src, idx),
-            46 -> check_dot(src, idx),
+        let byte: u8 = source[byte_index];
+        transition byte {
+            58 -> check_two(source, byte_index, 58, TOK_COLON2, TOK_COLON),
+            61 -> check_two(source, byte_index, 61, TOK_EQ2, TOK_EQ),
+            45 -> check_minus(source, byte_index),
+            46 -> check_dot(source, byte_index),
             43 ->
-                match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
-                    true -> policy_suf_b(src, idx, TOK_PLUS_PCT, TOK_PLUS_PIPE, TOK_PLUS_BANG, TOK_PLUS),
-                    _ -> emit_step(idx, idx + 1, TOK_PLUS)
+                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
+                    true -> scan_policy_suffix(source, byte_index, TOK_PLUS_PCT, TOK_PLUS_PIPE, TOK_PLUS_BANG, TOK_PLUS),
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_PLUS)
                 },
-            60 -> check_shift_op(src, idx, 60, TOK_LE, TOK_SHL, TOK_SHL_PCT, TOK_SHL_PIPE, TOK_SHL_BANG, TOK_LT),
-            62 -> check_shift_op(src, idx, 62, TOK_GE, TOK_SHR, TOK_SHR_PCT, TOK_SHR_PIPE, TOK_SHR_BANG, TOK_GT),
-            38 -> check_two(src, idx, 38, TOK_AMP2, TOK_AMP),
-            124 -> check_two(src, idx, 124, TOK_PIPE2, TOK_PIPE),
+            60 -> check_shift_op(source, byte_index, 60, TOK_LE, TOK_SHL, TOK_SHL_PCT, TOK_SHL_PIPE, TOK_SHL_BANG, TOK_LT),
+            62 -> check_shift_op(source, byte_index, 62, TOK_GE, TOK_SHR, TOK_SHR_PCT, TOK_SHR_PIPE, TOK_SHR_BANG, TOK_GT),
+            38 -> check_two(source, byte_index, 38, TOK_AMP2, TOK_AMP),
+            124 -> check_two(source, byte_index, 124, TOK_PIPE2, TOK_PIPE),
             42 ->
-                match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
-                    true -> policy_suf_b(src, idx, TOK_STAR_PCT, TOK_STAR_PIPE, TOK_STAR_BANG, TOK_STAR),
-                    _ -> emit_step(idx, idx + 1, TOK_STAR)
+                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
+                    true -> scan_policy_suffix(source, byte_index, TOK_STAR_PCT, TOK_STAR_PIPE, TOK_STAR_BANG, TOK_STAR),
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_STAR)
                 },
-            33 -> check_two(src, idx, 61, TOK_NEQ, TOK_BANG),
+            33 -> check_two(source, byte_index, 61, TOK_NEQ, TOK_BANG),
             37 ->
-                match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
-                    true -> policy_suf_b(src, idx, TOK_PCT_PCT, TOK_PCT_PIPE, TOK_PCT_BANG, TOK_PERCENT),
-                    _ -> emit_step(idx, idx + 1, TOK_PERCENT)
+                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
+                    true -> scan_policy_suffix(source, byte_index, TOK_PCT_PCT, TOK_PCT_PIPE, TOK_PCT_BANG, TOK_PERCENT),
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_PERCENT)
                 },
-            _ -> fail_step(idx)
+            _ -> fail_step(byte_index)
         }
     }
 
     machine check_two(
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        byte_index: u64,
         second: u8,
         kind2: u16,
         kind1: u16
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        transition idx + 1 < src.length {
+        transition byte_index + 1 < source.length {
             true -> {
-                transition src[idx + 1] == second {
-                    true -> emit_step(idx, idx + 2, kind2),
-                    _ -> emit_step(idx, idx + 1, kind1)
+                transition source[byte_index + 1] == second {
+                    true -> emit_step(byte_index, byte_index + 2, kind2),
+                    _ -> emit_step(byte_index, byte_index + 1, kind1)
                 }
             },
-            _ -> emit_step(idx, idx + 1, kind1)
+            _ -> emit_step(byte_index, byte_index + 1, kind1)
         }
     }
 
-    machine policy_suf_b(
-        src: @[u8],
-        idx: u64,
-        k_pct: u16,
-        k_pipe: u16,
-        k_bang: u16,
-        k0: u16
+    machine scan_policy_suffix(
+        source: @[u8],
+        byte_index: u64,
+        kind_pct: u16,
+        kind_pipe: u16,
+        kind_bang: u16,
+        kind_plain: u16
     ) -> LexStep
-        requires idx < src.length, idx + 1 < src.length
+        requires byte_index < source.length, byte_index + 1 < source.length
     {
-        let nb: u8 = src[idx + 1];
-        transition nb {
-            37 -> emit_step(idx, idx + 2, k_pct),
-            124 -> emit_step(idx, idx + 2, k_pipe),
-            33 -> emit_step(idx, idx + 2, k_bang),
-            _ -> emit_step(idx, idx + 1, k0)
+        let next_byte: u8 = source[byte_index + 1];
+        transition next_byte {
+            37 -> emit_step(byte_index, byte_index + 2, kind_pct),
+            124 -> emit_step(byte_index, byte_index + 2, kind_pipe),
+            33 -> emit_step(byte_index, byte_index + 2, kind_bang),
+            _ -> emit_step(byte_index, byte_index + 1, kind_plain)
         }
     }
 
     machine check_minus(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        transition idx + 1 < src.length {
+        transition byte_index + 1 < source.length {
             true -> {
-                let nb: u8 = src[idx + 1];
-                transition nb {
-                    62 -> emit_step(idx, idx + 2, TOK_ARROW),
-                    37 -> emit_step(idx, idx + 2, TOK_MINUS_PCT),
-                    124 -> emit_step(idx, idx + 2, TOK_MINUS_PIPE),
-                    33 -> emit_step(idx, idx + 2, TOK_MINUS_BANG),
-                    _ -> emit_step(idx, idx + 1, TOK_MINUS)
+                let next_byte: u8 = source[byte_index + 1];
+                transition next_byte {
+                    62 -> emit_step(byte_index, byte_index + 2, TOK_ARROW),
+                    37 -> emit_step(byte_index, byte_index + 2, TOK_MINUS_PCT),
+                    124 -> emit_step(byte_index, byte_index + 2, TOK_MINUS_PIPE),
+                    33 -> emit_step(byte_index, byte_index + 2, TOK_MINUS_BANG),
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_MINUS)
                 }
             },
-            _ -> emit_step(idx, idx + 1, TOK_MINUS)
+            _ -> emit_step(byte_index, byte_index + 1, TOK_MINUS)
         }
     }
 
     machine check_shift_op(
-        src: @[u8],
-        idx: u64,
-        s2: u8,
-        k_eq: u16,
-        k_sh: u16,
-        k_pct: u16,
-        k_pipe: u16,
-        k_bang: u16,
-        k0: u16
+        source: @[u8],
+        byte_index: u64,
+        repeat_byte: u8,
+        kind_eq: u16,
+        kind_shift: u16,
+        kind_pct: u16,
+        kind_pipe: u16,
+        kind_bang: u16,
+        kind_plain: u16
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        transition idx + 1 < src.length {
+        transition byte_index + 1 < source.length {
             true -> {
-                let nb: u8 = src[idx + 1];
+                let next_byte: u8 = source[byte_index + 1];
                 transition {
-                    nb == 61 -> emit_step(idx, idx + 2, k_eq),
-                    nb == s2 -> {
-                        transition idx + 2 < src.length {
+                    next_byte == 61 -> emit_step(byte_index, byte_index + 2, kind_eq),
+                    next_byte == repeat_byte -> {
+                        transition byte_index + 2 < source.length {
                             true -> {
-                                let nb3: u8 = src[idx + 2];
+                                let third_byte: u8 = source[byte_index + 2];
                                 transition {
-                                    nb3 == 37 -> emit_step(idx, idx + 3, k_pct),
-                                    nb3 == 124 -> emit_step(idx, idx + 3, k_pipe),
-                                    nb3 == 33 -> emit_step(idx, idx + 3, k_bang),
-                                    _ -> emit_step(idx, idx + 2, k_sh)
+                                    third_byte == 37 -> emit_step(byte_index, byte_index + 3, kind_pct),
+                                    third_byte == 124 -> emit_step(byte_index, byte_index + 3, kind_pipe),
+                                    third_byte == 33 -> emit_step(byte_index, byte_index + 3, kind_bang),
+                                    _ -> emit_step(byte_index, byte_index + 2, kind_shift)
                                 }
                             },
-                            _ -> emit_step(idx, idx + 2, k_sh)
+                            _ -> emit_step(byte_index, byte_index + 2, kind_shift)
                         }
                     },
-                    _ -> emit_step(idx, idx + 1, k0)
+                    _ -> emit_step(byte_index, byte_index + 1, kind_plain)
                 }
             },
-            _ -> emit_step(idx, idx + 1, k0)
+            _ -> emit_step(byte_index, byte_index + 1, kind_plain)
         }
     }
 
     machine check_dot(
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        byte_index: u64
     ) -> LexStep
-        requires idx < src.length
+        requires byte_index < source.length
     {
-        transition idx + 1 < src.length {
+        transition byte_index + 1 < source.length {
             true -> {
                 transition {
-                    is_digit(src[idx + 1]) -> emit_number(src, idx),
-                    src[idx + 1] == 46 -> {
-                        transition idx + 2 < src.length && src[idx + 2] == 61 {
-                            true -> emit_step(idx, idx + 3, TOK_DOT2EQ),
-                            _ -> emit_step(idx, idx + 2, TOK_DOT2)
+                    is_digit(source[byte_index + 1]) -> emit_number(source, byte_index),
+                    source[byte_index + 1] == 46 -> {
+                        transition byte_index + 2 < source.length && source[byte_index + 2] == 61 {
+                            true -> emit_step(byte_index, byte_index + 3, TOK_DOT2EQ),
+                            _ -> emit_step(byte_index, byte_index + 2, TOK_DOT2)
                         }
                     },
-                    _ -> emit_step(idx, idx + 1, TOK_DOT)
+                    _ -> emit_step(byte_index, byte_index + 1, TOK_DOT)
                 }
             },
-            _ -> emit_step(idx, idx + 1, TOK_DOT)
+            _ -> emit_step(byte_index, byte_index + 1, TOK_DOT)
         }
     }
 }
