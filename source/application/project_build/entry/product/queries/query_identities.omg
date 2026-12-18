@@ -2,9 +2,9 @@
 // declaration has a package identity and a file-relative declaration path.
 // The owner application is a separate normalized type. The host cannot
 // substitute its Build import alias for either spelling.
-use product/query_answers.omg as answers;
+use product/queries/query_answers.omg as answers;
 use {build_evaluation_result}/executed_bindings.omg as executed;
-use product/query_nominal.omg as nominal_type;
+use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;

@@ -1,10 +1,10 @@
 // typed_trees_methods.rs::trait_requirement_callable_identity_parts.
 // A requirement's key includes its complete ordered signature. A formal's
 // key uses its authored path and its descriptive type is qualified.
-use product/query_answers.omg as answers;
+use product/queries/query_answers.omg as answers;
 use {build_evaluation_result}/executed_bindings.omg as executed;
-use product/query_identities.omg as identities;
-use product/query_applications.omg as applications;
+use product/queries/query_identities.omg as identities;
+use product/queries/query_applications.omg as applications;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;

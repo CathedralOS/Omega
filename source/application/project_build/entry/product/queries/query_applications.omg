@@ -2,8 +2,8 @@ use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // The Stage 03 carrier is shared by constrained and ordinary parameters.
 // A declaration identity must also include the selected domains.
-use product/query_domains.omg as domains;
-use product/query_nominal.omg as nominal_type;
+use product/queries/query_domains.omg as domains;
+use product/queries/query_nominal.omg as nominal_type;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;

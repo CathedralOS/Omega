@@ -1,5 +1,5 @@
-use product/imported_member_test.omg as fixture;
-use product/provider_declarations.omg as declarations;
+use product/declarations/imported_member_test.omg as fixture;
+use product/declarations/provider_declarations.omg as declarations;
 use activation/returned_providers.omg as providers;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;

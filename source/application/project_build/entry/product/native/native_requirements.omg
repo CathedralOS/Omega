@@ -1,11 +1,11 @@
 // Project a checked, closed boundary with a single scalar method and a
 // fixed local reach. The declaring page must remain loaded throughout.
-use product/native_service.omg as service;
-use product/requirement_declarations.omg as checked;
+use product/native/native_service.omg as service;
+use product/declarations/requirement_declarations.omg as checked;
 use {wire}/hashes/digest_encoder.omg as dde;
-use product/query_answers.omg as answers;
-use product/query_identities.omg as identities;
-use product/query_signatures.omg as formals;
+use product/queries/query_answers.omg as answers;
+use product/queries/query_identities.omg as identities;
+use product/queries/query_signatures.omg as formals;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;

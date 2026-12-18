@@ -1,7 +1,7 @@
 // constraint_identity.rs::normalized_declared_domain_identity. A constraint
 // on a Product parameter belongs to the declaring file and its attachment.
 // Resolve each attachment in the parameter's file or its written import.
-use product/query_nominal.omg as nominal_type;
+use product/queries/query_nominal.omg as nominal_type;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;

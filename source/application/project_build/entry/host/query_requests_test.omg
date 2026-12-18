@@ -3,7 +3,7 @@ use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use host/query_requests.omg as adapter;
 use host/query_results_test.omg as wire;
-use product/query_answers_test.omg as local;
+use product/queries/query_answers_test.omg as local;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;

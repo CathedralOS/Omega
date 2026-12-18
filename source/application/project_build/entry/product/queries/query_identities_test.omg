@@ -1,5 +1,5 @@
-use product/query_identities.omg as identities;
-use product/query_answers.omg as answers;
+use product/queries/query_identities.omg as identities;
+use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
