@@ -379,3 +379,396 @@ public machine test_returned_references_table_promotes_past_inline_threshold()
     let miss: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 99u64, 0u64, 0u64);
     require_true(!miss.found);
 }
+
+public machine test_package_returned_unbounded_slices()
+    satisfies PackageReturnedTests::run
+    crashes? Trap
+{
+    // 1. Witness reachability, field opening, and hidden reference over 40 fields / 40 types (> MAX_WORK = 32).
+    // Types 1..41:
+    // - id 1: Witness W (empty record)
+    // - id 2: Reference(&W) (access=1)
+    // - id 3..39: Wrapper chain (id k -> structural field targeting id k-1)
+    // - id 40: Copyable non-witness record (empty)
+    // - id 41: Package record P with 40 structural fields: fields[0..39] -> type 40, fields[39] -> type 39 (reaches &W in 38 hops)
+    mutable fields_pool: [|pr|::FieldSpec; 77] = zero_value::<[|pr|::FieldSpec; 77]>();
+    mutable types: [|pr|::TypeSpec; 41] = zero_value::<[|pr|::TypeSpec; 41]>();
+    init_wide_types(@mutable types[..], @mutable fields_pool[..], 0u64);
+
+    let callables: [|pr|::CallableSpec; 0] = [];
+    let callable_params: [u64; 0] = [];
+    let witness_pool: [u64; 1] = [1u64];
+    let schemas: [|pr|::PackageSchemaSpec; 1] = [|pr|::PackageSchemaSpec { record_type: 41u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
+
+    mutable stack: [|pr|::WorkItem; 96] = zero_value::<[|pr|::WorkItem; 96]>();
+    mutable seen_types: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable seen_calls: [u64; 16] = zero_value::<[u64; 16]>();
+
+    // First make field 39 also target non-witness 40 -> 40 non-witness fields:
+    // Legacy uses_any_witness fails closed (true, > 32 MAX_WORK), unbounded _into proves false!
+    fields_pool[76u64].target_id = 40u64;
+    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 41u64, @witness_pool[..]));
+    let clean_w: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        41u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(clean_w.ok && !clean_w.uses_witness);
+
+    // Undersized stack (8 < 40) fails closed (ok == false, uses_witness == true).
+    mutable tiny_stack: [|pr|::WorkItem; 8] = zero_value::<[|pr|::WorkItem; 8]>();
+    let oom_w: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        41u64,
+        @witness_pool[..],
+        @mutable tiny_stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(!oom_w.ok && oom_w.uses_witness);
+
+    // Point field 39 of Package P at 38-hop wrapper chain (type 39 -> ... -> &W):
+    fields_pool[76u64].target_id = 39u64;
+    let hit_open: |pr|::FieldOpeningOut = |pr|::field_needs_opening_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        41u64,
+        fields_pool[76u64],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(hit_open.ok && hit_open.needs_opening);
+
+    // Walk full 38-segment path from Package P (41) -> field 39 (ident 2039) -> type 39 -> ... -> type 2 (&W):
+    mutable path: [u64; 38] = zero_value::<[u64; 38]>();
+    init_deep_path(@mutable path[..], 0u64);
+    let h_res: |pr|::HiddenRefIntoOut = |pr|::find_hidden_reference_field_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        @schemas[..],
+        @witness_pool[..],
+        41u64,
+        @path[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(h_res.ok && h_res.hidden.found && h_res.hidden.record_type == 41u64 && h_res.hidden.field_id == 3039u64 && h_res.hidden.suffix_start == 1u64
+        && h_res.hidden.referent == 1u64);
+
+    // 2. Lender graph resolution over 40 nodes (> MAX_LENDERS = 16):
+    mutable lnodes: [|pr|::LenderNode; 40] = zero_value::<[|pr|::LenderNode; 40]>();
+    mutable ldeps: [u64; 40] = zero_value::<[u64; 40]>();
+    init_40_lenders(@mutable lnodes[..], @mutable ldeps[..], 0u64);
+
+    // Legacy wrapper rejects > 16 nodes; unbounded _into resolves cleanly to 777.
+    let legacy_l: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@lnodes[..], @ldeps[..], 0u64);
+    require_true(!legacy_l.resolved);
+
+    mutable visited: [bool; 40] = zero_value::<[bool; 40]>();
+    mutable queue: [u64; 40] = zero_value::<[u64; 40]>();
+    let l_ok: |pr|::LenderResolveIntoOut = |pr|::resolve_lender_referent_into(@lnodes[..], @ldeps[..], 0u64, @mutable visited[..], @mutable queue[..]);
+    require_true(l_ok.ok && l_ok.resolved && l_ok.referent_ty == 777u64);
+
+    // Reuse dirty visited/queue with a conflicting fixed type at node 20 -> ok && !resolved.
+    lnodes[20u64].has_fixed_ty = true;
+    lnodes[20u64].fixed_ty = 888u64;
+    let l_conf: |pr|::LenderResolveIntoOut = |pr|::resolve_lender_referent_into(@lnodes[..], @ldeps[..], 0u64, @mutable visited[..], @mutable queue[..]);
+    require_true(l_conf.ok && !l_conf.resolved);
+
+    // Undersized visited slice (16 < 40) fails closed (!ok).
+    mutable tiny_vis: [bool; 16] = zero_value::<[bool; 16]>();
+    let l_oom: |pr|::LenderResolveIntoOut = |pr|::resolve_lender_referent_into(@lnodes[..], @ldeps[..], 0u64, @mutable tiny_vis[..], @mutable queue[..]);
+    require_true(!l_oom.ok && !l_oom.resolved);
+
+    // 3. Unbounded ReturnedReferences slice map (> 64 entries, > 128 slots):
+    mutable r_hashes: [u64; 96] = zero_value::<[u64; 96]>();
+    mutable r_entries: [|pr|::ReturnedReferentRow; 96] = zero_value::<[|pr|::ReturnedReferentRow; 96]>();
+    mutable r_slots: [u32; 256] = zero_value::<[u32; 256]>();
+    mutable r_state: |pr|::ReturnedReferencesState = |pr|::returned_references_state_new();
+
+    fill_slice_map(@mutable r_hashes[..], @mutable r_entries[..], @mutable r_slots[..], @mutable r_state, 0u64, 16u64);
+    require_true(!r_state.promoted && r_state.entry_count == 16u64);
+    fill_slice_map(@mutable r_hashes[..], @mutable r_entries[..], @mutable r_slots[..], @mutable r_state, 16u64, 96u64);
+    require_true(r_state.promoted && r_state.entry_count == 96u64);
+
+    // Verify lookup of entry 90 and in-place update without growing entry_count.
+    let g90: |pr|::ReferentLookupOut = |pr|::returned_references_slice_get(
+        @r_hashes[..],
+        @r_entries[..],
+        @r_slots[..],
+        @r_state,
+        90u64 / 4u64,
+        90u64 % 4u64,
+        90u64 * 5u64
+    );
+    require_true(g90.found && g90.referent_ty == 1090u64);
+    require_true(|pr|::returned_references_slice_insert(
+        @mutable r_hashes[..],
+        @mutable r_entries[..],
+        @mutable r_slots[..],
+        @mutable r_state,
+        90u64 / 4u64,
+        90u64 % 4u64,
+        90u64 * 5u64,
+        4242u64
+    ));
+    require_true(r_state.entry_count == 96u64);
+    let g90_upd: |pr|::ReferentLookupOut = |pr|::returned_references_slice_get(
+        @r_hashes[..],
+        @r_entries[..],
+        @r_slots[..],
+        @r_state,
+        90u64 / 4u64,
+        90u64 % 4u64,
+        90u64 * 5u64
+    );
+    require_true(g90_upd.found && g90_upd.referent_ty == 4242u64);
+
+    // 97th distinct insert fails closed (full table).
+    require_true(!|pr|::returned_references_slice_insert(
+        @mutable r_hashes[..],
+        @mutable r_entries[..],
+        @mutable r_slots[..],
+        @mutable r_state,
+        999u64,
+        1u64,
+        2u64,
+        3u64
+    ));
+
+    // Non-power-of-two slots fail closed upon promotion.
+    mutable bad_hashes: [u64; 20] = zero_value::<[u64; 20]>();
+    mutable bad_entries: [|pr|::ReturnedReferentRow; 20] = zero_value::<[|pr|::ReturnedReferentRow; 20]>();
+    mutable bad_slots: [u32; 30] = zero_value::<[u32; 30]>();
+    mutable bad_state: |pr|::ReturnedReferencesState = |pr|::returned_references_state_new();
+    fill_slice_map(@mutable bad_hashes[..], @mutable bad_entries[..], @mutable bad_slots[..], @mutable bad_state, 0u64, 16u64);
+    require_true(!|pr|::returned_references_slice_insert(
+        @mutable bad_hashes[..],
+        @mutable bad_entries[..],
+        @mutable bad_slots[..],
+        @mutable bad_state,
+        16u64,
+        0u64,
+        80u64,
+        1016u64
+    ));
+    require_true(!bad_state.promoted && bad_state.entry_count == 16u64);
+
+    machine init_wide_types(
+        types: @mutable [|pr|::TypeSpec],
+        fields_pool: @mutable [|pr|::FieldSpec],
+        idx: u64
+    )
+        requires types.length == 41u64 && fields_pool.length == 77u64 && idx <= 41u64
+        terminates by 41u64 - idx
+    {
+        transition idx < 41u64 {
+            true -> {
+                match idx == 0u64 {
+                    true -> {
+                        types[0u64] = |pr|::TypeSpec {
+                            id: 1u64,
+                            shape: |pr|::SHAPE_RECORD,
+                            is_copyable: true,
+                            child_type: 0u64,
+                            access: 0u8,
+                            fields_start: 0u64,
+                            fields_len: 0u64,
+                            nominal_uses_witness: 0u64
+                        };
+                    },
+                    false ->
+                        match idx == 1u64 {
+                            true -> {
+                                types[1u64] = |pr|::TypeSpec {
+                                    id: 2u64,
+                                    shape: |pr|::SHAPE_REFERENCE,
+                                    is_copyable: true,
+                                    child_type: 1u64,
+                                    access: 1u8,
+                                    fields_start: 0u64,
+                                    fields_len: 0u64,
+                                    nominal_uses_witness: 0u64
+                                };
+                            },
+                            false ->
+                                match idx < 39u64 {
+                                    true -> {
+                                        let fidx: u64 = idx - 2u64;
+                                        fields_pool[fidx] = |pr|::FieldSpec {
+                                            field_id: 100u64 + idx,
+                                            identity: 1000u64 + idx,
+                                            kind: |pr|::FIELD_STRUCTURAL,
+                                            target_id: idx,
+                                            is_erased: false
+                                        };
+                                        types[idx] = |pr|::TypeSpec {
+                                            id: idx + 1u64,
+                                            shape: |pr|::SHAPE_RECORD,
+                                            is_copyable: true,
+                                            child_type: 0u64,
+                                            access: 0u8,
+                                            fields_start: fidx,
+                                            fields_len: 1u64,
+                                            nominal_uses_witness: 0u64
+                                        };
+                                    },
+                                    false ->
+                                        match idx == 39u64 {
+                                            true -> {
+                                                types[39u64] = |pr|::TypeSpec {
+                                                    id: 40u64,
+                                                    shape: |pr|::SHAPE_RECORD,
+                                                    is_copyable: true,
+                                                    child_type: 0u64,
+                                                    access: 0u8,
+                                                    fields_start: 0u64,
+                                                    fields_len: 0u64,
+                                                    nominal_uses_witness: 0u64
+                                                };
+                                            },
+                                            false -> {
+                                                init_pkg_fields(fields_pool, 0u64);
+                                                types[40u64] = |pr|::TypeSpec {
+                                                    id: 41u64,
+                                                    shape: |pr|::SHAPE_RECORD,
+                                                    is_copyable: false,
+                                                    child_type: 0u64,
+                                                    access: 0u8,
+                                                    fields_start: 37u64,
+                                                    fields_len: 40u64,
+                                                    nominal_uses_witness: 0u64
+                                                };
+                                            }
+                                        }
+                                }
+                        }
+                };
+                init_wide_types(types, fields_pool, idx + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_pkg_fields(
+        fields_pool: @mutable [|pr|::FieldSpec],
+        i: u64
+    )
+        requires fields_pool.length == 77u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                fields_pool[37u64 + i] = |pr|::FieldSpec {
+                    field_id: 3000u64 + i,
+                    identity: 2000u64 + i,
+                    kind: |pr|::FIELD_STRUCTURAL,
+                    target_id: 40u64,
+                    is_erased: false
+                };
+                init_pkg_fields(fields_pool, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_deep_path(
+        path: @mutable [u64],
+        i: u64
+    )
+        requires path.length == 38u64 && i <= 38u64
+        terminates by 38u64 - i
+    {
+        transition i < 38u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        path[0u64] = 2039u64;
+                    },
+                    false -> {
+                        // Type 39 has idx=38 (ident 1038) down to Type 3 with idx=2 (ident 1002)
+                        path[i] = 1039u64 - i;
+                    }
+                };
+                init_deep_path(path, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_lenders(
+        nodes: @mutable [|pr|::LenderNode],
+        deps: @mutable [u64],
+        i: u64
+    )
+        requires nodes.length == 40u64 && deps.length == 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                match i < 39u64 {
+                    true -> {
+                        deps[i] = i + 1u64;
+                        nodes[i] = |pr|::LenderNode {
+                            has_fixed_ty: false,
+                            fixed_ty: 0u64,
+                            deps_start: i,
+                            deps_len: 1u64
+                        };
+                    },
+                    false -> {
+                        deps[39u64] = 0u64;
+                        nodes[39u64] = |pr|::LenderNode {
+                            has_fixed_ty: true,
+                            fixed_ty: 777u64,
+                            deps_start: 39u64,
+                            deps_len: 1u64
+                        };
+                    }
+                };
+                init_40_lenders(nodes, deps, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_slice_map(
+        hashes: @mutable [u64],
+        entries: @mutable [|pr|::ReturnedReferentRow],
+        slots: @mutable [u32],
+        state: @mutable |pr|::ReturnedReferencesState,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 96u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        transition step == limit {
+            true -> {},
+            false -> {
+                require_true(|pr|::returned_references_slice_insert(hashes, entries, slots, state, step / 4u64, step % 4u64, step * 5u64, step + 1000u64));
+                fill_slice_map(hashes, entries, slots, state, step + 1u64, limit)
+            }
+        }
+    }
+}
