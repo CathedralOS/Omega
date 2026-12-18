@@ -11,7 +11,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/types/types.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/callable.omg;
-use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 

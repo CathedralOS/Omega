@@ -1,7 +1,7 @@
 // declarations/traits.rs::parse_refinement_clause. A refinement names
 // an inherited requirement and contributes only the written restrictions.
 use {stage01_declarations}/traits_and_conformances.omg as traits;
-use {stage01_machines_and_math_bindings}/clauses.omg;
+use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg as punct;

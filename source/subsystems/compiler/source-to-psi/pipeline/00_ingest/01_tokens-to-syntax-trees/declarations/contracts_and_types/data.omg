@@ -5,7 +5,7 @@ use {source_parser_token_input}/literals.omg;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
-use {stage01_machines_and_math_bindings}/facts.omg;
+use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {stage01_parameters_and_properties}/properties.omg as props;
 use {stage01_parameters_and_properties}/callable.omg;
