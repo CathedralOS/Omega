@@ -3352,22 +3352,44 @@ machine OmegaScalarCompiler::guard_signed_i64_fits_binary(
     }
 }
 
-// Prove that `goal` follows directly from the active expression guard or an
-// enclosing stable statement-arm guard without re-entering modus tollens.
+// Prove that `goal` follows directly from the active expression guard, active
+// operand_facts, or an enclosing stable statement-arm guard without re-entering
+// modus tollens.
 machine OmegaScalarCompiler::active_scope_goal(
     @mutable self, expr: i32, goal: OmegaGuardGoal, stable_only: i32
 ) -> i32 {
-    transition ((self.value_guard.condition >= 0) &&
-            ((stable_only == 0) ||
-             ((self.value_states[self.value_guard.condition] >= 0) &&
-              (self.stable_predicate(self.value_states[self.value_guard.condition], self.value_guard.condition) == 1))) &&
-            (self.guard_implies_direct(goal, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-        ((self.arm_query_state >= 0) && (self.arm_query_before >= 0) &&
-         (self.value_states[expr] == self.arm_query_state) &&
-         (self.stable_predicate(self.arm_query_state, expr) == 1) &&
-         (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, goal) == 1)) {
+    transition (self.value_guard.condition >= 0) &&
+        ((stable_only == 0) ||
+         ((self.value_states[self.value_guard.condition] >= 0) &&
+          (self.stable_predicate(self.value_states[self.value_guard.condition], self.value_guard.condition) == 1))) &&
+        (self.guard_implies_direct(goal, self.value_guard.condition, self.value_guard.truth) == 1) {
         true -> return 1
-        _ -> return 0
+        _ -> scan_facts(self.operand_fact_count)
+    }
+    machine scan_facts(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> try_arm()
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition (row.condition >= 0) &&
+            ((stable_only == 0) ||
+             ((self.value_states[row.condition] >= 0) &&
+              (self.stable_predicate(self.value_states[row.condition], row.condition) == 1))) &&
+            (self.guard_implies_direct(goal, row.condition, row.truth) == 1) {
+            true -> return 1
+            _ -> scan_facts(idx)
+        }
+    }
+    machine try_arm() {
+        transition (self.arm_query_state >= 0) && (self.arm_query_before >= 0) &&
+            (self.value_states[expr] == self.arm_query_state) &&
+            (self.stable_predicate(self.arm_query_state, expr) == 1) &&
+            (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, goal) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
     }
 }
 
@@ -3411,8 +3433,45 @@ machine OmegaScalarCompiler::active_scope_proves(
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> eq_side(row.left, row.right, want)
             OmegaBinaryOperatorKind::NotEqual -> eq_side(row.left, row.right, 1 - want)
+            OmegaBinaryOperatorKind::GreaterEqual -> diff_pos(row.left, row.right, 1)
+            OmegaBinaryOperatorKind::Greater -> diff_pos(row.left, row.right, 0)
+            OmegaBinaryOperatorKind::LessEqual -> diff_pos(row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Less -> diff_pos(row.right, row.left, 0)
             OmegaBinaryOperatorKind::And -> both_conj(row)
             OmegaBinaryOperatorKind::Or -> both_disj(row)
+            _ -> return 0
+        }
+    }
+    machine diff_pos(sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (want == 1) && (self.value_states[expr] >= 0) &&
+            (self.interval_literal(lit_expr) == need_lit) {
+            true -> diff_pos_src(self.value_states[expr], self.immutable_value_source(sub_expr))
+            _ -> return 0
+        }
+    }
+    machine diff_pos_src(state: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactSubtraction -> diff_pos_row(state,
+                self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_pos_word(state,
+                self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_pos_word(state,
+                self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> return 0
+        }
+    }
+    machine diff_pos_word(state: i32, brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_pos_row(state, brow)
+            _ -> return 0
+        }
+    }
+    machine diff_pos_row(state: i32, brow: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[98304 + brow.left]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + brow.right]) > 0) &&
+            (self.stable_predicate(state, brow.left) == 1) &&
+            (self.stable_predicate(state, brow.right) == 1) {
+            true -> return self.active_value_strictly_below(state, brow.right, brow.left, stable_only, 4)
             _ -> return 0
         }
     }
@@ -3434,6 +3493,156 @@ machine OmegaScalarCompiler::active_scope_proves(
         transition self.active_scope_eq_pair(left, right, is_eq, stable_only) {
             1 -> return 1
             _ -> return self.active_scope_eq_pair(right, left, is_eq, stable_only)
+        }
+    }
+}
+
+// Prove unsigned `small < big` from immutable local origins (`big - k` with k >= 1,
+// `0` when `big != 0` is active, callees bounded by an argument `< big`, and
+// value/joined matches whose every arm is `< big`).
+machine OmegaScalarCompiler::active_value_strictly_below(
+    @mutable self, state: i32, small: i32, big: i32, stable_only: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (small >= 0) && (big >= 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + small]) > 0) &&
+        (omega_unsigned_width(self.cell_types[98304 + big]) > 0) {
+        true -> dispatch(self.immutable_value_source(small))
+        _ -> return 0
+    }
+    machine dispatch(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::Literal -> lit_zero(src, self.value_payloads[src])
+            OmegaCheckedValueKind::ExactSubtraction -> sub_row(self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> sub_word(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> sub_word(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::Call -> call_upper(self.value_payloads[src],
+                self.parser.call_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[src])
+            OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[src])
+            OmegaCheckedValueKind::Place -> place_unfold(src)
+            _ -> return 0
+        }
+    }
+    machine lit_zero(src: i32, val: i32) {
+        transition val == 0 {
+            true -> big_nonzero(self.immutable_value_source(big))
+            _ -> return 0
+        }
+    }
+    machine big_nonzero(bsrc: i32) {
+        transition self.interval_literal(bsrc) >= 1 {
+            true -> return 1
+            _ -> big_nonzero_kind(bsrc)
+        }
+    }
+    machine big_nonzero_kind(bsrc: i32) {
+        transition self.value_kinds[bsrc] {
+            OmegaCheckedValueKind::Place -> big_nonzero_place(bsrc)
+            _ -> return 0
+        }
+    }
+    machine big_nonzero_place(bsrc: i32) {
+        transition (self.place_offsets[bsrc] >= 0) &&
+            ((self.place_indirect[bsrc] == 0) || (self.index_plans[bsrc].schema == 0)) {
+            true -> return (self.active_scope_goal(bsrc,
+                    OmegaGuardGoal::PlaceNotEqualWord(self.place_roots[bsrc], self.place_offsets[bsrc], 0, 0), stable_only) == 1) ||
+                (self.active_scope_goal(bsrc,
+                    OmegaGuardGoal::Interval(self.place_roots[bsrc], self.place_offsets[bsrc], 1, -1), stable_only) == 1) ||
+                ((self.arm_query_state == state) && (self.arm_query_before >= 0) &&
+                 (self.entry_place_floor(state, self.arm_query_before, self.place_roots[bsrc], self.place_offsets[bsrc], -1, 1) == 1))
+            _ -> return 0
+        }
+    }
+    machine sub_word(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> sub_row(brow)
+            _ -> return 0
+        }
+    }
+    machine sub_row(brow: OmegaBinaryExpressionSyntax) {
+        transition (self.interval_literal(brow.right) >= 1) &&
+            ((self.same_unsigned_value(brow.left, big) == 1) ||
+             (self.active_value_strictly_below(state, brow.left, big, stable_only, depth - 1) == 1)) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine call_upper(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> call_param(callee, crow, self.result_param_upper[callee])
+            _ -> return 0
+        }
+    }
+    machine call_param(callee: i32, crow: OmegaCallExpressionSyntax, param_off: i32) {
+        transition (param_off >= 0) && (param_off < crow.argument_count) {
+            true -> call_arg(self.result_param_strict[callee],
+                self.parser.call_arguments[crow.first_argument + param_off])
+            _ -> return 0
+        }
+    }
+    machine call_arg(pstrict: i32, arg: i32) {
+        transition ((pstrict == 1) && (self.same_unsigned_value(arg, big) == 1)) ||
+            (self.active_value_strictly_below(state, arg, big, stable_only, depth - 1) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition (row.payload2 < 0) && (row.payload1 >= 0) {
+            true -> match_next(row.payload0, row.payload1)
+            _ -> return 0
+        }
+    }
+    machine match_next(idx: i32, fallback: i32) {
+        transition idx >= 0 {
+            true -> match_arm(self.parser.match_arms[idx], fallback)
+            _ -> return self.active_value_strictly_below(state, fallback, big, stable_only, depth - 1)
+        }
+    }
+    machine match_arm(choice: OmegaValueMatchArm, fallback: i32) {
+        transition self.active_value_strictly_below(state, choice.value, big, stable_only, depth - 1) {
+            1 -> match_next(choice.next_arm, fallback)
+            _ -> return 0
+        }
+    }
+    machine joined_match(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> joined_walk(test, test + 1, end, 0)
+            _ -> return 0
+        }
+    }
+    machine joined_walk(test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> joined_inspect(test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> return found
+        }
+    }
+    machine joined_inspect(test: i32, cursor: i32, limit: i32, found: i32, srow: OmegaStatementSyntax) {
+        transition srow.kind {
+            OmegaStatementKind::ArmResult -> joined_arm(test, cursor, limit, found, srow.item_index)
+            _ -> joined_walk(test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_arm(test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> joined_check(test, cursor, limit, expr)
+            _ -> joined_walk(test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_check(test: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr >= 0) &&
+            (self.active_value_strictly_below(state, expr, big, stable_only, depth - 1) == 1) {
+            true -> joined_walk(test, cursor + 1, limit, 1)
+            _ -> return 0
+        }
+    }
+    machine place_unfold(src: i32) {
+        transition src != small {
+            true -> return self.active_value_strictly_below(state, src, big, stable_only, depth - 1)
+            _ -> return 0
         }
     }
 }

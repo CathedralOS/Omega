@@ -4128,8 +4128,45 @@ machine OmegaScalarCompiler::equal_peer_in_pred(
             OmegaBinaryOperatorKind::Or -> conj(row, ptruth == 0)
             OmegaBinaryOperatorKind::Equal -> eq_check(row, ptruth == 1)
             OmegaBinaryOperatorKind::NotEqual -> eq_check(row, ptruth == 0)
+            OmegaBinaryOperatorKind::Less -> order_dir(row.left, row.right, ptruth == 1)
+            OmegaBinaryOperatorKind::LessEqual -> order_dir_le(row.left, row.right, ptruth == 1)
+            OmegaBinaryOperatorKind::Greater -> order_dir(row.right, row.left, ptruth == 1)
+            OmegaBinaryOperatorKind::GreaterEqual -> order_dir_le(row.right, row.left, ptruth == 1)
             _ -> return 0
         }
+    }
+    machine order_dir(small: i32, big: i32, active: i32) {
+        transition active == 1 {
+            true -> order_check(small, big, 1)
+            _ -> order_check(big, small, 0)
+        }
+    }
+    machine order_dir_le(small: i32, big: i32, active: i32) {
+        transition active == 1 {
+            true -> order_check(small, big, 0)
+            _ -> order_check(big, small, 1)
+        }
+    }
+    machine order_check(small: i32, big: i32, cmp_strict: i32) {
+        transition (self.derived_order_depth == 0) &&
+            (self.pure_value(pred) == 1) &&
+            (self.stable_predicate(state_index, small) == 1) &&
+            (self.stable_predicate(state_index, big) == 1) &&
+            (omega_unsigned_width(self.cell_types[98304 + small]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + big]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + index]) > 0) &&
+            ((self.same_unsigned_value(small, index) == 1) || (self.same_scalar_place(small, index) == 1)) &&
+            (self.same_unsigned_value(big, index) == 0) {
+            true -> order_prove(big, (strict == 1) && (cmp_strict == 0))
+            _ -> return 0
+        }
+    }
+    machine order_prove(upper: i32, need_strict: i32) {
+        let prev_depth: i32 = self.derived_order_depth;
+        self.derived_order_depth = 4;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, upper, slot, guard, truth, need_strict);
+        self.derived_order_depth = prev_depth;
+        return ok;
     }
     machine conj(row: OmegaBinaryExpressionSyntax, active: i32) {
         transition active == 1 {

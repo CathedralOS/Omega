@@ -26997,6 +26997,311 @@ machine main() -> u8 reaches none {
     )
 
 
+def field_diff_call_guarded_order_modus_tollens_and_arm_crash_cases():
+    """PR #132:
+    1) Callee result.<field> <=/< param - result.<other> (and slice.length)
+       recorded in result_field_bounds (is_slice_len 11/12) and forwarded
+       through Call return expressions in prove_result_field_param_diff.
+    2) Transitive guarded unsigned order transfer (<, <=, >, >=) in
+       equal_index_peer_at_length (bounded to 1 step).
+    3) Positive unsigned difference discharge (a - b >= 1 / > 0) in
+       active_scope_proves for modus tollens on negated conjunctions.
+    4) Match-arm CrashTrap checking and Alpha trap emission with full
+       crash-ceiling enforcement.
+    """
+    import signal
+
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_field_diff_and_mt = (
+        b"data Range [copy] { start: u64; count: u64; }\n"
+        b"machine part(edges: @[u64], target: u64, first: u64, end: u64) -> u64\n"
+        b"    requires first <= end && end <= edges.length\n"
+        b"    ensures result >= first && result <= end\n"
+        b"{ first }\n"
+        b"machine inner_range(edges: @[u64], len: u64, target: u64) -> Range\n"
+        b"    requires len <= edges.length\n"
+        b"    ensures result.start <= len, result.count <= len - result.start\n"
+        b"{\n"
+        b"    transition {\n"
+        b"        len == 0u64 || target == 0u64 -> Range { start: 0u64, count: 0u64 },\n"
+        b"        _ -> {\n"
+        b"            let last: u64 = len - 1u64;\n"
+        b"            let start: u64 = match last == 0u64 {\n"
+        b"                true -> 0u64,\n"
+        b"                false -> part(edges, target, 1u64, last)\n"
+        b"            };\n"
+        b"            transition {\n"
+        b"                edges[start] != target -> Range { start: start, count: 0u64 },\n"
+        b"                edges[last] == target -> Range { start: start, count: len - start },\n"
+        b"                len - start >= 1u64 && (start + 1u64 >= last || edges[start + 1u64] != target) ->\n"
+        b"                    Range { start: start, count: 1u64 },\n"
+        b"                _ -> {\n"
+        b"                    let after_pair: u64 = start + 2u64;\n"
+        b"                    let end: u64 = part(edges, target, after_pair, last);\n"
+        b"                    Range { start: start, count: end - start }\n"
+        b"                }\n"
+        b"            }\n"
+        b"        }\n"
+        b"    }\n"
+        b"}\n"
+        b"machine wrap_range(edges: @[u64], len: u64, target: u64) -> Range\n"
+        b"    requires len <= edges.length\n"
+        b"    ensures result.start <= len, result.count <= len - result.start\n"
+        b"{ inner_range(edges, len, target) }\n"
+        b"machine slice_diff_inner(edges: @[u64]) -> Range\n"
+        b"    ensures result.start <= edges.length, result.count <= edges.length - result.start\n"
+        b"{ inner_range(edges, edges.length, 1u64) }\n"
+        b"machine slice_diff_wrap(edges: @[u64]) -> Range\n"
+        b"    ensures result.start <= edges.length, result.count <= edges.length - result.start\n"
+        b"{ slice_diff_inner(edges) }\n"
+        b"machine strict_inner(len: u64) -> Range\n"
+        b"    requires len >= 1u64\n"
+        b"    ensures result.start <= len, result.count < len - result.start\n"
+        b"{ Range { start: 0u64, count: 0u64 } }\n"
+        b"machine strict_wrap(len: u64) -> Range\n"
+        b"    requires len >= 1u64\n"
+        b"    ensures result.start <= len, result.count < len - result.start\n"
+        b"{ strict_inner(len) }\n"
+        b"machine main() -> u8 {\n"
+        b"    let a: [u64; 5] = [1u64, 1u64, 1u64, 1u64, 2u64];\n"
+        b"    let r1: Range = wrap_range(@a[..], 5u64, 1u64);\n"
+        b"    let r2: Range = slice_diff_wrap(@a[..]);\n"
+        b"    let r3: Range = strict_wrap(5u64);\n"
+        b"    match r1.start == 1u64 && r1.count == 2u64 && r2.count == 2u64 && r3.count == 0u64 {\n"
+        b"        true -> 42u8,\n"
+        b"        false -> 1u8\n"
+        b"    }\n"
+        b"}\n"
+    )
+
+    pos_guarded_order_and_crash = (
+        b"public data Trap {}\n"
+        b"data Counts [copy] { written: u64; }\n"
+        b"data Choice [copy] { ok: bool; idx: u64; }\n"
+        b"machine assert_true(cond: bool) crashes? Trap {\n"
+        b"    match cond {\n"
+        b"        true -> {},\n"
+        b"        false -> {\n"
+        b"            crash Trap;\n"
+        b"        }\n"
+        b"    };\n"
+        b"}\n"
+        b"machine fill_a(buf: @mutable [u64], n: u64) -> Counts\n"
+        b"    requires n <= buf.length\n"
+        b"    ensures result.written <= buf.length\n"
+        b"{ Counts { written: n } }\n"
+        b"machine fill_b(buf: @mutable [u64], c: Counts) -> Counts\n"
+        b"    requires c.written <= buf.length\n"
+        b"    ensures result.written <= buf.length\n"
+        b"{ c }\n"
+        b"machine read_via_order(buf: @mutable [u64], flag: bool, c: Choice) -> u64\n"
+        b"    requires buf.length >= 2u64\n"
+        b"    crashes? Trap {\n"
+        b"    assert_true(true);\n"
+        b"    let a: Counts = fill_a(buf, 2u64);\n"
+        b"    let counts: Counts = match flag { false -> a, true -> fill_b(buf, a) };\n"
+        b"    let total: u64 = counts.written;\n"
+        b"    let v1: u64 = match c.ok && c.idx < total { true -> buf[c.idx], false -> 0u64 };\n"
+        b"    let v2: u64 = match total > c.idx { true -> buf[c.idx], false -> 0u64 };\n"
+        b"    let v3: u64 = match c.idx >= total { false -> buf[c.idx], true -> 0u64 };\n"
+        b"    match v1 == 42u64 && v2 == 42u64 && v3 == 42u64 { true -> 42u64, false -> 1u64 }\n"
+        b"}\n"
+        b"machine main() -> u8 crashes? Trap {\n"
+        b"    mutable b: [u64; 3] = [10u64, 42u64, 99u64];\n"
+        b"    let r: u64 = read_via_order(@mutable b[..], true, Choice { ok: true, idx: 1u64 });\n"
+        b"    match r == 42u64 { true -> 42u8, false -> 1u8 }\n"
+        b"}\n"
+    )
+
+    pos_arm_crash_fires = (
+        b"public data Trap {}\n"
+        b"machine assert_true(cond: bool) crashes? Trap {\n"
+        b"    match cond {\n"
+        b"        true -> {},\n"
+        b"        false -> {\n"
+        b"            crash Trap;\n"
+        b"        }\n"
+        b"    };\n"
+        b"}\n"
+        b"machine main() -> u8 crashes? Trap {\n"
+        b"    assert_true(false);\n"
+        b"    42u8\n"
+        b"}\n"
+    )
+
+    neg_cases = [
+        # 1. Field-diff forwarding negatives
+        neg_case(
+            "field-diff-call-wrong-other-field-refused",
+            b"data Tri [copy] { start: u64; mid: u64; count: u64; }\n"
+            b"machine inner(len: u64) -> Tri\n"
+            b"    ensures result.mid <= len, result.count <= len - result.mid\n"
+            b"{ Tri { start: 0u64, mid: 0u64, count: len } }\n"
+            b"machine bad(len: u64) -> Tri\n"
+            b"    ensures result.count <= len - result.start\n"
+            b"{ inner(len) }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result.count <= len - result.start",
+        ),
+        neg_case(
+            "field-diff-call-unbounded-arg-refused",
+            b"data Range [copy] { start: u64; count: u64; }\n"
+            b"machine inner(len: u64) -> Range\n"
+            b"    ensures result.start <= len, result.count <= len - result.start\n"
+            b"{ Range { start: 0u64, count: len } }\n"
+            b"machine bad(len: u64, other: u64) -> Range\n"
+            b"    ensures result.count <= len - result.start\n"
+            b"{ inner(other) }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result.count <= len - result.start",
+        ),
+        neg_case(
+            "field-diff-call-strict-escalation-refused",
+            b"data Range [copy] { start: u64; count: u64; }\n"
+            b"machine inner(len: u64) -> Range\n"
+            b"    ensures result.start <= len, result.count <= len - result.start\n"
+            b"{ Range { start: 0u64, count: len } }\n"
+            b"machine bad(len: u64) -> Range\n"
+            b"    ensures result.count < len - result.start\n"
+            b"{ inner(len) }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"ensures result.count < len - result.start",
+        ),
+        # 2. Guarded order transfer negatives
+        neg_case(
+            "guarded-order-transfer-le-off-by-one-refused",
+            b"data Counts [copy] { written: u64; }\n"
+            b"machine fill(buf: @[u64]) -> Counts ensures result.written <= buf.length { Counts { written: buf.length } }\n"
+            b"machine bad(buf: @[u64], i: u64) -> u64 {\n"
+            b"    let c: Counts = fill(buf);\n"
+            b"    let total: u64 = c.written;\n"
+            b"    match i <= total { true -> buf[i], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"buf[i]",
+        ),
+        neg_case(
+            "guarded-order-transfer-unbounded-upper-refused",
+            b"data Counts [copy] { written: u64; }\n"
+            b"machine fill(n: u64) -> Counts { Counts { written: n } }\n"
+            b"machine bad(buf: @[u64], n: u64, i: u64) -> u64 {\n"
+            b"    let c: Counts = fill(n);\n"
+            b"    let total: u64 = c.written;\n"
+            b"    match i < total { true -> buf[i], false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"buf[i]",
+        ),
+        neg_case(
+            "guarded-order-transfer-mutated-upper-refused",
+            b"data Counts [copy] { written: u64; }\n"
+            b"machine fill(buf: @[u64]) -> Counts ensures result.written <= buf.length { Counts { written: buf.length } }\n"
+            b"machine bad(buf: @[u64], i: u64) -> u64 {\n"
+            b"    let c: Counts = fill(buf);\n"
+            b"    mutable total: u64 = c.written;\n"
+            b"    match i < total { true -> { total = 999u64; buf[i] }, false -> 0u64 }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"buf[i]",
+        ),
+        # 3. Positive-difference modus tollens negatives
+        neg_case(
+            "modus-tollens-diff-pos-not-strictly-below-refused",
+            b"machine part(first: u64, end: u64) -> u64 requires first <= end ensures result >= first && result <= end { first }\n"
+            b"machine bad(len: u64) -> u64 {\n"
+            b"    transition {\n"
+            b"        len == 0u64 -> 0u64,\n"
+            b"        _ -> {\n"
+            b"            let last: u64 = len - 1u64;\n"
+            b"            let start: u64 = part(0u64, len);\n"
+            b"            transition {\n"
+            b"                len - start >= 1u64 && start + 1u64 >= last -> 1u64,\n"
+            b"                _ -> start + 2u64\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"+ 2u64",
+        ),
+        neg_case(
+            "modus-tollens-diff-pos-ge2-not-entailed-refused",
+            b"machine part(first: u64, end: u64) -> u64 requires first <= end ensures result >= first && result <= end { first }\n"
+            b"machine bad(len: u64) -> u64 {\n"
+            b"    transition {\n"
+            b"        len == 0u64 -> 0u64,\n"
+            b"        _ -> {\n"
+            b"            let last: u64 = len - 1u64;\n"
+            b"            let start: u64 = part(0u64, last);\n"
+            b"            transition {\n"
+            b"                len - start >= 2u64 && start + 1u64 >= last -> 1u64,\n"
+            b"                _ -> start + 2u64\n"
+            b"            }\n"
+            b"        }\n"
+            b"    }\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"+ 2u64",
+        ),
+        # 4. Match-arm CrashTrap negatives
+        neg_case(
+            "match-arm-crash-missing-ceiling-refused",
+            b"public data Trap {}\n"
+            b"machine bad(cond: bool) {\n"
+            b"    match cond { true -> {}, false -> { crash Trap; } };\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"machine bad",
+        ),
+        neg_case(
+            "match-arm-crash-caller-missing-ceiling-refused",
+            b"public data Trap {}\n"
+            b"machine assert_true(cond: bool) crashes? Trap {\n"
+            b"    match cond { true -> {}, false -> { crash Trap; } };\n"
+            b"}\n"
+            b"machine caller() { assert_true(true); }\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"machine caller",
+        ),
+        neg_case(
+            "match-arm-crash-trailing-stmt-refused",
+            b"public data Trap {}\n"
+            b"machine bad(cond: bool) crashes? Trap {\n"
+            b"    mutable x: u64 = 0u64;\n"
+            b"    match cond { true -> {}, false -> { crash Trap; x = 1u64; } };\n"
+            b"}\n"
+            b"machine main() -> u8 { 42u8 }\n",
+            2,
+            b"crash Trap;",
+        ),
+    ]
+
+    return (
+        [
+            ("field-diff-call-and-modus-tollens-pos",
+             encode([("app", 1)], [], [(0, pos_field_diff_and_mt)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("guarded-order-transfer-and-arm-crash-ok",
+             encode([("app", 1)], [], [(0, pos_guarded_order_and_crash)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("match-arm-crash-fires-trap",
+             encode([("app", 1)], [], [(0, pos_arm_crash_fires)], 0, b"main", paths=["main.omg"])[0], -signal.SIGILL),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -27405,6 +27710,9 @@ if __name__ == "__main__":
     ss_pr132_pos, ss_pr132_neg = scalar_sentinel_ensures_offset_upper_and_weighted_triple_rank_cases()
     programs.extend(ss_pr132_pos)
     refusals.extend(ss_pr132_neg)
+    fd_pr133_pos, fd_pr133_neg = field_diff_call_guarded_order_modus_tollens_and_arm_crash_cases()
+    programs.extend(fd_pr133_pos)
+    refusals.extend(fd_pr133_neg)
     run_cases(__doc__, programs, refusals)
 
 

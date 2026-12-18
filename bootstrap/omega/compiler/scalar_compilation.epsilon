@@ -6354,8 +6354,36 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_crash(index: i32, state_index: i32, offset: i32, coordinate: i32) {
         transition offset + 1 == self.parser.machine_states[self.local_state_row(state_index)].statement_count {
             true -> check_crash_route(index, state_index, offset, coordinate)
+            _ -> check_match_arm_crash(index, state_index, offset, coordinate,
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + offset)
+        }
+    }
+    machine check_match_arm_crash(index: i32, state_index: i32, offset: i32, coordinate: i32, stmt: i32) {
+        transition self.enclosing_match_edges[stmt] != 0 {
+            true -> check_match_arm_crash_next(index, state_index, offset, coordinate, stmt + 1,
+                self.parser.statements[stmt + 1].kind)
             _ -> incomplete(4, coordinate)
         }
+    }
+    machine check_match_arm_crash_next(index: i32, state_index: i32, offset: i32, coordinate: i32,
+        next_stmt: i32, next_kind: OmegaStatementKind) {
+        transition next_kind {
+            OmegaStatementKind::MatchOtherwise -> retain_match_arm_trap(index, state_index, offset)
+            OmegaStatementKind::MatchEnd -> retain_match_arm_trap(index, state_index, offset)
+            OmegaStatementKind::ArmJoin -> retain_match_arm_trap(index, state_index, offset)
+            OmegaStatementKind::ArmResult -> check_match_arm_crash_result(index, state_index, offset, coordinate, next_stmt)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+    machine check_match_arm_crash_result(index: i32, state_index: i32, offset: i32, coordinate: i32, next_stmt: i32) {
+        transition self.parser.statements[next_stmt].item_index < 0 {
+            true -> retain_match_arm_trap(index, state_index, offset)
+            _ -> incomplete(4, coordinate)
+        }
+    }
+    machine retain_match_arm_trap(index: i32, state_index: i32, offset: i32) {
+        self.state_effects[state_index] = self.state_effects[state_index] | 2;
+        transition true { true -> next_statement(index, state_index, offset + 1) }
     }
     machine check_crash_route(index: i32, state_index: i32, offset: i32, coordinate: i32) {
         // An unconditional first operation in an unconstrained initial state
@@ -7293,6 +7321,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::ArmJoin -> emit_match_end(index, state_index, statement_offset, row.item_index)
             OmegaStatementKind::Call ->
                 emit_call_statement(index, state_index, statement_offset)
+            OmegaStatementKind::CrashTrap ->
+                emit_nonterminal_trap(index, state_index, statement_offset)
             OmegaStatementKind::Transition -> emit_statement_transition(index, state_index, statement_offset, statement)
             OmegaStatementKind::LocalData ->
                 emit_local(index, state_index, statement_offset)
@@ -7300,6 +7330,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
             OmegaStatementKind::Assignment ->
                 emit_assignment_statement(index, state_index, statement_offset)
             _ -> internal()
+        }
+    }
+    machine emit_nonterminal_trap(index: i32, state_index: i32, offset: i32) {
+        transition self.emit_trap() {
+            1 -> emit_statements(index, state_index, offset + 1)
+            _ -> emission_failure()
         }
     }
 
