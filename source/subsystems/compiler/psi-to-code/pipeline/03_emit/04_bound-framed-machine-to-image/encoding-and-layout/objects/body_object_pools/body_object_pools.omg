@@ -4,6 +4,7 @@
 
 public const POOL_ALIGNMENT: u64 = 16u64;
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
+public const MAX_NATIVE_CODE_LAYOUT_REGIONS: u64 = 0x0ffffffeu64;
 
 public const FIELDS_X86_REL32: u64 = 0u64;
 public const FIELDS_AARCH64_PAGE_ADDR: u64 = 1u64;
@@ -334,6 +335,346 @@ public machine pack_byte_literals(
     }
 }
 
+data BucketProbe [copy] {
+    found: bool;
+    exhausted: bool;
+    slot_position: u64;
+    entry_index: u64;
+}
+
+machine zero_u32_slice_loop(
+    dst: @mutable [u32],
+    index: u64
+)
+    requires index <= dst.length
+    terminates by dst.length - index
+{
+    match index >= dst.length {
+        true -> {},
+        false -> {
+            dst[index] = 0u32;
+            zero_u32_slice_loop(dst, index + 1u64)
+        }
+    }
+}
+
+machine hash_octets_loop(
+    src_bytes: @[u8],
+    start: u64,
+    len: u64,
+    index: u64,
+    acc: u64
+) -> u64
+    requires start <= src_bytes.length
+    requires len <= src_bytes.length - start
+    requires index <= len
+    requires acc <= 0xffffffffu64
+    terminates by len - index
+{
+    match index >= len {
+        true -> acc,
+        false -> {
+            let xored: u64 = (acc ^ (src_bytes[start + index] as u64)) & 0xffffffffu64;
+            let next: u64 = (xored * 16777619u64) & 0xffffffffu64;
+            hash_octets_loop(src_bytes, start, len, index + 1u64, next)
+        }
+    }
+}
+
+machine probe_literal_bucket(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    bucket_slots: @[u32],
+    entry_literals: @[u32],
+    entry_count: u64,
+    target_start: u64,
+    target_len: u64,
+    slot_position: u64,
+    probes_left: u64
+) -> BucketProbe
+    requires entry_count <= entry_literals.length
+    requires bucket_slots.length > 0u64
+    requires slot_position < bucket_slots.length
+    requires target_start <= src_bytes.length
+    requires target_len <= src_bytes.length - target_start
+    terminates by probes_left
+{
+    transition probes_left == 0u64 {
+        true -> BucketProbe {
+                found: false,
+                exhausted: true,
+                slot_position: 0u64,
+                entry_index: 0u64
+            },
+        false -> {
+            let encoded: u64 = bucket_slots[slot_position] as u64;
+            match encoded > 0u64 {
+                false -> BucketProbe {
+                        found: false,
+                        exhausted: false,
+                        slot_position: slot_position,
+                        entry_index: 0u64
+                    },
+                true -> {
+                    let entry_index: u64 = encoded - 1u64;
+                    let matched: bool = match entry_index < entry_count {
+                        false -> false,
+                        true -> {
+                            let prior_lit_idx: u64 = entry_literals[entry_index] as u64;
+                            match prior_lit_idx < literals.length {
+                                false -> false,
+                                true -> {
+                                    let prior: LiteralSpan = literals[prior_lit_idx];
+                                    match prior.len == target_len && prior.start <= src_bytes.length && prior.len <= src_bytes.length - prior.start {
+                                        false -> false,
+                                        true -> slice_eq_loop(src_bytes, prior.start, src_bytes, target_start, target_len, 0u64)
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    match matched {
+                        true -> BucketProbe {
+                                found: true,
+                                exhausted: false,
+                                slot_position: slot_position,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 == bucket_slots.length {
+                                true -> 0u64,
+                                false -> slot_position + 1u64
+                            };
+                            probe_literal_bucket(
+                                src_bytes,
+                                literals,
+                                bucket_slots,
+                                entry_literals,
+                                entry_count,
+                                target_start,
+                                target_len,
+                                next_slot,
+                                probes_left - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pack_literals_indexed_loop(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64],
+    bucket_slots: @mutable [u32],
+    entry_literals: @mutable [u32],
+    entry_offsets: @mutable [u64],
+    index: u64,
+    pool_len: u64,
+    entry_count: u64
+) -> PackResult
+    requires literals.length <= out_offsets.length
+    requires literals.length <= entry_literals.length
+    requires literals.length <= entry_offsets.length
+    requires literals.length <= 0xfffffffeu64
+    requires bucket_slots.length > 0u64
+    requires index <= literals.length
+    requires entry_count <= index
+    requires pool_len <= out_pool.length
+    requires text_offset <= 0xffffffffu64
+    requires out_pool.length <= 0xffffffffu64
+    terminates by literals.length - index
+{
+    match index >= literals.length {
+        true -> {
+            let min_len: u64 = match pool_len == 0u64 {
+                true -> 1u64,
+                false -> pool_len
+            };
+            let abs_end: u64 = next_multiple_of_pow2(text_offset + min_len, POOL_ALIGNMENT);
+            match abs_end >= text_offset {
+                false -> PackResult { ok: false, pool_len: 0u64 },
+                true -> {
+                    let final_len: u64 = abs_end - text_offset;
+                    match final_len <= out_pool.length && pool_len <= final_len {
+                        false -> PackResult { ok: false, pool_len: 0u64 },
+                        true -> {
+                            zero_bytes_loop(out_pool, pool_len, final_len);
+                            PackResult { ok: true, pool_len: final_len }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let lit: LiteralSpan = literals[index];
+            let lit_start: u64 = lit.start;
+            let lit_len: u64 = lit.len;
+            let lit_align: u64 = lit.alignment;
+            match lit_align > 0u64 && lit_align <= 16u64 && is_pow2_le_16(lit_align) && lit_start <= src_bytes.length && lit_len <= src_bytes.length - lit_start {
+                false -> PackResult { ok: false, pool_len: 0u64 },
+                true -> {
+                    let start_slot: u64 = hash_octets_loop(src_bytes, lit_start, lit_len, 0u64, 2166136261u64) % bucket_slots.length;
+                    let probe: BucketProbe = probe_literal_bucket(
+                        src_bytes,
+                        literals,
+                        @bucket_slots[..],
+                        @entry_literals[..],
+                        entry_count,
+                        lit_start,
+                        lit_len,
+                        start_slot,
+                        bucket_slots.length
+                    );
+                    match probe.exhausted {
+                        true -> PackResult { ok: false, pool_len: 0u64 },
+                        false ->
+                            match probe.found && probe.entry_index < entry_count {
+                                true -> {
+                                    let existing_off: u64 = entry_offsets[probe.entry_index];
+                                    let align_mask: u64 = lit_align - 1u64;
+                                    let aligned_ok: bool = existing_off <= 0xffffffffu64 && ((text_offset + existing_off) & align_mask) == 0u64;
+                                    match aligned_ok {
+                                        true -> {
+                                            out_offsets[index] = existing_off;
+                                            pack_literals_indexed_loop(
+                                                src_bytes,
+                                                literals,
+                                                text_offset,
+                                                out_pool,
+                                                out_offsets,
+                                                bucket_slots,
+                                                entry_literals,
+                                                entry_offsets,
+                                                index + 1u64,
+                                                pool_len,
+                                                entry_count
+                                            )
+                                        },
+                                        false -> {
+                                            let step: PackResult = pack_new_literal(
+                                                src_bytes,
+                                                lit_start,
+                                                lit_len,
+                                                lit_align,
+                                                text_offset,
+                                                out_pool,
+                                                out_offsets,
+                                                index,
+                                                pool_len
+                                            );
+                                            match step.ok && step.pool_len <= out_pool.length {
+                                                false -> PackResult { ok: false, pool_len: 0u64 },
+                                                true -> {
+                                                    entry_offsets[probe.entry_index] = out_offsets[index];
+                                                    pack_literals_indexed_loop(
+                                                        src_bytes,
+                                                        literals,
+                                                        text_offset,
+                                                        out_pool,
+                                                        out_offsets,
+                                                        bucket_slots,
+                                                        entry_literals,
+                                                        entry_offsets,
+                                                        index + 1u64,
+                                                        step.pool_len,
+                                                        entry_count
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match probe.slot_position < bucket_slots.length {
+                                        false -> PackResult { ok: false, pool_len: 0u64 },
+                                        true -> {
+                                            let step: PackResult = pack_new_literal(
+                                                src_bytes,
+                                                lit_start,
+                                                lit_len,
+                                                lit_align,
+                                                text_offset,
+                                                out_pool,
+                                                out_offsets,
+                                                index,
+                                                pool_len
+                                            );
+                                            match step.ok && step.pool_len <= out_pool.length {
+                                                false -> PackResult { ok: false, pool_len: 0u64 },
+                                                true -> {
+                                                    entry_literals[entry_count] = index as u32;
+                                                    entry_offsets[entry_count] = out_offsets[index];
+                                                    bucket_slots[probe.slot_position] = (entry_count + 1u64) as u32;
+                                                    pack_literals_indexed_loop(
+                                                        src_bytes,
+                                                        literals,
+                                                        text_offset,
+                                                        out_pool,
+                                                        out_offsets,
+                                                        bucket_slots,
+                                                        entry_literals,
+                                                        entry_offsets,
+                                                        index + 1u64,
+                                                        step.pool_len,
+                                                        entry_count + 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pack_byte_literals_indexed(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64],
+    bucket_slots: @mutable [u32],
+    entry_literals: @mutable [u32],
+    entry_offsets: @mutable [u64]
+) -> PackResult {
+    match literals.length <= out_offsets.length && literals.length <= entry_literals.length && literals.length <= entry_offsets.length && literals.length <= 0xfffffffeu64
+            && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 && validate_literals_loop(src_bytes, literals, 0u64) {
+        false -> PackResult { ok: false, pool_len: 0u64 },
+        true ->
+            match literals.length == 0u64 {
+                true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64),
+                false ->
+                    match bucket_slots.length == 0u64 {
+                        true -> PackResult { ok: false, pool_len: 0u64 },
+                        false -> {
+                            zero_u32_slice_loop(bucket_slots, 0u64);
+                            pack_literals_indexed_loop(
+                                src_bytes,
+                                literals,
+                                text_offset,
+                                out_pool,
+                                out_offsets,
+                                bucket_slots,
+                                entry_literals,
+                                entry_offsets,
+                                0u64,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+            }
+    }
+}
+
 public machine emit_image_address_relocations(
     fields_kind: u64,
     patch_offset: u64,
@@ -441,7 +782,7 @@ public machine encode_native_code_layout_metadata(
     out: @mutable [u8],
     data_offset: u64
 ) -> u64 {
-    match region_lengths.length <= 64u64 && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
+    match region_lengths.length <= MAX_NATIVE_CODE_LAYOUT_REGIONS && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
         false -> 0u64,
         true -> {
             let byte_count: u64 = 24u64 + (region_lengths.length << 4u64);

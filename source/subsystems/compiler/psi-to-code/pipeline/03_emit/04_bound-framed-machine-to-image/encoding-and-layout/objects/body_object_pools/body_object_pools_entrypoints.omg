@@ -21,6 +21,19 @@ public machine encode_native_code_layout_metadata(
     |bop|::encode_native_code_layout_metadata(region_lengths, out, data_offset)
 }
 
+public machine pack_byte_literals_indexed(
+    src_bytes: @[u8],
+    literals: @[|bop|::LiteralSpan],
+    text_offset: u64,
+    out_pool: @mutable [u8],
+    out_offsets: @mutable [u64],
+    bucket_slots: @mutable [u32],
+    entry_literals: @mutable [u32],
+    entry_offsets: @mutable [u64]
+) -> |bop|::PackResult {
+    |bop|::pack_byte_literals_indexed(src_bytes, literals, text_offset, out_pool, out_offsets, bucket_slots, entry_literals, entry_offsets)
+}
+
 public machine find_object_function(
     functions: @[|di|::FunctionLocationRow],
     machine_id: u64
