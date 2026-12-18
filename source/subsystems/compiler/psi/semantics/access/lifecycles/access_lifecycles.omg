@@ -68,10 +68,10 @@ public data TargetRealizationRow [copy] {
     byte_alignment: u64;
 }
 
-data VcFrame [copy] {
+public data VcFrame [copy] {
+    node_pos: u64;
     idx: u64;
     end: u64;
-    active_mask: u64;
 }
 
 machine plan_key_lt(
@@ -224,27 +224,67 @@ machine bsearch_vc_type(
     }
 }
 
-machine bit_is_set(
-    mask: u64,
-    pos: u64
-) -> bool
-    requires pos < 64u64
+const VC_MARK_WHITE: u8 = 0u8;
+const VC_MARK_GRAY: u8 = 1u8;
+const VC_MARK_BLACK: u8 = 2u8;
+const MAX_VC_BUDGET_COMPONENT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
+
+machine clear_vc_marks(
+    marks: @mutable [u8],
+    count: u64,
+    idx: u64
+)
+    requires count <= marks.length && idx <= count
+    terminates by count - idx
 {
-    ((mask >> pos) & 1u64) == 1u64
+    transition idx < count {
+        false -> {},
+        true -> {
+            marks[idx] = VC_MARK_WHITE;
+            clear_vc_marks(marks, count, idx + 1u64)
+        }
+    }
 }
 
-// Tail-recursive explicit-stack DFS mirroring `validate_access_view_content` with leaf fast-path.
-machine view_content_loop(
+machine sum_vc_record_fields(
+    types: @[ViewContentTypeRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= types.length && acc <= MAX_VC_BUDGET_COMPONENT
+    ensures result <= MAX_VC_BUDGET_COMPONENT
+    terminates by types.length - idx
+{
+    transition idx < types.length {
+        false -> acc,
+        true -> {
+            let row: ViewContentTypeRow = types[idx];
+            let add: u64 = match row.shape == VC_SHAPE_RECORD {
+                true -> row.fields_len,
+                false -> 0u64
+            };
+            transition add <= MAX_VC_BUDGET_COMPONENT - acc {
+                true -> sum_vc_record_fields(types, idx + 1u64, acc + add),
+                false -> MAX_VC_BUDGET_COMPONENT
+            }
+        }
+    }
+}
+
+// Tail-recursive 3-color explicit-stack DFS mirroring `validate_access_view_content`.
+// Memoizing completed (BLACK) nodes avoids exponential O(2^V) blowup on shared DAGs
+// while detecting all cycles via GRAY active-path marks in O((V + E) log V) time.
+machine view_content_loop_3color(
     types: @[ViewContentTypeRow],
     fields: @[ViewContentFieldRow],
     stack: @mutable [VcFrame],
+    marks: @mutable [u8],
     sp: u64,
     has_pending: bool,
     pending_id: u32,
-    pending_mask: u64,
     budget: u64
 ) -> u8
-    requires sp <= stack.length
+    requires sp <= stack.length && types.length <= marks.length
     terminates by budget
 {
     transition budget == 0u64 {
@@ -256,11 +296,12 @@ machine view_content_loop(
                     transition pos < types.length {
                         false -> VC_ERR_MISSING,
                         true -> {
-                            transition pos >= 64u64 {
+                            let color: u8 = marks[pos];
+                            transition color == VC_MARK_GRAY {
                                 true -> VC_ERR_CYCLE,
                                 false -> {
-                                    transition bit_is_set(pending_mask, pos) {
-                                        true -> VC_ERR_CYCLE,
+                                    transition color == VC_MARK_BLACK {
+                                        true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
                                             let row: ViewContentTypeRow = types[pos];
                                             let invalid_custody: bool = row.is_linear || row.owns_linear_claim || row.has_quotient_carrier || row.has_scalar_restriction;
@@ -268,19 +309,30 @@ machine view_content_loop(
                                                 true -> VC_ERR_CUSTODY,
                                                 false -> {
                                                     transition row.shape {
-                                                        0u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                                        0u8 -> {
+                                                            marks[pos] = VC_MARK_BLACK;
+                                                            view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64)
+                                                        },
                                                         1u8 -> VC_ERR_SCALAR,
-                                                        2u8 ->
-                                                            view_content_loop(
-                                                                types,
-                                                                fields,
-                                                                stack,
-                                                                sp,
-                                                                true,
-                                                                row.element_type,
-                                                                pending_mask | (1u64 << pos),
-                                                                budget - 1u64
-                                                            ),
+                                                        2u8 -> {
+                                                            transition sp < stack.length {
+                                                                false -> VC_ERR_CYCLE,
+                                                                true -> {
+                                                                    marks[pos] = VC_MARK_GRAY;
+                                                                    stack[sp] = VcFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                                                                    view_content_loop_3color(
+                                                                        types,
+                                                                        fields,
+                                                                        stack,
+                                                                        marks,
+                                                                        sp + 1u64,
+                                                                        true,
+                                                                        row.element_type,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
                                                         3u8 -> {
                                                             transition row.fields_start <= fields.length {
                                                                 false -> VC_ERR_MISSING,
@@ -289,34 +341,37 @@ machine view_content_loop(
                                                                         false -> VC_ERR_MISSING,
                                                                         true -> {
                                                                             transition row.fields_len == 0u64 {
-                                                                                true ->
-                                                                                    view_content_loop(
+                                                                                true -> {
+                                                                                    marks[pos] = VC_MARK_BLACK;
+                                                                                    view_content_loop_3color(
                                                                                         types,
                                                                                         fields,
                                                                                         stack,
+                                                                                        marks,
                                                                                         sp,
                                                                                         false,
                                                                                         0u32,
-                                                                                        0u64,
                                                                                         budget - 1u64
-                                                                                    ),
+                                                                                    )
+                                                                                },
                                                                                 false -> {
                                                                                     transition sp < stack.length {
                                                                                         false -> VC_ERR_CYCLE,
                                                                                         true -> {
+                                                                                            marks[pos] = VC_MARK_GRAY;
                                                                                             stack[sp] = VcFrame {
+                                                                                                node_pos: pos,
                                                                                                 idx: row.fields_start,
-                                                                                                end: row.fields_start + row.fields_len,
-                                                                                                active_mask: pending_mask | (1u64 << pos)
+                                                                                                end: row.fields_start + row.fields_len
                                                                                             };
-                                                                                            view_content_loop(
+                                                                                            view_content_loop_3color(
                                                                                                 types,
                                                                                                 fields,
                                                                                                 stack,
+                                                                                                marks,
                                                                                                 sp + 1u64,
                                                                                                 false,
                                                                                                 0u32,
-                                                                                                0u64,
                                                                                                 budget - 1u64
                                                                                             )
                                                                                         }
@@ -346,17 +401,25 @@ machine view_content_loop(
                             let top: u64 = sp - 1u64;
                             let fr: VcFrame = stack[top];
                             transition fr.idx < fr.end && fr.idx < fields.length {
-                                false -> view_content_loop(types, fields, stack, top, false, 0u32, 0u64, budget - 1u64),
+                                false -> {
+                                    match fr.node_pos < types.length {
+                                        true -> {
+                                            marks[fr.node_pos] = VC_MARK_BLACK;
+                                        },
+                                        false -> {}
+                                    };
+                                    view_content_loop_3color(types, fields, stack, marks, top, false, 0u32, budget - 1u64)
+                                },
                                 true -> {
                                     let f: ViewContentFieldRow = fields[fr.idx];
-                                    stack[top] = VcFrame { idx: fr.idx + 1u64, end: fr.end, active_mask: fr.active_mask };
+                                    stack[top] = VcFrame { node_pos: fr.node_pos, idx: fr.idx + 1u64, end: fr.end };
                                     transition f.is_erased {
-                                        true -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
+                                        true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
                                             transition f.field_kind {
-                                                0u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
-                                                1u8 -> view_content_loop(types, fields, stack, sp, false, 0u32, 0u64, budget - 1u64),
-                                                2u8 -> view_content_loop(types, fields, stack, sp, true, f.nested_type, fr.active_mask, budget - 1u64),
+                                                0u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
+                                                1u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
+                                                2u8 -> view_content_loop_3color(types, fields, stack, marks, sp, true, f.nested_type, budget - 1u64),
                                                 _ -> VC_ERR_FIELD
                                             }
                                         }
@@ -395,36 +458,41 @@ machine vc_types_strictly_sorted_loop(
     }
 }
 
+/// Unbounded caller-scratch 3-color DFS variant of `validate_access_view_content`:
+/// lifts the 64-type active-mask limit, 16-frame stack limit, and 4096-step
+/// exponential-DAG budget ceiling. Requires `marks.length >= types.length` and
+/// fails closed (`VC_ERR_CYCLE`) if `marks` or `stack` is undersized.
+public machine validate_access_view_content_with_scratch(
+    types: @[ViewContentTypeRow],
+    fields: @[ViewContentFieldRow],
+    schema_id: u32,
+    stack: @mutable [VcFrame],
+    marks: @mutable [u8]
+) -> u8 {
+    transition vc_types_strictly_sorted_loop(types, 0u64) {
+        false -> VC_ERR_MISSING,
+        true -> {
+            transition types.length <= marks.length && types.length <= MAX_VC_BUDGET_COMPONENT {
+                false -> VC_ERR_CYCLE,
+                true -> {
+                    clear_vc_marks(marks, types.length, 0u64);
+                    let total_fields: u64 = sum_vc_record_fields(types, 0u64, 0u64);
+                    let budget: u64 = 3u64 * types.length + 2u64 * total_fields + 2u64;
+                    view_content_loop_3color(types, fields, stack, marks, 0u64, true, schema_id, budget)
+                }
+            }
+        }
+    }
+}
+
 public machine validate_access_view_content(
     types: @[ViewContentTypeRow],
     fields: @[ViewContentFieldRow],
     schema_id: u32
 ) -> u8 {
-    transition vc_types_strictly_sorted_loop(types, 0u64) {
-        false -> VC_ERR_MISSING,
-        true -> {
-            let empty: VcFrame = VcFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-            mutable stack: [VcFrame; 16] = [
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty,
-                empty
-            ];
-            view_content_loop(types, fields, @mutable stack[..], 0u64, true, schema_id, 0u64, 4096u64)
-        }
-    }
+    mutable stack: [VcFrame; 64];
+    mutable marks: [u8; 64];
+    validate_access_view_content_with_scratch(types, fields, schema_id, @mutable stack[..], @mutable marks[..])
 }
 
 machine domain_exists_unique_step(
