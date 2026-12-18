@@ -1008,7 +1008,8 @@ pub(super) fn carrier_domain<'a>(
                 {
                     return None;
                 }
-                (declared == name || context.resolved.domain_named(*symbol, name)).then_some(domain)
+                (*declared == name || context.resolved.domain_named(*symbol, name))
+                    .then_some(domain)
             });
         if let Some(domain) = matches.next() {
             return matches.next().is_none().then_some(domain);

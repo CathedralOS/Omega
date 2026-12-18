@@ -3,7 +3,7 @@
 //! All symbol, specialization, record, type, and machine lookups use flat dense `Vec`
 //! tables indexed by 1-based `u32` IDs (zero `HashMap`/`BTreeMap`).
 
-use arena::IdTable;
+use arena::{FlatFnvMap, FlatStrFnvMap, IdTable, fnv1a_mix_u32, fnv1a_mix_u64};
 use prepared_source::side_table::{
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, SpecId,
 };
@@ -355,14 +355,65 @@ struct DataInstanceEntry {
     record: StructuralTypeId,
 }
 
-/// Flat CSR storage for materialized generic data instances.
+fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
+    match arg {
+        CanonicalGenericArg::ValueIndex => fnv1a_mix_u32(hash, 1),
+        CanonicalGenericArg::Raw(raw) => fnv1a_mix_u32(fnv1a_mix_u32(hash, 2), *raw),
+        CanonicalGenericArg::ConstU64(value) => fnv1a_mix_u64(fnv1a_mix_u32(hash, 3), *value),
+        CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
+            hash = fnv1a_mix_u32(fnv1a_mix_u32(hash, 4), *owner_symbol);
+            hash = fnv1a_mix_u32(hash, args.len() as u32);
+            for nested in args {
+                hash = hash_canonical_generic_arg(hash, nested);
+            }
+            hash
+        }
+    }
+}
+
+fn hash_owner_args(owner: u32, args: &[CanonicalGenericArg]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut hash = fnv1a_mix_u32(fnv1a_mix_u32(OFFSET, owner), args.len() as u32);
+    for arg in args {
+        hash = hash_canonical_generic_arg(hash, arg);
+    }
+    hash
+}
+
+/// Flat CSR storage for materialized generic data instances with O(1) FNV-1a indices.
 #[derive(Debug, Default)]
 struct DataInstanceTable {
     entries: Vec<DataInstanceEntry>,
     args: Vec<CanonicalGenericArg>,
+    by_record: FlatFnvMap<u64, usize>,
+    /// Power-of-two open-addressed probe table storing `entry_index + 1`, or `0` for empty.
+    owner_args_buckets: Vec<u32>,
 }
 
 impl DataInstanceTable {
+    fn grow_owner_args_buckets(&mut self) {
+        let new_len = if self.owner_args_buckets.is_empty() {
+            16
+        } else {
+            self.owner_args_buckets
+                .len()
+                .checked_mul(2)
+                .expect("data instance FNV bucket overflow")
+        };
+        let mut buckets = vec![0u32; new_len];
+        let mask = new_len - 1;
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            let start = entry.args_start as usize;
+            let entry_args = &self.args[start..start + entry.args_len as usize];
+            let mut slot = (hash_owner_args(entry.owner, entry_args) as usize) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (entry_index + 1) as u32;
+        }
+        self.owner_args_buckets = buckets;
+    }
+
     fn push(
         &mut self,
         owner: u32,
@@ -373,12 +424,29 @@ impl DataInstanceTable {
         self.args.extend(args);
         let len = u32::try_from(self.args.len() - start as usize)
             .expect("data instance arg span overflow");
+        let entry_index = self.entries.len();
         self.entries.push(DataInstanceEntry {
             owner,
             args_start: start,
             args_len: len,
             record,
         });
+        if !self.by_record.contains_key(record.get()) {
+            self.by_record.insert(record.get(), entry_index);
+        }
+        if self.owner_args_buckets.is_empty()
+            || self.entries.len() * 2 > self.owner_args_buckets.len()
+        {
+            self.grow_owner_args_buckets();
+        } else {
+            let mask = self.owner_args_buckets.len() - 1;
+            let entry_args = &self.args[start as usize..start as usize + len as usize];
+            let mut slot = (hash_owner_args(owner, entry_args) as usize) & mask;
+            while self.owner_args_buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.owner_args_buckets[slot] = (entry_index + 1) as u32;
+        }
     }
 
     fn entry_args(&self, entry: &DataInstanceEntry) -> &[CanonicalGenericArg] {
@@ -391,17 +459,28 @@ impl DataInstanceTable {
         owner: u32,
         args: &[CanonicalGenericArg],
     ) -> Option<StructuralTypeId> {
-        self.entries
-            .iter()
-            .find(|entry| entry.owner == owner && self.entry_args(entry) == args)
-            .map(|entry| entry.record)
+        if self.owner_args_buckets.is_empty() {
+            return None;
+        }
+        let mask = self.owner_args_buckets.len() - 1;
+        let mut slot = (hash_owner_args(owner, args) as usize) & mask;
+        loop {
+            let encoded = self.owner_args_buckets[slot];
+            if encoded == 0 {
+                return None;
+            }
+            let entry = &self.entries[(encoded - 1) as usize];
+            if entry.owner == owner && self.entry_args(entry) == args {
+                return Some(entry.record);
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     fn find_by_record(&self, record: StructuralTypeId) -> Option<(u32, &[CanonicalGenericArg])> {
-        self.entries
-            .iter()
-            .find(|entry| entry.record == record)
-            .map(|entry| (entry.owner, self.entry_args(entry)))
+        let &entry_index = self.by_record.get(record.get())?;
+        let entry = &self.entries[entry_index];
+        Some((entry.owner, self.entry_args(entry)))
     }
 
     fn iter_owner_records(&self) -> impl Iterator<Item = (u32, StructuralTypeId)> + '_ {
@@ -546,22 +625,22 @@ pub(crate) struct SideTableContext<'a> {
     symbol_to_record: Vec<Option<StructuralTypeId>>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to monomorphic `MachineId`.
     symbol_to_machine: Vec<Option<MachineId>>,
-    conformance_method_symbol_to_machine: Vec<(u32, MachineId)>,
+    conformance_method_symbol_to_machine: FlatFnvMap<u32, MachineId>,
     /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to `BoundaryMachineId`.
     symbol_to_boundary: Vec<Option<BoundaryMachineId>>,
-    /// Flat lookup from `PreparedCallTarget::Boundary { application_id }` to `BoundaryMachineId`.
-    application_to_boundary: Vec<(u32, BoundaryMachineId)>,
-    /// Flat lookup from `PreparedCallTarget::Selection { request_id }` to resolved target.
-    selection_to_call: Vec<(u32, ResolvedSideTableCall)>,
+    /// Flat FNV-1a lookup from `PreparedCallTarget::Boundary { application_id }` to `BoundaryMachineId`.
+    application_to_boundary: FlatFnvMap<u32, BoundaryMachineId>,
+    /// Flat FNV-1a lookup from `PreparedCallTarget::Selection { request_id }` to resolved target.
+    selection_to_call: FlatFnvMap<u32, ResolvedSideTableCall>,
     /// Dense map from 1-based `TypeId` (`type_id - 1`) to `CallableContractId`.
     type_to_callable_contract: Vec<Option<CallableContractId>>,
-    /// Flat lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
-    machine_to_descriptor: Vec<(MachineId, CallableContractId, MachineDescriptorId)>,
-    /// Flat lookup from `CallableContractId` to its authored `StateSignatureHandle`.
-    pub(super) contract_signatures:
-        Vec<(CallableContractId, syntax_trees::item::StateSignatureHandle)>,
+    /// Flat FNV-1a lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
+    machine_to_descriptor: FlatFnvMap<(u64, u64), MachineDescriptorId>,
+    /// Flat FNV-1a lookup from `CallableContractId` to its authored `StateSignatureHandle`.
+    pub(super) contract_signatures: FlatFnvMap<u64, syntax_trees::item::StateSignatureHandle>,
     /// Each member of a source overload set shares its declared group symbol.
     boundary_groups: Vec<(BoundaryMachineId, SymbolId)>,
+    boundary_group_by_id: FlatFnvMap<u64, SymbolId>,
     pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
     /// Installed requests never participate in name or overload fallback.
     pub(super) build_requests: Vec<(BoundaryMachineId, SymbolId, BuildRequestOperation)>,
@@ -602,7 +681,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
     shared_byte_view_record: Option<StructuralTypeId>,
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
-    pub(super) domain_items: Vec<(u32, String, ItemHandle)>,
+    pub(super) domain_items: Vec<(u32, &'a str, ItemHandle)>,
+    domain_name_by_symbol: FlatFnvMap<u32, &'a str>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
     nominal_indices: NominalIndexTable,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
@@ -616,8 +696,8 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
-    /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
-    const_items: Vec<(String, ItemHandle)>,
+    /// Flat FNV-1a lookup from `Item::Const` name to unique `ItemHandle` (`None` = ambiguous).
+    const_items: FlatStrFnvMap<'a, Option<ItemHandle>>,
     /// Active data applications use the same keys as completed layouts.
     active_layouts: ActiveLayoutStack,
     /// Enclosing specialization type arguments for each active data materialization,
@@ -714,14 +794,15 @@ impl<'a> SideTableContext<'a> {
             defaults: &[],
             symbol_to_record: vec![None; initial_symbol_capacity],
             symbol_to_machine: vec![None; initial_symbol_capacity],
-            conformance_method_symbol_to_machine: Vec::new(),
+            conformance_method_symbol_to_machine: FlatFnvMap::new(),
             symbol_to_boundary: vec![None; initial_symbol_capacity],
-            application_to_boundary: Vec::new(),
-            selection_to_call: Vec::new(),
+            application_to_boundary: FlatFnvMap::new(),
+            selection_to_call: FlatFnvMap::new(),
             type_to_callable_contract: vec![None; initial_type_capacity],
-            machine_to_descriptor: Vec::new(),
-            contract_signatures: Vec::new(),
+            machine_to_descriptor: FlatFnvMap::new(),
+            contract_signatures: FlatFnvMap::new(),
             boundary_groups: Vec::new(),
+            boundary_group_by_id: FlatFnvMap::new(),
             lowered_requirements: Vec::new(),
             build_requests: Vec::new(),
             build_protocols: Vec::new(),
@@ -739,6 +820,7 @@ impl<'a> SideTableContext<'a> {
             scalar_element_records: Vec::new(),
             shared_byte_view_record: None,
             domain_items: Vec::new(),
+            domain_name_by_symbol: FlatFnvMap::new(),
             nominal: Vec::new(),
             nominal_indices: NominalIndexTable::default(),
             boundary_method: None,
@@ -748,7 +830,7 @@ impl<'a> SideTableContext<'a> {
             content_projectors: Vec::new(),
             sources: None,
             views: Vec::new(),
-            const_items: Vec::new(),
+            const_items: FlatStrFnvMap::new(),
             active_layouts: ActiveLayoutStack::default(),
             outer_spec_type_args: OuterSpecTypeArgsStack::default(),
             expanding_aliases: Vec::new(),
@@ -1592,16 +1674,8 @@ impl<'a> SideTableContext<'a> {
 
     pub(crate) fn bind_symbol_machine(&mut self, symbol_id: u32, machine_id: MachineId) {
         if prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some() {
-            if let Some(entry) = self
-                .conformance_method_symbol_to_machine
-                .iter_mut()
-                .find(|(existing_symbol, _)| *existing_symbol == symbol_id)
-            {
-                entry.1 = machine_id;
-            } else {
-                self.conformance_method_symbol_to_machine
-                    .push((symbol_id, machine_id));
-            }
+            self.conformance_method_symbol_to_machine
+                .insert(symbol_id, machine_id);
             return;
         }
         if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
@@ -1701,13 +1775,19 @@ impl<'a> SideTableContext<'a> {
         if let Some(slot_index) = self.ensure_symbol_slot(symbol_id) {
             self.symbol_to_boundary[slot_index] = Some(boundary_id);
         }
-        if let Some(app_id) = application_id {
-            self.application_to_boundary.push((app_id, boundary_id));
+        if let Some(app_id) = application_id
+            && !self.application_to_boundary.contains_key(app_id)
+        {
+            self.application_to_boundary.insert(app_id, boundary_id);
         }
         if let Some(member) = SymbolId::new(symbol_id)
             && let Some(overload) = self.resolved.machine_overload(member)
         {
             self.boundary_groups.push((boundary_id, overload.group));
+            if !self.boundary_group_by_id.contains_key(boundary_id.get()) {
+                self.boundary_group_by_id
+                    .insert(boundary_id.get(), overload.group);
+            }
         }
         boundary_id
     }
@@ -2167,8 +2247,8 @@ impl<'a> SideTableContext<'a> {
         application_id: u32,
     ) -> Option<BoundaryMachineId> {
         self.application_to_boundary
-            .iter()
-            .find_map(|&(app_id, boundary_id)| (app_id == application_id).then_some(boundary_id))
+            .get(application_id)
+            .copied()
             // Stage 04 also records the callee symbol for a bodyless machine.
             // A symbol's numeric value grants no access to a boundary row.
             .or_else(|| self.boundary_for_symbol(application_id))
@@ -2202,10 +2282,7 @@ impl<'a> SideTableContext<'a> {
         if row.signature.result == Some(target_result) {
             return Some(current);
         }
-        let group = self
-            .boundary_groups
-            .iter()
-            .find_map(|&(candidate, group)| (candidate == current).then_some(group))?;
+        let group = self.boundary_group_by_id.get(current.get()).copied()?;
         let mut siblings = self
             .boundary_groups
             .iter()
@@ -2574,12 +2651,9 @@ impl<'a> SideTableContext<'a> {
         application: String,
         requirement: Option<String>,
     ) -> MachineDescriptorId {
-        if let Some(&(_, _, existing)) =
-            self.machine_to_descriptor
-                .iter()
-                .find(|&&(entry_machine, entry_contract, _)| {
-                    entry_machine == machine && entry_contract == contract
-                })
+        if let Some(&existing) = self
+            .machine_to_descriptor
+            .get((machine.get(), contract.get()))
         {
             return existing;
         }
@@ -2603,7 +2677,7 @@ impl<'a> SideTableContext<'a> {
             },
         );
         self.machine_to_descriptor
-            .push((machine, contract, descriptor));
+            .insert((machine.get(), contract.get()), descriptor);
         descriptor
     }
 
@@ -2742,11 +2816,7 @@ impl<'a> SideTableContext<'a> {
                     }
                 }
                 PreparedCallTarget::Selection { request_id } => {
-                    if let Some(&(_, resolved)) = self
-                        .selection_to_call
-                        .iter()
-                        .find(|&&(id, _)| id == request_id)
-                    {
+                    if let Some(&resolved) = self.selection_to_call.get(request_id) {
                         return Some(resolved);
                     }
                 }
@@ -2818,9 +2888,8 @@ impl<'a> SideTableContext<'a> {
         if prepared_source::side_table::decode_conformance_method_symbol(symbol_id).is_some() {
             return self
                 .conformance_method_symbol_to_machine
-                .iter()
-                .find(|&&(existing_symbol, _)| existing_symbol == symbol_id)
-                .map(|&(_, machine_id)| machine_id);
+                .get(symbol_id)
+                .copied();
         }
         self.symbol_to_machine
             .get((symbol_id - 1) as usize)
@@ -3062,32 +3131,33 @@ impl<'a> SideTableContext<'a> {
             .map(TypeId::from_zero_based)
     }
 
-    pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: String, item_handle: ItemHandle) {
+    pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: &'a str, item_handle: ItemHandle) {
         self.domain_items.push((symbol_id, name, item_handle));
+        if symbol_id != 0 && !self.domain_name_by_symbol.contains_key(symbol_id) {
+            self.domain_name_by_symbol.insert(symbol_id, name);
+        }
     }
 
-    pub(crate) fn bind_const_item(&mut self, name: String, item_handle: ItemHandle) {
-        self.const_items.push((name, item_handle));
+    pub(crate) fn bind_const_item(&mut self, name: &'a str, item_handle: ItemHandle) {
+        match self.const_items.get_mut(0, name) {
+            None => {
+                self.const_items.insert(0, name, Some(item_handle));
+            }
+            Some(slot) => {
+                *slot = None;
+            }
+        }
     }
 
     pub(crate) fn const_item_by_name(&self, name: &str) -> Option<ItemHandle> {
-        let mut matches = self
-            .const_items
-            .iter()
-            .filter(|(declared, _)| declared == name);
-        let handle = matches.next()?.1;
-        matches.next().is_none().then_some(handle)
+        self.const_items.get(0, name).copied().flatten()
     }
 
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
         if symbol_id == 0 {
             return None;
         }
-        self.domain_items
-            .iter()
-            .find_map(|(entry_symbol, name, _)| {
-                (*entry_symbol == symbol_id).then_some(name.as_str())
-            })
+        self.domain_name_by_symbol.get(symbol_id).copied()
     }
 
     pub(crate) fn format_domain_set(
@@ -3231,7 +3301,7 @@ impl<'a> SideTableContext<'a> {
             .domain_items
             .iter()
             .filter_map(|(symbol, declared, handle)| {
-                if declared != name && !self.resolved.domain_named(*symbol, name) {
+                if *declared != name && !self.resolved.domain_named(*symbol, name) {
                     return None;
                 }
                 let Item::Domain(definition) = self.syntax.items.item(*handle) else {
@@ -5008,8 +5078,11 @@ impl<'a> SideTableContext<'a> {
             contract_sig,
             requires_origins,
         );
-        if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
-            self.contract_signatures.push((contract_id, sig_handle));
+        if let Some(sig_handle) = self.callable_signature_for_type(type_id)
+            && !self.contract_signatures.contains_key(contract_id.get())
+        {
+            self.contract_signatures
+                .insert(contract_id.get(), sig_handle);
         }
         if !lifetime_inputs.is_empty() {
             self.callables

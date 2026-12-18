@@ -82,3 +82,9 @@ pub use id_table::{IdSet, IdTable, IdTableBuildError, NonDenseIdentities, Numeri
 
 mod normalized_set;
 pub use normalized_set::NormalizedIdentitySet;
+
+mod fnv_table;
+pub use fnv_table::{
+    FlatFnvMap, FlatStrFnvMap, FnvKey, fnv1a_hash_bytes, fnv1a_hash_scoped_str, fnv1a_mix_bytes,
+    fnv1a_mix_u32, fnv1a_mix_u64,
+};

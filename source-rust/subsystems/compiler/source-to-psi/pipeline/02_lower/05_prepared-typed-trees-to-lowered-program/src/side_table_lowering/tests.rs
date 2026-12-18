@@ -8189,7 +8189,7 @@ fn qualify_resolves_module_qualified_domain_constraint_twins() {
 
     let mut ctx = super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
     ctx.bind_symbol_item(domain_sym.raw(), domain_item);
-    ctx.bind_domain(domain_sym.raw(), "Small".to_owned(), domain_item);
+    ctx.bind_domain(domain_sym.raw(), "Small", domain_item);
 
     // Positive twin: `constraint_definition` resolves `|mod_alias|::Small` via Stage 02 symbol.
     assert!(
