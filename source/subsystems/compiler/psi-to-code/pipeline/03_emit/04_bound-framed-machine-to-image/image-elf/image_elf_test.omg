@@ -2416,3 +2416,228 @@ public machine test_wired_all_image_elf_entrypoints(
     require_ok(|iee|::elf_valid_version_name(@ver_strings[..], good_span));
     require_ok(!|iee|::elf_valid_version_name(@ver_strings[..], bad_span));
 }
+
+machine fill_version_dynstr_objs(
+    buf: @mutable [u8],
+    o: u64
+)
+    requires buf.length == 97u64 && o <= 4u64
+    terminates by 4u64 - o
+{
+    transition o == 4u64 {
+        true -> {},
+        false -> {
+            let base: u64 = 1u64 + o * 8u64;
+            buf[base] = 108u8;
+            buf[base + 1u64] = 105u8;
+            buf[base + 2u64] = 98u8;
+            buf[base + 3u64] = (48u64 + o) as u8;
+            buf[base + 4u64] = 46u8;
+            buf[base + 5u64] = 115u8;
+            buf[base + 6u64] = 111u8;
+            buf[base + 7u64] = 0u8;
+            fill_version_dynstr_objs(buf, o + 1u64)
+        }
+    }
+}
+
+machine fill_version_dynstr_vers(
+    buf: @mutable [u8],
+    v: u64
+)
+    requires buf.length == 97u64 && v <= 16u64
+    terminates by 16u64 - v
+{
+    transition v == 16u64 {
+        true -> {},
+        false -> {
+            let base: u64 = 33u64 + v * 4u64;
+            buf[base] = 86u8;
+            buf[base + 1u64] = (48u64 + (v / 10u64)) as u8;
+            buf[base + 2u64] = (48u64 + (v % 10u64)) as u8;
+            buf[base + 3u64] = 0u8;
+            fill_version_dynstr_vers(buf, v + 1u64)
+        }
+    }
+}
+
+machine fill_rev128_version_requests(
+    reqs: @mutable [|imp|::ElfImportRequest],
+    i: u64
+)
+    requires reqs.length == 128u64 && i <= 128u64
+    terminates by 128u64 - i
+{
+    transition i == 128u64 {
+        true -> {},
+        false -> {
+            let k: u64 = 63u64 - (i % 64u64);
+            let o: u64 = k / 16u64;
+            let v: u64 = k % 16u64;
+            reqs[i] = |imp|::ElfImportRequest {
+                object: |dt|::NameSpan { start: 1u64 + o * 8u64, len: 7u64 },
+                version: |dt|::NameSpan { start: 33u64 + v * 4u64, len: 3u64 },
+                ..
+            };
+            fill_rev128_version_requests(reqs, i + 1u64)
+        }
+    }
+}
+
+machine fill_asc64_version_requests(
+    reqs: @mutable [|imp|::ElfImportRequest],
+    i: u64
+)
+    requires reqs.length == 64u64 && i <= 64u64
+    terminates by 64u64 - i
+{
+    transition i == 64u64 {
+        true -> {},
+        false -> {
+            let o: u64 = i / 16u64;
+            let v: u64 = i % 16u64;
+            reqs[i] = |imp|::ElfImportRequest {
+                object: |dt|::NameSpan { start: 1u64 + o * 8u64, len: 7u64 },
+                version: |dt|::NameSpan { start: 33u64 + v * 4u64, len: 3u64 },
+                ..
+            };
+            fill_asc64_version_requests(reqs, i + 1u64)
+        }
+    }
+}
+
+machine verify_rev128_versions(
+    versions: @[u16],
+    i: u64
+)
+    requires versions.length == 129u64 && i <= 128u64
+    terminates by 128u64 - i
+    crashes? Trap
+{
+    transition i == 128u64 {
+        true -> {},
+        false -> {
+            let k: u64 = 63u64 - (i % 64u64);
+            require_ok(versions[i + 1u64] == (k + 2u64) as u16);
+            verify_rev128_versions(versions, i + 1u64)
+        }
+    }
+}
+
+machine verify_asc64_versions(
+    versions: @[u16],
+    i: u64
+)
+    requires versions.length == 65u64 && i <= 64u64
+    terminates by 64u64 - i
+    crashes? Trap
+{
+    transition i == 64u64 {
+        true -> {},
+        false -> {
+            require_ok(versions[i + 1u64] == (i + 2u64) as u16);
+            verify_asc64_versions(versions, i + 1u64)
+        }
+    }
+}
+
+public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    mutable dynstr: [u8; 97];
+    dynstr[0u64] = 0u8;
+    fill_version_dynstr_objs(@mutable dynstr[..], 0u64);
+    fill_version_dynstr_vers(@mutable dynstr[..], 0u64);
+
+    // 1. 128 reverse-ordered requests with duplicates across 4 objects x 16 versions (64 unique pairs).
+    mutable rev_reqs: [|imp|::ElfImportRequest; 128];
+    fill_rev128_version_requests(@mutable rev_reqs[..], 0u64);
+    mutable wide_pairs: [|requirements|::VersionPair; 128];
+    mutable versions_129: [u16; 129];
+    mutable needs_4: [|dt|::ElfVersionNeed; 4];
+    mutable aux_64: [|dt|::ElfVersionNeedAuxiliary; 64];
+    let wide_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable wide_pairs[..],
+        @mutable versions_129[..],
+        @mutable needs_4[..],
+        @mutable aux_64[..]
+    );
+    require_ok(wide_plan.ok && wide_plan.need_count == 4u64 && wide_plan.auxiliary_count == 64u64);
+    require_ok(versions_129[0u64] == 0u16);
+    verify_rev128_versions(@versions_129[..], 0u64);
+    require_ok(needs_4[0u64].count == 16u16 && needs_4[3u64].count == 16u16 && needs_4[3u64].next_offset == 0u32);
+
+    // 2. Tight-buffer compaction: 128 raw requests into an exact 64-pair buffer must succeed with identical output.
+    mutable tight_pairs: [|requirements|::VersionPair; 64];
+    mutable tight_versions: [u16; 129];
+    mutable tight_needs: [|dt|::ElfVersionNeed; 4];
+    mutable tight_aux: [|dt|::ElfVersionNeedAuxiliary; 64];
+    let tight_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable tight_pairs[..],
+        @mutable tight_versions[..],
+        @mutable tight_needs[..],
+        @mutable tight_aux[..]
+    );
+    require_ok(tight_plan.ok && tight_plan.need_count == 4u64 && tight_plan.auxiliary_count == 64u64);
+    verify_rev128_versions(@tight_versions[..], 0u64);
+
+    // 3. Ascending O(N) fast path: 64 sorted unique requests.
+    mutable asc_reqs: [|imp|::ElfImportRequest; 64];
+    fill_asc64_version_requests(@mutable asc_reqs[..], 0u64);
+    mutable asc_versions: [u16; 65];
+    let asc_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @asc_reqs[..],
+        @mutable tight_pairs[..],
+        @mutable asc_versions[..],
+        @mutable tight_needs[..],
+        @mutable tight_aux[..]
+    );
+    require_ok(asc_plan.ok && asc_plan.need_count == 4u64 && asc_plan.auxiliary_count == 64u64);
+    verify_asc64_versions(@asc_versions[..], 0u64);
+
+    // 4. Fail-closed negative twins: undersized pairs (63 < 64), needs (3 < 4), aux (63 < 64), versions (128 <= 128).
+    mutable small_pairs: [|requirements|::VersionPair; 63];
+    require_ok(!|iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable small_pairs[..],
+        @mutable tight_versions[..],
+        @mutable tight_needs[..],
+        @mutable tight_aux[..]
+    ).ok);
+    mutable small_needs: [|dt|::ElfVersionNeed; 3];
+    require_ok(!|iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable tight_pairs[..],
+        @mutable tight_versions[..],
+        @mutable small_needs[..],
+        @mutable tight_aux[..]
+    ).ok);
+    mutable small_aux: [|dt|::ElfVersionNeedAuxiliary; 63];
+    require_ok(!|iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable tight_pairs[..],
+        @mutable tight_versions[..],
+        @mutable tight_needs[..],
+        @mutable small_aux[..]
+    ).ok);
+    mutable small_versions: [u16; 128];
+    require_ok(!|iee|::elf_plan_version_needs(
+        @dynstr[..],
+        @rev_reqs[..],
+        @mutable tight_pairs[..],
+        @mutable small_versions[..],
+        @mutable tight_needs[..],
+        @mutable tight_aux[..]
+    ).ok);
+}

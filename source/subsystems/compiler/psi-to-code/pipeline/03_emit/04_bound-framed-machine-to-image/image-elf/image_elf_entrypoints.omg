@@ -169,3 +169,14 @@ public machine elf_valid_version_name(
 ) -> bool {
     |vr|::valid_name(strings, span)
 }
+
+public machine elf_plan_version_needs(
+    strings: @[u8],
+    requests: @[|imp|::ElfImportRequest],
+    pairs: @mutable [|vr|::VersionPair],
+    versions: @mutable [u16],
+    needs: @mutable [|dt|::ElfVersionNeed],
+    auxiliaries: @mutable [|dt|::ElfVersionNeedAuxiliary]
+) -> |vr|::VersionPlan {
+    |vr|::plan_version_needs(strings, requests, pairs, versions, needs, auxiliaries)
+}
