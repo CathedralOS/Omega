@@ -67,7 +67,7 @@ impl TerminalExecution<'_> {
             || owner
                 .claim_paths
                 .iter()
-                .any(|path| path.as_slice() != expected_owner_claim)
+                .any(|path| path != expected_owner_claim)
             || !owner.value.qualifications.contains(&resident_domain)
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
@@ -228,7 +228,7 @@ impl TerminalExecution<'_> {
             storage.case_at_projection(self, &value, &region.path)
         };
         let mut expected_claims = crate::SortedIdSet::from_iter([extent_path.clone()]);
-        for path in &custody.claim_paths {
+        for path in custody.claim_paths.iter() {
             let mut destination = value_path.clone();
             destination.extend_from_slice(path);
             if !expected_claims.insert(destination) {

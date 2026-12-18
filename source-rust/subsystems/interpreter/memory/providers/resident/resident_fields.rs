@@ -9,6 +9,7 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::project_structural_value;
 use crate::engine::execution::TerminalExecution;
+use crate::storage::record::owned_value::FlatSegmentSpans;
 use crate::storage_access::AccessAuthorization;
 use access_vocabulary::{AccessOperation, BorrowPolarity, ObservationModel};
 use terminal_psi::{
@@ -24,7 +25,7 @@ pub(super) enum OccupancyChange {
 
 impl OccupancyChange {
     pub(super) fn prepare(
-        vacancies: &[Vec<StructuralPathSegment>],
+        vacancies: &FlatSegmentSpans,
         path: &[StructuralPathSegment],
         kind: TerminalAccessorKind,
     ) -> Result<Self, TerminalInterpretError> {
@@ -64,9 +65,9 @@ impl OccupancyChange {
         };
         match self {
             Self::Preserve => (),
-            Self::Take => cell.vacant_fields.push(path),
+            Self::Take => cell.vacant_fields.push(&path),
             Self::Refill(index) => {
-                if cell.vacant_fields.get(index) != Some(&path) {
+                if cell.vacant_fields.get(index) != Some(path.as_slice()) {
                     return Err(malformed());
                 }
                 cell.vacant_fields.swap_remove(index);
@@ -338,13 +339,14 @@ impl TerminalExecution<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::OccupancyChange;
+    use super::{FlatSegmentSpans, OccupancyChange};
     use terminal_psi::{StructuralPathSegment::FixedIndex, TerminalAccessorKind};
 
     #[test]
     fn runtime_reborrows_only_refill_the_exact_resident_hole() {
         let path = [FixedIndex(1)];
-        let vacancies = [path.to_vec()];
+        let mut vacancies = FlatSegmentSpans::default();
+        vacancies.push(&path);
         let descendant = [FixedIndex(1), FixedIndex(0)];
         let sibling = [FixedIndex(0)];
         for kind in [

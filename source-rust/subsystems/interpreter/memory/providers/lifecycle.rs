@@ -180,7 +180,8 @@ impl TerminalExecution<'_> {
             value_parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        if retained_extent.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()]
+        if retained_extent.claim_paths.len() != 1
+            || retained_extent.claim_paths.get(0) != Some(&[][..])
             || !retained_extent
                 .value
                 .qualifications

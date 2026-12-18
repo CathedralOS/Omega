@@ -218,7 +218,7 @@ impl TerminalExecution<'_> {
                 || retained
                     .claim_paths
                     .iter()
-                    .any(|path| path.as_slice() != expected_claim)
+                    .any(|path| path != expected_claim)
             {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
