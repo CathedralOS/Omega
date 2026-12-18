@@ -1,6 +1,7 @@
 use register_model::RegisterViewId;
 use selected_instructions::{SelectedFunction, SelectedInstructionKind, VirtualRegisterId};
 
+use super::placement::ViableViewPool;
 use super::prepared_affinities::{NO_DOMAIN, PreparedAffinities};
 use super::prepared_conflicts::PreparedConflicts;
 
@@ -304,7 +305,7 @@ impl PreparedTwoAddressPreferences {
         partner: VirtualRegisterId,
         partner_domain: u32,
         view: RegisterViewId,
-        viable: &[Vec<RegisterViewId>],
+        viable: &ViableViewPool,
         active: &[bool],
         homes: &[Option<RegisterViewId>],
         affinities: &PreparedAffinities,
@@ -317,7 +318,7 @@ impl PreparedTwoAddressPreferences {
         }
         let pd = partner_domain as usize;
         active[pd]
-            && viable[pd].binary_search(&view).is_ok()
+            && viable.views(pd).binary_search(&view).is_ok()
             && affinities
                 .get_domain_affinities(pd)
                 .iter()
@@ -355,7 +356,7 @@ impl PreparedTwoAddressPreferences {
         &self,
         domain: usize,
         view: RegisterViewId,
-        viable: &[Vec<RegisterViewId>],
+        viable: &ViableViewPool,
         active: &[bool],
         homes: &[Option<RegisterViewId>],
         affinities: &PreparedAffinities,
@@ -402,7 +403,7 @@ impl PreparedTwoAddressPreferences {
         &self,
         domain_index: usize,
         view: RegisterViewId,
-        viable: &[Vec<RegisterViewId>],
+        viable: &ViableViewPool,
         active: &[bool],
         homes: &[Option<RegisterViewId>],
         affinities: &PreparedAffinities,
@@ -434,7 +435,7 @@ impl PreparedTwoAddressPreferences {
             {
                 let partner_domain = hint.partner_domain as usize;
                 if active[partner_domain]
-                    && viable[partner_domain].binary_search(&view).is_ok()
+                    && viable.views(partner_domain).binary_search(&view).is_ok()
                     && !self.domain_avoids_view_slice(
                         partner_domain,
                         view,

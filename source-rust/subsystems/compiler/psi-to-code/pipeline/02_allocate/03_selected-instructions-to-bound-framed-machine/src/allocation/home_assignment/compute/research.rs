@@ -10,54 +10,21 @@ use register_model::{RegisterUnitId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, VirtualRegisterId};
 use solver::{Problem, View};
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_function_with_avoided_views(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-    selected: Option<&SelectedFunction>,
-    physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
-    avoid_views: &[bool],
+    inputs: placement::PlacementInputs<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let mut scratch = placement::PlacementScratch::default();
-    compute_function_with_avoided_views_and_scratch(
-        function,
-        legality,
-        ranges,
-        selected,
-        physical,
-        avoid_mask,
-        avoid_views,
-        pressure,
-        &mut scratch,
-    )
+    compute_function_with_avoided_views_and_scratch(inputs, pressure, &mut scratch)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_function_with_avoided_views_and_scratch(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-    selected: Option<&SelectedFunction>,
-    physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
-    avoid_views: &[bool],
+    inputs: placement::PlacementInputs<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut placement::PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let result = placement::compute_function_with_avoided_views_and_scratch(
-        function,
-        legality,
-        ranges,
-        selected,
-        physical,
-        avoid_mask,
-        avoid_views,
-        pressure,
-        scratch,
-    );
+    let result =
+        placement::compute_function_with_avoided_views_and_scratch(inputs, pressure, scratch);
     if crate::measurements::enabled() {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(1);
@@ -65,7 +32,7 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
         if std::env::var_os("OMEGA_RECOVERY_TRACE").is_some() {
             eprintln!(
                 "recovery attempt={attempt} machine={} error={:?}",
-                ranges.machine.get(),
+                inputs.ranges.machine.get(),
                 result.as_ref().err()
             );
         }
@@ -77,11 +44,18 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
         crate::record(
             "attempts.csv",
             "machine,status,attempt",
-            &format!("{},{status},{attempt}", ranges.machine.get()),
+            &format!("{},{status},{attempt}", inputs.ranges.machine.get()),
         );
         if matches!(result, Err(RegisterHomeError::NoCompatibleHome { .. })) {
             // No ABI at this call site. Only zero-spill feasibility is meaningful.
-            observe(attempt, legality, ranges, physical, &[], None);
+            observe(
+                attempt,
+                inputs.legality,
+                inputs.ranges,
+                inputs.physical,
+                &[],
+                None,
+            );
         }
     }
     result

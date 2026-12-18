@@ -19,6 +19,124 @@ use crate::allocation::{FunctionRegisterHomes, RegisterHomeError, VirtualRegiste
 use register_homes::FunctionAllocationLegality;
 use selected_instructions::{FunctionLiveRanges, SelectedFunction};
 
+/// Borrowed per-function inputs for register-home placement.
+#[derive(Clone, Copy)]
+pub(crate) struct PlacementInputs<'a> {
+    pub(crate) function: usize,
+    pub(crate) legality: &'a FunctionAllocationLegality,
+    pub(crate) ranges: &'a FunctionLiveRanges,
+    pub(crate) selected: Option<&'a SelectedFunction>,
+    pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(crate) avoid_mask: u128,
+    pub(crate) avoid_views: &'a [bool],
+}
+
+/// Flat range-pool storing per-domain viable candidate views in a single
+/// contiguous `Vec<RegisterViewId>` instead of a nested `Vec<Vec<RegisterViewId>>`.
+/// Candidate lists only shrink in place during fallback coloring, so each
+/// domain's `(start, length)` slice updates in O(1) without reallocation.
+#[derive(Default)]
+pub(crate) struct ViableViewPool {
+    ranges: Vec<(u32, u32)>,
+    views: Vec<RegisterViewId>,
+}
+
+impl ViableViewPool {
+    #[cfg(test)]
+    pub(super) fn from_domains(domains: &[AllocationDomain<'_>]) -> Self {
+        let mut pool = Self::default();
+        pool.reset(domains);
+        pool
+    }
+
+    pub(super) fn reset(&mut self, domains: &[AllocationDomain<'_>]) {
+        self.ranges.clear();
+        self.views.clear();
+        self.ranges.reserve(domains.len());
+        let estimated_views: usize = domains
+            .iter()
+            .map(|domain| {
+                if !domain.candidates.is_empty() {
+                    domain.candidates.len()
+                } else {
+                    domain.candidates_mask.count_ones() as usize
+                }
+            })
+            .sum();
+        self.views.reserve(estimated_views);
+        for domain in domains {
+            let start = self.views.len() as u32;
+            domain.push_candidates_into(&mut self.views);
+            let length = self.views.len() as u32 - start;
+            self.ranges.push((start, length));
+        }
+    }
+
+    #[inline]
+    pub(super) fn views(&self, domain_index: usize) -> &[RegisterViewId] {
+        let (start, length) = self.ranges[domain_index];
+        let start = start as usize;
+        &self.views[start..start + length as usize]
+    }
+
+    #[inline]
+    pub(super) fn len(&self, domain_index: usize) -> usize {
+        self.ranges[domain_index].1 as usize
+    }
+
+    #[inline]
+    fn retain_domain_views(
+        &mut self,
+        domain_index: usize,
+        mut keep: impl FnMut(RegisterViewId) -> bool,
+    ) {
+        let (start, length) = self.ranges[domain_index];
+        let start = start as usize;
+        let end = start + length as usize;
+        let mut retained = start;
+        for position in start..end {
+            let candidate = self.views[position];
+            if keep(candidate) {
+                self.views[retained] = candidate;
+                retained += 1;
+            }
+        }
+        self.ranges[domain_index].1 = (retained - start) as u32;
+    }
+}
+
+struct PlacementContext<'a> {
+    function: usize,
+    legality: &'a FunctionAllocationLegality,
+    domains: &'a [AllocationDomain<'a>],
+    max_reg_id: usize,
+    physical: &'a ValidatedPhysicalRegisterModel,
+    preference: &'a PreservationPreference,
+}
+
+struct PreparedPlacementTables<'a> {
+    affinities: &'a PreparedAffinities,
+    two_address: &'a PreparedTwoAddressPreferences,
+    consecutive: &'a PreparedConsecutiveTuples,
+    conflicts: &'a PreparedConflicts,
+}
+
+struct BitmaskPlacementState<'a> {
+    viable_masks: &'a mut [u128],
+    degrees: &'a mut [usize],
+    active: &'a mut Vec<bool>,
+    homes: &'a mut Vec<Option<RegisterViewId>>,
+    assigned_partner_mask: &'a mut Vec<u128>,
+    viable_counts: &'a mut Vec<u32>,
+}
+
+struct PlacementReadState<'a> {
+    domains: &'a [AllocationDomain<'a>],
+    active: &'a [bool],
+    homes: &'a [Option<RegisterViewId>],
+    physical: &'a ValidatedPhysicalRegisterModel,
+}
+
 /// Growable per-session register-placement scratch buffers reset and reused
 /// across functions (zero hard caps; every `Vec` grows to the compilation
 /// unit's high-water mark and is cleared without reallocating).
@@ -31,6 +149,7 @@ pub(crate) struct PlacementScratch {
     conflicts: PreparedConflicts,
     conflicts_scratch: PreparedConflictsScratch,
     two_address: PreparedTwoAddressPreferences,
+    viable_pool: ViableViewPool,
     viable_masks: Vec<u128>,
     degrees: Vec<usize>,
     static_keys_u64: Vec<u64>,
@@ -54,77 +173,45 @@ pub(crate) fn compute_function(
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     super::compute_function_with_avoided_views(
-        function,
-        legality,
-        ranges,
-        selected,
-        physical,
-        0,
-        &[],
-        pressure,
-    )
-}
-
-#[cfg_attr(feature = "allocation-research", allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_function_with_avoided_views(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-    selected: Option<&SelectedFunction>,
-    physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
-    avoid_views: &[bool],
-    pressure: Option<&mut Vec<RegisterHomeError>>,
-) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let mut scratch = PlacementScratch::default();
-    compute_function_with_avoided_views_and_scratch(
-        function,
-        legality,
-        ranges,
-        selected,
-        physical,
-        avoid_mask,
-        avoid_views,
-        pressure,
-        &mut scratch,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_function_with_avoided_views_and_scratch(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-    selected: Option<&SelectedFunction>,
-    physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
-    avoid_views: &[bool],
-    pressure: Option<&mut Vec<RegisterHomeError>>,
-    scratch: &mut PlacementScratch,
-) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let mut compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
-        assign_with_scratch(
+        PlacementInputs {
             function,
             legality,
             ranges,
             selected,
             physical,
-            avoid_mask,
-            avoid_views,
-            pressure,
-            scratch,
-        )
+            avoid_mask: 0,
+            avoid_views: &[],
+        },
+        pressure,
+    )
+}
+
+#[cfg_attr(feature = "allocation-research", allow(dead_code))]
+pub(crate) fn compute_function_with_avoided_views(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let mut scratch = PlacementScratch::default();
+    compute_function_with_avoided_views_and_scratch(inputs, pressure, &mut scratch)
+}
+
+pub(crate) fn compute_function_with_avoided_views_and_scratch(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let mut compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
+        assign_with_scratch(inputs, pressure, scratch)
     };
     #[cfg(feature = "home-probes")]
     return crate::home_probe::place(
-        function,
-        legality,
-        ranges,
-        selected,
-        physical,
-        avoid_mask,
-        avoid_views,
+        inputs.function,
+        inputs.legality,
+        inputs.ranges,
+        inputs.selected,
+        inputs.physical,
+        inputs.avoid_mask,
+        inputs.avoid_views,
         pressure,
         compute,
     );
@@ -132,18 +219,20 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
     compute(pressure)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn assign_with_scratch(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    ranges: &FunctionLiveRanges,
-    selected: Option<&SelectedFunction>,
-    physical: &ValidatedPhysicalRegisterModel,
-    avoid_mask: u128,
-    avoid_views: &[bool],
+    inputs: PlacementInputs<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let PlacementInputs {
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        avoid_mask,
+        avoid_views,
+    } = inputs;
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
         return Err(RegisterHomeError::FunctionMismatch { function });
     }
@@ -199,16 +288,15 @@ fn assign_with_scratch(
     );
     let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
     if scratch.conflicts.uses_bitmasks() {
-        return compute_function_bitmask_with_scratch(
+        let context = PlacementContext {
             function,
             legality,
-            &domains,
+            domains: &domains,
             max_reg_id,
             physical,
-            &preference,
-            pressure,
-            scratch,
-        );
+            preference: &preference,
+        };
+        return compute_function_bitmask_with_scratch(&context, pressure, scratch);
     }
     let mut unplaced = recolor::Unplaced::new(pressure);
     scratch.active.clear();
@@ -219,30 +307,38 @@ fn assign_with_scratch(
     scratch
         .used_preserved
         .resize(physical.model().views.len(), false);
-    let mut viable = domains
-        .iter()
-        .map(AllocationDomain::materialize_candidates)
-        .collect::<Vec<_>>();
+    scratch.viable_pool.reset(&domains);
     scratch.degrees.clear();
     scratch
         .degrees
         .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
     let mut unassigned = PackedSelectionTree::from_fn(domains.len(), |domain_index| {
-        selection_key(domain_index, &viable, &scratch.degrees, &domains)
+        selection_key(
+            domain_index,
+            &scratch.viable_pool,
+            &scratch.degrees,
+            &domains,
+        )
     });
     while let Some(domain_index) = unassigned.pop_first() {
         scratch.active[domain_index] = false;
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &scratch.active,
+            homes: &scratch.homes,
+            physical,
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &scratch.affinities,
+            two_address: &scratch.two_address,
+            consecutive: &scratch.consecutive,
+            conflicts: &scratch.conflicts,
+        };
         let view = preferred_view(
             domain_index,
-            &domains,
-            &viable,
-            &scratch.active,
-            &scratch.homes,
-            &scratch.affinities,
-            &scratch.two_address,
-            &scratch.consecutive,
-            &scratch.conflicts,
-            physical,
+            &scratch.viable_pool,
+            &read_state,
+            &prepared,
             ViewChoice {
                 preference: &preference,
                 used_mask: 0,
@@ -256,7 +352,7 @@ fn assign_with_scratch(
                     scratch.degrees[remaining] -= 1;
                     unassigned.set_key(
                         remaining,
-                        selection_key(remaining, &viable, &scratch.degrees, &domains),
+                        selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
                     );
                 }
             }
@@ -276,22 +372,16 @@ fn assign_with_scratch(
             }
             scratch.degrees[remaining] -= 1;
             let rev_pair = pair.reversed();
-            let candidates = &mut viable[remaining];
-            let mut retained = 0;
-            for position in 0..candidates.len() {
-                let candidate = candidates[position];
-                if !scratch
-                    .conflicts
-                    .conflicts_with_pair(rev_pair, candidate, view)
-                {
-                    candidates[retained] = candidate;
-                    retained += 1;
-                }
-            }
-            candidates.truncate(retained);
+            scratch
+                .viable_pool
+                .retain_domain_views(remaining, |candidate| {
+                    !scratch
+                        .conflicts
+                        .conflicts_with_pair(rev_pair, candidate, view)
+                });
             unassigned.set_key(
                 remaining,
-                selection_key(remaining, &viable, &scratch.degrees, &domains),
+                selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
             );
         }
     }
@@ -400,27 +490,20 @@ fn assemble_homes(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn preferred_view(
     domain_index: usize,
-    domains: &[AllocationDomain<'_>],
-    viable: &[Vec<RegisterViewId>],
-    active: &[bool],
-    homes: &[Option<RegisterViewId>],
-    affinities: &PreparedAffinities,
-    two_address: &PreparedTwoAddressPreferences,
-    consecutive: &PreparedConsecutiveTuples,
-    conflicts: &PreparedConflicts,
-    physical: &ValidatedPhysicalRegisterModel,
+    viable: &ViableViewPool,
+    state: &PlacementReadState<'_>,
+    prepared: &PreparedPlacementTables<'_>,
     choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
-    let candidates = viable[domain_index].as_slice();
+    let candidates = viable.views(domain_index);
     if candidates.is_empty() {
         return None;
     }
     let mut keeping = Vec::with_capacity(candidates.len());
     for &view in candidates {
-        if !strands_neighbor(domain_index, view, viable, active, conflicts) {
+        if !strands_neighbor(domain_index, view, viable, state.active, prepared.conflicts) {
             keeping.push(view);
         }
     }
@@ -429,37 +512,42 @@ fn preferred_view(
     } else {
         &keeping
     };
-    let domain_affinities = affinities.get_domain_affinities(domain_index);
+    let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     let outlooks = if domain_affinities.is_empty() {
-        Vec::new()
+        PartnerOutlooks::default()
     } else {
-        partner_outlooks(
-            domain_index,
-            viable,
-            active,
-            homes,
-            affinities,
-            conflicts,
-            physical,
-        )
+        partner_outlooks(domain_index, viable, state, prepared)
     };
     let mut stolen_by_pool = vec![0usize; pool.len()];
-    for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
-        if !active[neighbor] {
+    for (neighbor, pair) in prepared
+        .conflicts
+        .get_affinity_neighbors_with_pair(domain_index)
+    {
+        if !state.active[neighbor] {
             continue;
         }
-        let neighbor_affinities = affinities.get_domain_affinities(neighbor);
+        let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
         let rev_pair = pair.reversed();
+        let neighbor_views = viable.views(neighbor);
         for affinity in neighbor_affinities {
-            if let Some(partner_view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
-                let target_view = if viable[neighbor].binary_search(&partner_view).is_ok() {
+            if let Some(partner_view) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+            {
+                let target_view = if neighbor_views.binary_search(&partner_view).is_ok() {
                     Some(partner_view)
                 } else {
-                    matching_cross_class_view(physical, partner_view, &viable[neighbor])
+                    matching_cross_class_view(state.physical, partner_view, neighbor_views)
                 };
                 if let Some(neighbor_view) = target_view {
                     for (pool_idx, &candidate_view) in pool.iter().enumerate() {
-                        if conflicts.conflicts_with_pair(rev_pair, neighbor_view, candidate_view) {
+                        if prepared.conflicts.conflicts_with_pair(
+                            rev_pair,
+                            neighbor_view,
+                            candidate_view,
+                        ) {
                             stolen_by_pool[pool_idx] += usize::from(affinity.weight);
                         }
                     }
@@ -481,29 +569,46 @@ fn preferred_view(
     for (pool_idx, &view) in pool.iter().enumerate() {
         let mut guaranteed = 0usize;
         for affinity in domain_affinities {
-            if let Some(partner_view) = homes.get(affinity.partner.0 as usize).copied().flatten()
-                && affinity_views_match(physical, view, partner_view)
+            if let Some(partner_view) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+                && affinity_views_match(state.physical, view, partner_view)
             {
                 guaranteed += usize::from(affinity.weight);
             }
         }
         let mut votes = 0usize;
-        for &(partner_domain, ref outlook) in &outlooks {
-            let matched_partner_view = if viable[partner_domain].binary_search(&view).is_ok() {
+        for entry in &outlooks.entries {
+            let partner_views = viable.views(entry.partner_domain);
+            let matched_partner_view = if partner_views.binary_search(&view).is_ok() {
                 Some(view)
             } else {
-                matching_cross_class_view(physical, view, &viable[partner_domain])
+                matching_cross_class_view(state.physical, view, partner_views)
             };
             if let Some(partner_view) = matched_partner_view {
-                votes += (outlook.assigned_count(partner_view) + outlook.pending)
-                    .saturating_sub(outlook.peak);
+                votes += (outlooks.assigned_count(entry, partner_view) + entry.pending)
+                    .saturating_sub(entry.peak);
             }
         }
         let stolen = stolen_by_pool[pool_idx];
-        let (two_addr_score, two_addr_compat) =
-            two_address.score_view_slice(domain_index, view, viable, active, homes, affinities);
-        let (consec_matched, consec_feasible) =
-            consecutive.score_view_slice(domain_index, view, viable, homes, domains, physical);
+        let (two_addr_score, two_addr_compat) = prepared.two_address.score_view_slice(
+            domain_index,
+            view,
+            viable,
+            state.active,
+            state.homes,
+            prepared.affinities,
+        );
+        let (consec_matched, consec_feasible) = prepared.consecutive.score_view_slice(
+            domain_index,
+            view,
+            viable,
+            state.homes,
+            state.domains,
+            state.physical,
+        );
         let preservation = Reverse(choice.slice_cost(view));
         let rank = (
             guaranteed,
@@ -557,23 +662,37 @@ fn preferred_view(
         .or_else(|| pool.first().copied())
 }
 
-#[derive(Default)]
-struct PartnerOutlook {
+struct PartnerOutlookEntry {
+    partner_domain: usize,
     pending: usize,
-    assigned: Vec<(RegisterViewId, usize)>,
     peak: usize,
+    assigned_start: u32,
+    assigned_len: u32,
 }
 
-impl PartnerOutlook {
-    fn assigned_count(&self, view: RegisterViewId) -> usize {
-        self.assigned
+/// Flat range-pool of per-partner assigned-view weight counts, replacing nested
+/// `Vec<(usize, PartnerOutlook { assigned: Vec<...> })>` allocations.
+#[derive(Default)]
+struct PartnerOutlooks {
+    entries: Vec<PartnerOutlookEntry>,
+    assigned: Vec<(RegisterViewId, usize)>,
+}
+
+impl PartnerOutlooks {
+    fn assigned_count(&self, entry: &PartnerOutlookEntry, view: RegisterViewId) -> usize {
+        let start = entry.assigned_start as usize;
+        let end = start + entry.assigned_len as usize;
+        self.assigned[start..end]
             .iter()
-            .find_map(|&(v, count)| (v == view).then_some(count))
+            .find_map(|&(candidate_view, count)| (candidate_view == view).then_some(count))
             .unwrap_or(0)
     }
 
-    fn increment_assigned(&mut self, view: RegisterViewId, weight: usize) {
-        if let Some((_, count)) = self.assigned.iter_mut().find(|(v, _)| *v == view) {
+    fn increment_assigned(&mut self, assigned_start: usize, view: RegisterViewId, weight: usize) {
+        if let Some((_, count)) = self.assigned[assigned_start..]
+            .iter_mut()
+            .find(|(candidate_view, _)| *candidate_view == view)
+        {
             *count += weight;
         } else {
             self.assigned.push((view, weight));
@@ -621,56 +740,71 @@ fn matching_cross_class_view(
 
 fn partner_outlooks(
     domain_index: usize,
-    viable: &[Vec<RegisterViewId>],
-    active: &[bool],
-    homes: &[Option<RegisterViewId>],
-    affinities: &PreparedAffinities,
-    conflicts: &PreparedConflicts,
-    physical: &ValidatedPhysicalRegisterModel,
-) -> Vec<(usize, PartnerOutlook)> {
-    let mut outlooks: Vec<(usize, PartnerOutlook)> = Vec::new();
-    for affinity in affinities.get_domain_affinities(domain_index) {
+    viable: &ViableViewPool,
+    state: &PlacementReadState<'_>,
+    prepared: &PreparedPlacementTables<'_>,
+) -> PartnerOutlooks {
+    let mut outlooks = PartnerOutlooks::default();
+    for affinity in prepared.affinities.get_domain_affinities(domain_index) {
         let Some(partner_domain) = affinity.partner_domain_index() else {
             continue;
         };
         if partner_domain != domain_index
-            && active[partner_domain]
-            && !conflicts.constrained(partner_domain, domain_index)
+            && state.active[partner_domain]
+            && !prepared.conflicts.constrained(partner_domain, domain_index)
         {
-            if let Some((_, outlook)) = outlooks.iter_mut().find(|(d, _)| *d == partner_domain) {
-                outlook.pending += usize::from(affinity.weight);
+            if let Some(entry) = outlooks
+                .entries
+                .iter_mut()
+                .find(|entry| entry.partner_domain == partner_domain)
+            {
+                entry.pending += usize::from(affinity.weight);
             } else {
-                outlooks.push((
+                outlooks.entries.push(PartnerOutlookEntry {
                     partner_domain,
-                    PartnerOutlook {
-                        pending: usize::from(affinity.weight),
-                        assigned: Vec::new(),
-                        peak: 0,
-                    },
-                ));
+                    pending: usize::from(affinity.weight),
+                    peak: 0,
+                    assigned_start: 0,
+                    assigned_len: 0,
+                });
             }
         }
     }
-    for (partner_domain, outlook) in &mut outlooks {
-        for affinity in affinities.get_domain_affinities(*partner_domain) {
-            if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
-                if viable[*partner_domain].binary_search(&home).is_ok() {
-                    outlook.increment_assigned(home, usize::from(affinity.weight));
+    for entry_index in 0..outlooks.entries.len() {
+        let partner_domain = outlooks.entries[entry_index].partner_domain;
+        let partner_views = viable.views(partner_domain);
+        let assigned_start = outlooks.assigned.len();
+        for affinity in prepared.affinities.get_domain_affinities(partner_domain) {
+            if let Some(home) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+            {
+                if partner_views.binary_search(&home).is_ok() {
+                    outlooks.increment_assigned(assigned_start, home, usize::from(affinity.weight));
                 } else if let Some(matched) =
-                    matching_cross_class_view(physical, home, &viable[*partner_domain])
+                    matching_cross_class_view(state.physical, home, partner_views)
                 {
-                    outlook.increment_assigned(matched, usize::from(affinity.weight));
+                    outlooks.increment_assigned(
+                        assigned_start,
+                        matched,
+                        usize::from(affinity.weight),
+                    );
                 }
             }
         }
-    }
-    for (partner_domain, outlook) in &mut outlooks {
-        for &view in &viable[*partner_domain] {
-            let count = outlook.assigned_count(view);
-            if count > outlook.peak {
-                outlook.peak = count;
+        let assigned_len = outlooks.assigned.len() - assigned_start;
+        outlooks.entries[entry_index].assigned_start = assigned_start as u32;
+        outlooks.entries[entry_index].assigned_len = assigned_len as u32;
+        let mut peak = 0usize;
+        for &view in partner_views {
+            let count = outlooks.assigned_count(&outlooks.entries[entry_index], view);
+            if count > peak {
+                peak = count;
             }
         }
+        outlooks.entries[entry_index].peak = peak;
     }
     outlooks
 }
@@ -678,7 +812,7 @@ fn partner_outlooks(
 fn strands_neighbor(
     domain_index: usize,
     view: RegisterViewId,
-    viable: &[Vec<RegisterViewId>],
+    viable: &ViableViewPool,
     active: &[bool],
     conflicts: &PreparedConflicts,
 ) -> bool {
@@ -687,7 +821,7 @@ fn strands_neighbor(
         return false;
     }
     for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
-        let neighbor_viable = &viable[neighbor];
+        let neighbor_viable = viable.views(neighbor);
         if !active[neighbor] || neighbor_viable.is_empty() || neighbor_viable.len() > max_conflicts
         {
             continue;
@@ -739,13 +873,13 @@ impl SelectionOrder for SelectionKey {
 
 fn selection_key(
     domain_index: usize,
-    viable: &[Vec<RegisterViewId>],
+    viable: &ViableViewPool,
     degrees: &[usize],
     domains: &[AllocationDomain<'_>],
 ) -> SelectionKey {
     let domain = &domains[domain_index];
     SelectionKey {
-        viable: viable[domain_index].len(),
+        viable: viable.len(domain_index),
         degree: Reverse(degrees[domain_index]),
         first_point: domain.first_point,
         leader: domain.leader(),
@@ -806,56 +940,56 @@ impl<K: SelectionOrder> Default for PackedSelectionTree<K> {
 }
 
 impl<K: SelectionOrder> PackedSelectionTree<K> {
-    fn from_fn(n: usize, key_for: impl FnMut(usize) -> K) -> Self {
+    fn from_fn(domain_count: usize, key_for: impl FnMut(usize) -> K) -> Self {
         let mut tree = Self::default();
-        tree.reset_from_fn(n, key_for);
+        tree.reset_from_fn(domain_count, key_for);
         tree
     }
 
-    fn reset_from_fn(&mut self, n: usize, mut key_for: impl FnMut(usize) -> K) {
-        let base = n.next_power_of_two().max(1);
+    fn reset_from_fn(&mut self, domain_count: usize, mut key_for: impl FnMut(usize) -> K) {
+        let base = domain_count.next_power_of_two().max(1);
         self.base = base;
         self.tree.clear();
         self.tree.resize(2 * base, K::EMPTY);
-        for idx in 0..n {
-            self.tree[base + idx] = key_for(idx);
+        for domain_index in 0..domain_count {
+            self.tree[base + domain_index] = key_for(domain_index);
         }
-        for idx in (1..base).rev() {
-            self.tree[idx] = self.tree[2 * idx].min(self.tree[2 * idx + 1]);
+        for node_index in (1..base).rev() {
+            self.tree[node_index] = self.tree[2 * node_index].min(self.tree[2 * node_index + 1]);
         }
     }
 
     #[inline]
     fn set_key(&mut self, domain_index: usize, key: K) {
-        let mut idx = self.base + domain_index;
-        self.tree[idx] = key;
-        idx >>= 1;
-        while idx > 0 {
-            let winner = self.tree[2 * idx].min(self.tree[2 * idx + 1]);
-            if self.tree[idx] == winner {
+        let mut node_index = self.base + domain_index;
+        self.tree[node_index] = key;
+        node_index >>= 1;
+        while node_index > 0 {
+            let winner = self.tree[2 * node_index].min(self.tree[2 * node_index + 1]);
+            if self.tree[node_index] == winner {
                 break;
             }
-            self.tree[idx] = winner;
-            idx >>= 1;
+            self.tree[node_index] = winner;
+            node_index >>= 1;
         }
     }
 
     #[inline]
     fn set_key_increased(&mut self, domain_index: usize, key: K) {
-        let mut idx = self.base + domain_index;
-        let old_key = self.tree[idx];
-        self.tree[idx] = key;
-        idx >>= 1;
-        while idx > 0 {
-            if self.tree[idx] != old_key {
+        let mut node_index = self.base + domain_index;
+        let old_key = self.tree[node_index];
+        self.tree[node_index] = key;
+        node_index >>= 1;
+        while node_index > 0 {
+            if self.tree[node_index] != old_key {
                 break;
             }
-            let winner = self.tree[2 * idx].min(self.tree[2 * idx + 1]);
-            if self.tree[idx] == winner {
+            let winner = self.tree[2 * node_index].min(self.tree[2 * node_index + 1]);
+            if self.tree[node_index] == winner {
                 break;
             }
-            self.tree[idx] = winner;
-            idx >>= 1;
+            self.tree[node_index] = winner;
+            node_index >>= 1;
         }
     }
 
@@ -871,17 +1005,12 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn compute_function_bitmask_with_scratch(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    domains: &[AllocationDomain<'_>],
-    max_reg_id: usize,
-    physical: &ValidatedPhysicalRegisterModel,
-    preference: &PreservationPreference,
+    context: &PlacementContext<'_>,
     pressure: Option<&mut Vec<RegisterHomeError>>,
     scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let domains = context.domains;
     scratch.viable_masks.clear();
     scratch
         .viable_masks
@@ -890,10 +1019,28 @@ fn compute_function_bitmask_with_scratch(
     scratch
         .degrees
         .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
+    let prepared = PreparedPlacementTables {
+        affinities: &scratch.affinities,
+        two_address: &scratch.two_address,
+        consecutive: &scratch.consecutive,
+        conflicts: &scratch.conflicts,
+    };
+    let mut state = BitmaskPlacementState {
+        viable_masks: &mut scratch.viable_masks,
+        degrees: &mut scratch.degrees,
+        active: &mut scratch.active,
+        homes: &mut scratch.homes,
+        assigned_partner_mask: &mut scratch.assigned_partner_mask,
+        viable_counts: &mut scratch.viable_counts,
+    };
     if domains.len() <= u16::MAX as usize
-        && domains.windows(2).all(|w| w[0].leader() < w[1].leader())
-        && domains.iter().all(|d| d.first_point.0 < (1 << 24))
-        && scratch
+        && domains
+            .windows(2)
+            .all(|pair| pair[0].leader() < pair[1].leader())
+        && domains
+            .iter()
+            .all(|domain| domain.first_point.0 < (1 << 24))
+        && state
             .degrees
             .iter()
             .all(|&degree| degree <= u16::MAX as usize)
@@ -905,25 +1052,12 @@ fn compute_function_bitmask_with_scratch(
                 ((domain.first_point.0 as u64) << 16) | (domain_index as u64)
             }));
         place_packed_with_scratch(
-            function,
-            legality,
-            domains,
-            max_reg_id,
-            &scratch.affinities,
-            &scratch.two_address,
-            &scratch.consecutive,
-            &scratch.conflicts,
-            physical,
-            preference,
-            pressure,
-            &mut scratch.viable_masks,
-            &mut scratch.degrees,
+            context,
+            &prepared,
+            &mut state,
             &scratch.static_keys_u64,
-            &mut scratch.active,
-            &mut scratch.homes,
-            &mut scratch.assigned_partner_mask,
-            &mut scratch.viable_counts,
             &mut scratch.selection_tree_u64,
+            pressure,
         )
     } else {
         scratch.static_keys_u128.clear();
@@ -935,102 +1069,86 @@ fn compute_function_bitmask_with_scratch(
                     | (domain_index as u128)
             }));
         place_packed_with_scratch(
-            function,
-            legality,
-            domains,
-            max_reg_id,
-            &scratch.affinities,
-            &scratch.two_address,
-            &scratch.consecutive,
-            &scratch.conflicts,
-            physical,
-            preference,
-            pressure,
-            &mut scratch.viable_masks,
-            &mut scratch.degrees,
+            context,
+            &prepared,
+            &mut state,
             &scratch.static_keys_u128,
-            &mut scratch.active,
-            &mut scratch.homes,
-            &mut scratch.assigned_partner_mask,
-            &mut scratch.viable_counts,
             &mut scratch.selection_tree_u128,
+            pressure,
         )
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn place_packed_with_scratch<K: PackedSelectionKey>(
-    function: usize,
-    legality: &FunctionAllocationLegality,
-    domains: &[AllocationDomain<'_>],
-    max_reg_id: usize,
-    affinities: &PreparedAffinities,
-    two_address: &PreparedTwoAddressPreferences,
-    consecutive: &PreparedConsecutiveTuples,
-    conflicts: &PreparedConflicts,
-    physical: &ValidatedPhysicalRegisterModel,
-    preference: &PreservationPreference,
-    pressure: Option<&mut Vec<RegisterHomeError>>,
-    viable_masks: &mut [u128],
-    degrees: &mut [usize],
+    context: &PlacementContext<'_>,
+    prepared: &PreparedPlacementTables<'_>,
+    state: &mut BitmaskPlacementState<'_>,
     static_keys: &[K],
-    active: &mut Vec<bool>,
-    homes: &mut Vec<Option<RegisterViewId>>,
-    assigned_partner_mask: &mut Vec<u128>,
-    viable_counts: &mut Vec<u32>,
     unassigned: &mut PackedSelectionTree<K>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let domains = context.domains;
     let mut unplaced = recolor::Unplaced::new(pressure);
-    active.clear();
-    active.resize(domains.len(), true);
-    homes.clear();
-    homes.resize(max_reg_id + 1, None);
-    assigned_partner_mask.clear();
-    if !affinities.is_empty() {
-        assigned_partner_mask.resize(domains.len(), 0);
+    state.active.clear();
+    state.active.resize(domains.len(), true);
+    state.homes.clear();
+    state.homes.resize(context.max_reg_id + 1, None);
+    state.assigned_partner_mask.clear();
+    if !prepared.affinities.is_empty() {
+        state.assigned_partner_mask.resize(domains.len(), 0);
     }
-    viable_counts.clear();
-    viable_counts.extend(viable_masks.iter().map(|mask| mask.count_ones()));
-    let mut colorable_remaining = viable_counts.iter().filter(|&&count| count > 0).count();
+    state.viable_counts.clear();
+    state
+        .viable_counts
+        .extend(state.viable_masks.iter().map(|mask| mask.count_ones()));
+    let mut colorable_remaining = state
+        .viable_counts
+        .iter()
+        .filter(|&&count| count > 0)
+        .count();
     unassigned.reset_from_fn(domains.len(), |domain_index| {
         K::pack(
-            viable_counts[domain_index],
-            degrees[domain_index],
+            state.viable_counts[domain_index],
+            state.degrees[domain_index],
             static_keys[domain_index],
         )
     });
     let mut used_preserved_mask = 0u128;
     while let Some(domain_index) = unassigned.pop_first() {
-        active[domain_index] = false;
+        state.active[domain_index] = false;
+        let read_state = PlacementReadState {
+            domains,
+            active: state.active,
+            homes: state.homes,
+            physical: context.physical,
+        };
         let view = preferred_view_mask(
             domain_index,
-            domains,
-            viable_masks,
-            active,
-            homes,
-            assigned_partner_mask,
-            affinities,
-            two_address,
-            consecutive,
-            conflicts,
-            physical,
+            state.viable_masks,
+            state.assigned_partner_mask,
+            &read_state,
+            prepared,
             ViewChoice {
-                preference,
+                preference: context.preference,
                 used_mask: used_preserved_mask,
                 used: &[],
             },
         );
         let Some(view) = view else {
-            unplaced.record(function, domains, domain_index)?;
+            unplaced.record(context.function, domains, domain_index)?;
             if colorable_remaining > 0 {
-                for remaining in conflicts.get_constrained_neighbors(domain_index) {
-                    if active[remaining] {
-                        let new_deg = degrees[remaining] - 1;
-                        degrees[remaining] = new_deg;
-                        if viable_counts[remaining] > 0 {
+                for remaining in prepared.conflicts.get_constrained_neighbors(domain_index) {
+                    if state.active[remaining] {
+                        let new_degree = state.degrees[remaining] - 1;
+                        state.degrees[remaining] = new_degree;
+                        if state.viable_counts[remaining] > 0 {
                             unassigned.set_key_increased(
                                 remaining,
-                                K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
+                                K::pack(
+                                    state.viable_counts[remaining],
+                                    new_degree,
+                                    static_keys[remaining],
+                                ),
                             );
                         }
                     }
@@ -1039,63 +1157,71 @@ fn place_packed_with_scratch<K: PackedSelectionKey>(
             continue;
         };
         colorable_remaining -= 1;
-        used_preserved_mask |= preference.aliases_of(view);
-        homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        used_preserved_mask |= context.preference.aliases_of(view);
+        state.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
-            homes[member.virtual_register.0 as usize] = Some(view);
+            state.homes[member.virtual_register.0 as usize] = Some(view);
         }
-        if !assigned_partner_mask.is_empty() {
+        if !state.assigned_partner_mask.is_empty() {
             let bit = 1u128 << view.0;
-            for affinity in affinities.get_domain_affinities(domain_index) {
+            for affinity in prepared.affinities.get_domain_affinities(domain_index) {
                 if let Some(partner_domain) = affinity.partner_domain_index() {
-                    assigned_partner_mask[partner_domain] |= bit;
+                    state.assigned_partner_mask[partner_domain] |= bit;
                 }
             }
         }
-        let view_conflict_masks = conflicts.conflict_masks_for_view(view);
-        for (remaining, rev_mask) in conflicts.get_constrained_neighbors_with_rev_mask(domain_index)
+        let view_conflict_masks = prepared.conflicts.conflict_masks_for_view(view);
+        for (remaining, rev_mask) in prepared
+            .conflicts
+            .get_constrained_neighbors_with_rev_mask(domain_index)
         {
-            if !active[remaining] {
+            if !state.active[remaining] {
                 continue;
             }
-            let new_deg = degrees[remaining] - 1;
-            degrees[remaining] = new_deg;
-            let old_mask = viable_masks[remaining];
+            let new_degree = state.degrees[remaining] - 1;
+            state.degrees[remaining] = new_degree;
+            let old_mask = state.viable_masks[remaining];
             let new_mask = old_mask & !view_conflict_masks[rev_mask as usize];
             if new_mask != old_mask {
-                viable_masks[remaining] = new_mask;
-                let vc = new_mask.count_ones();
-                if vc == 0 {
+                state.viable_masks[remaining] = new_mask;
+                let viable_count = new_mask.count_ones();
+                if viable_count == 0 {
                     colorable_remaining -= 1;
                 }
-                viable_counts[remaining] = vc;
-                unassigned.set_key(remaining, K::pack(vc, new_deg, static_keys[remaining]));
-            } else if viable_counts[remaining] > 0 {
+                state.viable_counts[remaining] = viable_count;
+                unassigned.set_key(
+                    remaining,
+                    K::pack(viable_count, new_degree, static_keys[remaining]),
+                );
+            } else if state.viable_counts[remaining] > 0 {
                 unassigned.set_key_increased(
                     remaining,
-                    K::pack(viable_counts[remaining], new_deg, static_keys[remaining]),
+                    K::pack(
+                        state.viable_counts[remaining],
+                        new_degree,
+                        static_keys[remaining],
+                    ),
                 );
             }
         }
     }
-    unplaced.resolve(function, domains, conflicts, homes)?;
-    recolor::coalesce(domains, conflicts, homes, affinities, preference);
-    Ok(assemble_homes(legality, homes))
+    unplaced.resolve(context.function, domains, prepared.conflicts, state.homes)?;
+    recolor::coalesce(
+        domains,
+        prepared.conflicts,
+        state.homes,
+        prepared.affinities,
+        context.preference,
+    );
+    Ok(assemble_homes(context.legality, state.homes))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn preferred_view_mask(
     domain_index: usize,
-    domains: &[AllocationDomain<'_>],
     viable_masks: &[u128],
-    active: &[bool],
-    homes: &[Option<RegisterViewId>],
     assigned_partner_mask: &[u128],
-    affinities: &PreparedAffinities,
-    two_address: &PreparedTwoAddressPreferences,
-    consecutive: &PreparedConsecutiveTuples,
-    conflicts: &PreparedConflicts,
-    physical: &ValidatedPhysicalRegisterModel,
+    state: &PlacementReadState<'_>,
+    prepared: &PreparedPlacementTables<'_>,
     choice: ViewChoice<'_>,
 ) -> Option<RegisterViewId> {
     let candidates_mask = viable_masks[domain_index];
@@ -1105,6 +1231,7 @@ fn preferred_view_mask(
     if candidates_mask.is_power_of_two() {
         return Some(RegisterViewId(candidates_mask.trailing_zeros() as u16));
     }
+    let conflicts = prepared.conflicts;
     let max_conflicts =
         if conflicts.uniform_physical_conflicts() || conflicts.max_any_physical_conflicts() <= 1 {
             conflicts.max_any_physical_conflicts()
@@ -1121,7 +1248,7 @@ fn preferred_view_mask(
     let mut stranded_mask = 0u128;
     if max_conflicts > 0 && (candidates_mask.count_ones() as usize) <= max_conflicts {
         for (neighbor, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
-            if !active[neighbor] {
+            if !state.active[neighbor] {
                 continue;
             }
             let n_mask = viable_masks[neighbor];
@@ -1148,12 +1275,14 @@ fn preferred_view_mask(
     } else {
         keeping_mask
     };
-    if (affinities.is_empty() && two_address.is_empty() && consecutive.is_empty())
+    if (prepared.affinities.is_empty()
+        && prepared.two_address.is_empty()
+        && prepared.consecutive.is_empty())
         || pool_mask.is_power_of_two()
     {
         return Some(choice.pick(pool_mask));
     }
-    let domain_affinities = affinities.get_domain_affinities(domain_index);
+    let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     let mut search_mask = pool_mask;
     if !domain_affinities.is_empty() {
         let mut guaranteed_mask = 0u128;
@@ -1162,7 +1291,12 @@ fn preferred_view_mask(
         let mut guaranteed_counts = [0u32; 128];
         let mut has_active_partner = false;
         for affinity in domain_affinities {
-            if let Some(view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
+            if let Some(view) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+            {
                 let bit = 1u128 << view.0;
                 if (pool_mask & bit) != 0 {
                     let idx = usize::from(view.0);
@@ -1184,7 +1318,7 @@ fn preferred_view_mask(
                 }
             } else if let Some(partner_domain) = affinity.partner_domain_index()
                 && partner_domain != domain_index
-                && active[partner_domain]
+                && state.active[partner_domain]
             {
                 has_active_partner = true;
             }
@@ -1200,11 +1334,9 @@ fn preferred_view_mask(
                 domain_index,
                 search_mask,
                 viable_masks,
-                active,
-                homes,
                 assigned_partner_mask,
-                affinities,
-                conflicts,
+                state,
+                prepared,
             );
             if search_mask.is_power_of_two() {
                 return Some(RegisterViewId(search_mask.trailing_zeros() as u16));
@@ -1212,28 +1344,28 @@ fn preferred_view_mask(
         }
     }
     if !conflicts.has_affinity_neighbor(domain_index) {
-        let narrowed = two_address.narrow_mask(
+        let narrowed = prepared.two_address.narrow_mask(
             domain_index,
             search_mask,
             viable_masks,
-            active,
-            homes,
+            state.active,
+            state.homes,
             assigned_partner_mask,
         );
-        return Some(consecutive.pick_best_from_mask(
+        return Some(prepared.consecutive.pick_best_from_mask(
             domain_index,
             narrowed,
             viable_masks,
-            homes,
-            domains,
-            physical,
+            state.homes,
+            state.domains,
+            state.physical,
             choice,
         ));
     }
     let mut stolen_mask = 0u128;
     let mut stolen_by_view = [0u32; 128];
     for (neighbor, pair) in conflicts.get_affinity_neighbors_with_pair(domain_index) {
-        if !active[neighbor] {
+        if !state.active[neighbor] {
             continue;
         }
         let n_mask = viable_masks[neighbor];
@@ -1241,10 +1373,15 @@ fn preferred_view_mask(
         if common_mask == 0 {
             continue;
         }
-        let neighbor_affinities = affinities.get_domain_affinities(neighbor);
+        let neighbor_affinities = prepared.affinities.get_domain_affinities(neighbor);
         let rev_pair = pair.reversed();
         for affinity in neighbor_affinities {
-            if let Some(view) = homes.get(affinity.partner.0 as usize).copied().flatten() {
+            if let Some(view) = state
+                .homes
+                .get(affinity.partner.0 as usize)
+                .copied()
+                .flatten()
+            {
                 let bit = 1u128 << view.0;
                 if (common_mask & bit) != 0 && (conflicts.conflict_mask(rev_pair, view) & bit) != 0
                 {
@@ -1262,21 +1399,21 @@ fn preferred_view_mask(
     }
     let unstolen = search_mask & !stolen_mask;
     if unstolen != 0 {
-        let narrowed = two_address.narrow_mask(
+        let narrowed = prepared.two_address.narrow_mask(
             domain_index,
             unstolen,
             viable_masks,
-            active,
-            homes,
+            state.active,
+            state.homes,
             assigned_partner_mask,
         );
-        return Some(consecutive.pick_best_from_mask(
+        return Some(prepared.consecutive.pick_best_from_mask(
             domain_index,
             narrowed,
             viable_masks,
-            homes,
-            domains,
-            physical,
+            state.homes,
+            state.domains,
+            state.physical,
             choice,
         ));
     }
@@ -1294,21 +1431,21 @@ fn preferred_view_mask(
             best_stolen_mask |= 1u128 << bit;
         }
     }
-    let narrowed = two_address.narrow_mask(
+    let narrowed = prepared.two_address.narrow_mask(
         domain_index,
         best_stolen_mask,
         viable_masks,
-        active,
-        homes,
+        state.active,
+        state.homes,
         assigned_partner_mask,
     );
-    Some(consecutive.pick_best_from_mask(
+    Some(prepared.consecutive.pick_best_from_mask(
         domain_index,
         narrowed,
         viable_masks,
-        homes,
-        domains,
-        physical,
+        state.homes,
+        state.domains,
+        state.physical,
         choice,
     ))
 }
@@ -1514,7 +1651,7 @@ impl PreparedConsecutiveTuples {
         &self,
         domain_index: usize,
         view: RegisterViewId,
-        viable: &[Vec<RegisterViewId>],
+        viable: &ViableViewPool,
         homes: &[Option<RegisterViewId>],
         domains: &[AllocationDomain<'_>],
         physical: &ValidatedPhysicalRegisterModel,
@@ -1560,7 +1697,7 @@ impl PreparedConsecutiveTuples {
                         all_ok = false;
                     }
                 } else if let Some(other_dom) = tuple.domains[other_slot]
-                    && viable[other_dom].binary_search(&target_view).is_err()
+                    && viable.views(other_dom).binary_search(&target_view).is_err()
                 {
                     all_ok = false;
                 }
@@ -1574,18 +1711,15 @@ impl PreparedConsecutiveTuples {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn narrow_by_partner_votes_mask(
     domain_index: usize,
     search_mask: u128,
     viable_masks: &[u128],
-    active: &[bool],
-    homes: &[Option<RegisterViewId>],
     assigned_partner_mask: &[u128],
-    affinities: &PreparedAffinities,
-    conflicts: &PreparedConflicts,
+    state: &PlacementReadState<'_>,
+    prepared: &PreparedPlacementTables<'_>,
 ) -> u128 {
-    let domain_affinities = affinities.get_domain_affinities(domain_index);
+    let domain_affinities = prepared.affinities.get_domain_affinities(domain_index);
     const INLINE_PARTNERS: usize = 16;
     let mut inline_partners = [(0usize, 0usize); INLINE_PARTNERS];
     let mut inline_len = 0usize;
@@ -1595,8 +1729,8 @@ fn narrow_by_partner_votes_mask(
             continue;
         };
         if partner_domain != domain_index
-            && active[partner_domain]
-            && !conflicts.constrained(partner_domain, domain_index)
+            && state.active[partner_domain]
+            && !prepared.conflicts.constrained(partner_domain, domain_index)
         {
             let w = usize::from(affinity.weight);
             if spill_partners.is_empty() {
@@ -1647,8 +1781,13 @@ fn narrow_by_partner_votes_mask(
         let mut assigned_mask = 0u128;
         let mut peak = 0usize;
         if assigned_in_v != 0 {
-            for affinity in affinities.get_domain_affinities(partner_domain) {
-                if let Some(home) = homes.get(affinity.partner.0 as usize).copied().flatten() {
+            for affinity in prepared.affinities.get_domain_affinities(partner_domain) {
+                if let Some(home) = state
+                    .homes
+                    .get(affinity.partner.0 as usize)
+                    .copied()
+                    .flatten()
+                {
                     let bit = 1u128 << home.0;
                     if (assigned_in_v & bit) != 0 {
                         let idx = usize::from(home.0);
@@ -1847,40 +1986,32 @@ mod tests {
         let active = [false, false, true];
         let homes = [Some(high), None, None];
         let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0];
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         assert_ne!(low, high);
         let mask_choice = preferred_view_mask(
             1,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let fallback_choice = preferred_view(
-            1,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let fallback_choice =
+            preferred_view(1, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
     }
@@ -1944,39 +2075,31 @@ mod tests {
         let active = [false, false, true, true];
         let homes = [Some(high), None, None, None];
         let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0, 0u128];
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         let mask_choice = preferred_view_mask(
             1,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let fallback_choice = preferred_view(
-            1,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let fallback_choice =
+            preferred_view(1, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(mask_choice, Some(high));
         assert_eq!(fallback_choice, Some(high));
     }
@@ -2056,19 +2179,25 @@ mod tests {
         let homes = [Some(high), None, None, None, Some(low)];
         let assigned_partner_mask = [0u128, 0u128, 1u128 << high.0, 1u128 << low.0, 0u128];
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         assert!(conflicts.uses_bitmasks());
         let mask_choice = preferred_view_mask(
             1,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
         assert_eq!(mask_choice, Some(next));
@@ -2143,20 +2272,25 @@ mod tests {
         let assigned_partner_mask = [0u128; 4];
 
         let empty_two_addr = PreparedTwoAddressPreferences::empty();
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         // Placing slot 3 (e.g. loop-invariant alpha) first must prefer vec_views[3]
         // so slots 0..2 can take vec_views[0..3] with zero st4 register moves.
         let slot3 = preferred_view_mask(
             3,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &PlacementReadState {
+                domains: &domains,
+                active: &active,
+                homes: &homes,
+                physical: env.physical(),
+            },
+            &prepared,
             ViewChoice::neutral(),
         );
         assert_eq!(slot3, Some(vec_views[3]));
@@ -2165,16 +2299,15 @@ mod tests {
         // Placing slot 0 next must match vec_views[0] (slot3 - 3).
         let slot0 = preferred_view_mask(
             0,
-            &domains,
             &masks,
-            &[false, true, true, false],
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &PlacementReadState {
+                domains: &domains,
+                active: &[false, true, true, false],
+                homes: &homes,
+                physical: env.physical(),
+            },
+            &prepared,
             ViewChoice::neutral(),
         );
         assert_eq!(slot0, Some(vec_views[0]));
@@ -2384,10 +2517,13 @@ mod tests {
             Some(&selected),
             &conflicts,
         );
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &two_address,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
 
         // v5 (call_arg) is already assigned xmm0; v4 has CopyAffinity to v5.
         let mut homes = [None, None, None, None, None, Some(xmm0)];
@@ -2395,99 +2531,63 @@ mod tests {
 
         // Placing v0 (c) first: v2 avoids v4's target xmm0, so v0 steers to xmm1.
         let active_v0 = [false, true, true, true, true, false];
+        let state_v0 = PlacementReadState {
+            domains: &domains,
+            active: &active_v0,
+            homes: &homes,
+            physical: env.physical(),
+        };
         let v0_mask = preferred_view_mask(
             0,
-            &domains,
             &masks,
-            &active_v0,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &state_v0,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let v0_slice = preferred_view(
-            0,
-            &domains,
-            &viable,
-            &active_v0,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let v0_slice = preferred_view(0, &viable, &state_v0, &prepared, ViewChoice::neutral());
         assert_eq!(v0_mask, Some(xmm1));
         assert_eq!(v0_slice, Some(xmm1));
         homes[0] = v0_mask;
 
         // Placing v2 (t1): prefers v0 (xmm1) and avoids v4's copy target (xmm0) -> xmm1.
         let active_v2 = [false, true, false, true, true, false];
+        let state_v2 = PlacementReadState {
+            domains: &domains,
+            active: &active_v2,
+            homes: &homes,
+            physical: env.physical(),
+        };
         let v2_mask = preferred_view_mask(
             2,
-            &domains,
             &masks,
-            &active_v2,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &state_v2,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let v2_slice = preferred_view(
-            2,
-            &domains,
-            &viable,
-            &active_v2,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let v2_slice = preferred_view(2, &viable, &state_v2, &prepared, ViewChoice::neutral());
         assert_eq!(v2_mask, Some(xmm1));
         assert_eq!(v2_slice, Some(xmm1));
         homes[2] = v2_mask;
 
         // Placing v3 (x_old): prefers v4's copy target (xmm0) -> xmm0 (0 movapds on addsd).
         let active_v3 = [false, true, false, false, true, false];
+        let state_v3 = PlacementReadState {
+            domains: &domains,
+            active: &active_v3,
+            homes: &homes,
+            physical: env.physical(),
+        };
         let v3_mask = preferred_view_mask(
             3,
-            &domains,
             &masks,
-            &active_v3,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &state_v3,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let v3_slice = preferred_view(
-            3,
-            &domains,
-            &viable,
-            &active_v3,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let v3_slice = preferred_view(3, &viable, &state_v3, &prepared, ViewChoice::neutral());
         assert_eq!(v3_mask, Some(xmm0));
         assert_eq!(v3_slice, Some(xmm0));
     }
@@ -2580,19 +2680,25 @@ mod tests {
         let assigned_partner_mask = [0u128; 6];
         let homes = [None, Some(r2), None, Some(r1), None, None];
         let active = [true, false, false, false, true, false];
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &two_address,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         assert_eq!(
             preferred_view_mask(
                 2,
-                &domains,
                 &masks,
-                &active,
-                &homes,
                 &assigned_partner_mask,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
+                &read_state,
+                &prepared,
                 ViewChoice::neutral(),
             ),
             Some(r2)
@@ -2600,16 +2706,10 @@ mod tests {
         assert_eq!(
             preferred_view_mask(
                 5,
-                &domains,
                 &masks,
-                &active,
-                &homes,
                 &assigned_partner_mask,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
+                &read_state,
+                &prepared,
                 ViewChoice::neutral(),
             ),
             Some(r1)
@@ -2709,10 +2809,7 @@ mod tests {
             Some(&selected),
             &conflicts,
         );
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
         let assigned_partner_mask = [0u128; 9];
 
         // Commutative BitwiseOrI64: v1 = r2 -> v2 picks r2.
@@ -2728,64 +2825,40 @@ mod tests {
             None,
         ];
         let active = [true, false, false, true, false, false, false, true, false];
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &two_address,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
         let or_mask = preferred_view_mask(
             2,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let or_slice = preferred_view(
-            2,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let or_slice = preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(or_mask, Some(r2));
         assert_eq!(or_slice, Some(r2));
 
         // Non-commutative WrappingSubtractI64: v4 (rhs) = r0 -> v5 avoids r0, picks r1.
         let sub_mask = preferred_view_mask(
             5,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let sub_slice = preferred_view(
-            5,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let sub_slice = preferred_view(5, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(sub_mask, Some(r1));
         assert_eq!(sub_slice, Some(r1));
 
@@ -2795,16 +2868,10 @@ mod tests {
         masks_no_r2[8] = all_mask;
         let intf_mask = preferred_view_mask(
             8,
-            &domains,
             &masks_no_r2,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
         assert_eq!(intf_mask, Some(r0));
@@ -2896,10 +2963,7 @@ mod tests {
             Some(&selected),
             &conflicts,
         );
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
         let assigned_partner_mask = [0u128; 8];
         let homes = [
             Some(v0),
@@ -2912,39 +2976,33 @@ mod tests {
             None,
         ];
         let active = [false, false, false, false, false, false, true, false];
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &two_address,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
 
         // Case 1: `dst` (3) prefers `acc` (`v2`) over `a` (`v0`) and `b` (`v1`).
         assert_eq!(
             preferred_view_mask(
                 3,
-                &domains,
                 &masks,
-                &active,
-                &homes,
                 &assigned_partner_mask,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
+                &read_state,
+                &prepared,
                 ViewChoice::neutral(),
             ),
             Some(v2)
         );
         assert_eq!(
-            preferred_view(
-                3,
-                &domains,
-                &viable,
-                &active,
-                &homes,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
-                ViewChoice::neutral(),
-            ),
+            preferred_view(3, &viable, &read_state, &prepared, ViewChoice::neutral(),),
             Some(v2)
         );
 
@@ -2952,34 +3010,16 @@ mod tests {
         assert_eq!(
             preferred_view_mask(
                 7,
-                &domains,
                 &masks,
-                &active,
-                &homes,
                 &assigned_partner_mask,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
+                &read_state,
+                &prepared,
                 ViewChoice::neutral(),
             ),
             Some(v2)
         );
         assert_eq!(
-            preferred_view(
-                7,
-                &domains,
-                &viable,
-                &active,
-                &homes,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
-                ViewChoice::neutral(),
-            ),
+            preferred_view(7, &viable, &read_state, &prepared, ViewChoice::neutral(),),
             Some(v2)
         );
     }
@@ -3055,10 +3095,7 @@ mod tests {
             Some(&selected),
             &conflicts,
         );
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
         let assigned_partner_mask = [0u128; 8];
         let homes = [
             Some(v0),
@@ -3071,40 +3108,34 @@ mod tests {
             None,
         ];
         let active = [false, false, false, false, false, false, true, false];
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &two_address,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
 
         // udot_add: `dst` (3) coalesces with `acc` (`v2`).
         assert_eq!(
             preferred_view_mask(
                 3,
-                &domains,
                 &masks,
-                &active,
-                &homes,
                 &assigned_partner_mask,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
+                &read_state,
+                &prepared,
                 ViewChoice::neutral(),
             ),
             Some(v2)
         );
         // sdot_add: `acc` (6) interferes with `dst` (7); `dst` avoids `a`/`b` (`v0`/`v1`) and picks `v2`.
         assert_eq!(
-            preferred_view(
-                7,
-                &domains,
-                &viable,
-                &active,
-                &homes,
-                &affinities,
-                &two_address,
-                &consecutive,
-                &conflicts,
-                env.physical(),
-                ViewChoice::neutral(),
-            ),
+            preferred_view(7, &viable, &read_state, &prepared, ViewChoice::neutral(),),
             Some(v2)
         );
     }
@@ -3211,38 +3242,30 @@ mod tests {
         let mut assigned_partner_mask = vec![0u128; count];
         assigned_partner_mask[11..15].fill(1u128 << target_a.0);
         assigned_partner_mask[15..].fill(1u128 << target_b.0);
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
 
         let mask_choice = preferred_view_mask(
             2,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let fallback_choice = preferred_view(
-            2,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let fallback_choice =
+            preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(mask_choice, Some(target_b));
         assert_eq!(fallback_choice, Some(target_b));
 
@@ -3358,38 +3381,30 @@ mod tests {
         let active = vec![false; count];
         let homes = vec![Some(view_outer), Some(view_inner), None];
         let assigned_partner_mask = vec![0u128; count];
-        let viable: Vec<Vec<RegisterViewId>> = domains
-            .iter()
-            .map(AllocationDomain::materialize_candidates)
-            .collect();
+        let viable = ViableViewPool::from_domains(&domains);
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &active,
+            homes: &homes,
+            physical: env.physical(),
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &affinities,
+            two_address: &empty_two_addr,
+            consecutive: &consecutive,
+            conflicts: &conflicts,
+        };
 
         let mask_choice = preferred_view_mask(
             2,
-            &domains,
             &masks,
-            &active,
-            &homes,
             &assigned_partner_mask,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
+            &read_state,
+            &prepared,
             ViewChoice::neutral(),
         );
-        let fallback_choice = preferred_view(
-            2,
-            &domains,
-            &viable,
-            &active,
-            &homes,
-            &affinities,
-            &empty_two_addr,
-            &consecutive,
-            &conflicts,
-            env.physical(),
-            ViewChoice::neutral(),
-        );
+        let fallback_choice =
+            preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(mask_choice, Some(view_inner));
         assert_eq!(fallback_choice, Some(view_inner));
     }
@@ -3500,13 +3515,15 @@ mod tests {
         for (index, (legality, ranges)) in cases.iter().enumerate() {
             let fresh = compute_function(index, legality, ranges, None, env.physical(), None);
             let reused = compute_function_with_avoided_views_and_scratch(
-                index,
-                legality,
-                ranges,
-                None,
-                env.physical(),
-                0,
-                &[],
+                PlacementInputs {
+                    function: index,
+                    legality,
+                    ranges,
+                    selected: None,
+                    physical: env.physical(),
+                    avoid_mask: 0,
+                    avoid_views: &[],
+                },
                 None,
                 &mut scratch,
             );
@@ -3547,13 +3564,15 @@ mod tests {
             for _ in 0..4 {
                 for (index, (legality, ranges)) in functions.iter().enumerate() {
                     let homes = compute_function_with_avoided_views_and_scratch(
-                        index,
-                        legality,
-                        ranges,
-                        None,
-                        env.physical(),
-                        0,
-                        &[],
+                        PlacementInputs {
+                            function: index,
+                            legality,
+                            ranges,
+                            selected: None,
+                            physical: env.physical(),
+                            avoid_mask: 0,
+                            avoid_views: &[],
+                        },
                         None,
                         &mut scratch,
                     )

@@ -20,12 +20,11 @@ use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
-pub(crate) use placement::PlacementScratch;
-pub(crate) use placement::compute_function;
 #[cfg(not(feature = "allocation-research"))]
 pub(crate) use placement::compute_function_with_avoided_views;
 #[cfg(not(feature = "allocation-research"))]
 pub(crate) use placement::compute_function_with_avoided_views_and_scratch;
+pub(crate) use placement::{PlacementInputs, PlacementScratch, compute_function};
 #[cfg(feature = "allocation-research")]
 pub(crate) mod research;
 #[cfg(feature = "allocation-research")]
@@ -226,13 +225,15 @@ impl FunctionHomeReuse {
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
         let homes = match compute_function_with_avoided_views_and_scratch(
-            index,
-            effective_legality,
-            ranges,
-            selected,
-            physical,
-            avoid_mask,
-            avoid_views,
+            PlacementInputs {
+                function: index,
+                legality: effective_legality,
+                ranges,
+                selected,
+                physical,
+                avoid_mask,
+                avoid_views,
+            },
             Some(&mut local_pressure),
             &mut self.scratch,
         ) {
@@ -445,13 +446,15 @@ pub(crate) fn compute_terminal_register_homes(
                     });
                     let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
                     let homes = compute_function_with_avoided_views_and_scratch(
-                        index,
-                        effective,
-                        fn_ranges,
-                        selected,
-                        environment.physical(),
-                        avoid_mask,
-                        avoid_views,
+                        PlacementInputs {
+                            function: index,
+                            legality: effective,
+                            ranges: fn_ranges,
+                            selected,
+                            physical: environment.physical(),
+                            avoid_mask,
+                            avoid_views,
+                        },
                         None,
                         &mut local_scratch,
                     )?;
@@ -487,13 +490,15 @@ pub(crate) fn compute_terminal_register_homes(
                     &[],
                 )?,
                 None => compute_function_with_avoided_views_and_scratch(
-                    index,
-                    fn_legality.as_ref(),
-                    fn_ranges,
-                    selected,
-                    environment.physical(),
-                    0,
-                    &[],
+                    PlacementInputs {
+                        function: index,
+                        legality: fn_legality.as_ref(),
+                        ranges: fn_ranges,
+                        selected,
+                        physical: environment.physical(),
+                        avoid_mask: 0,
+                        avoid_views: &[],
+                    },
                     None,
                     &mut local_scratch,
                 )?,
@@ -656,13 +661,15 @@ mod tests {
                 let scope = worker_budget::begin_experiment(capture.clone()).unwrap();
                 let mut original = Vec::new();
                 let outcome = super::placement::compute_function_with_avoided_views(
-                    1,
-                    legality,
-                    ranges,
-                    None,
-                    physical,
-                    0,
-                    &[],
+                    PlacementInputs {
+                        function: 1,
+                        legality,
+                        ranges,
+                        selected: None,
+                        physical,
+                        avoid_mask: 0,
+                        avoid_views: &[],
+                    },
                     Some(&mut original),
                 );
                 assert!(outcome.is_err());
