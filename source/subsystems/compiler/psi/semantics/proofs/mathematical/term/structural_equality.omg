@@ -267,6 +267,7 @@ public machine seq_structurally_equal_dag_slice(
                                                                 match cc > pending.length - next_pending {
                                                                     true -> false,
                                                                     _ -> {
+                                                                        let pending_cap: u64 = pending.length;
                                                                         let pushed: u64 = push_children_dag(
                                                                             terms,
                                                                             eff,
@@ -274,7 +275,7 @@ public machine seq_structurally_equal_dag_slice(
                                                                             rn,
                                                                             cc,
                                                                             pending,
-                                                                            pending.length,
+                                                                            pending_cap,
                                                                             next_pending
                                                                         );
                                                                         walk(
@@ -479,6 +480,7 @@ public machine seq_structurally_equal_shifted_slice(
                                                                                     right: entry.right,
                                                                                     depth: entry.depth
                                                                                 };
+                                                                                let pending_cap: u64 = pending.length;
                                                                                 let pushed: PushShiftedResult = push_children_shifted(
                                                                                     ln,
                                                                                     rn,
@@ -486,7 +488,7 @@ public machine seq_structurally_equal_shifted_slice(
                                                                                     entry.depth,
                                                                                     inserted_binders,
                                                                                     pending,
-                                                                                    pending.length,
+                                                                                    pending_cap,
                                                                                     pending_len
                                                                                 );
                                                                                 match !pushed.ok {

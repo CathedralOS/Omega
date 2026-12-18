@@ -270,6 +270,202 @@ public machine level_parameter_arity(
     res.arity
 }
 
+machine normal_params_strictly_sorted(
+    params: @[u32],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= params.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match params[idx - 1u64] < params[idx] {
+                false -> false,
+                true -> normal_params_strictly_sorted(params, idx + 1u64, count)
+            }
+    }
+}
+
+machine normal_params_sift_down(
+    params: @mutable [u32],
+    offsets: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= params.length && heap_len <= offsets.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let rem_m1: u64 = (heap_len - root) - 1u64;
+            match root < rem_m1 {
+                false -> {},
+                true -> {
+                    let tail: u64 = rem_m1 - root;
+                    let left: u64 = heap_len - tail;
+                    let best: u64 = match tail > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail - 1u64);
+                            match params[left] < params[right] {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    match params[root] < params[best] {
+                        true -> {
+                            let tp: u32 = params[root];
+                            let to: u64 = offsets[root];
+                            params[root] = params[best];
+                            offsets[root] = offsets[best];
+                            params[best] = tp;
+                            offsets[best] = to;
+                            normal_params_sift_down(params, offsets, best, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine normal_params_build_heap(
+    params: @mutable [u32],
+    offsets: @mutable [u64],
+    count: u64,
+    next_root: u64
+)
+    requires count <= params.length && count <= offsets.length && next_root <= count
+    terminates by next_root
+{
+    transition next_root > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = next_root - 1u64;
+            normal_params_sift_down(params, offsets, root, count, 64u64);
+            normal_params_build_heap(params, offsets, count, root)
+        }
+    }
+}
+
+machine normal_params_drain_heap(
+    params: @mutable [u32],
+    offsets: @mutable [u64],
+    end: u64
+)
+    requires end <= params.length && end <= offsets.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tp: u32 = params[0u64];
+            let to: u64 = offsets[0u64];
+            params[0u64] = params[last];
+            offsets[0u64] = offsets[last];
+            params[last] = tp;
+            offsets[last] = to;
+            normal_params_sift_down(params, offsets, 0u64, last, 64u64);
+            normal_params_drain_heap(params, offsets, last)
+        }
+    }
+}
+
+machine normal_params_dedup_max(
+    params: @mutable [u32],
+    offsets: @mutable [u64],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires count <= params.length && count <= offsets.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur_p: u32 = params[read_idx];
+            let cur_o: u64 = offsets[read_idx];
+            let prev_idx: u64 = write_idx - 1u64;
+            match cur_p == params[prev_idx] {
+                true -> {
+                    match cur_o > offsets[prev_idx] {
+                        true -> {
+                            offsets[prev_idx] = cur_o;
+                        },
+                        false -> {}
+                    };
+                    normal_params_dedup_max(params, offsets, read_idx + 1u64, write_idx, count)
+                },
+                false -> {
+                    params[write_idx] = cur_p;
+                    offsets[write_idx] = cur_o;
+                    normal_params_dedup_max(params, offsets, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine compact_normal_params(
+    params: @mutable [u32],
+    offsets: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= params.length && count <= offsets.length
+    ensures result <= count
+{
+    transition count <= 1u64 {
+        true -> count,
+        false ->
+            match normal_params_strictly_sorted(@params[..], 1u64, count) {
+                true -> count,
+                false -> {
+                    normal_params_build_heap(params, offsets, count, count / 2u64);
+                    normal_params_drain_heap(params, offsets, count);
+                    normal_params_dedup_max(params, offsets, 1u64, 1u64, count)
+                }
+            }
+    }
+}
+
+machine lower_bound_param(
+    params: @[u32],
+    target: u32,
+    start: u64,
+    span: u64
+) -> u64
+    requires start <= params.length && span <= params.length - start
+    ensures result <= params.length
+    terminates by span
+{
+    transition span > 0u64 {
+        false -> start,
+        true -> {
+            let remaining: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= remaining && half < params.length - start {
+                false -> start,
+                true -> {
+                    let mid_index: u64 = start + half;
+                    match params[mid_index] < target {
+                        true -> lower_bound_param(params, target, mid_index + 1u64, remaining - half),
+                        _ -> lower_bound_param(params, target, start, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine normal_record_param_slice(
     hdr: @mutable NormalLevelHeader,
     out_params: @mutable [u32],
@@ -293,130 +489,48 @@ machine normal_record_param_slice(
         _ -> {}
     };
     let n: u64 = hdr.count;
-    match n == 0u64 {
+    match n > 0u64 && out_params[n - 1u64] == param {
         true ->
-            match param_cap > 0u64 {
+            match offset > out_offsets[n - 1u64] {
                 true -> {
-                    out_params[0u64] = param;
-                    out_offsets[0u64] = offset;
-                    hdr.count = 1u64;
+                    out_offsets[n - 1u64] = offset;
                 },
-                _ -> {
-                    hdr.ok = false;
-                }
+                _ -> {}
             },
-        _ -> {
-            let last_index: u64 = n - 1u64;
-            let last_param: u32 = out_params[last_index];
-            match param > last_param {
-                true ->
-                    match n < param_cap {
+        false ->
+            match n < param_cap {
+                true -> {
+                    out_params[n] = param;
+                    out_offsets[n] = offset;
+                    hdr.count = n + 1u64;
+                },
+                false -> {
+                    let compacted: u64 = compact_normal_params(out_params, out_offsets, n);
+                    hdr.count = compacted;
+                    match compacted < param_cap {
                         true -> {
-                            out_params[n] = param;
-                            out_offsets[n] = offset;
-                            hdr.count = n + 1u64;
+                            out_params[compacted] = param;
+                            out_offsets[compacted] = offset;
+                            hdr.count = compacted + 1u64;
                         },
-                        _ -> {
-                            hdr.ok = false;
-                        }
-                    },
-                _ ->
-                    match param == last_param {
-                        true ->
-                            match offset > out_offsets[last_index] {
-                                true -> {
-                                    out_offsets[last_index] = offset;
-                                },
-                                _ -> {}
-                            },
-                        _ -> insert_sorted(hdr, out_params, out_offsets, param_cap, param, offset, n)
-                    }
-            }
-        }
-    }
-
-    machine lower_bound_param(
-        params: @[u32],
-        target: u32,
-        start: u64,
-        span: u64
-    ) -> u64
-        requires start <= params.length && span <= params.length - start
-        ensures result <= params.length
-        terminates by span
-    {
-        transition span > 0u64 {
-            false -> start,
-            true -> {
-                let remaining: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                match half <= remaining && half < params.length - start {
-                    false -> start,
-                    true -> {
-                        let mid_index: u64 = start + half;
-                        match params[mid_index] < target {
-                            true -> lower_bound_param(params, target, mid_index + 1u64, remaining - half),
-                            _ -> lower_bound_param(params, target, start, half)
+                        false -> {
+                            let pos: u64 = lower_bound_param(@out_params[..compacted], param, 0u64, compacted);
+                            match pos < compacted && out_params[pos] == param {
+                                true ->
+                                    match offset > out_offsets[pos] {
+                                        true -> {
+                                            out_offsets[pos] = offset;
+                                        },
+                                        _ -> {}
+                                    },
+                                false -> {
+                                    hdr.ok = false;
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-
-    machine insert_sorted(
-        hdr: @mutable NormalLevelHeader,
-        out_params: @mutable [u32],
-        out_offsets: @mutable [u64],
-        param_cap: u64,
-        param: u32,
-        offset: u64,
-        n: u64
-    )
-        requires param_cap <= out_params.length && param_cap <= out_offsets.length && n <= param_cap
-    {
-        let insert_at: u64 = lower_bound_param(@out_params[..n], param, 0u64, n);
-        match insert_at < n && out_params[insert_at] == param {
-            true ->
-                match offset > out_offsets[insert_at] {
-                    true -> {
-                        out_offsets[insert_at] = offset;
-                    },
-                    _ -> {}
-                },
-            _ ->
-                match n < param_cap {
-                    true -> {
-                        shift_right(out_params, out_offsets, n, insert_at);
-                        out_params[insert_at] = param;
-                        out_offsets[insert_at] = offset;
-                        hdr.count = n + 1u64;
-                    },
-                    _ -> {
-                        hdr.ok = false;
-                    }
-                }
-        }
-    }
-
-    machine shift_right(
-        out_params: @mutable [u32],
-        out_offsets: @mutable [u64],
-        pos: u64,
-        stop: u64
-    )
-        requires stop <= pos && pos < out_params.length && pos < out_offsets.length
-        terminates by pos - stop
-    {
-        transition pos > stop {
-            true -> {
-                let prev: u64 = pos - 1u64;
-                out_params[pos] = out_params[prev];
-                out_offsets[pos] = out_offsets[prev];
-                shift_right(out_params, out_offsets, prev, stop)
-            },
-            _ -> {}
-        }
     }
 }
 
@@ -459,6 +573,12 @@ public machine level_normalize_into(
             pend_h[0u64] = root;
             pend_off[0u64] = 0u64;
             walk(nodes, len, out_params, out_offsets, param_cap, pend_h, pend_off, stack_cap, 1u64, @mutable hdr, step_budget);
+            match hdr.ok && hdr.count > 1u64 && hdr.count <= param_cap {
+                true -> {
+                    hdr.count = compact_normal_params(out_params, out_offsets, hdr.count);
+                },
+                _ -> {}
+            };
             match hdr.ok && hdr.count > 0u64 && hdr.max_param_offset >= hdr.constant {
                 true -> {
                     hdr.constant = 0u64;
