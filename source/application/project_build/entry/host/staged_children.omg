@@ -149,50 +149,91 @@ public machine retain_external(
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(host, marker.opaque_identity, marker.structural_type, requester, @mutable candidate[..]);
     let valid: bool = match selected {
-        |paths|::Resolution::Selected { slot as index, alias as name, length } ->
-            index == slot && name.offset == alias.offset && name.length == alias.length && length > 1 && length <= candidate.length && member.length > 1
-                && member[0] == 47 && !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: 0, length: member.length }, requester) && same_directory(
-                @candidate[..length],
-                length,
-                member,
-                member.length,
-                0
-            ),
+        |paths|::Resolution::Selected { slot as index, alias as name, length } -> {
+            let cand_prefix: u64 = match length <= candidate.length {
+                true -> |paths|::root_prefix_length(@candidate[..length]),
+                false -> 0
+            };
+            let member_prefix: u64 = |paths|::root_prefix_length(member);
+            index == slot && name.offset == alias.offset && name.length == alias.length && cand_prefix > 0 && length > cand_prefix && length <= candidate.length
+                && member_prefix > 0 && member.length > member_prefix && same_root_prefix(@candidate[..cand_prefix], @member[..member_prefix])
+                && !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: 0, length: member.length }, requester) && same_directory(
+                @candidate[cand_prefix..length],
+                length - cand_prefix,
+                @member[member_prefix..],
+                member.length - member_prefix,
+                0,
+                member[0] != 47
+            )
+        },
         _ -> false
     };
     retain_selected(host, slot, marker, alias, valid, member, child, dependencies, text, work)
 }
 
-// Read the issued absolute spelling backwards. Each ".." cancels one
-// preceding ordinary component. Every remaining component must match
-// the captured path, including its position and exact bytes.
+machine ascii_upper(
+    byte: u8
+) -> u8 {
+    match byte >= 97 && byte <= 122 {
+        true -> byte - 32,
+        false -> byte
+    }
+}
+
+machine same_root_prefix(
+    candidate_root: @[u8],
+    member_root: @[u8]
+) -> bool {
+    transition {
+        candidate_root.length == member_root.length && |views|::view_bytes_equal(member_root, |views|::FieldSpan { offset: 0, length: member_root.length }, candidate_root) ->
+            true,
+        candidate_root.length == 3 && member_root.length == 7 && member_root[0] == 92 && member_root[1] == 92 && member_root[2] == 63 && member_root[3] == 92 && member_root[5] == 58 && member_root[6] == 92 && candidate_root[1] == 58 && (candidate_root[2] == 92 || candidate_root[2] == 47) ->
+            ascii_upper(candidate_root[0]) == ascii_upper(member_root[4]),
+        candidate_root.length == 3 && member_root.length == 3 && candidate_root[1] == 58 && member_root[1] == 58 && (candidate_root[2] == 92 || candidate_root[2] == 47) && (member_root[2] == 92 || member_root[2] == 47) ->
+            ascii_upper(candidate_root[0]) == ascii_upper(member_root[0]),
+        _ -> false
+    }
+}
+
+// Read the issued relative spelling after its root prefix backwards. Each
+// ".." cancels one preceding ordinary component. Every remaining component
+// must match the captured path, including its position and exact bytes.
 machine same_directory(
     spelling: @[u8],
     end: u64,
     member: @[u8],
     limit: u64,
-    parents: u64
+    parents: u64,
+    windows: bool
 ) -> bool
     requires end <= spelling.length && limit <= member.length
     terminates by end
 {
     transition {
         end == 0 -> limit == 0,
-        spelling[end - 1] == 47 -> same_directory(spelling, end - 1, member, limit, parents),
+        |paths|::is_separator(spelling[end - 1], windows) -> same_directory(spelling, end - 1, member, limit, parents, windows),
         _ -> {
-            let first: u64 = component(spelling, end);
+            let first: u64 = component(spelling, end, windows);
+            let next_end: u64 = match first > 0 {
+                true -> first - 1,
+                false -> 0
+            };
             transition {
-                first == 0 || first >= end -> false,
-                end - first == 1 && spelling[first] == 46 -> same_directory(spelling, first - 1, member, limit, parents),
-                end - first == 2 && spelling[first] == 46 && spelling[end - 1] == 46 -> same_directory(spelling, first - 1, member, limit, parents +| 1),
-                parents > 0 -> same_directory(spelling, first - 1, member, limit, parents - 1),
-                end - first >= limit -> false,
+                first >= end -> false,
+                end - first == 1 && spelling[first] == 46 -> same_directory(spelling, next_end, member, limit, parents, windows),
+                end - first == 2 && spelling[first] == 46 && spelling[end - 1] == 46 -> same_directory(spelling, next_end, member, limit, parents +| 1, windows),
+                parents > 0 -> same_directory(spelling, next_end, member, limit, parents - 1, windows),
+                end - first > limit -> false,
                 _ -> {
                     let offset: u64 = limit - (end - first);
+                    let next_limit: u64 = match offset > 0 {
+                        true -> offset - 1,
+                        false -> 0
+                    };
                     transition {
-                        offset == 0 || offset > member.length || member[offset - 1] != 47 -> false,
+                        offset > member.length || (offset > 0 && !|paths|::is_separator(member[offset - 1], windows)) -> false,
                         !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: offset, length: end - first }, @spelling[first..end]) -> false,
-                        _ -> same_directory(spelling, first - 1, member, offset - 1, 0)
+                        _ -> same_directory(spelling, next_end, member, next_limit, 0, windows)
                     }
                 }
             }
@@ -201,14 +242,15 @@ machine same_directory(
 
     machine component(
         path: @[u8],
-        position: u64
+        position: u64,
+        windows: bool
     ) -> u64
         requires position <= path.length
         terminates by position
     {
         transition {
-            position == 0 || path[position - 1] == 47 -> position,
-            _ -> component(path, position - 1)
+            position == 0 || |paths|::is_separator(path[position - 1], windows) -> position,
+            _ -> component(path, position - 1, windows)
         }
     }
 }
@@ -420,7 +462,7 @@ machine retain_identity(
                 size == 0 || start >= names.length || size > names.length - start -> false,
                 name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
                 // Workspace-relative members await their workspace lineage.
-                names[start] != 47 -> true,
+                |paths|::root_prefix_length(@names[start..start + size]) == 0 -> true,
                 _ -> {
                     $selected = |planner|::DependencyIdentity::Acquired {
                         digest: |identity|::package_key_identity_local_project(@names[name.offset..name.offset + name.length], @names[start..start + size])

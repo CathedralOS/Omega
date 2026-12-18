@@ -2691,7 +2691,8 @@ public data Continuation [copy] {
 machine dependency_requester(
 ) -> |acquisition|::Requester {
     let profile: u8 = |hosted|::HostTarget::profile();
-    transition profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 {
+    transition profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_WINDOWS_X64
+            || profile == |targets|::PROFILE_WINDOWS_ARM64 || profile == |targets|::PROFILE_MACOS_ARM64 || profile == |targets|::PROFILE_MACOS_X64 {
         true -> |acquisition|::Requester::ExternalLocal,
         false -> |acquisition|::Requester::Workspace
     }
@@ -2703,23 +2704,32 @@ machine dependency_requester(
 machine enclosing_depth(
     root: @[u8]
 ) -> u64 {
-    transition dependency_requester() in |acquisition|::Requester::ExternalLocal && root.length > 0 && root[0] == 47 {
-        true -> count_components(root, 1, 0),
+    let prefix: u64 = |paths|::check_root_length(root);
+    transition dependency_requester() in |acquisition|::Requester::ExternalLocal && prefix > 0 && prefix < root.length {
+        true -> count_components(root, prefix, 0, root[0] != 47),
         false -> 0
+    }
+
+    machine is_sep(
+        byte: u8,
+        windows: bool
+    ) -> bool {
+        byte == 47 || (windows && byte == 92)
     }
 
     machine count_components(
         path: @[u8],
         index: u64,
-        depth: u64
+        depth: u64,
+        windows: bool
     ) -> u64
         requires index > 0 && index <= path.length && depth < index
         terminates by path.length - index
     {
         transition {
             index == path.length -> depth,
-            path[index - 1] == 47 && path[index] != 47 -> count_components(path, index + 1, depth + 1),
-            _ -> count_components(path, index + 1, depth)
+            is_sep(path[index - 1], windows) && !is_sep(path[index], windows) -> count_components(path, index + 1, depth + 1, windows),
+            _ -> count_components(path, index + 1, depth, windows)
         }
     }
 }

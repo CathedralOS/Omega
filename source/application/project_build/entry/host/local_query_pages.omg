@@ -1,14 +1,13 @@
 // A local Build and its selected Product have independent file IDs and byte
 // pools. The query reader borrows one pool. Append just the issuing Build
 // file after the prepared Product bytes, preserving both source ID spaces.
+use host/path_requests.omg as paths;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {wire}/codec_bytes.omg as codec;
-use {source_acquisition_selection}/selection.omg;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 
 public data Pages [copy] {
     case Refused;
@@ -52,9 +51,7 @@ public machine join(
     used: u64
 ) -> Pages {
     transition {
-        canonical_root.length == 0 || canonical_root[0] != 47 || !|bytes|::valid_utf8(canonical_root) -> Pages::Refused,
-        !|selection|::canonical_filesystem_metadata_path_is_canonical(@canonical_root[1..], true) || !|declarations|::project_name_is_valid(name) ->
-            Pages::Refused,
+        !|paths|::canonical_host_root(canonical_root) || !|declarations|::project_name_is_valid(name) -> Pages::Refused,
         selected.local_count != 1 || selected.used > selected.paths.length || used > product_pool.length -> Pages::Refused,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], page.path, @product_pool[..used]) -> Pages::Refused,
         _ -> {

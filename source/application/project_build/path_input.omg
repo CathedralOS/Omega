@@ -74,7 +74,10 @@ public machine retain(
                             let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, root);
                             match start > root.length {
                                 true -> {
-                                    path[root.length] = 47;
+                                    path[root.length] = match root[0] != 47 {
+                                        true -> 92,
+                                        false -> 47
+                                    };
                                 },
                                 false -> {}
                             };
@@ -136,17 +139,27 @@ public machine retain_external(
                 _ -> {
                     // Reject links in the authored walk before canonicalization
                     // can hide them. The implicit inventory checks build.omg too.
-                    let entry: |wire|::WriteResult = |wire|::write_bytes(@mutable candidate[..], length, "/build.omg");
+                    let cand_prefix: u64 = |paths|::root_prefix_length(@candidate[..length]);
+                    let entry_suffix: @[u8] = match candidate[0] != 47 {
+                        true -> "\\build.omg",
+                        false -> "/build.omg"
+                    };
+                    let entry: |wire|::WriteResult = |wire|::write_bytes(@mutable candidate[..], length, entry_suffix);
                     transition {
+                        cand_prefix == 0 || cand_prefix >= length -> Result::InvalidRoot,
                         !entry.ok || entry.next_pos <= length || entry.next_pos > candidate.length -> Result::Capacity,
-                        !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], 1) -> Result::Unavailable,
+                        !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], cand_prefix) -> Result::Unavailable,
                         _ -> {
                             let end: u64 = blocks? resolve_directory(@candidate[..length], path);
+                            let root_prefix: u64 = match end <= path.length {
+                                true -> |paths|::root_prefix_length(@path[..end]),
+                                false -> 0
+                            };
                             transition {
-                                end <= 1 || end >= path.length || path[0] != 47 -> Result::InvalidRoot,
+                                root_prefix == 0 || end <= root_prefix || end >= path.length -> Result::InvalidRoot,
                                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
                                     Result::Refused { reason: |paths|::Resolution::SelfDependency },
-                                _ -> blocks? capture_entry(slot, alias, path, 1, end, child, parsed, inputs)
+                                _ -> blocks? capture_entry(slot, alias, path, root_prefix, end, child, parsed, inputs)
                             }
                         }
                     }
@@ -203,7 +216,11 @@ machine capture_entry(
     crashes? Trap
     crashes? Abort
 {
-    let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, "/build.omg");
+    let entry_suffix: @[u8] = match path.length > 0 && path[0] != 47 {
+        true -> "\\build.omg",
+        false -> "/build.omg"
+    };
+    let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, entry_suffix);
     transition {
         !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
         !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,

@@ -189,3 +189,43 @@ public machine test_external_local_selects_the_issued_linux_locator()
     host.dependencies[0].locator.length = 4;
     check(|paths|::external_candidate(@host, relative, 8, "/src", @mutable output[..]) in |paths|::Resolution::InvalidRequest);
 }
+
+public machine test_external_local_selects_windows_drive_and_extended_locators()
+    satisfies PathRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    host.registrations.owner.activation_id = 7;
+    let relative: u64 = issue(@mutable host, "compiler", "../subsystems/compiler");
+    let absolute: u64 = issue(@mutable host, "", "D:\\other\\pkg");
+    mutable output: [u8; 96];
+    match |paths|::external_candidate(@host, relative, 8, "\\\\?\\C:\\Omega\\source\\application", @mutable output[..]) {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            check(slot == 0 && |views|::view_bytes_equal(@host.text[..], alias, "compiler"));
+            check(|views|::view_bytes_equal(
+                @output[..],
+                |views|::FieldSpan { offset: 0, length: length },
+                "C:\\Omega\\source\\application\\../subsystems/compiler"
+            ));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |paths|::external_candidate(@host, absolute, 8, "C:\\Omega\\source\\application", @mutable output[..]) {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            check(slot == 1 && alias.length == 0);
+            check(|views|::view_bytes_equal(@output[..], |views|::FieldSpan { offset: 0, length: length }, "D:\\other\\pkg"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|paths|::root_prefix_length("/src") == 1);
+    check(|paths|::root_prefix_length("C:\\Omega") == 3);
+    check(|paths|::root_prefix_length("\\\\?\\C:\\Omega") == 7);
+    check(|paths|::root_prefix_length("relative\\path") == 0);
+    check(|paths|::canonical_host_root("\\\\?\\C:\\Omega\\source\\application"));
+    check(!|paths|::canonical_host_root("\\\\?\\C:\\Omega\\..\\source"));
+    check(!|paths|::canonical_host_root("\\\\?\\C:\\Omega/source"));
+}
