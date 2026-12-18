@@ -1,0 +1,184 @@
+use binary/leb128.omg as leb;
+use binary/module_codec.omg as mc;
+use lowering/atomics_and_memory64.omg as am;
+use lowering/ops_calls_and_claims.omg as occ;
+use wasm_entrypoints.omg as entry;
+
+public data OpsCallsClaimsTestBufs {
+    ops: [|am|::WasmOp; 96];
+    bytes: [u8; 32];
+}
+
+public data OpsCallsClaimsTestFn = machine(bufs: @mutable OpsCallsClaimsTestBufs) crashes? Trap;
+
+public machine with_ops_calls_claims_bufs<const Test: OpsCallsClaimsTestFn>()
+    crashes? Trap
+{
+    mutable bufs: OpsCallsClaimsTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait WasmOpsCallsClaimsTests {
+    machine run(
+        bufs: @mutable OpsCallsClaimsTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wasm_call_indirect_codec_and_byte_seq_ops(
+    bufs: @mutable OpsCallsClaimsTestBufs
+)
+    satisfies WasmOpsCallsClaimsTests::run
+    crashes? Trap
+{
+    // 1. Canonical OP_CALL_INDIRECT encoding (`0x11 <type_idx> <table_idx>`).
+    let ci_op: |am|::WasmOp = |am|::wasm_op_call_indirect(5u32, 0u32);
+    let enc_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, ci_op);
+    require_ok(enc_res.status == |leb|::CODEC_OK && enc_res.next_cursor == 3u64);
+    require_ok(bufs.bytes[0u64] == 0x11u8 && bufs.bytes[1u64] == 5u8 && bufs.bytes[2u64] == 0u8);
+
+    // 2. Guarded indirect call with scalar result (8 ops).
+    let r_ci: |am|::EmitStreamResult = |entry|::wasm_emit_call_indirect_guarded(@mutable bufs.ops[..], 0u64, 2u32, 5u32, 0u32, true, 3u32);
+    require_ok(r_ci.ok && r_ci.count == 8u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I32_EQZ && bufs.ops[3u64].kind == |am|::OP_UNREACHABLE);
+    require_ok(bufs.ops[6u64].kind == |am|::OP_CALL_INDIRECT && bufs.ops[6u64].imm_u32 == 5u32);
+    require_ok(bufs.ops[7u64].kind == |am|::OP_LOCAL_SET && bufs.ops[7u64].imm_u32 == 3u32);
+
+    // 3. Direct call with drop count, and SelectMachine/MachineAddress.
+    let r_cd: |am|::EmitStreamResult = |entry|::wasm_emit_call_direct_result(@mutable bufs.ops[..], 0u64, 11u32, false, 0u32, 2u64);
+    require_ok(r_cd.ok && r_cd.count == 3u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_CALL && bufs.ops[1u64].kind == |am|::OP_DROP && bufs.ops[2u64].kind == |am|::OP_DROP);
+
+    let r_sm: |am|::EmitStreamResult = |entry|::wasm_emit_select_machine_slot(@mutable bufs.ops[..], 0u64, 7u32, 4u32, true, true);
+    require_ok(r_sm.ok && r_sm.count == 2u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_I64_CONST && bufs.ops[0u64].imm_u64 == 7u64);
+
+    // 4. ByteSequenceLength (wasm32 widening to i64) and ByteSequenceRead (bounds check + i32.load8_u).
+    let r_bl: |am|::EmitStreamResult = |entry|::wasm_emit_byte_sequence_length_op(@mutable bufs.ops[..], 0u64, 8u64, 4u64, 6u32, true, false);
+    require_ok(r_bl.ok && r_bl.count == 3u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_I32_LOAD && bufs.ops[0u64].mem_offset == 12u64);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_I64_EXTEND_I32_U && bufs.ops[2u64].kind == |am|::OP_LOCAL_SET);
+
+    let read_spec: |occ|::ByteSeqReadSpec = |occ|::ByteSeqReadSpec {
+        src_offset: 16u64,
+        index_local: 1u32,
+        length_local: 2u32,
+        dst_local: 3u32,
+        index_is_i64: true,
+        length_is_i64: true,
+        is_memory64: false
+    };
+    let r_br: |am|::EmitStreamResult = |entry|::wasm_emit_byte_sequence_read_op(@mutable bufs.ops[..], 0u64, 0u32, read_spec);
+    require_ok(r_br.ok && r_br.count == 13u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I64_GE_U && bufs.ops[7u64].kind == |am|::OP_I32_LOAD && bufs.ops[9u64].kind == |am|::OP_I32_WRAP_I64);
+    require_ok(bufs.ops[11u64].kind == |am|::OP_I32_LOAD8_U && bufs.ops[12u64].kind == |am|::OP_LOCAL_SET);
+
+    // 5. ElementViewFixedArray checks `length != extent` -> trap and stores source ptr into reference slot.
+    let r_fa: |am|::EmitStreamResult = |entry|::wasm_emit_element_view_fixed_array_op(
+        @mutable bufs.ops[..],
+        0u64,
+        1u32,
+        true,
+        4u64,
+        2u32,
+        3u32,
+        8u64,
+        0u64,
+        true
+    );
+    require_ok(r_fa.ok && r_fa.count == 10u64);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I64_NE && bufs.ops[8u64].kind == |am|::OP_I64_LOAD && bufs.ops[9u64].kind == |am|::OP_I64_STORE);
+}
+
+public machine test_wasm_activation_claim_ops_optimized(
+    bufs: @mutable OpsCallsClaimsTestBufs
+)
+    satisfies WasmOpsCallsClaimsTests::run
+    crashes? Trap
+{
+    // 1. EstablishActivationClaim: rejects directly on `req > bound` without dead zero stores to tmp_addr_a/b.
+    let est_spec: |occ|::EstablishClaimOpSpec = |occ|::EstablishClaimOpSpec {
+        bound: 4096u64,
+        sret_size: 24u64,
+        claim_field_off: 8u64,
+        tag_size: 4u32,
+        established_tag: 0u64,
+        rejected_tag: 1u64,
+        req_i64_local: 1u32,
+        req_addr_local: 2u32,
+        tmp_i64_local: 3u32,
+        tmp_addr_a: 4u32,
+        tmp_addr_b: 5u32,
+        ok_local: 6u32,
+        sret_ptr_local: 7u32,
+        is_memory64: true
+    };
+    let r_est: |am|::EmitStreamResult = |entry|::wasm_emit_establish_activation_claim_op(@mutable bufs.ops[..], 0u64, est_spec);
+    require_ok(r_est.ok && r_est.count > 20u64);
+    // After zero_struct (4 ops) + local.get + i64.const + i64.gt_u + if -> immediately stores rejected tag (3 ops) then else.
+    require_ok(bufs.ops[6u64].kind == |am|::OP_I64_GT_U && bufs.ops[7u64].kind == |am|::OP_IF);
+    require_ok(bufs.ops[8u64].kind == |am|::OP_LOCAL_GET && bufs.ops[8u64].imm_u32 == 7u32);
+    require_ok(bufs.ops[9u64].kind == |am|::OP_I32_CONST && bufs.ops[9u64].imm_u32 == 1u32);
+    require_ok(bufs.ops[10u64].kind == |am|::OP_I32_STORE && bufs.ops[11u64].kind == |am|::OP_ELSE);
+
+    // 2. SplitActivationClaim (wasm64): uses split_i64_local directly and computes right slice on stack without lp/ll/rp/rl locals.
+    let split_spec: |occ|::SplitClaimOpSpec = |occ|::SplitClaimOpSpec {
+        src_offset: 0u64,
+        pointer_size: 8u64,
+        bound_at: 1024u64,
+        sret_size: 40u64,
+        cov_f0: 8u64,
+        cov_f1: 24u64,
+        rej_f0: 8u64,
+        tag_size: 4u32,
+        covered_tag: 0u64,
+        rejected_tag: 1u64,
+        split_i64_local: 1u32,
+        split_addr_local: 2u32,
+        src_slot_local: 3u32,
+        src_ptr_local: 4u32,
+        src_len_local: 5u32,
+        sret_ptr_local: 6u32,
+        is_memory64: true
+    };
+    let r_sp: |am|::EmitStreamResult = |entry|::wasm_emit_split_activation_claim_op(@mutable bufs.ops[..], 0u64, split_spec);
+    require_ok(r_sp.ok && r_sp.count == 48u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[16u64].kind == |am|::OP_I32_AND && bufs.ops[17u64].kind == |am|::OP_IF);
+
+    // 3. MergeActivationClaim (wasm32): directly stores `(lp, ll + rl)` without tmp_addr_a/b round-trips.
+    let merge_spec: |occ|::MergeClaimOpSpec = |occ|::MergeClaimOpSpec {
+        pointer_size: 4u64,
+        sret_size: 20u64,
+        cov_f0: 4u64,
+        rej_f0: 4u64,
+        rej_f1: 12u64,
+        tag_size: 4u32,
+        covered_tag: 0u64,
+        rejected_tag: 1u64,
+        lp_local: 1u32,
+        ll_local: 2u32,
+        rp_local: 3u32,
+        rl_local: 4u32,
+        sret_ptr_local: 5u32,
+        is_memory64: false
+    };
+    let r_mg: |am|::EmitStreamResult = |entry|::wasm_emit_merge_activation_claim_op(@mutable bufs.ops[..], 0u64, merge_spec);
+    require_ok(r_mg.ok && r_mg.count == 38u64);
+    require_ok(bufs.ops[8u64].kind == |am|::OP_I32_EQ && bufs.ops[9u64].kind == |am|::OP_IF);
+    require_ok(bufs.ops[19u64].kind == |am|::OP_I32_ADD && bufs.ops[20u64].kind == |am|::OP_I32_STORE && bufs.ops[20u64].mem_offset == 8u64);
+}

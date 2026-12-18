@@ -6,6 +6,7 @@ use lowering/entry_wrapper_test.omg as ew_test;
 use lowering/function_projections_test.omg as fp_test;
 use lowering/lower_activation_test.omg as act_test;
 use lowering/ops_boundary_and_records_test.omg as obr_test;
+use lowering/ops_calls_and_claims_test.omg as occ_test;
 use lowering/ops_views_and_refs_test.omg as ovr_test;
 use simd/simd_emit_test.omg as simd_test;
 use wasm_test.omg as wtest;
@@ -33,4 +34,5 @@ machine build(
     _ = builder.tests.group::<|obr_test|::WasmOpsBoundaryTests::run, |obr_test|::with_ops_boundary_bufs>();
     _ = builder.tests.group::<|fp_test|::WasmFunctionProjTests::run, |fp_test|::with_function_proj_bufs>();
     _ = builder.tests.group::<|ch_test|::WasmCoroHelpersTests::run, |ch_test|::with_coro_helpers_bufs>();
+    _ = builder.tests.group::<|occ_test|::WasmOpsCallsClaimsTests::run, |occ_test|::with_ops_calls_claims_bufs>();
 }

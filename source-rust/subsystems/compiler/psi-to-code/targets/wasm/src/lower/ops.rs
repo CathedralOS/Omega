@@ -16,8 +16,7 @@ use terminal_psi::{
 
 use crate::wasm::codec::{BlockType, FuncType, Instruction, MemArg, ValType};
 use crate::wasm::lower::activation::{
-    emit_establish_activation_claim_unchecked, emit_merge_activation_claim_unchecked,
-    emit_split_activation_claim_unchecked, emit_store_slice_field, emit_zero_struct,
+    emit_establish_activation_claim_unchecked, emit_store_slice_field, emit_zero_struct,
 };
 use crate::wasm::lower::imports_exports::intern_type_vec;
 use crate::wasm::lower::scalar::{
@@ -25,9 +24,9 @@ use crate::wasm::lower::scalar::{
     emit_trap_if_true, emit_trapping_arithmetic, integer_bit_width, scalar_to_val_type,
 };
 use crate::wasm::lower::storage::{
-    emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_memory_copy_const_len,
-    emit_memory_zero_const_len, emit_read_sum_tag_i32, emit_scalar_load, emit_scalar_store,
-    emit_write_sum_tag, resolve_field_in_layout,
+    emit_addr_add, emit_addr_const, emit_addr_load, emit_addr_store, emit_addr_sub,
+    emit_memory_copy_const_len, emit_memory_zero_const_len, emit_read_sum_tag_i32,
+    emit_scalar_load, emit_scalar_store, emit_write_sum_tag, resolve_field_in_layout,
 };
 
 use super::function::{FnLowerCtx, machine_for_descriptor};
@@ -1728,38 +1727,7 @@ pub(super) fn lower_operation(
             ctx.place_types.insert(result.place, result.structural_type);
             let req_i64 = ctx.alloc_local(ValType::I64);
             ctx.push_value_as_i64(*committed, out);
-            out.push(Instruction::LocalTee(req_i64));
-            let ok_loc = ctx.alloc_local(ValType::I32);
-            // If `committed > bound` (in full 64-bit unsigned arithmetic), emit Rejected without clamping or trapping.
-            out.push(Instruction::I64Const(*bound as i64));
-            out.push(Instruction::I64GtU);
-            out.push(Instruction::If(BlockType::Empty));
-            {
-                emit_addr_const(0, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
-                emit_addr_const(0, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_b));
-                out.push(Instruction::I32Const(0));
-                out.push(Instruction::LocalSet(ok_loc));
-            }
-            out.push(Instruction::Else);
-            {
-                let req_loc = ctx.alloc_local(ctx.addr_ty);
-                out.push(Instruction::LocalGet(req_i64));
-                if !ctx.is_memory64 {
-                    crate::wasm::memory64::emit_checked_u64_to_addr(false, ctx.tmp_i64_b, out);
-                }
-                out.push(Instruction::LocalSet(req_loc));
-                emit_establish_activation_claim_unchecked(
-                    req_loc,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    ok_loc,
-                    ctx.is_memory64,
-                    out,
-                );
-            }
-            out.push(Instruction::End);
+            out.push(Instruction::LocalSet(req_i64));
             let sret_ptr = ctx.alloc_local(ctx.addr_ty);
             ctx.record_place_ptr(result.place, out);
             out.push(Instruction::LocalSet(sret_ptr));
@@ -1768,33 +1736,11 @@ pub(super) fn lower_operation(
                 .get(result.structural_type)
                 .map_or(0, |l| l.size);
             emit_zero_struct(sret_ptr, sret_sz, ctx.is_memory64, out);
-            out.push(Instruction::LocalGet(ok_loc));
+            // If `committed > bound` (in full 64-bit unsigned arithmetic), write Rejected directly without dead zero stores or a second branch.
+            out.push(Instruction::LocalGet(req_i64));
+            out.push(Instruction::I64Const(*bound as i64));
+            out.push(Instruction::I64GtU);
             out.push(Instruction::If(BlockType::Empty));
-            {
-                emit_write_sum_tag(
-                    ctx.layouts,
-                    result.structural_type,
-                    *established_case,
-                    sret_ptr,
-                    out,
-                );
-                let claim_off = super::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
-                    result.structural_type,
-                    *established_case,
-                    0,
-                )
-                .unwrap_or(ctx.layouts.pointer_align);
-                emit_store_slice_field(
-                    sret_ptr,
-                    claim_off,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    ctx.is_memory64,
-                    out,
-                );
-            }
-            out.push(Instruction::Else);
             {
                 emit_write_sum_tag(
                     ctx.layouts,
@@ -1803,6 +1749,64 @@ pub(super) fn lower_operation(
                     sret_ptr,
                     out,
                 );
+            }
+            out.push(Instruction::Else);
+            {
+                let req_loc = if ctx.is_memory64 {
+                    req_i64
+                } else {
+                    let loc = ctx.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalGet(req_i64));
+                    crate::wasm::memory64::emit_checked_u64_to_addr(false, ctx.tmp_i64_b, out);
+                    out.push(Instruction::LocalSet(loc));
+                    loc
+                };
+                let ok_loc = ctx.alloc_local(ValType::I32);
+                emit_establish_activation_claim_unchecked(
+                    req_loc,
+                    ctx.tmp_addr_a,
+                    ctx.tmp_addr_b,
+                    ok_loc,
+                    ctx.is_memory64,
+                    out,
+                );
+                out.push(Instruction::LocalGet(ok_loc));
+                out.push(Instruction::If(BlockType::Empty));
+                {
+                    emit_write_sum_tag(
+                        ctx.layouts,
+                        result.structural_type,
+                        *established_case,
+                        sret_ptr,
+                        out,
+                    );
+                    let claim_off = super::ops_ext::sum_case_field_offset(
+                        ctx.layouts,
+                        result.structural_type,
+                        *established_case,
+                        0,
+                    )
+                    .unwrap_or(ctx.layouts.pointer_align);
+                    emit_store_slice_field(
+                        sret_ptr,
+                        claim_off,
+                        ctx.tmp_addr_a,
+                        ctx.tmp_addr_b,
+                        ctx.is_memory64,
+                        out,
+                    );
+                }
+                out.push(Instruction::Else);
+                {
+                    emit_write_sum_tag(
+                        ctx.layouts,
+                        result.structural_type,
+                        *rejected_case,
+                        sret_ptr,
+                        out,
+                    );
+                }
+                out.push(Instruction::End);
             }
             out.push(Instruction::End);
         }
@@ -1848,27 +1852,15 @@ pub(super) fn lower_operation(
             out.push(Instruction::I32And);
             out.push(Instruction::If(BlockType::Empty));
             {
-                let split_loc = ctx.alloc_local(ctx.addr_ty);
-                out.push(Instruction::LocalGet(split_i64));
-                if !ctx.is_memory64 {
+                let split_loc = if ctx.is_memory64 {
+                    split_i64
+                } else {
+                    let loc = ctx.alloc_local(ValType::I32);
+                    out.push(Instruction::LocalGet(split_i64));
                     out.push(Instruction::I32WrapI64);
-                }
-                out.push(Instruction::LocalSet(split_loc));
-                let lp = ctx.alloc_local(ctx.addr_ty);
-                let ll = ctx.alloc_local(ctx.addr_ty);
-                let rp = ctx.alloc_local(ctx.addr_ty);
-                let rl = ctx.alloc_local(ctx.addr_ty);
-                emit_split_activation_claim_unchecked(
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    split_loc,
-                    lp,
-                    ll,
-                    rp,
-                    rl,
-                    ctx.is_memory64,
-                    out,
-                );
+                    out.push(Instruction::LocalSet(loc));
+                    loc
+                };
                 emit_write_sum_tag(
                     ctx.layouts,
                     result.structural_type,
@@ -1890,8 +1882,16 @@ pub(super) fn lower_operation(
                     1,
                 )
                 .unwrap_or(f0 + ctx.layouts.pointer_size * 2);
-                emit_store_slice_field(sret_ptr, f0, lp, ll, ctx.is_memory64, out);
-                emit_store_slice_field(sret_ptr, f1, rp, rl, ctx.is_memory64, out);
+                emit_store_split_claim_slices(
+                    sret_ptr,
+                    f0,
+                    f1,
+                    ctx.tmp_addr_a,
+                    ctx.tmp_addr_b,
+                    split_loc,
+                    ctx.is_memory64,
+                    out,
+                );
             }
             out.push(Instruction::Else);
             {
@@ -1933,19 +1933,18 @@ pub(super) fn lower_operation(
             let ll = ctx.alloc_local(ctx.addr_ty);
             let rp = ctx.alloc_local(ctx.addr_ty);
             let rl = ctx.alloc_local(ctx.addr_ty);
-            let slot_tmp = ctx.alloc_local(ctx.addr_ty);
             let (loff, _, _) = ctx.resolve_projection_addr(lower.place, &lower.path, out);
-            out.push(Instruction::LocalTee(slot_tmp));
+            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
             emit_addr_load(loff, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(lp));
-            out.push(Instruction::LocalGet(slot_tmp));
+            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
             emit_addr_load(loff + ctx.layouts.pointer_size, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(ll));
             let (uoff, _, _) = ctx.resolve_projection_addr(upper.place, &upper.path, out);
-            out.push(Instruction::LocalTee(slot_tmp));
+            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
             emit_addr_load(uoff, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(rp));
-            out.push(Instruction::LocalGet(slot_tmp));
+            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
             emit_addr_load(uoff + ctx.layouts.pointer_size, ctx.is_memory64, out);
             out.push(Instruction::LocalSet(rl));
 
@@ -1969,15 +1968,6 @@ pub(super) fn lower_operation(
             });
             out.push(Instruction::If(BlockType::Empty));
             {
-                emit_merge_activation_claim_unchecked(
-                    lp,
-                    ll,
-                    rl,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    ctx.is_memory64,
-                    out,
-                );
                 emit_write_sum_tag(
                     ctx.layouts,
                     result.structural_type,
@@ -1992,14 +1982,7 @@ pub(super) fn lower_operation(
                     0,
                 )
                 .unwrap_or(ctx.layouts.pointer_align);
-                emit_store_slice_field(
-                    sret_ptr,
-                    f0,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    ctx.is_memory64,
-                    out,
-                );
+                emit_store_merged_claim_slice(sret_ptr, f0, lp, ll, rl, ctx.is_memory64, out);
             }
             out.push(Instruction::Else);
             {
@@ -2079,6 +2062,56 @@ pub(super) fn lower_operation(
 
 /// Scale an address-typed element index on the stack by `stride` bytes,
 /// eliding unit strides and using shifts for power-of-two strides.
+/// Stores the left `(src_ptr, split_loc)` and right `(src_ptr + split_loc, src_len - split_loc)`
+/// split-claim slices directly to `[sret_ptr + f0]` and `[sret_ptr + f1]` on the stack without
+/// materializing four intermediate locals.
+#[allow(clippy::too_many_arguments)]
+fn emit_store_split_claim_slices(
+    sret_ptr: u32,
+    f0: u64,
+    f1: u64,
+    src_ptr: u32,
+    src_len: u32,
+    split_loc: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    let ptr_sz = if is_memory64 { 8 } else { 4 };
+    emit_store_slice_field(sret_ptr, f0, src_ptr, split_loc, is_memory64, out);
+    out.push(Instruction::LocalGet(sret_ptr));
+    out.push(Instruction::LocalGet(src_ptr));
+    out.push(Instruction::LocalGet(split_loc));
+    emit_addr_add(is_memory64, out);
+    emit_addr_store(f1, is_memory64, out);
+    out.push(Instruction::LocalGet(sret_ptr));
+    out.push(Instruction::LocalGet(src_len));
+    out.push(Instruction::LocalGet(split_loc));
+    emit_addr_sub(is_memory64, out);
+    emit_addr_store(f1 + ptr_sz, is_memory64, out);
+}
+
+/// Stores the merged `(lp, ll + rl)` claim slice directly to `[sret_ptr + f0]` on the stack
+/// without round-tripping through `tmp_addr_a`/`tmp_addr_b`.
+fn emit_store_merged_claim_slice(
+    sret_ptr: u32,
+    f0: u64,
+    lp: u32,
+    ll: u32,
+    rl: u32,
+    is_memory64: bool,
+    out: &mut Vec<Instruction>,
+) {
+    let ptr_sz = if is_memory64 { 8 } else { 4 };
+    out.push(Instruction::LocalGet(sret_ptr));
+    out.push(Instruction::LocalGet(lp));
+    emit_addr_store(f0, is_memory64, out);
+    out.push(Instruction::LocalGet(sret_ptr));
+    out.push(Instruction::LocalGet(ll));
+    out.push(Instruction::LocalGet(rl));
+    emit_addr_add(is_memory64, out);
+    emit_addr_store(f0 + ptr_sz, is_memory64, out);
+}
+
 pub(super) fn emit_stride_mul(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
     if stride <= 1 {
         return;
@@ -2174,9 +2207,12 @@ fn emit_bswap64(tmp: u32, out: &mut Vec<Instruction>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{emit_bswap32, emit_bswap64, emit_stride_div_u, emit_stride_mul};
+    use super::{
+        emit_bswap32, emit_bswap64, emit_store_merged_claim_slice, emit_store_split_claim_slices,
+        emit_stride_div_u, emit_stride_mul,
+    };
     use crate::wasm::codec::{
-        DefinedFunction, Export, ExportKind, FuncType, Instruction, ValType, WasmModule,
+        DefinedFunction, Export, ExportKind, FuncType, Instruction, MemArg, ValType, WasmModule,
     };
     use crate::wasm::validate::{ValidationContract, validate_wasm_binary};
 
@@ -2374,5 +2410,43 @@ mod tests {
         ops.clear();
         emit_stride_div_u(12, true, &mut ops);
         assert_eq!(ops, vec![Instruction::I64Const(12), Instruction::I64DivU]);
+    }
+
+    #[test]
+    fn direct_split_and_merge_claim_stores_avoid_temp_locals() {
+        let mut split_ops = Vec::new();
+        emit_store_split_claim_slices(0, 8, 24, 1, 2, 3, true, &mut split_ops);
+        assert_eq!(split_ops.len(), 16);
+        assert!(
+            !split_ops
+                .iter()
+                .any(|i| matches!(i, Instruction::LocalSet(_)))
+        );
+        assert!(matches!(
+            split_ops[10],
+            Instruction::I64Store(MemArg { offset: 24, .. })
+        ));
+        assert!(matches!(
+            split_ops[15],
+            Instruction::I64Store(MemArg { offset: 32, .. })
+        ));
+
+        let mut merge_ops = Vec::new();
+        emit_store_merged_claim_slice(0, 4, 1, 2, 3, false, &mut merge_ops);
+        assert_eq!(merge_ops.len(), 8);
+        assert!(
+            !merge_ops
+                .iter()
+                .any(|i| matches!(i, Instruction::LocalSet(_)))
+        );
+        assert!(matches!(
+            merge_ops[2],
+            Instruction::I32Store(MemArg { offset: 4, .. })
+        ));
+        assert!(matches!(merge_ops[6], Instruction::I32Add));
+        assert!(matches!(
+            merge_ops[7],
+            Instruction::I32Store(MemArg { offset: 8, .. })
+        ));
     }
 }
