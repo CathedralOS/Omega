@@ -255,3 +255,178 @@ public machine test_payload_union_dedup_and_entry_cap()
     ];
     assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @bad_member_kinds, 4u64, @opened_ids, 5u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
 }
+
+machine init_catalog_kinds_48_loop(
+    kinds: @mutable [u64],
+    idx: u64
+)
+    requires kinds.length >= 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx < 48u64) {
+        false -> {},
+        true -> {
+            kinds[idx] = match (idx % 4u64) == 0u64 {
+                true -> |gopr|::KIND_GITLINK,
+                false -> |gopr|::KIND_FILE
+            };
+            init_catalog_kinds_48_loop(kinds, idx + 1u64)
+        }
+    }
+}
+
+machine init_graph_rows_64_loop(
+    rows: @mutable [|gopr|::GraphRow],
+    idx: u64
+)
+    requires rows.length >= 64u64 && idx <= 64u64
+    terminates by 64u64 - idx
+{
+    transition (idx < 64u64) {
+        false -> {},
+        true -> {
+            let prefix: u64 = match idx < 12u64 {
+                true -> 1u64,
+                false ->
+                    match idx < 52u64 {
+                        true -> 2u64,
+                        false -> 3u64
+                    }
+            };
+            let kind: u64 = match prefix == 3u64 {
+                true -> |gopr|::KIND_GITLINK,
+                false ->
+                    match (idx % 4u64) == 0u64 {
+                        true -> |gopr|::KIND_TREE,
+                        false -> |gopr|::KIND_FILE
+                    }
+            };
+            rows[idx] = |gopr|::GraphRow {
+                prefix_id: prefix,
+                kind: kind,
+                path_len: 12u64,
+                has_gitmodules: false,
+                projected_depth: 2u64
+            };
+            init_graph_rows_64_loop(rows, idx + 1u64)
+        }
+    }
+}
+
+machine init_decls_32_loop(
+    decls: @mutable [u64],
+    idx: u64
+)
+    requires decls.length >= 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition (idx < 32u64) {
+        false -> {},
+        true -> {
+            decls[idx] = (idx + 1u64) * 2u64; // 2, 4, ..., 64
+            init_decls_32_loop(decls, idx + 1u64)
+        }
+    }
+}
+
+machine init_blobs_48_loop(
+    blobs: @mutable [u64],
+    idx: u64
+)
+    requires blobs.length >= 48u64 && idx <= 48u64
+    terminates by 48u64 - idx
+{
+    transition (idx < 48u64) {
+        false -> {},
+        true -> {
+            blobs[idx] = (idx + 1u64) * 3u64; // 3, 6, ..., 144 (overlaps decls at multiples of 6 <= 64 -> 10 overlaps)
+            init_blobs_48_loop(blobs, idx + 1u64)
+        }
+    }
+}
+
+machine init_hydrate_40_loop(
+    member_ids: @mutable [u64],
+    member_kinds: @mutable [u64],
+    idx: u64
+)
+    requires member_ids.length >= 40u64 && member_kinds.length >= 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition (idx < 40u64) {
+        false -> {},
+        true -> {
+            member_ids[idx] = (idx + 1u64) * 10u64;
+            member_kinds[idx] = match (idx % 4u64) == 0u64 {
+                true -> |gopr|::KIND_TREE,
+                false -> |gopr|::KIND_FILE
+            };
+            init_hydrate_40_loop(member_ids, member_kinds, idx + 1u64)
+        }
+    }
+}
+
+machine init_opened_60_loop(
+    opened: @mutable [u64],
+    idx: u64
+)
+    requires opened.length >= 60u64 && idx <= 60u64
+    terminates by 60u64 - idx
+{
+    transition (idx < 60u64) {
+        false -> {},
+        true -> {
+            opened[idx] = (idx + 1u64) * 10u64; // superset of member_ids
+            init_opened_60_loop(opened, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_projection_union_and_hydration_64()
+    satisfies GitObjectsProjectionAndRowsTests::run
+    crashes? Trap
+{
+    // 1. 48-entry catalog inventory filtering (6x legacy 8-cap): 12 gitlinks dropped, 36 kept.
+    mutable kinds48: [u64; 48];
+    init_catalog_kinds_48_loop(@mutable kinds48[..], 0u64);
+    assert_eq_u64(|gopr|::filter_catalog_inventory_slice(@kinds48[..]), 36u64);
+
+    // 2. 64-row member projection (8x legacy 8-cap): member 2 spans indices 12..52 (40 entries: 10 trees + 30 files).
+    mutable rows64: [|gopr|::GraphRow; 64];
+    init_graph_rows_64_loop(@mutable rows64[..], 0u64);
+    let proj_ok: |gopr|::MemberProjectPlan = |gopr|::plan_member_projection_slice(@rows64[..], 2u64, true, true, 4u64, 50u64);
+    assert_eq_u64(proj_ok.status, |gopr|::PROJ_OK);
+    assert_eq_u64(proj_ok.projected_entries, 40u64);
+    assert_eq_u64(proj_ok.projected_blobs, 30u64);
+
+    // Non-contiguous revisit at index 63 fails closed even past legacy 8-cap.
+    rows64[63u64].prefix_id = 2u64;
+    assert_eq_u64(|gopr|::plan_member_projection_slice(@rows64[..], 2u64, true, true, 4u64, 50u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
+
+    // 3. 32 decls U 48 member blobs (10 overlaps at 6,12,...,60 -> 70 unique paths).
+    mutable decls32: [u64; 32];
+    mutable blobs48: [u64; 48];
+    init_decls_32_loop(@mutable decls32[..], 0u64);
+    init_blobs_48_loop(@mutable blobs48[..], 0u64);
+    let u_ok: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls32[..], @blobs48[..], 70u64);
+    assert_eq_u64(u_ok.status, |gopr|::SELECT_OK);
+    assert_eq_u64(u_ok.unique_count, 70u64);
+    let u_over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths_slice(@decls32[..], @blobs48[..], 69u64);
+    assert_eq_u64(u_over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
+    assert_eq_u64(u_over.unique_count, 70u64);
+
+    // 4. 40 member entries (10 trees + 30 files) hydrated from 60 opened blobs (5x..7.5x legacy cap).
+    mutable m_ids: [u64; 40];
+    mutable m_kinds: [u64; 40];
+    mutable o_ids: [u64; 60];
+    init_hydrate_40_loop(@mutable m_ids[..], @mutable m_kinds[..], 0u64);
+    init_opened_60_loop(@mutable o_ids[..], 0u64);
+    let h_ok: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries_slice(@m_ids[..], @m_kinds[..], @o_ids[..]);
+    assert_eq_u64(h_ok.status, |gopr|::HYDRATE_OK);
+    assert_eq_u64(h_ok.hydrated_blobs, 30u64);
+
+    // Mismatched member_ids/member_kinds slice lengths fail closed.
+    assert_eq_u64(|gopr|::hydrate_projected_member_entries_slice(@m_ids[0u64..39u64], @m_kinds[..], @o_ids[..]).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
+    // Missing last blob fails closed.
+    assert_eq_u64(|gopr|::hydrate_projected_member_entries_slice(@m_ids[..], @m_kinds[..], @o_ids[0u64..39u64]).status, |gopr|::HYDRATE_ERR_MISSING_BLOB);
+}

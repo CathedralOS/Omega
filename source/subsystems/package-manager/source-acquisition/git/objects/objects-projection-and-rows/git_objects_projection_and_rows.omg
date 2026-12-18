@@ -53,52 +53,47 @@ machine is_valid_kind(
     kind <= KIND_SYMLINK
 }
 
-machine is_strictly_ascending_loop(
-    arr: @[u64; 8],
-    count: u64,
+const MAX_SLICE_MERGE_LEN: u64 = 4611686018427387903u64;
+
+machine is_strictly_ascending_slice_loop(
+    arr: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 8u64
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx
+    requires idx >= 1u64 && idx <= arr.length
+    terminates by arr.length - idx
 {
-    transition (idx == count) {
+    transition (idx == arr.length) {
         true -> true,
         false -> {
             transition (arr[idx - 1u64] < arr[idx]) {
-                true -> is_strictly_ascending_loop(arr, count, idx + 1u64),
+                true -> is_strictly_ascending_slice_loop(arr, idx + 1u64),
                 false -> false
             }
         }
     }
 }
 
-machine is_strictly_ascending(
-    arr: @[u64; 8],
-    count: u64
-) -> bool
-    requires count <= 8u64
-{
-    transition (count <= 1u64) {
+machine is_strictly_ascending_slice(
+    arr: @[u64]
+) -> bool {
+    transition (arr.length <= 1u64) {
         true -> true,
-        false -> is_strictly_ascending_loop(arr, count, 1u64)
+        false -> is_strictly_ascending_slice_loop(arr, 1u64)
     }
 }
 
-machine all_member_kinds_valid_loop(
-    kinds: @[u64; 8],
-    count: u64,
+machine all_member_kinds_valid_slice_loop(
+    kinds: @[u64],
     idx: u64
 ) -> bool
-    requires count <= 8u64
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= kinds.length
+    terminates by kinds.length - idx
 {
-    transition (idx == count) {
+    transition (idx == kinds.length) {
         true -> true,
         false -> {
             transition (is_valid_kind(kinds[idx])) {
-                true -> all_member_kinds_valid_loop(kinds, count, idx + 1u64),
+                true -> all_member_kinds_valid_slice_loop(kinds, idx + 1u64),
                 false -> false
             }
         }
@@ -137,17 +132,16 @@ public machine validate_source_entry_policy(
     }
 }
 
-machine filter_catalog_loop(
-    kinds: @[u64; 8],
-    count: u64,
+machine filter_catalog_slice_loop(
+    kinds: @[u64],
     idx: u64,
     kept: u64
 ) -> u64
-    requires idx <= count, count <= 8u64
+    requires idx <= kinds.length
     requires kept <= idx
-    terminates by count - idx
+    terminates by kinds.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= kinds.length) {
         true -> kept,
         false -> {
             let kind: u64 = kinds[idx];
@@ -155,12 +149,21 @@ machine filter_catalog_loop(
                 true -> CATALOG_ERR_INVALID_INPUT,
                 false -> {
                     transition (kind == KIND_GITLINK) {
-                        true -> filter_catalog_loop(kinds, count, idx + 1u64, kept),
-                        false -> filter_catalog_loop(kinds, count, idx + 1u64, kept + 1u64)
+                        true -> filter_catalog_slice_loop(kinds, idx + 1u64, kept),
+                        false -> filter_catalog_slice_loop(kinds, idx + 1u64, kept + 1u64)
                     }
                 }
             }
         }
+    }
+}
+
+public machine filter_catalog_inventory_slice(
+    kinds: @[u64]
+) -> u64 {
+    transition (kinds.length == CATALOG_ERR_INVALID_INPUT) {
+        true -> CATALOG_ERR_INVALID_INPUT,
+        false -> filter_catalog_slice_loop(kinds, 0u64, 0u64)
     }
 }
 
@@ -170,16 +173,15 @@ public machine filter_catalog_inventory(
 ) -> u64 {
     transition (raw_count > 8u64) {
         true -> CATALOG_ERR_INVALID_INPUT,
-        false -> filter_catalog_loop(kinds, raw_count, 0u64, 0u64)
+        false -> filter_catalog_inventory_slice(@kinds[0u64..raw_count])
     }
 }
 
 // `prefix_state`: 0 = before matching prefix, 1 = inside matching prefix, 2 = exited matching prefix.
 // Continues scanning after exiting the prefix so non-contiguous rows revisiting `member_prefix_id`
 // fail closed instead of silently dropping later rows (including submodules).
-machine project_member_loop(
-    entries: @[GraphRow; 8],
-    count: u64,
+machine project_member_slice_loop(
+    entries: @[GraphRow],
     idx: u64,
     member_prefix_id: u64,
     prefix_state: u64,
@@ -188,12 +190,12 @@ machine project_member_loop(
     projected: u64,
     blobs: u64
 ) -> MemberProjectPlan
-    requires idx <= count, count <= 8u64
+    requires idx <= entries.length
     requires projected <= idx
     requires blobs <= projected
-    terminates by count - idx
+    terminates by entries.length - idx
 {
-    transition (idx >= count) {
+    transition (idx >= entries.length) {
         true -> MemberProjectPlan {
                 status: PROJ_OK,
                 projected_entries: projected,
@@ -208,7 +210,7 @@ machine project_member_loop(
                         true -> 2u64,
                         false -> prefix_state
                     };
-                    project_member_loop(entries, count, idx + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
+                    project_member_slice_loop(entries, idx + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
                 },
                 false -> {
                     transition (prefix_state == 2u64) {
@@ -253,9 +255,8 @@ machine project_member_loop(
                                                                 true -> blobs + 1u64,
                                                                 false -> blobs
                                                             };
-                                                            project_member_loop(
+                                                            project_member_slice_loop(
                                                                 entries,
-                                                                count,
                                                                 idx + 1u64,
                                                                 member_prefix_id,
                                                                 1u64,
@@ -280,6 +281,33 @@ machine project_member_loop(
     }
 }
 
+public machine plan_member_projection_slice(
+    entries: @[GraphRow],
+    member_prefix_id: u64,
+    member_root_exists: bool,
+    member_root_is_tree: bool,
+    max_depth: u64,
+    max_entries: u64
+) -> MemberProjectPlan {
+    transition (member_prefix_id != 0u64 && !member_root_exists) {
+        true -> MemberProjectPlan {
+                status: PROJ_ERR_ROOT_ABSENT,
+                projected_entries: 0u64,
+                projected_blobs: 0u64
+            },
+        false -> {
+            transition (member_prefix_id != 0u64 && !member_root_is_tree) {
+                true -> MemberProjectPlan {
+                        status: PROJ_ERR_ROOT_NOT_TREE,
+                        projected_entries: 0u64,
+                        projected_blobs: 0u64
+                    },
+                false -> project_member_slice_loop(entries, 0u64, member_prefix_id, 0u64, max_depth, max_entries, 0u64, 0u64)
+            }
+        }
+    }
+}
+
 public machine plan_member_projection(
     entries: @[GraphRow; 8],
     raw_count: u64,
@@ -295,44 +323,25 @@ public machine plan_member_projection(
                 projected_entries: 0u64,
                 projected_blobs: 0u64
             },
-        false -> {
-            transition (member_prefix_id != 0u64 && !member_root_exists) {
-                true -> MemberProjectPlan {
-                        status: PROJ_ERR_ROOT_ABSENT,
-                        projected_entries: 0u64,
-                        projected_blobs: 0u64
-                    },
-                false -> {
-                    transition (member_prefix_id != 0u64 && !member_root_is_tree) {
-                        true -> MemberProjectPlan {
-                                status: PROJ_ERR_ROOT_NOT_TREE,
-                                projected_entries: 0u64,
-                                projected_blobs: 0u64
-                            },
-                        false -> project_member_loop(entries, raw_count, 0u64, member_prefix_id, 0u64, max_depth, max_entries, 0u64, 0u64)
-                    }
-                }
-            }
-        }
+        false -> plan_member_projection_slice(@entries[0u64..raw_count], member_prefix_id, member_root_exists, member_root_is_tree, max_depth, max_entries)
     }
 }
 
-machine merge_sorted_union_loop(
-    declaration_ids: @[u64; 8],
-    declaration_count: u64,
+machine merge_sorted_union_slice_loop(
+    declaration_ids: @[u64],
     declaration_index: u64,
-    member_blob_ids: @[u64; 8],
-    member_count: u64,
+    member_blob_ids: @[u64],
     member_index: u64,
     unique_count: u64
 ) -> u64
-    requires declaration_index <= declaration_count, declaration_count <= 8u64
-    requires member_index <= member_count, member_count <= 8u64
+    requires declaration_ids.length <= MAX_SLICE_MERGE_LEN && member_blob_ids.length <= MAX_SLICE_MERGE_LEN
+    requires declaration_index <= declaration_ids.length
+    requires member_index <= member_blob_ids.length
     requires unique_count <= declaration_index + member_index
-    terminates by declaration_count - declaration_index + (member_count - member_index)
+    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index)
 {
-    let has_decl: bool = declaration_index < declaration_count;
-    let has_member: bool = member_index < member_count;
+    let has_decl: bool = declaration_index < declaration_ids.length;
+    let has_member: bool = member_index < member_blob_ids.length;
     transition (!has_decl && !has_member) {
         true -> unique_count,
         false -> {
@@ -341,35 +350,16 @@ machine merge_sorted_union_loop(
                     let decl_id: u64 = declaration_ids[declaration_index];
                     let member_id: u64 = member_blob_ids[member_index];
                     transition (decl_id < member_id) {
-                        true ->
-                            merge_sorted_union_loop(
-                                declaration_ids,
-                                declaration_count,
-                                declaration_index + 1u64,
-                                member_blob_ids,
-                                member_count,
-                                member_index,
-                                unique_count + 1u64
-                            ),
+                        true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
                         false -> {
                             transition (decl_id > member_id) {
                                 true ->
-                                    merge_sorted_union_loop(
-                                        declaration_ids,
-                                        declaration_count,
-                                        declaration_index,
-                                        member_blob_ids,
-                                        member_count,
-                                        member_index + 1u64,
-                                        unique_count + 1u64
-                                    ),
+                                    merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64),
                                 false ->
-                                    merge_sorted_union_loop(
+                                    merge_sorted_union_slice_loop(
                                         declaration_ids,
-                                        declaration_count,
                                         declaration_index + 1u64,
                                         member_blob_ids,
-                                        member_count,
                                         member_index + 1u64,
                                         unique_count + 1u64
                                     )
@@ -379,26 +369,8 @@ machine merge_sorted_union_loop(
                 },
                 false -> {
                     transition (has_decl) {
-                        true ->
-                            merge_sorted_union_loop(
-                                declaration_ids,
-                                declaration_count,
-                                declaration_index + 1u64,
-                                member_blob_ids,
-                                member_count,
-                                member_index,
-                                unique_count + 1u64
-                            ),
-                        false ->
-                            merge_sorted_union_loop(
-                                declaration_ids,
-                                declaration_count,
-                                declaration_index,
-                                member_blob_ids,
-                                member_count,
-                                member_index + 1u64,
-                                unique_count + 1u64
-                            )
+                        true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
+                        false -> merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64)
                     }
                 }
             }
@@ -406,7 +378,30 @@ machine merge_sorted_union_loop(
     }
 }
 
-// Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union.
+// Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union over arbitrary slices.
+public machine merge_selected_payload_paths_slice(
+    decl_ids: @[u64],
+    member_blob_ids: @[u64],
+    max_entries: u64
+) -> PayloadSelectPlan {
+    transition (decl_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
+        true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
+        false -> {
+            transition (!is_strictly_ascending_slice(decl_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
+                true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
+                false -> {
+                    let unique: u64 = merge_sorted_union_slice_loop(decl_ids, 0u64, member_blob_ids, 0u64, 0u64);
+                    transition (unique > max_entries) {
+                        true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
+                        false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union (legacy fixed-8 wrapper).
 public machine merge_selected_payload_paths(
     decl_ids: @[u64; 8],
     raw_decl_count: u64,
@@ -416,18 +411,7 @@ public machine merge_selected_payload_paths(
 ) -> PayloadSelectPlan {
     transition (raw_decl_count > 8u64 || raw_member_count > 8u64) {
         true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
-        false -> {
-            transition (!is_strictly_ascending(decl_ids, raw_decl_count) || !is_strictly_ascending(member_blob_ids, raw_member_count)) {
-                true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
-                false -> {
-                    let unique: u64 = merge_sorted_union_loop(decl_ids, raw_decl_count, 0u64, member_blob_ids, raw_member_count, 0u64, 0u64);
-                    transition (unique > max_entries) {
-                        true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
-                        false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
-                    }
-                }
-            }
-        }
+        false -> merge_selected_payload_paths_slice(@decl_ids[0u64..raw_decl_count], @member_blob_ids[0u64..raw_member_count], max_entries)
     }
 }
 
@@ -440,38 +424,28 @@ public data HydrationResult [copy] {
     hydrated_blobs: u64;
 }
 
-machine hydrate_member_merge_loop(
-    member_ids: @[u64; 8],
-    member_kinds: @[u64; 8],
-    member_count: u64,
+machine hydrate_member_merge_slice_loop(
+    member_ids: @[u64],
+    member_kinds: @[u64],
     member_index: u64,
-    opened_ids: @[u64; 8],
-    opened_count: u64,
+    opened_ids: @[u64],
     opened_index: u64,
     hydrated_blobs: u64
 ) -> HydrationResult
-    requires member_index <= member_count, member_count <= 8u64
-    requires opened_index <= opened_count, opened_count <= 8u64
+    requires member_ids.length == member_kinds.length
+    requires member_ids.length <= MAX_SLICE_MERGE_LEN && opened_ids.length <= MAX_SLICE_MERGE_LEN
+    requires member_index <= member_ids.length
+    requires opened_index <= opened_ids.length
     requires hydrated_blobs <= member_index
-    terminates by member_count - member_index + (opened_count - opened_index)
+    terminates by member_ids.length - member_index + (opened_ids.length - opened_index)
 {
-    transition (member_index >= member_count) {
+    transition (member_index >= member_ids.length) {
         true -> HydrationResult { status: HYDRATE_OK, hydrated_blobs: hydrated_blobs },
         false -> {
             transition (!carries_blob(member_kinds[member_index])) {
-                true ->
-                    hydrate_member_merge_loop(
-                        member_ids,
-                        member_kinds,
-                        member_count,
-                        member_index + 1u64,
-                        opened_ids,
-                        opened_count,
-                        opened_index,
-                        hydrated_blobs
-                    ),
+                true -> hydrate_member_merge_slice_loop(member_ids, member_kinds, member_index + 1u64, opened_ids, opened_index, hydrated_blobs),
                 false -> {
-                    transition (opened_index >= opened_count) {
+                    transition (opened_index >= opened_ids.length) {
                         true -> HydrationResult {
                                 status: HYDRATE_ERR_MISSING_BLOB,
                                 hydrated_blobs: hydrated_blobs
@@ -480,27 +454,15 @@ machine hydrate_member_merge_loop(
                             let target_id: u64 = member_ids[member_index];
                             let opened_id: u64 = opened_ids[opened_index];
                             transition (opened_id < target_id) {
-                                true ->
-                                    hydrate_member_merge_loop(
-                                        member_ids,
-                                        member_kinds,
-                                        member_count,
-                                        member_index,
-                                        opened_ids,
-                                        opened_count,
-                                        opened_index + 1u64,
-                                        hydrated_blobs
-                                    ),
+                                true -> hydrate_member_merge_slice_loop(member_ids, member_kinds, member_index, opened_ids, opened_index + 1u64, hydrated_blobs),
                                 false -> {
                                     transition (opened_id == target_id) {
                                         true ->
-                                            hydrate_member_merge_loop(
+                                            hydrate_member_merge_slice_loop(
                                                 member_ids,
                                                 member_kinds,
-                                                member_count,
                                                 member_index + 1u64,
                                                 opened_ids,
-                                                opened_count,
                                                 opened_index + 1u64,
                                                 hydrated_blobs + 1u64
                                             ),
@@ -519,7 +481,27 @@ machine hydrate_member_merge_loop(
     }
 }
 
-// Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration.
+// Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration over arbitrary slices.
+public machine hydrate_projected_member_entries_slice(
+    member_ids: @[u64],
+    member_kinds: @[u64],
+    opened_ids: @[u64]
+) -> HydrationResult {
+    transition (member_ids.length != member_kinds.length || member_ids.length > MAX_SLICE_MERGE_LEN || opened_ids.length > MAX_SLICE_MERGE_LEN) {
+        true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
+        false -> {
+            transition (!is_strictly_ascending_slice(member_ids) || !is_strictly_ascending_slice(opened_ids) || !all_member_kinds_valid_slice_loop(
+                    member_kinds,
+                    0u64
+                )) {
+                true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
+                false -> hydrate_member_merge_slice_loop(member_ids, member_kinds, 0u64, opened_ids, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration (legacy fixed-8 wrapper).
 public machine hydrate_projected_member_entries(
     member_ids: @[u64; 8],
     member_kinds: @[u64; 8],
@@ -529,15 +511,11 @@ public machine hydrate_projected_member_entries(
 ) -> HydrationResult {
     transition (raw_member_count > 8u64 || raw_opened_count > 8u64) {
         true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
-        false -> {
-            transition (!is_strictly_ascending(member_ids, raw_member_count) || !is_strictly_ascending(opened_ids, raw_opened_count) || !all_member_kinds_valid_loop(
-                    member_kinds,
-                    raw_member_count,
-                    0u64
-                )) {
-                true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
-                false -> hydrate_member_merge_loop(member_ids, member_kinds, raw_member_count, 0u64, opened_ids, raw_opened_count, 0u64, 0u64)
-            }
-        }
+        false ->
+            hydrate_projected_member_entries_slice(
+                @member_ids[0u64..raw_member_count],
+                @member_kinds[0u64..raw_member_count],
+                @opened_ids[0u64..raw_opened_count]
+            )
     }
 }
