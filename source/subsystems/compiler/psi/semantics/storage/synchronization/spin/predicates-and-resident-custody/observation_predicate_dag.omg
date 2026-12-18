@@ -15,6 +15,15 @@ public const ORDER_LESS: u64 = 0u64;
 public const ORDER_EQUAL: u64 = 1u64;
 public const ORDER_GREATER: u64 = 2u64;
 
+public const PRED_OK: u64 = 0u64;
+public const PRED_ERR_CAPACITY: u64 = 1u64;
+public const PRED_ERR_INVALID_NODE: u64 = 2u64;
+
+public data PredEvalResult [copy] {
+    status: u64;
+    obs: u64;
+}
+
 public data Guard [copy] {
     node: u64;
     inverted: bool;
@@ -232,12 +241,15 @@ machine zero_obs16(
     ]
 }
 
-machine eval_guard(
-    answers: [u64; 16],
+machine eval_guard_slice(
+    answers: @[u64],
+    active_len: u64,
     g: Guard
-) -> u64 {
+) -> u64
+    requires active_len <= answers.length
+{
     let idx: u64 = g.node;
-    transition (idx < 16u64) {
+    transition (idx < active_len) {
         false -> OBS_UNPROVED,
         true -> {
             let raw: u64 = answers[idx];
@@ -249,88 +261,97 @@ machine eval_guard(
     }
 }
 
-machine init_leaves_loop(
-    nodes: @[PredNode],
-    idx: u64,
-    answers: [u64; 16]
-) -> [u64; 16]
-    requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
-    transition (idx < nodes.length) {
-        false -> answers,
-        true -> {
-            transition (idx < 15u64) {
-                false -> answers,
-                true -> {
-                    let n: PredNode = nodes[idx];
-                    mutable next: [u64; 16] = answers;
-                    next[idx + 1u64] = n.leaf_obs;
-                    init_leaves_loop(nodes, idx + 1u64, next)
-                }
-            }
-        }
-    }
-}
-
-machine reduce_nodes_loop(
-    nodes: @[PredNode],
-    idx: u64,
-    answers: [u64; 16]
-) -> [u64; 16]
-    requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
-    transition (idx < nodes.length) {
-        false -> answers,
-        true -> {
-            transition (idx < 15u64) {
-                false -> answers,
-                true -> {
-                    let n: PredNode = nodes[idx];
-                    transition (n.kind == NODE_LEAF) {
-                        true -> reduce_nodes_loop(nodes, idx + 1u64, answers),
-                        false -> {
-                            let val: u64 = eval_compound_node(answers, n);
-                            mutable next: [u64; 16] = answers;
-                            next[idx + 1u64] = val;
-                            reduce_nodes_loop(nodes, idx + 1u64, next)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine eval_compound_node(
-    answers: [u64; 16],
+machine eval_compound_node_slice(
+    answers: @[u64],
+    active_len: u64,
     n: PredNode
-) -> u64 {
+) -> u64
+    requires active_len <= answers.length
+{
     transition (n.kind == NODE_BOTH) {
-        true -> obs_and(eval_guard(answers, n.a), eval_guard(answers, n.b)),
-        false -> obs_select(eval_guard(answers, n.a), eval_guard(answers, n.b), eval_guard(answers, n.c))
+        true -> obs_and(eval_guard_slice(answers, active_len, n.a), eval_guard_slice(answers, active_len, n.b)),
+        false -> obs_select(eval_guard_slice(answers, active_len, n.a), eval_guard_slice(answers, active_len, n.b), eval_guard_slice(answers, active_len, n.c))
+    }
+}
+
+machine init_leaves_slice_loop(
+    nodes: @[PredNode],
+    idx: u64,
+    answers: @mutable [u64]
+)
+    requires idx <= nodes.length && nodes.length < answers.length
+    terminates by nodes.length - idx
+{
+    transition (idx < nodes.length) {
+        false -> {},
+        true -> {
+            let n: PredNode = nodes[idx];
+            answers[idx + 1u64] = n.leaf_obs;
+            init_leaves_slice_loop(nodes, idx + 1u64, answers)
+        }
+    }
+}
+
+machine reduce_nodes_slice_loop(
+    nodes: @[PredNode],
+    idx: u64,
+    active_len: u64,
+    answers: @mutable [u64]
+)
+    requires idx <= nodes.length && nodes.length < answers.length && active_len == nodes.length + 1u64
+    terminates by nodes.length - idx
+{
+    transition (idx < nodes.length) {
+        false -> {},
+        true -> {
+            let n: PredNode = nodes[idx];
+            transition (n.kind == NODE_LEAF) {
+                true -> reduce_nodes_slice_loop(nodes, idx + 1u64, active_len, answers),
+                false -> {
+                    let val: u64 = eval_compound_node_slice(@answers[..], active_len, n);
+                    answers[idx + 1u64] = val;
+                    reduce_nodes_slice_loop(nodes, idx + 1u64, active_len, answers)
+                }
+            }
+        }
+    }
+}
+
+/// Caller-owned slice variant of `reduce_predicate_dag` with no fixed node cap.
+/// Requires `answers.length > nodes.length` whenever `nodes.length > 0`; fails closed
+/// with `PRED_ERR_CAPACITY` and `OBS_UNPROVED` otherwise.
+public machine reduce_predicate_dag_slice(
+    nodes: @[PredNode],
+    retry: Guard,
+    answers: @mutable [u64]
+) -> PredEvalResult {
+    transition (nodes.length == 0u64) {
+        true -> PredEvalResult { status: PRED_OK, obs: obs_from_bool(retry.inverted) },
+        false -> {
+            transition (nodes.length >= answers.length) {
+                true -> PredEvalResult { status: PRED_ERR_CAPACITY, obs: OBS_UNPROVED },
+                false -> {
+                    let active_len: u64 = nodes.length + 1u64;
+                    answers[0u64] = OBS_FALSE;
+                    init_leaves_slice_loop(nodes, 0u64, answers);
+                    reduce_nodes_slice_loop(nodes, 0u64, active_len, answers);
+                    let obs: u64 = eval_guard_slice(@answers[..], active_len, retry);
+                    PredEvalResult { status: PRED_OK, obs: obs }
+                }
+            }
+        }
     }
 }
 
 /// 1:1 port of `Predicate::reduce` over `nodes` (node indices are 1-based; 0 = Known(false)).
+/// Uses a 16-slot stack scratch buffer (up to 15 nodes); fails closed with `OBS_UNPROVED` on overflow.
 public machine reduce_predicate_dag(
     nodes: @[PredNode],
     retry: Guard
 ) -> u64 {
-    transition (nodes.length == 0u64) {
-        true -> {
-            transition (retry.inverted) {
-                true -> OBS_TRUE,
-                false -> OBS_FALSE
-            }
-        },
-        false -> {
-            let a0: [u64; 16] = init_leaves_loop(nodes, 0u64, zero_obs16());
-            let a1: [u64; 16] = reduce_nodes_loop(nodes, 0u64, a0);
-            eval_guard(a1, retry)
-        }
-    }
+    mutable answers: [u64; 16] = zero_obs16();
+    let res: PredEvalResult = reduce_predicate_dag_slice(nodes, retry, @mutable answers[..]);
+    res.obs
 }
 
 machine cmp_u64(
@@ -348,28 +369,48 @@ machine cmp_u64(
     }
 }
 
-machine apply_stable_point(
+machine stable_tests_in_bounds(
     tests: @[StableTest],
     tidx: u64,
-    word_val: u64,
-    answers: [u64; 16]
-) -> [u64; 16]
+    active_len: u64
+) -> bool
     requires tidx <= tests.length
     terminates by tests.length - tidx
 {
     transition (tidx < tests.length) {
-        false -> answers,
+        false -> true,
+        true -> {
+            let t: StableTest = tests[tidx];
+            transition (t.node_idx < active_len) {
+                false -> false,
+                true -> stable_tests_in_bounds(tests, tidx + 1u64, active_len)
+            }
+        }
+    }
+}
+
+machine apply_stable_point_slice(
+    tests: @[StableTest],
+    tidx: u64,
+    word_val: u64,
+    active_len: u64,
+    answers: @mutable [u64]
+)
+    requires tidx <= tests.length && active_len <= answers.length
+    terminates by tests.length - tidx
+{
+    transition (tidx < tests.length) {
+        false -> {},
         true -> {
             let t: StableTest = tests[tidx];
             let nidx: u64 = t.node_idx;
-            transition (nidx < 16u64) {
-                false -> apply_stable_point(tests, tidx + 1u64, word_val, answers),
+            transition (nidx < active_len) {
+                false -> apply_stable_point_slice(tests, tidx + 1u64, word_val, active_len, answers),
                 true -> {
                     let ord: u64 = cmp_u64(word_val, t.pivot);
                     let accepts: bool = (ord == t.order) == t.positive;
-                    mutable next: [u64; 16] = answers;
-                    next[nidx] = obs_from_bool(accepts);
-                    apply_stable_point(tests, tidx + 1u64, word_val, next)
+                    answers[nidx] = obs_from_bool(accepts);
+                    apply_stable_point_slice(tests, tidx + 1u64, word_val, active_len, answers)
                 }
             }
         }
@@ -385,16 +426,19 @@ machine obs_from_bool(
     }
 }
 
-machine eval_point(
+machine eval_point_slice(
     nodes: @[PredNode],
     retry: Guard,
     tests: @[StableTest],
-    base_answers: [u64; 16],
+    active_len: u64,
+    answers: @mutable [u64],
     word_val: u64
-) -> u64 {
-    let a1: [u64; 16] = apply_stable_point(tests, 0u64, word_val, base_answers);
-    let a2: [u64; 16] = reduce_nodes_loop(nodes, 0u64, a1);
-    eval_guard(a2, retry)
+) -> u64
+    requires nodes.length < answers.length && active_len == nodes.length + 1u64
+{
+    apply_stable_point_slice(tests, 0u64, word_val, active_len, answers);
+    reduce_nodes_slice_loop(nodes, 0u64, active_len, answers);
+    eval_guard_slice(@answers[..], active_len, retry)
 }
 
 machine merge_uniform_obs(
@@ -417,16 +461,17 @@ machine merge_uniform_obs(
     }
 }
 
-machine test_pivots_loop(
+machine test_pivots_slice_loop(
     nodes: @[PredNode],
     retry: Guard,
     tests: @[StableTest],
-    base_answers: [u64; 16],
+    active_len: u64,
+    answers: @mutable [u64],
     tidx: u64,
     max_val: u64,
     uniform: u64
 ) -> u64
-    requires tidx <= tests.length
+    requires tidx <= tests.length && nodes.length < answers.length && active_len == nodes.length + 1u64
     terminates by tests.length - tidx
 {
     transition (uniform == OBS_UNPROVED || tidx == tests.length) {
@@ -434,13 +479,52 @@ machine test_pivots_loop(
         false -> {
             let t: StableTest = tests[tidx];
             let p: u64 = t.pivot;
-            let u1: u64 = merge_uniform_obs(uniform, eval_point(nodes, retry, tests, base_answers, p));
+            let u1: u64 = merge_uniform_obs(uniform, eval_point_slice(nodes, retry, tests, active_len, answers, p));
             transition (u1 != OBS_UNPROVED && p < max_val) {
                 true -> {
-                    let u2: u64 = merge_uniform_obs(u1, eval_point(nodes, retry, tests, base_answers, p + 1u64));
-                    test_pivots_loop(nodes, retry, tests, base_answers, tidx + 1u64, max_val, u2)
+                    let u2: u64 = merge_uniform_obs(u1, eval_point_slice(nodes, retry, tests, active_len, answers, p + 1u64));
+                    test_pivots_slice_loop(nodes, retry, tests, active_len, answers, tidx + 1u64, max_val, u2)
                 },
-                false -> test_pivots_loop(nodes, retry, tests, base_answers, tidx + 1u64, max_val, u1)
+                false -> test_pivots_slice_loop(nodes, retry, tests, active_len, answers, tidx + 1u64, max_val, u1)
+            }
+        }
+    }
+}
+
+/// Caller-owned slice variant of `decide_stable_word` with no fixed node cap.
+/// Requires `answers.length > nodes.length`; fails closed with `PRED_ERR_CAPACITY`
+/// on undersized `answers` or `PRED_ERR_INVALID_NODE` if a test targets an out-of-range node.
+public machine decide_stable_word_slice(
+    nodes: @[PredNode],
+    retry: Guard,
+    tests: @[StableTest],
+    min_val: u64,
+    max_val: u64,
+    answers: @mutable [u64]
+) -> PredEvalResult {
+    transition (nodes.length >= answers.length) {
+        true -> PredEvalResult { status: PRED_ERR_CAPACITY, obs: OBS_UNPROVED },
+        false -> {
+            transition (tests.length < 2u64) {
+                true -> PredEvalResult { status: PRED_OK, obs: OBS_UNPROVED },
+                false -> {
+                    let active_len: u64 = nodes.length + 1u64;
+                    transition (!stable_tests_in_bounds(tests, 0u64, active_len)) {
+                        true -> PredEvalResult { status: PRED_ERR_INVALID_NODE, obs: OBS_UNPROVED },
+                        false -> {
+                            answers[0u64] = OBS_FALSE;
+                            init_leaves_slice_loop(nodes, 0u64, answers);
+                            let first: u64 = eval_point_slice(nodes, retry, tests, active_len, answers, min_val);
+                            transition (!obs_is_known(first)) {
+                                true -> PredEvalResult { status: PRED_OK, obs: OBS_UNPROVED },
+                                false -> {
+                                    let decided: u64 = test_pivots_slice_loop(nodes, retry, tests, active_len, answers, 0u64, max_val, first);
+                                    PredEvalResult { status: PRED_OK, obs: decided }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -448,6 +532,7 @@ machine test_pivots_loop(
 
 /// 1:1 port of `StableWords::decide`: partitions a single stable word across
 /// `{min_val} U {pivot, pivot + 1}` and returns uniform `Known(bool)` if all agree.
+/// Uses a 16-slot stack scratch buffer (up to 15 nodes); fails closed with `OBS_UNPROVED` on overflow.
 public machine decide_stable_word(
     nodes: @[PredNode],
     retry: Guard,
@@ -455,15 +540,7 @@ public machine decide_stable_word(
     min_val: u64,
     max_val: u64
 ) -> u64 {
-    transition (tests.length < 2u64) {
-        true -> OBS_UNPROVED,
-        false -> {
-            let base: [u64; 16] = init_leaves_loop(nodes, 0u64, zero_obs16());
-            let first: u64 = eval_point(nodes, retry, tests, base, min_val);
-            transition (!obs_is_known(first)) {
-                true -> OBS_UNPROVED,
-                false -> test_pivots_loop(nodes, retry, tests, base, 0u64, max_val, first)
-            }
-        }
-    }
+    mutable answers: [u64; 16] = zero_obs16();
+    let res: PredEvalResult = decide_stable_word_slice(nodes, retry, tests, min_val, max_val, @mutable answers[..]);
+    res.obs
 }
