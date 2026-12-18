@@ -355,3 +355,213 @@ public machine test_validation_boundary_and_claims()
     let r_bad_kind: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@bad_op_kind);
     require_true(r_bad_kind.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_bad_kind.call_count == 0);
 }
+
+machine fill_unbounded_call_tables(
+    inst: @mutable [|ir|::InstalledConformance],
+    bdecl: @mutable [|ir|::BoundaryDecl],
+    mach: @mutable [|ir|::TerminalMachineInfo],
+    index: u64
+)
+    requires index <= 20 && inst.length >= 24 && bdecl.length >= 20 && mach.length >= 21
+    terminates by 20 - index
+{
+    transition index < 20 {
+        true -> {
+            // Deliberately insert in reverse boundary_id order to exercise in-place sort past 16.
+            let bid: u64 = 120u64 - index;
+            let cid: u64 = 220u64 - index;
+            let req_id: u64 = 9000u64 + bid;
+            inst[index] = |ir|::InstalledConformance {
+                boundary_id: bid,
+                candidate_machine: cid,
+                requirement_identity: req_id,
+                sig_param_count: 1u64
+            };
+            mutable b: |ir|::BoundaryDecl;
+            b.boundary_id = bid;
+            b.identity = req_id;
+            b.accepts_provider_result = true;
+            b.result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
+            b.structural_param_count = 1u64;
+            b.param_qual_domain_count[0] = 1u64;
+            b.param_qual_domains[0] = 519u64;
+            b.param_qual_paths[0] = 42u64;
+            bdecl[index] = b;
+
+            mutable m: |ir|::TerminalMachineInfo;
+            m.machine_id = cid;
+            m.result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
+            m.abs_result = m.result;
+            m.structural_param_count = 1u64;
+            m.return_claim_paths_ok = true;
+            m.entry_claim_count = 1u64;
+            m.entry_claims[0] = |ir|::EntryClaimRow {
+                param_index: 0u64,
+                valid_param: true,
+                path_hash: 42u64,
+                claim_id: 700u64
+            };
+            m.content_claim_count = 1u64;
+            m.content_claims[0].claim_id = 700u64;
+            m.content_claims[0].projection_count = 1u64;
+            m.content_claims[0].projections[0] = |ir|::ContentProjection { projection_id: 19u64, algebra_id: 190u64 };
+            mach[index] = m;
+
+            fill_unbounded_call_tables(inst, bdecl, mach, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_domains(
+    domains: @mutable [|ir|::DomainDecl],
+    index: u64
+)
+    requires index <= 20 && domains.length >= 20
+    terminates by 20 - index
+{
+    transition index < 20 {
+        true -> {
+            domains[index] = |ir|::DomainDecl {
+                domain_id: 500u64 + index,
+                has_projection: true,
+                projection: |ir|::ContentProjection { projection_id: index, algebra_id: index * 10u64 }
+            };
+            fill_unbounded_domains(domains, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_ops(
+    ops: @mutable [|ir|::PlanOp],
+    index: u64
+)
+    requires index <= 40 && ops.length >= 40
+    terminates by 40 - index
+{
+    transition index < 40 {
+        true -> {
+            let slot: u64 = index % 20u64;
+            let bid: u64 = 101u64 + slot;
+            mutable op: |ir|::PlanOp;
+            op.caller_machine = 10u64;
+            op.op_kind = |ir|::OP_BOUNDARY_CALL;
+            op.site_id = 1u64 + index;
+            op.boundary_id = bid;
+            op.terminal_matches_count = 1u64;
+            op.terminal_fields_equal = true;
+            op.abs_result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
+            op.terminal_result = op.abs_result;
+            op.structural_arg_count = 1u64;
+            op.receipt_count = 1u64;
+            op.receipts[0] = |ir|::CompletionReceipt {
+                argument_index: 0u64,
+                path_hash: 42u64,
+                claim_id: 800u64,
+                source_has_content: true
+            };
+            ops[index] = op;
+            fill_unbounded_ops(ops, index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_installed_provider_calls_into()
+    satisfies ProviderCallValidationTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable inst: [|ir|::InstalledConformance; 24];
+    mutable bdecl: [|ir|::BoundaryDecl; 20];
+    mutable mach: [|ir|::TerminalMachineInfo; 21];
+    mutable domains: [|ir|::DomainDecl; 20];
+    mutable ops: [|ir|::PlanOp; 40];
+    mutable out_calls: [|ir|::ValidatedCall; 40];
+    mutable small_calls: [|ir|::ValidatedCall; 32];
+    mutable out_projs: [|ir|::ContentProjection; 4];
+
+    fill_unbounded_call_tables(@mutable inst[..], @mutable bdecl[..], @mutable mach[..], 0u64);
+    // Append 4 duplicate conformances (24 total > MAX_INSTALLED = 16) to exercise in-place dedup.
+    inst[20] = inst[0];
+    inst[21] = inst[1];
+    inst[22] = inst[2];
+    inst[23] = inst[3];
+    // Caller machine 10 at slot 20 (21 machines total > MAX_FUNCTIONS = 16).
+    mutable caller: |ir|::TerminalMachineInfo;
+    caller.machine_id = 10u64;
+    mach[20] = caller;
+
+    fill_unbounded_domains(@mutable domains[..], 0u64);
+    fill_unbounded_ops(@mutable ops[..], 0u64);
+
+    // 1. Direct slice-backed projection extraction finds domain 519 at index 19 (> MAX_DOMAINS = 16).
+    let ph: |ir|::ProjectionsHeader = |ir|::claim_content_projections_into(@bdecl[0], 0u64, 42u64, @domains[..], 20u64, @mutable out_projs[..]);
+    require_true(ph.status == |ir|::VALIDATION_OK && ph.count == 1u64 && out_projs[0].projection_id == 19u64 && out_projs[0].algebra_id == 190u64);
+
+    // 2. Full 24-installed, 20-boundary, 21-machine, 20-domain, 40-op batch succeeds into 40-call output slice.
+    let hdr: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
+        @mutable inst[..],
+        24u64,
+        @mutable bdecl[..],
+        20u64,
+        @mutable mach[..],
+        21u64,
+        @domains[..],
+        20u64,
+        @ops[..],
+        40u64,
+        @mutable out_calls[..]
+    );
+    require_true(hdr.status == |ir|::VALIDATION_OK && !hdr.empty_fast_path && hdr.call_count == 40u64);
+    require_true(out_calls[39].boundary_id == 120u64 && out_calls[39].candidate_machine == 220u64 && !out_calls[39].is_external);
+
+    // 3. Undersized out_calls slice (32 < 40) refuses fail-closed with call_count == 0.
+    let hdr_small: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
+        @mutable inst[..],
+        20u64,
+        @mutable bdecl[..],
+        20u64,
+        @mutable mach[..],
+        21u64,
+        @domains[..],
+        20u64,
+        @ops[..],
+        40u64,
+        @mutable small_calls[..]
+    );
+    require_true(hdr_small.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && hdr_small.call_count == 0u64);
+
+    // 4. Truncating domain_count to 19 omits domain 519 -> VALIDATION_ERR_CONTENT_DOMAIN_ABSENT.
+    let hdr_missing_dom: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
+        @mutable inst[..],
+        20u64,
+        @mutable bdecl[..],
+        20u64,
+        @mutable mach[..],
+        21u64,
+        @domains[..],
+        19u64,
+        @ops[..],
+        40u64,
+        @mutable out_calls[..]
+    );
+    require_true(hdr_missing_dom.status == |ir|::VALIDATION_ERR_CONTENT_DOMAIN_ABSENT && hdr_missing_dom.call_count == 0u64);
+
+    // 5. Count exceeding slice length refuses fail-closed.
+    let hdr_oob: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
+        @mutable inst[..],
+        25u64,
+        @mutable bdecl[..],
+        20u64,
+        @mutable mach[..],
+        21u64,
+        @domains[..],
+        20u64,
+        @ops[..],
+        40u64,
+        @mutable out_calls[..]
+    );
+    require_true(hdr_oob.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && hdr_oob.call_count == 0u64);
+}

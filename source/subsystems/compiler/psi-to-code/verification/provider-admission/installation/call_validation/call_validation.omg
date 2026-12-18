@@ -160,11 +160,22 @@ public data CallValidationInput [copy] {
     ops: [PlanOp; 32];
 }
 
+public data CallValidationHeader [copy] {
+    status: u64;
+    call_count: u64;
+    empty_fast_path: bool;
+}
+
 public data CallValidationResult [copy] {
     status: u64;
     call_count: u64;
     calls: [ValidatedCall; 32];
     empty_fast_path: bool;
+}
+
+public data ProjectionsHeader [copy] {
+    status: u64;
+    count: u64;
 }
 
 public data ProjectionsResult [copy] {
@@ -817,6 +828,52 @@ machine collect_param_projections(
     }
 }
 
+public machine claim_content_projections_into(
+    decl: @BoundaryDecl,
+    param_idx: u64,
+    path_hash: u64,
+    domains: @[DomainDecl],
+    domains_n: u64,
+    out_projs: @mutable [ContentProjection]
+) -> ProjectionsHeader
+    requires param_idx < 4 && domains_n <= domains.length
+{
+    let slot_n: u64 = decl.param_qual_domain_count[param_idx];
+    transition slot_n > 4 {
+        true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+        _ ->
+            match slot_n == 0 {
+                true -> ProjectionsHeader { status: VALIDATION_OK, count: 0 },
+                _ -> {
+                    mutable projs_len: u64 = 0;
+                    let st: u64 = collect_param_projections(decl, param_idx, path_hash, 0, slot_n, domains, domains_n, out_projs, @mutable projs_len);
+                    match st != VALIDATION_OK {
+                        true -> ProjectionsHeader { status: st, count: 0 },
+                        _ ->
+                            match projs_len > out_projs.length {
+                                true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
+                                _ -> {
+                                    let n: u64 = projs_len;
+                                    mutable final_n: u64 = n;
+                                    match n > 1 {
+                                        true -> {
+                                            match projs_is_sorted(@out_projs[..], 1, n) {
+                                                true -> {},
+                                                _ -> sort_projs_loop(out_projs, 1, n)
+                                            };
+                                            final_n = dedup_projs_loop(out_projs, 0, 0, n);
+                                        },
+                                        _ -> {}
+                                    };
+                                    ProjectionsHeader { status: VALIDATION_OK, count: final_n }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
 public machine claim_content_projections(
     decl: @BoundaryDecl,
     param_idx: u64,
@@ -827,56 +884,10 @@ public machine claim_content_projections(
     requires param_idx < 4 && domains_n <= domains.length
 {
     mutable out: ProjectionsResult;
-    let slot_n: u64 = decl.param_qual_domain_count[param_idx];
-    transition slot_n > 4 {
-        true -> {
-            out.status = VALIDATION_ERR_CALL_MISMATCH;
-            out
-        },
-        _ ->
-            match slot_n == 0 {
-                true -> {
-                    out.status = VALIDATION_OK;
-                    out
-                },
-                _ -> {
-                    mutable projs: [ContentProjection; 8];
-                    mutable projs_len: u64 = 0;
-                    let st: u64 = collect_param_projections(decl, param_idx, path_hash, 0, slot_n, domains, domains_n, @mutable projs[..], @mutable projs_len);
-                    match st != VALIDATION_OK {
-                        true -> {
-                            out.status = st;
-                            out
-                        },
-                        _ ->
-                            match projs_len > MAX_PROJECTIONS {
-                                true -> {
-                                    out.status = VALIDATION_ERR_CALL_MISMATCH;
-                                    out
-                                },
-                                _ -> {
-                                    let n: u64 = projs_len;
-                                    mutable final_n: u64 = n;
-                                    match n > 1 {
-                                        true -> {
-                                            match projs_is_sorted(@projs[..], 1, n) {
-                                                true -> {},
-                                                _ -> sort_projs_loop(@mutable projs[..], 1, n)
-                                            };
-                                            final_n = dedup_projs_loop(@mutable projs[..], 0, 0, n);
-                                        },
-                                        _ -> {}
-                                    };
-                                    out.status = VALIDATION_OK;
-                                    out.count = final_n;
-                                    out.projections = projs;
-                                    out
-                                }
-                            }
-                    }
-                }
-            }
-    }
+    let header: ProjectionsHeader = claim_content_projections_into(decl, param_idx, path_hash, domains, domains_n, @mutable out.projections[..]);
+    out.status = header.status;
+    out.count = header.count;
+    out
 }
 
 // =========================================================================
@@ -1119,8 +1130,8 @@ machine all_content_claims_linked(
 // Main validation loop (`validate_installed_provider_calls`)
 // =========================================================================
 
-machine validate_operations(
-    input: @CallValidationInput,
+machine validate_operations_into(
+    ops: @[PlanOp],
     i: u64,
     ops_n: u64,
     inst: @[InstalledConformance],
@@ -1129,20 +1140,23 @@ machine validate_operations(
     bdecl_n: u64,
     mach: @[TerminalMachineInfo],
     mach_n: u64,
+    domains: @[DomainDecl],
     domains_n: u64,
-    out: @mutable CallValidationResult
+    out_calls: @mutable [ValidatedCall],
+    call_count: @mutable u64
 ) -> u64
-    requires i <= ops_n && ops_n <= 32 && inst_n <= inst.length && bdecl_n <= bdecl.length && mach_n <= mach.length && domains_n <= 16
+    requires i <= ops_n && ops_n <= ops.length && inst_n <= inst.length && bdecl_n <= bdecl.length && mach_n <= mach.length && domains_n <= domains.length
     terminates by ops_n - i
 {
     transition i < ops_n {
         true -> {
-            let op: PlanOp = input.ops[i];
+            let op: PlanOp = ops[i];
             match op.op_kind == OP_EXTERNAL_COMPLETION {
                 true -> {
                     let p_idx: u64 = bsearch_inst(inst, 0, inst_n, op.boundary_id);
                     match p_idx >= inst_n || p_idx >= inst.length {
-                        true -> validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out),
+                        true ->
+                            validate_operations_into(ops, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains, domains_n, out_calls, call_count),
                         _ -> {
                             let prov: InstalledConformance = inst[p_idx];
                             let b_idx: u64 = bsearch_bdecl(bdecl, 0, bdecl_n, op.boundary_id);
@@ -1163,19 +1177,33 @@ machine validate_operations(
                                                     || cand.entry_claim_count != 0 || cand.content_claim_count != 0 {
                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                                 _ ->
-                                                    match out.call_count >= MAX_OPS {
+                                                    match $call_count >= out_calls.length {
                                                         true -> VALIDATION_ERR_CALL_MISMATCH,
                                                         _ -> {
-                                                            let cnt: u64 = out.call_count;
-                                                            out.calls[cnt] = ValidatedCall {
+                                                            let cnt: u64 = $call_count;
+                                                            out_calls[cnt] = ValidatedCall {
                                                                 caller_machine: op.caller_machine,
                                                                 site_id: op.site_id,
                                                                 boundary_id: op.boundary_id,
                                                                 candidate_machine: prov.candidate_machine,
                                                                 is_external: true
                                                             };
-                                                            out.call_count = cnt + 1;
-                                                            validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out)
+                                                            $call_count = cnt + 1;
+                                                            validate_operations_into(
+                                                                ops,
+                                                                i + 1,
+                                                                ops_n,
+                                                                inst,
+                                                                inst_n,
+                                                                bdecl,
+                                                                bdecl_n,
+                                                                mach,
+                                                                mach_n,
+                                                                domains,
+                                                                domains_n,
+                                                                out_calls,
+                                                                call_count
+                                                            )
                                                         }
                                                     }
                                             }
@@ -1191,7 +1219,22 @@ machine validate_operations(
                         true -> {
                             let p_idx: u64 = bsearch_inst(inst, 0, inst_n, op.boundary_id);
                             match p_idx >= inst_n || p_idx >= inst.length {
-                                true -> validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out),
+                                true ->
+                                    validate_operations_into(
+                                        ops,
+                                        i + 1,
+                                        ops_n,
+                                        inst,
+                                        inst_n,
+                                        bdecl,
+                                        bdecl_n,
+                                        mach,
+                                        mach_n,
+                                        domains,
+                                        domains_n,
+                                        out_calls,
+                                        call_count
+                                    ),
                                 _ -> {
                                     let prov: InstalledConformance = inst[p_idx];
                                     let b_idx: u64 = bsearch_bdecl(bdecl, 0, bdecl_n, op.boundary_id);
@@ -1242,7 +1285,7 @@ machine validate_operations(
                                                                                         @cand,
                                                                                         claims_n,
                                                                                         cclaims_n,
-                                                                                        @input.domains[..],
+                                                                                        domains,
                                                                                         domains_n
                                                                                     );
                                                                                     match rec_st != VALIDATION_OK {
@@ -1271,20 +1314,20 @@ machine validate_operations(
                                                                     match claims_st != VALIDATION_OK {
                                                                         true -> claims_st,
                                                                         _ ->
-                                                                            match out.call_count >= MAX_OPS {
+                                                                            match $call_count >= out_calls.length {
                                                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                                                                 _ -> {
-                                                                                    let cnt: u64 = out.call_count;
-                                                                                    out.calls[cnt] = ValidatedCall {
+                                                                                    let cnt: u64 = $call_count;
+                                                                                    out_calls[cnt] = ValidatedCall {
                                                                                         caller_machine: op.caller_machine,
                                                                                         site_id: op.site_id,
                                                                                         boundary_id: op.boundary_id,
                                                                                         candidate_machine: prov.candidate_machine,
                                                                                         is_external: false
                                                                                     };
-                                                                                    out.call_count = cnt + 1;
-                                                                                    validate_operations(
-                                                                                        input,
+                                                                                    $call_count = cnt + 1;
+                                                                                    validate_operations_into(
+                                                                                        ops,
                                                                                         i + 1,
                                                                                         ops_n,
                                                                                         inst,
@@ -1293,8 +1336,10 @@ machine validate_operations(
                                                                                         bdecl_n,
                                                                                         mach,
                                                                                         mach_n,
+                                                                                        domains,
                                                                                         domains_n,
-                                                                                        out
+                                                                                        out_calls,
+                                                                                        call_count
                                                                                     )
                                                                                 }
                                                                             }
@@ -1311,13 +1356,119 @@ machine validate_operations(
                         },
                         _ ->
                             match op.op_kind == OP_OTHER {
-                                true -> validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out),
+                                true ->
+                                    validate_operations_into(
+                                        ops,
+                                        i + 1,
+                                        ops_n,
+                                        inst,
+                                        inst_n,
+                                        bdecl,
+                                        bdecl_n,
+                                        mach,
+                                        mach_n,
+                                        domains,
+                                        domains_n,
+                                        out_calls,
+                                        call_count
+                                    ),
                                 _ -> VALIDATION_ERR_CALL_MISMATCH
                             }
                     }
             }
         },
         _ -> VALIDATION_OK
+    }
+}
+
+public machine validate_installed_provider_calls_into(
+    inst: @mutable [InstalledConformance],
+    inst_count: u64,
+    bdecl: @mutable [BoundaryDecl],
+    bdecl_count: u64,
+    mach: @mutable [TerminalMachineInfo],
+    mach_count: u64,
+    domains: @[DomainDecl],
+    domain_count: u64,
+    ops: @[PlanOp],
+    op_count: u64,
+    out_calls: @mutable [ValidatedCall]
+) -> CallValidationHeader {
+    transition inst_count > inst.length || bdecl_count > bdecl.length || mach_count > mach.length || domain_count > domains.length || op_count > ops.length {
+        true -> CallValidationHeader {
+                status: VALIDATION_ERR_CALL_MISMATCH,
+                call_count: 0,
+                empty_fast_path: false
+            },
+        _ ->
+            match inst_count == 0 {
+                true -> CallValidationHeader { status: VALIDATION_OK, call_count: 0, empty_fast_path: true },
+                _ -> {
+                    mutable inst_n: u64 = inst_count;
+                    match inst_count > 1 {
+                        true -> {
+                            match inst_is_sorted(@inst[..], 1, inst_count) {
+                                true -> {},
+                                _ -> sort_inst_loop(inst, 1, inst_count)
+                            };
+                            inst_n = dedup_inst_loop(inst, 0, 0, inst_count);
+                        },
+                        _ -> {}
+                    };
+                    mutable bdecl_n: u64 = bdecl_count;
+                    match bdecl_count > 1 {
+                        true -> {
+                            match bdecl_is_sorted(@bdecl[..], 1, bdecl_count) {
+                                true -> {},
+                                _ -> sort_bdecl_loop(bdecl, 1, bdecl_count)
+                            };
+                            bdecl_n = dedup_bdecl_loop(bdecl, 0, 0, bdecl_count);
+                        },
+                        _ -> {}
+                    };
+                    mutable mach_n: u64 = mach_count;
+                    match mach_count > 1 {
+                        true -> {
+                            match mach_is_sorted(@mach[..], 1, mach_count) {
+                                true -> {},
+                                _ -> sort_mach_loop(mach, 1, mach_count)
+                            };
+                            mach_n = dedup_mach_loop(mach, 0, 0, mach_count);
+                        },
+                        _ -> {}
+                    };
+                    match inst_n > inst.length || bdecl_n > bdecl.length || mach_n > mach.length {
+                        true -> CallValidationHeader {
+                                status: VALIDATION_ERR_CALL_MISMATCH,
+                                call_count: 0,
+                                empty_fast_path: false
+                            },
+                        _ -> {
+                            mutable emitted_calls: u64 = 0;
+                            let st: u64 = validate_operations_into(
+                                ops,
+                                0,
+                                op_count,
+                                @inst[..],
+                                inst_n,
+                                @bdecl[..],
+                                bdecl_n,
+                                @mach[..],
+                                mach_n,
+                                domains,
+                                domain_count,
+                                out_calls,
+                                @mutable emitted_calls
+                            );
+                            let final_count: u64 = match st != VALIDATION_OK {
+                                true -> 0,
+                                _ -> emitted_calls
+                            };
+                            CallValidationHeader { status: st, call_count: final_count, empty_fast_path: false }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -1332,86 +1483,26 @@ public machine validate_installed_provider_calls(
             out
         },
         _ -> {
-            let inst_raw: u64 = input.installed_count;
-            match inst_raw == 0 {
-                true -> {
-                    out.status = VALIDATION_OK;
-                    out.empty_fast_path = true;
-                    out
-                },
-                _ -> {
-                    let bdecl_raw: u64 = input.boundary_count;
-                    let mach_raw: u64 = input.machine_count;
-                    let domains_n: u64 = input.domain_count;
-                    let ops_n: u64 = input.op_count;
-
-                    mutable inst: [InstalledConformance; 16] = input.installed;
-                    mutable inst_n: u64 = inst_raw;
-                    match inst_raw > 1 {
-                        true -> {
-                            match inst_is_sorted(@inst[..], 1, inst_raw) {
-                                true -> {},
-                                _ -> sort_inst_loop(@mutable inst[..], 1, inst_raw)
-                            };
-                            inst_n = dedup_inst_loop(@mutable inst[..], 0, 0, inst_raw);
-                        },
-                        _ -> {}
-                    };
-                    mutable bdecl: [BoundaryDecl; 16] = input.boundaries;
-                    mutable bdecl_n: u64 = bdecl_raw;
-                    match bdecl_raw > 1 {
-                        true -> {
-                            match bdecl_is_sorted(@bdecl[..], 1, bdecl_raw) {
-                                true -> {},
-                                _ -> sort_bdecl_loop(@mutable bdecl[..], 1, bdecl_raw)
-                            };
-                            bdecl_n = dedup_bdecl_loop(@mutable bdecl[..], 0, 0, bdecl_raw);
-                        },
-                        _ -> {}
-                    };
-                    mutable mach: [TerminalMachineInfo; 16] = input.machines;
-                    mutable mach_n: u64 = mach_raw;
-                    match mach_raw > 1 {
-                        true -> {
-                            match mach_is_sorted(@mach[..], 1, mach_raw) {
-                                true -> {},
-                                _ -> sort_mach_loop(@mutable mach[..], 1, mach_raw)
-                            };
-                            mach_n = dedup_mach_loop(@mutable mach[..], 0, 0, mach_raw);
-                        },
-                        _ -> {}
-                    };
-                    match inst_n > MAX_INSTALLED || bdecl_n > MAX_BOUNDARIES || mach_n > MAX_FUNCTIONS {
-                        true -> {
-                            out.status = VALIDATION_ERR_CALL_MISMATCH;
-                            out
-                        },
-                        _ -> {
-                            let st: u64 = validate_operations(
-                                input,
-                                0,
-                                ops_n,
-                                @inst[..],
-                                inst_n,
-                                @bdecl[..],
-                                bdecl_n,
-                                @mach[..],
-                                mach_n,
-                                domains_n,
-                                @mutable out
-                            );
-                            out.status = st;
-                            match st != VALIDATION_OK {
-                                true -> {
-                                    out.call_count = 0;
-                                },
-                                _ -> {}
-                            };
-                            out
-                        }
-                    }
-                }
-            }
+            mutable inst: [InstalledConformance; 16] = input.installed;
+            mutable bdecl: [BoundaryDecl; 16] = input.boundaries;
+            mutable mach: [TerminalMachineInfo; 16] = input.machines;
+            let header: CallValidationHeader = validate_installed_provider_calls_into(
+                @mutable inst[..],
+                input.installed_count,
+                @mutable bdecl[..],
+                input.boundary_count,
+                @mutable mach[..],
+                input.machine_count,
+                @input.domains[..],
+                input.domain_count,
+                @input.ops[..],
+                input.op_count,
+                @mutable out.calls[..]
+            );
+            out.status = header.status;
+            out.call_count = header.call_count;
+            out.empty_fast_path = header.empty_fast_path;
+            out
         }
     }
 }
