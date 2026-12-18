@@ -2,7 +2,7 @@ use {interpreter_activation_funding}/activation_funding.omg as interp_sub_00;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as interp_sub_01;
 use {interpreter_block_bindings}/arrival_memberships.omg as interp_sub_02;
 use {interpreter_byte_sequences}/predicates/equality.omg as interp_sub_03;
-use {interpreter_call_frames}/call_arguments_and_references.omg as interp_sub_04;
+use {interpreter_call_frames}/arguments/call_arguments_and_references.omg as interp_sub_04;
 use {interpreter_calls_and_components}/boundary_completion.omg as interp_sub_05;
 use {interpreter_element_views}/element_views.omg as interp_sub_06;
 use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as interp_sub_07;

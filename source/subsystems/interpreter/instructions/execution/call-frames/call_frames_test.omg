@@ -2,12 +2,11 @@
 // affine-frontier cloning, nominal component path rehoming, and borrowed
 // scalar loan alias & deduplicating address-map insertion.
 
-use call_arguments_and_references.omg as car;
+use arguments/call_arguments_and_references.omg as car;
 use call_frames.omg as cf;
-use component_contents.omg as cc;
-use component_scalar_args.omg as csa;
+use arguments/component_contents.omg as cc;
+use arguments/component_scalar_args.omg as csa;
 use owned_cleanup_and_opened_contracts.omg as oc;
-use call_frames_entrypoints.omg as cf_ep;
 
 public trait InterpreterCallFramesTests {
     machine run()
@@ -615,27 +614,27 @@ public machine test_wired_all_call_frames_entrypoints()
     crashes? Trap
 {
     // 1. call_arguments_and_references
-    assert_true(|cf_ep|::cf_call_access_covers(|car|::ARG_ACCESS_OWNED, |car|::ARG_ACCESS_OWNED));
-    assert_true(!|cf_ep|::cf_call_access_covers(99u32, |car|::ARG_ACCESS_OWNED));
+    assert_true(|cf|::cf_call_access_covers(|car|::ARG_ACCESS_OWNED, |car|::ARG_ACCESS_OWNED));
+    assert_true(!|cf|::cf_call_access_covers(99u32, |car|::ARG_ACCESS_OWNED));
 
     // 2. call_frames
-    assert_true(|cf_ep|::cf_validate_structural_result_call(1u64, 1u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) == 0u64);
-    assert_true(|cf_ep|::cf_validate_structural_result_call(1u64, 2u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) != 0u64);
+    assert_true(|cf|::validate_structural_result_call(1u64, 1u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) == 0u64);
+    assert_true(|cf|::validate_structural_result_call(1u64, 2u64, |cf|::MULT_UNRESTRICTED, |cf|::MULT_UNRESTRICTED, true, true, false, false) != 0u64);
 
     // 3. component_contents
-    assert_true(|cf_ep|::cf_check_nominal_owner(7u64, 7u64));
-    assert_true(!|cf_ep|::cf_check_nominal_owner(7u64, 8u64));
+    assert_true(|cf|::cf_check_nominal_owner(7u64, 7u64));
+    assert_true(!|cf|::cf_check_nominal_owner(7u64, 8u64));
 
     // 4. component_scalar_args
-    assert_true(|cf_ep|::cf_loan_is_writable(|csa|::BORROW_MUTABLE, false));
-    assert_true(!|cf_ep|::cf_loan_is_writable(|csa|::BORROW_SHARED, false));
+    assert_true(|cf|::cf_loan_is_writable(|csa|::BORROW_MUTABLE, false));
+    assert_true(!|cf|::cf_loan_is_writable(|csa|::BORROW_SHARED, false));
 
     // 5. owned_cleanup_and_opened_contracts
     mutable chk: |oc|::OwnedCleanupTargetCheck;
     chk.has_nominal_cleanup_selection = false;
     chk.subject_access = |oc|::ACCESS_OWNED;
     chk.declaration_multiplicity = |oc|::MULT_AFFINE;
-    assert_true(|cf_ep|::cf_validate_owned_cleanup_target(chk) == |oc|::CLEANUP_NO_SELECTION);
+    assert_true(|cf|::cf_validate_owned_cleanup_target(chk) == |oc|::CLEANUP_NO_SELECTION);
 }
 
 machine populate_call_args_12(
@@ -715,7 +714,7 @@ machine fill_scalar_slice_table_loop(
         false -> {},
         true -> {
             let key_id: u64 = 1000u64 + step_index * 7u64;
-            let status: u64 = |cf_ep|::cf_scalar_address_table_insert_slices(state, entries, slots, key_id, key_id * 16u64);
+            let status: u64 = |cf|::cf_scalar_address_table_insert_slices(state, entries, slots, key_id, key_id * 16u64);
             assert_true(status == |csa|::ADDR_OK);
             fill_scalar_slice_table_loop(state, entries, slots, step_index + 1u64, total_count)
         }
@@ -736,7 +735,7 @@ machine fill_borrowed_addrs_12(
     transition step_index < total_count {
         false -> entry_count,
         true -> {
-            let out: |csa|::AddrInsertSliceOutcome = |cf_ep|::cf_insert_borrowed_address_slice(
+            let out: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(
                 entries,
                 entry_count,
                 50u64 + step_index,
@@ -756,30 +755,30 @@ public machine test_call_frames_unbounded_slices()
     mutable args_12: [|cf|::CallArgBinding; 12];
     populate_call_args_12(@mutable args_12[..], 0u64, 12u64);
     mutable retired_12: [u64; 12];
-    let plan_ok: |cf|::TransferPlanSliceOutcome = |cf_ep|::cf_plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[..]);
+    let plan_ok: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[..]);
     assert_true(plan_ok.status == |cf|::FRAME_OK && plan_ok.retired_count == 10u64 && plan_ok.needs_frontier_clone);
     assert_true(retired_12[0u64] == 100u64 && retired_12[9u64] == 109u64);
     // Negative twin: undersized output slice (8 < 10 distinct places) fails closed.
-    let plan_short: |cf|::TransferPlanSliceOutcome = |cf_ep|::cf_plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[0u64..8u64]);
+    let plan_short: |cf|::TransferPlanSliceOutcome = |cf|::plan_transferred_call_sources_slices(@args_12[..], 12u64, @mutable retired_12[0u64..8u64]);
     assert_true(plan_short.status == |cf|::FRAME_INVALID_INPUT);
 
     // 2. Component path rehoming over 12 segments (> legacy MAX_PATH_SEGS = 8).
     mutable steps_12: [|cc|::PathStepSpec; 12];
     populate_path_steps_12(@mutable steps_12[..], 0u64, 12u64);
     mutable mapped_12: [u64; 12];
-    let rehome_ok: |cc|::RehomeSliceOutcome = |cf_ep|::cf_rehome_component_path_slices(@steps_12[..], 12u64, @mutable mapped_12[..]);
+    let rehome_ok: |cc|::RehomeSliceOutcome = |cf|::cf_rehome_component_path_slices(@steps_12[..], 12u64, @mutable mapped_12[..]);
     assert_true(rehome_ok.status == |cc|::REHOME_OK && rehome_ok.out_len == 12u64 && mapped_12[11u64] == 311u64);
     // Negative twin: trailing dangling Case (11 steps) fails closed.
-    let rehome_dangling: |cc|::RehomeSliceOutcome = |cf_ep|::cf_rehome_component_path_slices(@steps_12[..], 11u64, @mutable mapped_12[..]);
+    let rehome_dangling: |cc|::RehomeSliceOutcome = |cf|::cf_rehome_component_path_slices(@steps_12[..], 11u64, @mutable mapped_12[..]);
     assert_true(rehome_dangling.status == |cc|::REHOME_MALFORMED);
 
     // 3. Borrowed address slice over 12 entries (> legacy MAX_ADDR_ENTRIES = 8) + conflict detection.
     mutable borrowed_12: [|csa|::BorrowedAddrEntry; 12];
     let count_12: u64 = fill_borrowed_addrs_12(@mutable borrowed_12[..], 0u64, 0u64, 12u64);
     assert_true(count_12 == 12u64);
-    let dedup_hit: |csa|::AddrInsertSliceOutcome = |cf_ep|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 4096u64 + 88u64);
+    let dedup_hit: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 4096u64 + 88u64);
     assert_true(dedup_hit.status == |csa|::ADDR_OK && !dedup_hit.cloned_address && dedup_hit.entry_count == 12u64);
-    let conflict_hit: |csa|::AddrInsertSliceOutcome = |cf_ep|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 99999u64);
+    let conflict_hit: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(@mutable borrowed_12[..], count_12, 61u64, 99999u64);
     assert_true(conflict_hit.status == |csa|::ADDR_CONFLICT);
 
     // 4. Open-addressed scalar address table over 80 entries (> legacy 64) with 256 hash slots (> legacy 128).
@@ -788,10 +787,10 @@ public machine test_call_frames_unbounded_slices()
     mutable slots_256: [u64; 256];
     fill_scalar_slice_table_loop(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 0u64, 80u64);
     assert_true(table_state.use_slots && table_state.entry_count == 80u64);
-    let hit_79: |csa|::ScalarAddressLookup = |cf_ep|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 1553u64);
+    let hit_79: |csa|::ScalarAddressLookup = |cf|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 1553u64);
     assert_true(hit_79.found && hit_79.address == 1553u64 * 16u64);
-    assert_true(!|cf_ep|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 999999u64).found);
+    assert_true(!|cf|::cf_scalar_address_table_get_slices(table_state, @entries_80[..], @slots_256[..], 999999u64).found);
     // Negative twin: 81st distinct key returns ADDR_FULL; conflicting address for existing key returns ADDR_CONFLICT.
-    assert_true(|cf_ep|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 1553u64, 1u64) == |csa|::ADDR_CONFLICT);
-    assert_true(|cf_ep|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 777777u64, 1u64) == |csa|::ADDR_FULL);
+    assert_true(|cf|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 1553u64, 1u64) == |csa|::ADDR_CONFLICT);
+    assert_true(|cf|::cf_scalar_address_table_insert_slices(@mutable table_state, @mutable entries_80[..], @mutable slots_256[..], 777777u64, 1u64) == |csa|::ADDR_FULL);
 }
