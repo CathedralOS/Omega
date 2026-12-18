@@ -383,6 +383,12 @@
     const jobs = [];
     for (const t of state.targets) {
       for (const m of t.machines || []) {
+        if (m.nativeFile) {
+          jobs.push(fetch(`data/${m.nativeFile}`)
+            .then((response) => response.ok ? response.json() : null)
+            .then((comparison) => { m.nativeComparison = comparison; })
+            .catch(() => {}));
+        }
         if (m.stage1File) {
           jobs.push(fetch(`data/${m.stage1File}`)
             .then((response) => response.ok ? response.json() : null)
@@ -1816,6 +1822,31 @@
         .join("")}`;
   }
 
+  function renderNativeComparison() {
+    const machine = currentTargetObj()?.machines?.find((item) => item.id === state.selectedMachine);
+    const comparison = machine?.nativeComparison;
+    $("nativeComparison").hidden = !comparison;
+    if (!comparison) return;
+
+    const medianMs = (values) => {
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    };
+    $("nativeData").href = `data/${machine.nativeFile}`;
+    $("nativeDetails").textContent = `${machine.label} · ${comparison.os} · ${comparison.date} · Omega ${comparison.revision.slice(0, 11)} · Rust ${comparison.rust}`;
+    $("nativeRows").innerHTML = comparison.samples.map((sample) => {
+      const omega = medianMs(sample.omega_ms);
+      const rust = medianMs(sample.rust_ms);
+      const ratio = Math.max(omega, rust) / Math.min(omega, rust);
+      const faster = omega === rust ? "Tie" : `${omega < rust ? "Omega" : "Rust"} ${ratio.toFixed(2)}×`;
+      return `<tr><td>${sample.kind === "build" ? "Build" : "Runtime"}</td><th scope="row">${esc(sample.label)}</th>
+        <td>${esc(sample.work)}</td><td class="num">${omega.toFixed(2)}</td><td class="num">${rust.toFixed(2)}</td>
+        <td class="num"><strong>${faster}</strong></td></tr>`;
+    }).join("");
+    $("nativeMethod").textContent = "Medians of 10 paired native runs and 6 paired builds. All five checksums and all three sample outputs matched. " + comparison.method;
+  }
+
   function renderStage1Comparison() {
     const machine = currentTargetObj()?.machines?.find((item) => item.id === state.selectedMachine);
     const comparison = machine?.stage1Comparison;
@@ -1828,6 +1859,7 @@
   }
 
   function renderRuntime(overlays) {
+    renderNativeComparison();
     renderStage1Comparison();
     const primary = overlays[0];
     $("runtimeProfileLabel").textContent = overlayTitleSummary(overlays);
