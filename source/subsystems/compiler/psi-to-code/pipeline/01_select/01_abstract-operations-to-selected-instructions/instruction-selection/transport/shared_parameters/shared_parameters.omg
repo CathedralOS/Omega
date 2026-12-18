@@ -873,6 +873,632 @@ public machine dominator_bitset_contains(
     }
 }
 
+public const DOM_NONE_U32: u32 = 4294967295u32;
+
+// O(1) Euler-tour dominance query mirroring Rust `Dominators::dominates`.
+// Returns `false` for unreachable (`dom_tin == 0`) or out-of-bounds blocks.
+public machine dominates_euler(
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    dominator_block: u64,
+    target_block: u64
+) -> bool
+    requires dom_tout.length == dom_tin.length
+{
+    match dominator_block < dom_tin.length && target_block < dom_tin.length {
+        false -> false,
+        true -> {
+            let dom_in: u32 = dom_tin[dominator_block];
+            let node_in: u32 = dom_tin[target_block];
+            dom_in != 0u32 && node_in != 0u32 && dom_in <= node_in && dom_tout[target_block] <= dom_tout[dominator_block]
+        }
+    }
+}
+
+// Unbounded Cooper-Harvey-Kennedy immediate-dominator + Euler-tour interval
+// solver mirroring Rust `shared_parameters.rs::compute_dominators_from_csr`.
+// Removes the 64-block bitset ceiling of `compute_dominators_64` while keeping
+// O(B) scratch, O(1) queries via `dominates_euler`, and returning the exact
+// reachable block count (preserving `idom` for callers that inspect it).
+public machine compute_dominators_euler(
+    succ_spans: @[CfgEdgeSpan],
+    succ_pool: @[u32],
+    pred_spans: @[CfgEdgeSpan],
+    pred_pool: @[u32],
+    entry_block_index: u64,
+    visited: @mutable [bool],
+    dfs_node: @mutable [u32],
+    dfs_edge: @mutable [u32],
+    rpo: @mutable [u32],
+    rpo_num: @mutable [u32],
+    idom: @mutable [u32],
+    child_targets: @mutable [u32],
+    dom_tin: @mutable [u32],
+    dom_tout: @mutable [u32]
+) -> u64
+    requires pred_spans.length == succ_spans.length
+    requires visited.length == succ_spans.length
+    requires dfs_node.length == succ_spans.length
+    requires dfs_edge.length == succ_spans.length
+    requires rpo.length == succ_spans.length
+    requires rpo_num.length == succ_spans.length
+    requires idom.length == succ_spans.length
+    requires child_targets.length == succ_spans.length
+    requires dom_tin.length == succ_spans.length
+    requires dom_tout.length == succ_spans.length
+{
+    let block_count: u64 = succ_spans.length;
+    clear_euler_state(visited, rpo_num, idom, dom_tin, dom_tout, 0u64);
+    transition block_count > 0u64 && block_count < 4294967295u64 && succ_pool.length < 4294967295u64 && entry_block_index < block_count {
+        false -> 0u64,
+        true -> {
+            visited[entry_block_index] = true;
+            dfs_node[0u64] = entry_block_index as u32;
+            dfs_edge[0u64] = 0u32;
+            let dfs_budget: u64 = 2u64 * block_count + succ_pool.length + 1u64;
+            let rpo_len: u64 = run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, 1u64, 0u64, dfs_budget);
+            transition rpo_len == 0u64 {
+                true -> 0u64,
+                false -> {
+                    transition rpo_len == 1u64 {
+                        true -> {
+                            idom[entry_block_index] = entry_block_index as u32;
+                            dom_tin[entry_block_index] = 1u32;
+                            dom_tout[entry_block_index] = 1u32;
+                            1u64
+                        },
+                        false -> {
+                            reverse_u32_prefix(rpo, 0u64, rpo_len - 1u64);
+                            populate_rpo_num(@rpo[..], rpo_num, 0u64, rpo_len);
+                            idom[entry_block_index] = entry_block_index as u32;
+                            run_chk_fixpoint(pred_spans, pred_pool, @rpo[..], @rpo_num[..], rpo_len, idom, rpo_len + 1u64);
+                            // Phase 3: build flat CSR dominator-tree children reusing `rpo` as
+                            // `child_counts`/`child_end` and `rpo_num` as `child_start`.
+                            zero_u32_slice(rpo, 0u64);
+                            count_dom_children(@idom[..], entry_block_index, rpo, 0u64);
+                            prefix_sum_child_starts(rpo, rpo_num, 0u64, 0u32);
+                            scatter_dom_children(@idom[..], entry_block_index, rpo, child_targets, 0u64);
+                            dfs_node[0u64] = entry_block_index as u32;
+                            dfs_edge[0u64] = 0u32;
+                            run_euler_dfs(
+                                @rpo_num[..],
+                                @rpo[..],
+                                @child_targets[..],
+                                dfs_node,
+                                dfs_edge,
+                                dom_tin,
+                                dom_tout,
+                                1u64,
+                                0u32,
+                                2u64 * block_count + 1u64
+                            );
+                            rpo_len
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine clear_euler_state(
+        visited: @mutable [bool],
+        rpo_num: @mutable [u32],
+        idom: @mutable [u32],
+        dom_tin: @mutable [u32],
+        dom_tout: @mutable [u32],
+        index: u64
+    )
+        requires rpo_num.length == visited.length
+        requires idom.length == visited.length
+        requires dom_tin.length == visited.length
+        requires dom_tout.length == visited.length
+        requires index <= visited.length
+        terminates by visited.length - index
+    {
+        transition index < visited.length {
+            false -> {},
+            true -> {
+                visited[index] = false;
+                rpo_num[index] = DOM_NONE_U32;
+                idom[index] = DOM_NONE_U32;
+                dom_tin[index] = 0u32;
+                dom_tout[index] = 0u32;
+                clear_euler_state(visited, rpo_num, idom, dom_tin, dom_tout, index + 1u64)
+            }
+        }
+    }
+
+    machine run_rpo_dfs(
+        succ_spans: @[CfgEdgeSpan],
+        succ_pool: @[u32],
+        visited: @mutable [bool],
+        dfs_node: @mutable [u32],
+        dfs_edge: @mutable [u32],
+        rpo: @mutable [u32],
+        stack_top: u64,
+        rpo_len: u64,
+        remaining_steps: u64
+    ) -> u64
+        requires visited.length == succ_spans.length
+        requires dfs_node.length == succ_spans.length
+        requires dfs_edge.length == succ_spans.length
+        requires rpo.length == succ_spans.length
+        requires stack_top <= succ_spans.length
+        requires rpo_len <= succ_spans.length
+        ensures result <= succ_spans.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && stack_top > 0u64 {
+            false -> rpo_len,
+            true -> {
+                let top_idx: u64 = stack_top - 1u64;
+                let node_u32: u32 = dfs_node[top_idx];
+                let next_edge: u32 = dfs_edge[top_idx];
+                let node_pos: u64 = node_u32 as u64;
+                transition node_pos < succ_spans.length {
+                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len, remaining_steps - 1u64),
+                    true -> {
+                        let span: CfgEdgeSpan = succ_spans[node_pos];
+                        let edge_pos: u64 = (span.start_index as u64) + (next_edge as u64);
+                        transition next_edge < span.edge_count && edge_pos < succ_pool.length {
+                            true -> {
+                                dfs_edge[top_idx] = next_edge + 1u32;
+                                let target_u32: u32 = succ_pool[edge_pos];
+                                let target_pos: u64 = target_u32 as u64;
+                                transition target_pos < visited.length {
+                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_len, remaining_steps - 1u64),
+                                    true -> {
+                                        let seen: bool = visited[target_pos];
+                                        match !seen && stack_top < dfs_node.length {
+                                            true -> {
+                                                visited[target_pos] = true;
+                                                dfs_node[stack_top] = target_u32;
+                                                dfs_edge[stack_top] = 0u32;
+                                                run_rpo_dfs(
+                                                    succ_spans,
+                                                    succ_pool,
+                                                    visited,
+                                                    dfs_node,
+                                                    dfs_edge,
+                                                    rpo,
+                                                    stack_top + 1u64,
+                                                    rpo_len,
+                                                    remaining_steps - 1u64
+                                                )
+                                            },
+                                            false ->
+                                                run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_len, remaining_steps - 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                match rpo_len < rpo.length {
+                                    true -> {
+                                        rpo[rpo_len] = node_u32;
+                                        run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len + 1u64, remaining_steps - 1u64)
+                                    },
+                                    false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, top_idx, rpo_len, remaining_steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine reverse_u32_prefix(
+        buf: @mutable [u32],
+        left: u64,
+        right: u64
+    )
+        requires left <= buf.length && right < buf.length
+        terminates by right
+    {
+        transition left < right {
+            false -> {},
+            true -> {
+                let tmp: u32 = buf[left];
+                buf[left] = buf[right];
+                buf[right] = tmp;
+                reverse_u32_prefix(buf, left + 1u64, right - 1u64)
+            }
+        }
+    }
+
+    machine populate_rpo_num(
+        rpo: @[u32],
+        rpo_num: @mutable [u32],
+        order: u64,
+        rpo_len: u64
+    )
+        requires rpo_len <= rpo.length && order <= rpo_len
+        requires rpo_len < 4294967295u64
+        terminates by rpo_len - order
+    {
+        transition order < rpo_len {
+            false -> {},
+            true -> {
+                let node_pos: u64 = rpo[order] as u64;
+                match node_pos < rpo_num.length {
+                    true -> {
+                        rpo_num[node_pos] = order as u32;
+                    },
+                    false -> {}
+                };
+                populate_rpo_num(rpo, rpo_num, order + 1u64, rpo_len)
+            }
+        }
+    }
+
+    machine intersect_dom(
+        a: u32,
+        b: u32,
+        rpo_num: @[u32],
+        idom: @[u32],
+        remaining_steps: u64
+    ) -> u32
+        requires idom.length == rpo_num.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && a != b {
+            false -> a,
+            true -> {
+                let a_pos: u64 = a as u64;
+                let b_pos: u64 = b as u64;
+                transition a_pos < rpo_num.length && b_pos < rpo_num.length {
+                    false -> a,
+                    true -> {
+                        let rank_a: u32 = rpo_num[a_pos];
+                        let rank_b: u32 = rpo_num[b_pos];
+                        transition rank_a > rank_b {
+                            true -> {
+                                let next_a: u32 = idom[a_pos];
+                                match next_a == DOM_NONE_U32 {
+                                    true -> b,
+                                    false -> intersect_dom(next_a, b, rpo_num, idom, remaining_steps - 1u64)
+                                }
+                            },
+                            false -> {
+                                transition rank_b > rank_a {
+                                    true -> {
+                                        let next_b: u32 = idom[b_pos];
+                                        match next_b == DOM_NONE_U32 {
+                                            true -> a,
+                                            false -> intersect_dom(a, next_b, rpo_num, idom, remaining_steps - 1u64)
+                                        }
+                                    },
+                                    false -> a
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine meet_preds_idom(
+        pred_pool: @[u32],
+        rpo_num: @[u32],
+        idom: @[u32],
+        pool_index: u64,
+        pool_end: u64,
+        acc_idom: u32,
+        intersect_budget: u64
+    ) -> u32
+        requires idom.length == rpo_num.length
+        requires pool_index <= pool_end && pool_end <= pred_pool.length
+        terminates by pool_end - pool_index
+    {
+        transition pool_index < pool_end {
+            false -> acc_idom,
+            true -> {
+                let pred_u32: u32 = pred_pool[pool_index];
+                let pred_pos: u64 = pred_u32 as u64;
+                let next_idom: u32 = match pred_pos < idom.length {
+                    false -> acc_idom,
+                    true ->
+                        match idom[pred_pos] == DOM_NONE_U32 {
+                            true -> acc_idom,
+                            false ->
+                                match acc_idom == DOM_NONE_U32 {
+                                    true -> pred_u32,
+                                    false -> intersect_dom(pred_u32, acc_idom, rpo_num, idom, intersect_budget)
+                                }
+                        }
+                };
+                meet_preds_idom(pred_pool, rpo_num, idom, pool_index + 1u64, pool_end, next_idom, intersect_budget)
+            }
+        }
+    }
+
+    machine sweep_chk_rpo(
+        pred_spans: @[CfgEdgeSpan],
+        pred_pool: @[u32],
+        rpo: @[u32],
+        rpo_num: @[u32],
+        rpo_index: u64,
+        rpo_len: u64,
+        idom: @mutable [u32],
+        any_changed: bool
+    ) -> bool
+        requires rpo_num.length == pred_spans.length
+        requires idom.length == pred_spans.length
+        requires rpo_len <= rpo.length && rpo_index <= rpo_len
+        requires pred_spans.length < 4294967295u64
+        terminates by rpo_len - rpo_index
+    {
+        transition rpo_index < rpo_len {
+            false -> any_changed,
+            true -> {
+                let block_pos: u64 = rpo[rpo_index] as u64;
+                transition block_pos < pred_spans.length {
+                    false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed),
+                    true -> {
+                        let span: CfgEdgeSpan = pred_spans[block_pos];
+                        let start_pos: u64 = span.start_index as u64;
+                        let end_pos: u64 = start_pos + (span.edge_count as u64);
+                        transition end_pos <= pred_pool.length {
+                            false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed),
+                            true -> {
+                                let new_idom: u32 = meet_preds_idom(pred_pool, rpo_num, @idom[..], start_pos, end_pos, DOM_NONE_U32, 2u64 * pred_spans.length);
+                                let changed_here: bool = match new_idom != DOM_NONE_U32 && idom[block_pos] != new_idom {
+                                    true -> {
+                                        idom[block_pos] = new_idom;
+                                        true
+                                    },
+                                    false -> false
+                                };
+                                sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed || changed_here)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_chk_fixpoint(
+        pred_spans: @[CfgEdgeSpan],
+        pred_pool: @[u32],
+        rpo: @[u32],
+        rpo_num: @[u32],
+        rpo_len: u64,
+        idom: @mutable [u32],
+        remaining_rounds: u64
+    )
+        requires rpo_num.length == pred_spans.length
+        requires idom.length == pred_spans.length
+        requires rpo_len <= rpo.length && rpo_len >= 1u64
+        requires pred_spans.length < 4294967295u64
+        terminates by remaining_rounds
+    {
+        transition remaining_rounds > 0u64 {
+            false -> {},
+            true -> {
+                let changed: bool = sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, 1u64, rpo_len, idom, false);
+                match changed {
+                    false -> {},
+                    true -> run_chk_fixpoint(pred_spans, pred_pool, rpo, rpo_num, rpo_len, idom, remaining_rounds - 1u64)
+                }
+            }
+        }
+    }
+
+    machine zero_u32_slice(
+        buf: @mutable [u32],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index
+    {
+        transition index < buf.length {
+            false -> {},
+            true -> {
+                buf[index] = 0u32;
+                zero_u32_slice(buf, index + 1u64)
+            }
+        }
+    }
+
+    machine count_dom_children(
+        idom: @[u32],
+        entry_block_index: u64,
+        child_counts: @mutable [u32],
+        block_index: u64
+    )
+        requires child_counts.length == idom.length
+        requires block_index <= idom.length
+        terminates by idom.length - block_index
+    {
+        transition block_index < idom.length {
+            false -> {},
+            true -> {
+                let dom_u32: u32 = idom[block_index];
+                let dom_pos: u64 = dom_u32 as u64;
+                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_pos < child_counts.length {
+                    true -> {
+                        let cur: u32 = child_counts[dom_pos];
+                        match cur < DOM_NONE_U32 {
+                            true -> {
+                                child_counts[dom_pos] = cur + 1u32;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                count_dom_children(idom, entry_block_index, child_counts, block_index + 1u64)
+            }
+        }
+    }
+
+    machine prefix_sum_child_starts(
+        child_counts_to_cursors: @mutable [u32],
+        child_starts: @mutable [u32],
+        block_index: u64,
+        running_total: u32
+    )
+        requires child_starts.length == child_counts_to_cursors.length
+        requires block_index <= child_counts_to_cursors.length
+        terminates by child_counts_to_cursors.length - block_index
+    {
+        transition block_index < child_counts_to_cursors.length {
+            false -> {},
+            true -> {
+                let count: u32 = child_counts_to_cursors[block_index];
+                child_starts[block_index] = running_total;
+                child_counts_to_cursors[block_index] = running_total;
+                let next_total: u32 = match count <= DOM_NONE_U32 - running_total {
+                    true -> running_total + count,
+                    false -> DOM_NONE_U32
+                };
+                prefix_sum_child_starts(child_counts_to_cursors, child_starts, block_index + 1u64, next_total)
+            }
+        }
+    }
+
+    machine scatter_dom_children(
+        idom: @[u32],
+        entry_block_index: u64,
+        child_cursors: @mutable [u32],
+        child_targets: @mutable [u32],
+        block_index: u64
+    )
+        requires child_cursors.length == idom.length
+        requires child_targets.length == idom.length
+        requires idom.length < 4294967295u64
+        requires block_index <= idom.length
+        terminates by idom.length - block_index
+    {
+        transition block_index < idom.length {
+            false -> {},
+            true -> {
+                let dom_u32: u32 = idom[block_index];
+                let dom_pos: u64 = dom_u32 as u64;
+                match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_pos < child_cursors.length {
+                    true -> {
+                        let cursor: u32 = child_cursors[dom_pos];
+                        let write_pos: u64 = cursor as u64;
+                        match write_pos < child_targets.length && cursor < DOM_NONE_U32 {
+                            true -> {
+                                child_targets[write_pos] = block_index as u32;
+                                child_cursors[dom_pos] = cursor + 1u32;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                scatter_dom_children(idom, entry_block_index, child_cursors, child_targets, block_index + 1u64)
+            }
+        }
+    }
+
+    machine run_euler_dfs(
+        child_starts: @[u32],
+        child_ends: @[u32],
+        child_targets: @[u32],
+        dfs_node: @mutable [u32],
+        dfs_edge: @mutable [u32],
+        dom_tin: @mutable [u32],
+        dom_tout: @mutable [u32],
+        stack_top: u64,
+        timer: u32,
+        remaining_steps: u64
+    )
+        requires child_ends.length == child_starts.length
+        requires child_targets.length == child_starts.length
+        requires dfs_node.length == child_starts.length
+        requires dfs_edge.length == child_starts.length
+        requires dom_tin.length == child_starts.length
+        requires dom_tout.length == child_starts.length
+        requires stack_top <= child_starts.length
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && stack_top > 0u64 {
+            false -> {},
+            true -> {
+                let top_idx: u64 = stack_top - 1u64;
+                let node_u32: u32 = dfs_node[top_idx];
+                let next_child: u32 = dfs_edge[top_idx];
+                let node_pos: u64 = node_u32 as u64;
+                transition node_pos < child_starts.length {
+                    false ->
+                        run_euler_dfs(child_starts, child_ends, child_targets, dfs_node, dfs_edge, dom_tin, dom_tout, top_idx, timer, remaining_steps - 1u64),
+                    true -> {
+                        let cur_timer: u32 = match next_child == 0u32 && timer < DOM_NONE_U32 {
+                            true -> {
+                                let bumped: u32 = timer + 1u32;
+                                dom_tin[node_pos] = bumped;
+                                bumped
+                            },
+                            false -> timer
+                        };
+                        let c_start: u64 = child_starts[node_pos] as u64;
+                        let c_end: u64 = child_ends[node_pos] as u64;
+                        let c_pos: u64 = c_start + (next_child as u64);
+                        transition c_pos < c_end && c_pos < child_targets.length && next_child < DOM_NONE_U32 {
+                            true -> {
+                                dfs_edge[top_idx] = next_child + 1u32;
+                                let child_u32: u32 = child_targets[c_pos];
+                                match stack_top < dfs_node.length {
+                                    true -> {
+                                        dfs_node[stack_top] = child_u32;
+                                        dfs_edge[stack_top] = 0u32;
+                                        run_euler_dfs(
+                                            child_starts,
+                                            child_ends,
+                                            child_targets,
+                                            dfs_node,
+                                            dfs_edge,
+                                            dom_tin,
+                                            dom_tout,
+                                            stack_top + 1u64,
+                                            cur_timer,
+                                            remaining_steps - 1u64
+                                        )
+                                    },
+                                    false ->
+                                        run_euler_dfs(
+                                            child_starts,
+                                            child_ends,
+                                            child_targets,
+                                            dfs_node,
+                                            dfs_edge,
+                                            dom_tin,
+                                            dom_tout,
+                                            stack_top,
+                                            cur_timer,
+                                            remaining_steps - 1u64
+                                        )
+                                }
+                            },
+                            false -> {
+                                dom_tout[node_pos] = cur_timer;
+                                run_euler_dfs(
+                                    child_starts,
+                                    child_ends,
+                                    child_targets,
+                                    dfs_node,
+                                    dfs_edge,
+                                    dom_tin,
+                                    dom_tout,
+                                    top_idx,
+                                    cur_timer,
+                                    remaining_steps - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `clear_noop_edge_bindings`: clears each self-noop binding on an edge
 // iff no non-noop, non-unused binding on the same edge writes that same
 // destination slot. Returns the number of cleared bindings.
