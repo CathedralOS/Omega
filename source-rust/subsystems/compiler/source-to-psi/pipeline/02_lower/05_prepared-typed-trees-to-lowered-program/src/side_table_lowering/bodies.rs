@@ -5652,7 +5652,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 operand.result
                             };
                             let domain_def = definition
-                                .or_else(|| self.context.domain_definition_by_name(&domain_name));
+                                .or_else(|| self.context.domain_definition_by_name(domain_name));
                             let carrier_label =
                                 super::contracts::format_scalar_carrier_name(scalar_type);
                             let const_args = self
@@ -5667,7 +5667,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     self.context.syntax,
                                     domain_def,
                                     Some(&carrier_label),
-                                    &domain_name,
+                                    domain_name,
                                     &const_args,
                                 );
                             return Ok(Expression {

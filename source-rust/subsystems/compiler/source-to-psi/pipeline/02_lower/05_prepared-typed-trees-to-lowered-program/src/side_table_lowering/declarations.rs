@@ -1759,7 +1759,7 @@ fn is_mathematical_proof_only_machine(
     if !only_proof_calls {
         return false;
     }
-    let has_math_contract = syntax
+    syntax
         .items
         .capability_contracts(machine_decl.contracts)
         .iter()
@@ -1801,8 +1801,7 @@ fn is_mathematical_proof_only_machine(
                     _ => false,
                 }
             })
-        });
-    has_math_contract
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

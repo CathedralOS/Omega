@@ -884,37 +884,35 @@ fn ensure_quotient_declaration(
                     .then_some(idx as u32)
             })
     };
-    if find_stmt(signature, "proofs_agree").is_none()
+    let missing_law = find_stmt(signature, "proofs_agree").is_none()
         || find_stmt(signature, "reflexive").is_none()
         || find_stmt(signature, "symmetric").is_none()
-        || find_stmt(signature, "transitive").is_none()
-    {
-        if let Some(equivalence) = &quotient.equivalence {
-            let conf_raw = equivalence.conformance_name.as_str(syntax);
-            let conf_name = conf_raw.rsplit("::").next().unwrap_or(conf_raw);
-            if let Some(conformance) = syntax.root_items().find_map(|item| {
-                let Item::Conformance(conf) = item else {
-                    return None;
-                };
-                conf.alias
-                    .as_ref()
-                    .is_some_and(|alias| alias.as_str(syntax) == conf_name)
-                    .then_some(conf)
-            }) {
-                let dummy_id = MachineId::new(1).expect("1 is nonzero");
-                for member in syntax.items.conformance_members(conformance.members) {
-                    if let syntax_trees::item::ConformanceMember::Machine(member_machine) = member {
-                        let member_name = member_machine.name.as_str(syntax);
-                        if find_stmt(signature, member_name).is_none() {
-                            let _ = append_law(
-                                context,
-                                signature,
-                                member_machine,
-                                data_sym_raw,
-                                dummy_id,
-                                carrier.symbol,
-                            );
-                        }
+        || find_stmt(signature, "transitive").is_none();
+    if missing_law && let Some(equivalence) = &quotient.equivalence {
+        let conf_raw = equivalence.conformance_name.as_str(syntax);
+        let conf_name = conf_raw.rsplit("::").next().unwrap_or(conf_raw);
+        if let Some(conformance) = syntax.root_items().find_map(|item| {
+            let Item::Conformance(conf) = item else {
+                return None;
+            };
+            conf.alias
+                .as_ref()
+                .is_some_and(|alias| alias.as_str(syntax) == conf_name)
+                .then_some(conf)
+        }) {
+            let dummy_id = MachineId::new(1).expect("1 is nonzero");
+            for member in syntax.items.conformance_members(conformance.members) {
+                if let syntax_trees::item::ConformanceMember::Machine(member_machine) = member {
+                    let member_name = member_machine.name.as_str(syntax);
+                    if find_stmt(signature, member_name).is_none() {
+                        let _ = append_law(
+                            context,
+                            signature,
+                            member_machine,
+                            data_sym_raw,
+                            dummy_id,
+                            carrier.symbol,
+                        );
                     }
                 }
             }
