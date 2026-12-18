@@ -31,6 +31,33 @@ public machine is_range_covered_into(
     |lsf|::is_range_covered_into(written, slot_id, start_offset, end_offset, clipped_scratch)
 }
 
+public machine build_non_escaping_slot_read_csr(
+    slot_count: u64,
+    escaped: @[bool],
+    raw_reads: @[|lsf|::SlotReadRecord],
+    raw_read_count: u64,
+    offsets_out: @mutable [u64],
+    write_cursor_scratch: @mutable [u64],
+    read_ranges_out: @mutable [|lsf|::ClippedInterval]
+) -> u64
+    requires slot_count <= 4096u64 && slot_count <= escaped.length
+    requires slot_count + 1u64 <= offsets_out.length && slot_count <= write_cursor_scratch.length
+    requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
+    requires raw_read_count <= read_ranges_out.length
+{
+    |lsf|::build_non_escaping_slot_read_csr(slot_count, escaped, raw_reads, raw_read_count, offsets_out, write_cursor_scratch, read_ranges_out)
+}
+
+public machine has_overlapping_slot_read_csr(
+    offsets: @[u64],
+    read_ranges: @[|lsf|::ClippedInterval],
+    slot_index: u64,
+    write_start: u32,
+    write_end: u32
+) -> bool {
+    |lsf|::has_overlapping_slot_read_csr(offsets, read_ranges, slot_index, write_start, write_end)
+}
+
 public machine eliminate_dead_stores_in_block_into(
     insts: @[|dse|::DseInstruction],
     inst_count: u64,

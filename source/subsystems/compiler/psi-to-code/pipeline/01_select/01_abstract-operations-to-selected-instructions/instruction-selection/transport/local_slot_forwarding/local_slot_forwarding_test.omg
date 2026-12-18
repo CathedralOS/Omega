@@ -438,7 +438,7 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
         |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 },
         |lsf|::ClippedInterval { start_offset: 0u32, end_offset: 0u32 }
     ];
-    let kept: u64 = |lsf|::build_non_escaping_slot_read_csr(
+    let kept: u64 = |lsfep|::build_non_escaping_slot_read_csr(
         3u64,
         @escaped[..],
         @raw_reads[..],
@@ -449,12 +449,12 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
     );
     require_true(kept == 2u64);
     // Slot 0 overlaps [2..8) and [20..28), but does NOT overlap [8..16).
-    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 2u32, 8u32));
-    require_true(|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 20u32, 28u32));
-    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 8u32, 16u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 2u32, 8u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 20u32, 28u32));
+    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 0u64, 8u32, 16u32));
     // Slot 1 (escaped -> filtered) and Slot 2 (unread) have zero CSR read ranges.
-    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
-    require_true(!|lsf|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
+    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 1u64, 0u32, 8u32));
+    require_true(!|lsfep|::has_overlapping_slot_read_csr(@offsets[..], @ranges[..], 2u64, 0u32, 8u32));
 }
 
 public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
@@ -466,11 +466,11 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     let bad_inverted_offsets: [u64; 2] = [2u64, 1u64];
     let bad_oob_offsets: [u64; 2] = [0u64, 5u64];
     let one_range: [|lsf|::ClippedInterval; 1] = [|lsf|::ClippedInterval { start_offset: 0u32, end_offset: 4u32 }];
-    require_true(!|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 0u32, 8u32));
-    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 2u64, 0u32, 8u32));
-    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_inverted_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
-    require_true(|lsf|::has_overlapping_slot_read_csr(@bad_oob_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
-    require_true(|lsf|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 8u32, 8u32));
+    require_true(!|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 0u32, 8u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 2u64, 0u32, 8u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@bad_inverted_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@bad_oob_offsets[..], @one_range[..], 0u64, 8u32, 16u32));
+    require_true(|lsfep|::has_overlapping_slot_read_csr(@good_offsets[..], @one_range[..], 1u64, 8u32, 8u32));
 
     // 2. Zero width does not corrupt destination width; positive narrower width still narrows.
     mutable widths: [u8; 3] = [0u8, 4u8, 1u8];
