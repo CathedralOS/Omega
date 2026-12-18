@@ -243,3 +243,129 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
         }
     }
 }
+
+public machine test_heapsort_eval_entries_compaction_and_capacity()
+    satisfies ScalarEvaluationRootsTests::run
+    crashes? Trap
+{
+    // 160 apps in two interleaved reverse-ordered waves of 80 distinct entries:
+    // 40 machines (ids 39..0) + 40 boundaries (ids 139..100), duplicated in wave 2,
+    // into an exact-capacity 80-slot `evaluated` slice -> exercises mid-round compaction + dedup + canonical sort!
+    mutable decls: [|ser|::ScalarAppDecl; 161];
+    mutable apps: [u64; 161];
+    fill_eval_waves(@mutable decls[..], @mutable apps[..], 0u64);
+
+    let empty_deps: [|ser|::AppDependency; 0] = [];
+    let empty_bindings: [|ser|::BoundaryBinding; 0] = [];
+    let empty_roots: [u64; 0] = [];
+    let empty_mt: [|ser|::MachineTypeUse; 0] = [];
+    let empty_mr: [|ser|::MachineAppRead; 0] = [];
+    let empty_te: [|ser|::TypeEdge; 0] = [];
+    let empty_ext: [|ser|::TypeArrayExtentApp; 0] = [];
+
+    mutable vm: [bool; 41];
+    mutable vt: [bool; 2];
+    mutable twl: [u64; 2];
+    mutable disc: [bool; 161];
+    mutable pend: [u64; 161];
+    mutable cur: [u64; 161];
+    mutable callables: [u64; 80];
+    mutable evaluated: [|ser|::EvalEntry; 80];
+
+    let res_ok: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @decls[..160u64],
+        @apps[..160u64],
+        @empty_deps[..],
+        @empty_bindings[..],
+        true,
+        @empty_roots[..],
+        @empty_mt[..],
+        @empty_mr[..],
+        @empty_te[..],
+        @empty_ext[..],
+        @mutable vm[..],
+        @mutable vt[..],
+        @mutable twl[..],
+        @mutable disc[..160u64],
+        @mutable pend[..160u64],
+        @mutable cur[..160u64],
+        @mutable callables[..],
+        @mutable evaluated[..]
+    );
+    // 40 distinct machines (each runs 1 proof walk) + 40 distinct unbound boundaries -> 80 sorted entries, 40 proof walks.
+    assert_true(res_ok.status == |ser|::ERR_OK && res_ok.evaluated_count == 80u64 && res_ok.proof_walks_run == 40u64);
+    verify_eval_entries(@evaluated[..], 0u64);
+
+    // Fail-closed negative twin: an 81st distinct entry overflows the 80-slot `evaluated` slice cleanly.
+    decls[160u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 40u64 };
+    apps[160u64] = 160u64;
+    mutable vm2: [bool; 41];
+    mutable disc2: [bool; 161];
+    let res_oom: |ser|::ClosureResult = |ser|::collect_scalar_evaluation_roots(
+        @decls[..],
+        @apps[..],
+        @empty_deps[..],
+        @empty_bindings[..],
+        false,
+        @empty_roots[..],
+        @empty_mt[..],
+        @empty_mr[..],
+        @empty_te[..],
+        @empty_ext[..],
+        @mutable vm2[..],
+        @mutable vt[..],
+        @mutable twl[..],
+        @mutable disc2[..],
+        @mutable pend[..],
+        @mutable cur[..],
+        @mutable callables[..],
+        @mutable evaluated[..]
+    );
+    assert_true(res_oom.status == |ser|::ERR_CAPACITY_EXHAUSTED);
+
+    machine fill_eval_waves(
+        d: @mutable [|ser|::ScalarAppDecl],
+        a: @mutable [u64],
+        i: u64
+    )
+        requires d.length >= 160u64 && a.length >= 160u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            false -> {},
+            true -> {
+                let rev_m: u64 = 39u64 - i;
+                let rev_b: u64 = 139u64 - i;
+                // Wave 1: 0..40 boundaries descending, 40..80 machines descending
+                d[i] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: rev_b };
+                a[i] = i;
+                d[40u64 + i] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: rev_m };
+                a[40u64 + i] = 40u64 + i;
+                // Wave 2: duplicate boundaries and machines
+                d[80u64 + i] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_BOUNDARY, target: rev_b };
+                a[80u64 + i] = 80u64 + i;
+                d[120u64 + i] = |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: rev_m };
+                a[120u64 + i] = 120u64 + i;
+                fill_eval_waves(d, a, i + 1u64)
+            }
+        }
+    }
+
+    machine verify_eval_entries(
+        ev: @[|ser|::EvalEntry],
+        i: u64
+    )
+        requires ev.length >= 80u64 && i <= 40u64
+        terminates by 40u64 - i
+        crashes? Trap
+    {
+        transition i < 40u64 {
+            false -> {},
+            true -> {
+                assert_true(!ev[i].is_boundary && ev[i].id == i);
+                assert_true(ev[40u64 + i].is_boundary && ev[40u64 + i].id == 100u64 + i);
+                verify_eval_entries(ev, i + 1u64)
+            }
+        }
+    }
+}
