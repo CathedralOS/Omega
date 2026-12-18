@@ -25,6 +25,68 @@ public machine bdc_flat_u64_pack_pair(
     |bdc_fsts|::flat_u64_pack_pair(left, right)
 }
 
+public machine bdc_flat_u64_set_header_empty(
+) -> |bdc_fsts|::FlatU64SetHeader {
+    |bdc_fsts|::flat_u64_set_header_empty()
+}
+
+public machine bdc_flat_u64_set_contains_slices(
+    keys: @[u64],
+    buckets: @[u64],
+    hdr: |bdc_fsts|::FlatU64SetHeader,
+    key: u64
+) -> bool {
+    |bdc_fsts|::flat_u64_set_contains_slices(keys, buckets, hdr, key)
+}
+
+public machine bdc_flat_u64_set_insert_slices(
+    keys: @mutable [u64],
+    buckets: @mutable [u64],
+    hdr: |bdc_fsts|::FlatU64SetHeader,
+    key: u64
+) -> |bdc_fsts|::FlatU64InsertSliceResult {
+    |bdc_fsts|::flat_u64_set_insert_slices(keys, buckets, hdr, key)
+}
+
+public machine bdc_scan_proof_dag_tier_with_scratch(
+    nodes: @[|bdc_fsts|::ProofDagNode],
+    root: u64,
+    visited_keys: @mutable [u64],
+    visited_buckets: @mutable [u64],
+    visited_hdr: @mutable |bdc_fsts|::FlatU64SetHeader,
+    stack: @mutable [u64]
+) -> |bdc_fsts|::DagScanSliceResult {
+    |bdc_fsts|::scan_proof_dag_tier_with_scratch(nodes, root, visited_keys, visited_buckets, visited_hdr, stack)
+}
+
+public machine bdc_identity_graph_find_path_with_scratch(
+    edges: @[|bdc_fsts|::IdentityEdge],
+    carrier: u32,
+    start: u32,
+    end: u32,
+    queue_node: @mutable [u32],
+    queue_hops: @mutable [u64],
+    seen_keys: @mutable [u64],
+    seen_buckets: @mutable [u64],
+    failed_keys: @mutable [u64],
+    failed_buckets: @mutable [u64],
+    failed_hdr: @mutable |bdc_fsts|::FlatU64SetHeader
+) -> |bdc_fsts|::PathSearchSliceResult {
+    |bdc_fsts|::identity_graph_find_path_with_scratch(
+        edges,
+        carrier,
+        start,
+        end,
+        queue_node,
+        queue_hops,
+        seen_keys,
+        seen_buckets,
+        failed_keys,
+        failed_buckets,
+        failed_hdr
+    )
+}
+
 public machine bdc_classify_f32_parts(
     bits: u32
 ) -> |bdc_ian|::IeeeFloatParts {
