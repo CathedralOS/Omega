@@ -1,24 +1,25 @@
 // Entry point for selected-instruction auto-vectorization analyses (`analyses/auto_vectorize/`).
 //
-// Mirrors `source-rust/.../selected-instructions/analyses/src/auto_vectorize/` across
-// eight focused modules:
+// Directory map (mirrors `source-rust/.../selected-instructions/analyses/src/auto_vectorize/`):
 // - `model.omg`: element domain, vector binary ops, base-pointer projection, DAG last-uses, LoopIsa
-// - `disjointness.omg`: Stage-03 exclusivity and indexed array-field disjointness proofs
-// - `memory_index.omg`: loop CFG predecessors, pointer origins, and access-by-instruction maps
-// - `widening.omg`: widening load/normalize/select DAG fusion and compaction
-// - `saturating.omg`: saturating scale-and-clamp pattern recognition
-// - `reduction.omg`: reduction recurrence recognition, header forwarding, and finish lowering
-// - `abs_diff.omg`: absolute-difference select and accumulate planning
-// - `unroll_cost.omg`: target SIMD unroll layout and x86 width-plan selection
+// - `legality/`: loop legality & cost analyses
+//   - `legality/disjointness.omg`: Stage-03 exclusivity and indexed array-field disjointness proofs
+//   - `legality/memory_index.omg`: loop CFG predecessors, pointer origins, and access-by-instruction maps
+//   - `legality/unroll_cost.omg`: target SIMD unroll layout and x86 width-plan selection
+// - `idioms/`: vectorizable loop idiom recognizers
+//   - `idioms/abs_diff.omg`: absolute-difference select and accumulate planning
+//   - `idioms/reduction.omg`: reduction recurrence recognition, header forwarding, and finish lowering
+//   - `idioms/saturating.omg`: saturating scale-and-clamp pattern recognition
+//   - `idioms/widening.omg`: widening load/normalize/select DAG fusion and compaction
 
 use simd_cost.omg as sc;
-use auto_vectorize/disjointness.omg as avd;
-use auto_vectorize/widening.omg as avw;
-use auto_vectorize/saturating.omg as avs;
-use auto_vectorize/memory_index.omg as avm;
-use auto_vectorize/reduction.omg as avr;
-use auto_vectorize/abs_diff.omg as ava;
-use auto_vectorize/unroll_cost.omg as avu;
+use auto_vectorize/legality/disjointness.omg as avd;
+use auto_vectorize/idioms/widening.omg as avw;
+use auto_vectorize/idioms/saturating.omg as avs;
+use auto_vectorize/legality/memory_index.omg as avm;
+use auto_vectorize/idioms/reduction.omg as avr;
+use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/legality/unroll_cost.omg as avu;
 use auto_vectorize/model.omg as avmod;
 
 public machine an_proves_stage03_disjointness(
