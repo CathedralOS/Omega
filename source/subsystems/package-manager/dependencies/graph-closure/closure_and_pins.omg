@@ -692,8 +692,8 @@ machine dfs_cycle_step_loop(
                         true -> 0u64,
                         false -> {
                             let node: ClosureNode = nodes[current_node];
-                            match edge_offset >= node.edges_len || node.edges_start > edges.length || node.edges_len > edges.length - node.edges_start {
-                                true -> {
+                            match node.edges_start <= edges.length && node.edges_len <= edges.length - node.edges_start && edge_offset < node.edges_len {
+                                false -> {
                                     color[current_node] = 2u8;
                                     dfs_cycle_step_loop(
                                         nodes,
@@ -708,7 +708,7 @@ machine dfs_cycle_step_loop(
                                         cycle_out
                                     )
                                 },
-                                false -> {
+                                true -> {
                                     stack_edge[top_slot] = edge_offset + 1u64;
                                     let target_position: u64 = lookup_edge_target(nodes, node_count, edges, resolved_targets, node.edges_start + edge_offset);
                                     match target_position >= node_count {

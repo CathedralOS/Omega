@@ -46,9 +46,9 @@ public machine validate_boundary_realization(
             match plan.schema_decl_id != entry.operator_decl_id {
                 true -> 2u8,
                 false ->
-                    match plan.first_row > rows.length || rows.length - plan.first_row < plan.row_count {
-                        true -> 3u8,
-                        false ->
+                    match plan.first_row <= rows.length && plan.row_count <= rows.length - plan.first_row {
+                        false -> 3u8,
+                        true ->
                             match !rows_strictly_sorted(rows, plan.first_row, plan.row_count) {
                                 true -> 3u8,
                                 false -> {

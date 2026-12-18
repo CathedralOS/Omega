@@ -1547,29 +1547,22 @@ machine build_aggregate_plan_loop(
                                                                         false ->
                                                                             match decl.shape_kind == AGGREGATE_SHAPE_RECORD {
                                                                                 true ->
-                                                                                    match decl.record_storage_is_view_or_accessor || decl.field_start > fields.length {
-                                                                                        true -> PendingPushState { ok: false, pending_len: after_finish_push },
-                                                                                        false ->
-                                                                                            match decl.field_count > fields.length - decl.field_start {
-                                                                                                true ->
-                                                                                                    PendingPushState {
-                                                                                                        ok: false,
-                                                                                                        pending_len: after_finish_push
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    push_fields_reverse_to_pending(
-                                                                                                        declarations,
-                                                                                                        decl_count,
-                                                                                                        fields,
-                                                                                                        decl.field_start,
-                                                                                                        decl.field_start + decl.field_count,
-                                                                                                        false,
-                                                                                                        out_identity_table,
-                                                                                                        pending_decl,
-                                                                                                        pending_finish,
-                                                                                                        after_finish_push
-                                                                                                    )
-                                                                                            }
+                                                                                    match !decl.record_storage_is_view_or_accessor && decl.field_start <= fields.length
+                                                                                            && decl.field_count <= fields.length - decl.field_start {
+                                                                                        false -> PendingPushState { ok: false, pending_len: after_finish_push },
+                                                                                        true ->
+                                                                                            push_fields_reverse_to_pending(
+                                                                                                declarations,
+                                                                                                decl_count,
+                                                                                                fields,
+                                                                                                decl.field_start,
+                                                                                                decl.field_start + decl.field_count,
+                                                                                                false,
+                                                                                                out_identity_table,
+                                                                                                pending_decl,
+                                                                                                pending_finish,
+                                                                                                after_finish_push
+                                                                                            )
                                                                                     },
                                                                                 false ->
                                                                                     match decl.shape_kind == AGGREGATE_SHAPE_FIXED_ARRAY {
