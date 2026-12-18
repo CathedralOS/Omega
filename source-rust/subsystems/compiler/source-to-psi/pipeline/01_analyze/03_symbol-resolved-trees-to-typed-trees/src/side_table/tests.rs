@@ -3654,3 +3654,58 @@ fn nominal_data_declaration_mismatch_reports_local_receiver() {
         bad.typing_diagnostics()
     );
 }
+
+#[test]
+fn refined_trait_members_and_quotient_lift_resolve_and_type_and_refuse_unknown_members() {
+    let positive = "
+        trait Base { machine run(value: u32) -> u32 reaches none; }
+        trait Refined = Base { machine * reaches none; }
+        trait UseRefined<const Worker: Refined> {
+            machine check(value: u32) -> u32 ensures Worker::run(value) == value;
+        }
+        machine rep(value: u32) -> u32 { value }
+        machine rep_ok(left: u32, right: u32) {}
+        machine use_quotient(input: u32) -> u32 {
+            Quotient::lift::<rep, rep_ok>(input)
+        }
+    ";
+    let ok = parse_resolve_and_type(positive);
+    assert!(
+        ok.is_ok(),
+        "refined trait inherited member and Quotient::lift should resolve and type cleanly: {:?}",
+        ok.typing_diagnostics()
+    );
+
+    let negative_refined = positive.replace("Worker::run(value)", "Worker::missing(value)");
+    let bad_refined = parse_resolve_and_type(&negative_refined);
+    assert!(
+        !bad_refined.is_ok(),
+        "unknown member on refined trait const parameter must fail closed"
+    );
+
+    let negative_quotient = positive.replace(
+        "Quotient::lift::<rep, rep_ok>(input)",
+        "Quotient::unknown(input)",
+    );
+    let bad_quotient = parse_resolve_and_type(&negative_quotient);
+    assert!(
+        !bad_quotient.is_ok(),
+        "unknown Quotient builtin member must fail closed"
+    );
+
+    let negative_return = positive.replace(
+        "-> u32 {
+            Quotient::lift::<rep, rep_ok>(input)",
+        "-> bool {
+            Quotient::lift::<rep, rep_ok>(input)",
+    );
+    let bad_return = parse_resolve_and_type(&negative_return);
+    assert!(
+        bad_return
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "Quotient::lift returning u32 must fail closed when machine expects bool: {:?}",
+        bad_return.refusals()
+    );
+}

@@ -491,7 +491,8 @@ impl SideTableSymbolIndex {
         }
 
         for (_, builtin_function_name) in builtin_function_symbols() {
-            let name_id = index.names.intern(builtin_function_name.as_str());
+            let raw_name = builtin_function_name.as_str();
+            let name_id = index.names.intern(raw_name);
             index.insert_symbol(
                 SideTableSymbolKind::BuiltinFunction,
                 Some(SymbolId::ROOT),
@@ -500,6 +501,39 @@ impl SideTableSymbolIndex {
                 true,
                 None,
             );
+            if let Some((owner, member)) = raw_name.split_once("::") {
+                let owner_name_id = index.names.intern(owner);
+                let owner_sym = index
+                    .find_direct_child_in_namespace(
+                        SymbolId::ROOT,
+                        owner_name_id,
+                        NS_TYPE | NS_VALUE,
+                    )
+                    .unwrap_or_else(|| {
+                        index.insert_symbol(
+                            SideTableSymbolKind::Namespace,
+                            Some(SymbolId::ROOT),
+                            owner_name_id,
+                            SourceId(0),
+                            true,
+                            None,
+                        )
+                    });
+                let member_name_id = index.names.intern(member);
+                if index
+                    .find_direct_child_in_namespace(owner_sym, member_name_id, NS_VALUE)
+                    .is_none()
+                {
+                    index.insert_symbol(
+                        SideTableSymbolKind::BuiltinFunction,
+                        Some(owner_sym),
+                        member_name_id,
+                        SourceId(0),
+                        true,
+                        None,
+                    );
+                }
+            }
         }
 
         for &extra_fn in EXTRA_BUILTIN_FUNCTIONS {
@@ -1494,7 +1528,16 @@ impl SideTableSymbolIndex {
                 final_namespace_mask,
             );
         }
-        if self
+        // Bare `head::member` prefers a lexical owner (e.g. `data cell` with `cell::Stored`,
+        // even when `use ... as cell;` also exists â€” file aliases are addressed as `|cell|::...`).
+        // Fall back to a bare file alias (such as `<build-prelude>`'s `Build::bind`) only when
+        // no lexical owner declares `raw_head`.
+        let lexical_head = self
+            .lexical_candidate(scope, raw_head, NS_TYPE | NS_DOMAIN | NS_CONFORMANCE)
+            .or_else(|| self.lexical_candidate(scope, raw_head, NS_VALUE));
+        let mut current = if let Some(found) = lexical_head {
+            found
+        } else if self
             .lookup_file_alias(side_table, source_id, raw_head)
             .is_some()
         {
@@ -1504,14 +1547,7 @@ impl SideTableSymbolIndex {
                 segments,
                 final_namespace_mask,
             );
-        }
-
-        // Otherwise resolve head in type/value/module/conformance scope, then walk members.
-        let Some(mut current) = self.lexical_candidate(
-            scope,
-            raw_head,
-            NS_TYPE | NS_VALUE | NS_DOMAIN | NS_CONFORMANCE,
-        ) else {
+        } else {
             return QualifiedNameLookup::NotFound;
         };
         let parameter = (segments.len() == 2
@@ -1536,9 +1572,29 @@ impl SideTableSymbolIndex {
                         // Inherited trait default methods on a Conformance (`Chosen::floor`
                         // when `Chosen satisfies Carrier<...> {}` inherits `Carrier::floor`).
                         let parent_record = self.record(lookup_parent)?;
-                        if parent_record.kind == SideTableSymbolKind::Conformance {
-                            let trait_target = parent_record.alias_target_symbol?;
-                            self.find_direct_child_in_namespace(trait_target, segment_name_id, mask)
+                        if matches!(
+                            parent_record.kind,
+                            SideTableSymbolKind::Conformance | SideTableSymbolKind::Trait
+                        ) {
+                            let mut current_trait = parent_record.alias_target_symbol;
+                            let mut depth = 0usize;
+                            while let Some(trait_target) = current_trait
+                                && depth < 16
+                            {
+                                depth += 1;
+                                if let Some(found) = self.find_direct_child_in_namespace(
+                                    trait_target,
+                                    segment_name_id,
+                                    mask,
+                                ) {
+                                    return Some(found);
+                                }
+                                current_trait = self
+                                    .record(trait_target)
+                                    .filter(|r| r.kind == SideTableSymbolKind::Trait)
+                                    .and_then(|r| r.alias_target_symbol);
+                            }
+                            None
                         } else {
                             None
                         }
@@ -1609,7 +1665,7 @@ impl SideTableSymbolIndex {
         final_namespace_mask: u32,
     ) -> u32 {
         if !is_last {
-            return NS_TYPE | NS_VALUE | NS_CONFORMANCE;
+            return NS_TYPE | NS_VALUE | NS_CONFORMANCE | NS_DOMAIN;
         }
         if final_namespace_mask == NS_TYPE
             && self.record(lookup_parent).is_some_and(|record| {
@@ -1658,9 +1714,29 @@ impl SideTableSymbolIndex {
                     // Inherited trait default methods on an imported Conformance
                     // (e.g. `|buffers|::Selected::forward`).
                     let parent_record = self.record(lookup_parent)?;
-                    if parent_record.kind == SideTableSymbolKind::Conformance {
-                        let trait_target = parent_record.alias_target_symbol?;
-                        self.find_direct_child_in_namespace(trait_target, segment_name_id, mask)
+                    if matches!(
+                        parent_record.kind,
+                        SideTableSymbolKind::Conformance | SideTableSymbolKind::Trait
+                    ) {
+                        let mut current_trait = parent_record.alias_target_symbol;
+                        let mut depth = 0usize;
+                        while let Some(trait_target) = current_trait
+                            && depth < 16
+                        {
+                            depth += 1;
+                            if let Some(found) = self.find_direct_child_in_namespace(
+                                trait_target,
+                                segment_name_id,
+                                mask,
+                            ) {
+                                return Some(found);
+                            }
+                            current_trait = self
+                                .record(trait_target)
+                                .filter(|r| r.kind == SideTableSymbolKind::Trait)
+                                .and_then(|r| r.alias_target_symbol);
+                        }
+                        None
                     } else {
                         None
                     }

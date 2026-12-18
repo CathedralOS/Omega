@@ -3241,7 +3241,11 @@ fn lower_from_side_tables_internal(
         .collect();
     required_services.sort_unstable();
     required_services.dedup();
-    for service_id in required_services {
+    let mut service_queue = required_services;
+    let mut service_cursor = 0usize;
+    while service_cursor < service_queue.len() {
+        let service_id = service_queue[service_cursor];
+        service_cursor += 1;
         if !elaboration
             .module
             .interfaces
@@ -3249,7 +3253,7 @@ fn lower_from_side_tables_internal(
             .iter()
             .any(|decl| decl.id == service_id)
         {
-            let service_name = context
+            let service_decl_info = context
                 .service_keys
                 .get((service_id.get() as usize).saturating_sub(1))
                 .and_then(|key| match key {
@@ -3257,36 +3261,157 @@ fn lower_from_side_tables_internal(
                         let item = context.item_for_symbol(owner.raw())?;
                         match context.syntax.items.item(item) {
                             syntax_trees::item::Item::Trait(definition) => {
-                                Some(definition.name.as_str(context.syntax))
+                                let name = definition.name.as_str(context.syntax).to_owned();
+                                let is_core_unsafe = context
+                                    .sources
+                                    .and_then(|sources| {
+                                        sources.get(definition.name.source_span().source_id)
+                                    })
+                                    .is_some_and(|file| {
+                                        file.origin == source_admission::SourceOrigin::Toolchain
+                                            && file
+                                                .path
+                                                .to_string_lossy()
+                                                .replace('\\', "/")
+                                                .ends_with("memory/unsafe.omg")
+                                    });
+                                let parent_refs: Vec<_> = context
+                                    .syntax
+                                    .type_references
+                                    .type_reference_handles(definition.parents)
+                                    .to_vec();
+                                Some((name, is_core_unsafe, parent_refs))
                             }
                             _ => None,
                         }
                     }
-                    context::ServiceKey::Intrinsic(name) => Some(name.as_str()),
+                    context::ServiceKey::Intrinsic(name) => Some((name.clone(), false, Vec::new())),
                     context::ServiceKey::Unresolved(_) => None,
                 });
-            let identity = service_name
-                .map(|name| identities.intern(name))
-                .filter(|&candidate| {
-                    !elaboration
-                        .module
-                        .interfaces
-                        .services
-                        .iter()
-                        .any(|decl| decl.identity == candidate)
-                })
-                .unwrap_or_else(|| {
-                    identities.intern(&format!("side_table::service#{}", service_id.get()))
-                });
-            elaboration
-                .module
-                .interfaces
-                .services
-                .push(terminal_psi::ServiceDeclaration {
-                    id: service_id,
-                    identity,
-                    parents: Vec::new(),
-                });
+            if let Some((ref name, true, ref parent_refs)) = service_decl_info
+                && language_core::core_vocabulary::CoreVocabularyCatalog::classify_bundled(
+                    language_core::bundled_files::BundledFile::CoreUnsafe,
+                    name.as_str(),
+                )
+                .is_some()
+            {
+                use application_identity::type_identity::encoding::{
+                    CoordinateTag, atom, byte_atom, compound,
+                };
+                use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+                let app_str = terminal_psi::core_marker_service_application(name.as_str());
+                let decl_str = compound(
+                    NameForm::Nominal,
+                    [
+                        byte_atom(
+                            OwnerForm::ToolchainSource,
+                            &language_core::bundled_files::core_revision::UNSAFE,
+                        ),
+                        atom(CoordinateTag::Path, name.as_str()),
+                    ],
+                );
+                let identity = identities.intern(&app_str);
+                let declaration_id = identities.intern(&decl_str);
+                let mut parents = Vec::new();
+                let mut parent_names: Vec<String> = Vec::new();
+                for &parent_ref in parent_refs {
+                    if let Some(parent_sym) = context
+                        .resolved
+                        .type_symbol(context.dense_index, parent_ref)
+                    {
+                        let parent_id = context
+                            .intern_service_key(context::ServiceKey::Declaration(parent_sym));
+                        parents.push(parent_id);
+                        if !service_queue.contains(&parent_id) {
+                            service_queue.push(parent_id);
+                        }
+                        if let Some(parent_item) = context.item_for_symbol(parent_sym.raw())
+                            && let syntax_trees::item::Item::Trait(parent_trait) =
+                                context.syntax.items.item(parent_item)
+                        {
+                            parent_names.push(parent_trait.name.as_str(context.syntax).to_owned());
+                        }
+                    }
+                }
+                elaboration
+                    .module
+                    .interfaces
+                    .services
+                    .push(terminal_psi::ServiceDeclaration {
+                        id: service_id,
+                        identity,
+                        parents,
+                    });
+                if !elaboration
+                    .module
+                    .interfaces
+                    .service_schemas
+                    .iter()
+                    .any(|s| s.application == identity)
+                {
+                    let mut surface = service_surface::ServiceSurface::default();
+                    let app_surface_id = surface.identities.intern(&app_str);
+                    let trait_name_id = surface.identities.intern(name.as_str());
+                    surface.trait_name = trait_name_id;
+                    surface.receiver_applications.push(
+                        service_surface::ServiceReceiverApplication {
+                            application: app_surface_id,
+                            trait_name: trait_name_id,
+                            trait_package_identity: None,
+                            argument_identities: Vec::new(),
+                            lifetime_argument_identities: Vec::new(),
+                            requirement_identities: Vec::new(),
+                        },
+                    );
+                    for parent_name in parent_names {
+                        let parent_app_str =
+                            terminal_psi::core_marker_service_application(parent_name.as_str());
+                        let parent_app_id = surface.identities.intern(&parent_app_str);
+                        let parent_trait_id = surface.identities.intern(parent_name.as_str());
+                        surface.receiver_applications.push(
+                            service_surface::ServiceReceiverApplication {
+                                application: parent_app_id,
+                                trait_name: parent_trait_id,
+                                trait_package_identity: None,
+                                argument_identities: Vec::new(),
+                                lifetime_argument_identities: Vec::new(),
+                                requirement_identities: Vec::new(),
+                            },
+                        );
+                    }
+                    elaboration.module.interfaces.service_schemas.push(
+                        terminal_psi::TerminalServiceSchema {
+                            declaration: declaration_id,
+                            application: identity,
+                            surface: std::sync::Arc::new(surface),
+                        },
+                    );
+                }
+            } else {
+                let service_name = service_decl_info.as_ref().map(|(name, _, _)| name.as_str());
+                let identity = service_name
+                    .map(|name| identities.intern(name))
+                    .filter(|&candidate| {
+                        !elaboration
+                            .module
+                            .interfaces
+                            .services
+                            .iter()
+                            .any(|decl| decl.identity == candidate)
+                    })
+                    .unwrap_or_else(|| {
+                        identities.intern(&format!("side_table::service#{}", service_id.get()))
+                    });
+                elaboration
+                    .module
+                    .interfaces
+                    .services
+                    .push(terminal_psi::ServiceDeclaration {
+                        id: service_id,
+                        identity,
+                        parents: Vec::new(),
+                    });
+            }
         }
     }
     elaboration

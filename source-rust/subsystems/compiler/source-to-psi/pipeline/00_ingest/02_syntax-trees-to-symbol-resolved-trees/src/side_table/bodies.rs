@@ -70,6 +70,19 @@ pub(crate) fn resolve_all_bodies(
                     }
                 }
             }
+            Item::Trait(trait_def) => {
+                if let Some(refines) = trait_def.refines
+                    && let Some(trait_symbol) = sink.item_symbol(item_handle)
+                {
+                    let source_id = trait_def.name.source_span().source_id;
+                    if let Some(target_symbol) =
+                        resolve_type_reference(ast, sink, symbols, trait_symbol, source_id, refines)
+                        && let Some(record) = symbols.record_mut(trait_symbol)
+                    {
+                        record.alias_target_symbol = Some(target_symbol);
+                    }
+                }
+            }
             Item::Conformance(conformance) => {
                 if let Some(conf_symbol) = sink.item_symbol(item_handle) {
                     let source_id = conformance.trait_name.source_span().source_id;
@@ -259,19 +272,25 @@ pub(super) fn resolve_item_body(
                         .type_references
                         .type_reference_handles(equivalence.relation_arguments)
                     {
-                        resolve_type_reference(ast, sink, symbols, item_scope, source_id, arg);
+                        resolve_generic_argument_type_reference(
+                            ast, sink, symbols, item_scope, source_id, arg,
+                        );
                     }
                     for &arg in ast
                         .type_references
                         .type_reference_handles(equivalence.trait_arguments)
                     {
-                        resolve_type_reference(ast, sink, symbols, item_scope, source_id, arg);
+                        resolve_generic_argument_type_reference(
+                            ast, sink, symbols, item_scope, source_id, arg,
+                        );
                     }
                     for &arg in ast
                         .type_references
                         .type_reference_handles(equivalence.conformance_arguments)
                     {
-                        resolve_type_reference(ast, sink, symbols, item_scope, source_id, arg);
+                        resolve_generic_argument_type_reference(
+                            ast, sink, symbols, item_scope, source_id, arg,
+                        );
                     }
                 }
             }
@@ -1694,7 +1713,7 @@ fn resolve_reference(
                 return None;
             }
             let namespaces = match position {
-                TypePosition::Argument => NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                TypePosition::Argument => NS_TYPE | NS_VALUE | NS_MATHEMATICAL | NS_CONFORMANCE,
                 _ => NS_TYPE,
             };
             let result =

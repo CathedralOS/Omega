@@ -3952,7 +3952,13 @@ fn register_specialized_generic_boundary_methods(
                         .type_parameters,
                 )
                 .iter()
-                .map(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }))
+                .map(|tp| {
+                    matches!(
+                        tp.kind,
+                        syntax_trees::item::TypeParameterKind::Const { .. }
+                            | syntax_trees::item::TypeParameterKind::Value { .. }
+                    )
+                })
                 .collect();
 
             // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,

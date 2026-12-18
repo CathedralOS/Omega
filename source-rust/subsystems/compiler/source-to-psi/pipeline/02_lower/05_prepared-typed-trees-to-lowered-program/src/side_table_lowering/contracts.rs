@@ -4068,7 +4068,7 @@ fn infer_operand_scalar_hint(
                     return Some(*ty);
                 }
                 if let Some(pos) = scope.lookup_formal(name)
-                    && let Some(scalar) = scope.formal_types[pos].scalar()
+                    && let Some(scalar) = scope.formal_types.get(pos).and_then(|ty| ty.scalar())
                 {
                     return Some(scalar);
                 }
