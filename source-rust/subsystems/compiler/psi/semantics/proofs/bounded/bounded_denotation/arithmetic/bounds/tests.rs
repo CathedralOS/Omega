@@ -1,3 +1,6 @@
+// End-to-end tests verifying that quotient/remainder, correlated add/sub/mul, direct
+// saturating/wrapping/shift/div, and wide-carrier NAF integer bounds derive without rule axioms.
+
 use crate::AcceptedProofRule;
 use crate::bounded_denotation::denote_bounded_proof_evidence;
 use mathematical_kernel::proof_evidence_assumption_closure;

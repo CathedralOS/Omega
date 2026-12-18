@@ -39,8 +39,8 @@ fn occ_hash(key: u64, mask: usize) -> usize {
 }
 
 struct LivePositionsScratch {
-    pos_count: usize,
-    stamp: u32,
+    pos_count: usize, // Position count of the current machine; mismatch forces stamp arrays to resize.
+    stamp: u32,       // Monotonic walk generation counter; wrapping to 0 clears stamp arrays once.
     /// First occurrence per position. An entry is current only if the
     /// reverse mapping in this walk's occ_pos points back to the position.
     first_occurrence: Vec<u32>,
@@ -48,27 +48,27 @@ struct LivePositionsScratch {
     occ_keys: Vec<u64>,
     occ_vals: Vec<u32>,
     occ_count: usize,
-    locs: Vec<DescriptorLocation>,
-    loc_root_bits: Vec<u64>,
-    loc_hashes: Vec<u64>,
+    locs: Vec<DescriptorLocation>, // Interned locations for this walk; dense index is `loc_idx`.
+    loc_root_bits: Vec<u64>,       // Precomputed `root_bit(loc.root)` parallel to `locs`.
+    loc_hashes: Vec<u64>,          // Cached hashes parallel to `locs` for open-addressing probes.
     /// Flat open-addressing index table mapping location hashes to dense indices
     /// in `locs` without cloning `DescriptorLocation` into a separate map.
     loc_buckets: Vec<u32>,
-    loc_table_active: bool,
+    loc_table_active: bool, // Promoted once `locs.len() > SMALL_LOC_LINEAR_LIMIT`; below that we scan linearly.
     derived: Vec<DescriptorLocation>,
-    occ_pos: Vec<u32>,
-    occ_loc: Vec<u32>,
-    pred_head: Vec<u32>,
-    pred_src: Vec<u32>,
-    pred_next: Vec<u32>,
+    occ_pos: Vec<u32>, // Dense position index for each interned `(pos_idx, loc_idx)` occurrence.
+    occ_loc: Vec<u32>, // Dense location index parallel to `occ_pos`.
+    pred_head: Vec<u32>, // Intrusive linked-list head into `pred_src`/`pred_next` per occurrence, or `u32::MAX`.
+    pred_src: Vec<u32>,  // Source occurrence id for each backward demand edge.
+    pred_next: Vec<u32>, // Next edge index in the intrusive predecessor list, or `u32::MAX`.
     pending: Vec<u32>,
     observations: Vec<u32>,
     escaped: Vec<u32>,
     outputs: Vec<u32>,
     observed: Vec<bool>,
-    live_pos_stamp: Vec<u32>,
-    touched_live_pos: Vec<u32>,
-    escaped_pos_stamp: Vec<u32>,
+    live_pos_stamp: Vec<u32>, // Equals `stamp` when position is already recorded in `touched_live_pos`.
+    touched_live_pos: Vec<u32>, // Deduplicated dense position indices marked live during this walk.
+    escaped_pos_stamp: Vec<u32>, // Equals `stamp` when an escaped descriptor has already propagated through this position.
 }
 
 impl LivePositionsScratch {
@@ -440,8 +440,8 @@ pub(super) struct DescriptorDemand {
 /// liveness nor reference-end eligibility can change past `(block, stop_ordinal)`,
 /// so walks can stop propagating `place` there.
 pub struct DeadTailCutoff {
-    acyclic: bool,
-    stops: Vec<Option<DescriptorPosition>>,
+    acyclic: bool, // True only when the machine's block graph is acyclic, validating linear fallthrough cutoffs.
+    stops: Vec<Option<DescriptorPosition>>, // Indexed by `place.get() - 1`; `Some((block, ord))` halts propagation at `>= ord`.
 }
 
 impl DeadTailCutoff {

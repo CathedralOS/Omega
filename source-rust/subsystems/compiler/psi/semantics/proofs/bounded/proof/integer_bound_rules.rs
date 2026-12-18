@@ -1,3 +1,5 @@
+// Local checkers for integer affine, exact-definition, cast-chain, and correlated forbidden-root bound rules.
+
 use super::dispatched_rule;
 use super::integer_math_normalization::{lower_integer_math_literal, lower_integer_math_relation};
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};
@@ -358,8 +360,8 @@ fn record_cited_axioms(
 
 #[derive(Debug, Default)]
 pub(crate) struct CorrelatedCitations {
-    pub semantic_axioms: Vec<usize>,
-    pub assumptions: Vec<usize>,
+    pub semantic_axioms: Vec<usize>, // Definition and literal axiom indices cited by dividend/divisor branches.
+    pub assumptions: Vec<usize>, // Lower/upper bound assumption indices (offset-adjusted past `semantic_axioms`).
 }
 
 pub(crate) fn correlated_forbidden_roots_relation(
@@ -370,6 +372,9 @@ pub(crate) fn correlated_forbidden_roots_relation(
     witness: &IntegerCorrelatedForbiddenRootWitness,
     conclusion: &Proposition,
 ) -> Result<(CorrelatedCitations, CheckedIntegerCorrelatedForbiddenRoots), ProofError> {
+    // The witness indexes into a single concatenated ledger `[semantic_axioms.., assumptions..]`.
+    // Requiring `definition_axiom_count == semantic_axioms.len()` pins the split boundary so
+    // definition steps cannot read assumptions and bound citations cannot read semantic axioms.
     if witness.definition_axiom_count != semantic_axioms.len() {
         return Err(ProofError::IntegerCorrelatedForbiddenRootDefinitionBoundary);
     }

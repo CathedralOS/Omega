@@ -1,7 +1,4 @@
-//! Independent arithmetic for complete miniature IEEE formats. Finite values
-//! are integer multiples of 2^-12. Conversion enumerates every destination
-//! magnitude and selects minimum distance, with even-significand tie breaking.
-//! This module uses neither production float semantics nor host float arithmetic.
+// Independent miniature IEEE float arithmetic oracle (multiples of 2^-12) for testing exact widening roundtrips.
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Format {

@@ -1,3 +1,6 @@
+// Unit tests for storage and SSA scalar version preservation across control
+// flow, invalidations, copies, and loop backedges.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowBinding, DescriptorFlowEdge};
 use crate::descriptors::descriptor_results::FlatIdMap;

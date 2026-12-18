@@ -1,3 +1,5 @@
+// Exhaustive miniature-model and proof-evidence tests for IEEE floating-point comparison and order chains.
+
 use super::*;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,

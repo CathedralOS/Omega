@@ -1,3 +1,5 @@
+// Tests wrapping and saturating bound transport, headroom evidence requirements, and four-corner product/division/remainder checks for integer affine forms.
+
 use super::{literal, unsigned_literal, value};
 use crate::integer_rules::integer_affine::{
     IntegerAffineBoundConversionError, IntegerAffineWitnessError, check_integer_affine_witness,

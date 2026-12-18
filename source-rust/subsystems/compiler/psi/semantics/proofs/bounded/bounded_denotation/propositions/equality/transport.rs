@@ -1,22 +1,24 @@
+// Equality transport, context saturation, boolean/integer comparison bridging, and scratch tables for bounded denotation.
+
 use super::*;
 
 const INLINE_LOCAL_WORDS: usize = 16;
 const INLINE_PREFIX_CAP: usize = 16;
 
-/// Prefix-offset index set over `TermArena` handles: local delta handles
-/// (`index > base_len`) use a compact bitset starting at `base_len + 1` with
-/// inline stack words for the common small-term case, while frozen-prefix
-/// handles (`index <= base_len`) stay inline until spilling to a hash table.
+// Prefix-offset index set over `TermArena` handles: local delta handles
+// (`index > base_len`) live in a bitset starting at `base_len + 1` with
+// inline stack words for small terms, while frozen-prefix handles
+// (`index <= base_len`) stay inline until spilling to an open-addressed table.
 #[derive(Default)]
 pub(super) struct DenseIndexSet {
-    base_len: u32,
-    inline_local: [u64; INLINE_LOCAL_WORDS],
-    inline_local_dirty: usize,
+    base_len: u32, // Frozen arena prefix cutoff; indices `> base_len` map into the bitset.
+    inline_local: [u64; INLINE_LOCAL_WORDS], // Covers the first 1024 local handles without heap allocation.
+    inline_local_dirty: usize, // High-water word count so `clear()` zeroes only touched words.
     local_overflow: Vec<u64>,
     inline_prefix: [u32; INLINE_PREFIX_CAP],
     inline_prefix_len: usize,
     prefix_entries: Vec<u32>,
-    prefix_buckets: Vec<u32>,
+    prefix_buckets: Vec<u32>, // Power-of-two table storing 1-based indices into `prefix_entries` (0 = empty).
 }
 
 impl DenseIndexSet {
@@ -153,10 +155,10 @@ impl DenseIndexSet {
 }
 
 pub(super) struct ReplacementTable {
-    inline: [((u32, u32), (TermHandle, TermHandle)); 8],
+    inline: [((u32, u32), (TermHandle, TermHandle)); 8], // Linear scan up to 8 entries avoids hashing small rewrites.
     inline_len: usize,
     entries: Vec<((u32, u32), (TermHandle, TermHandle))>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // Power-of-two table storing 1-based indices into `entries` (0 = empty); empty while inline.
 }
 
 impl Default for ReplacementTable {
@@ -1745,6 +1747,8 @@ impl Denotation {
                 };
                 *remaining_budget = next_budget;
                 let shifted_position = if variable_position >= depth {
+                    // Variables at or above `depth` refer outside the binders we walked
+                    // under, so we bump them by 1 to make room for the `IdElim` motive binder.
                     variable_position
                         .checked_add(1)
                         .ok_or(BoundedDenotationError::DepthLimitExceeded)?

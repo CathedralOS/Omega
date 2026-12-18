@@ -1,3 +1,24 @@
+// Integer affine witness checker: validates an `IntegerAffineWitness` against
+// the proposition context and cited semantic axioms, producing a
+// `CheckedIntegerAffineForm` with its normalized `(coefficient, offset)` and
+// ordered `endpoint_steps`.
+//
+// We check witnesses in a fixed precedence order: specialized remainder,
+// bitwise-prefix, and correlated-inverse routes run first; empty-chain
+// witnesses next check direct in-place remainder, unsigned subtraction,
+// two-variable ring/shift identity targets, or single-step wrapping/saturating
+// expressions; non-empty chains replay strictly ascending equality axioms in
+// `definition_axioms` with 1:1 aligned optional prior `literal_axioms` landings,
+// optionally followed by one trailing in-place expression step to reach
+// `witness.target`.
+
+// Scope boundary: this module only certifies the structural relationship
+// between `root` and `target` (the affine form and its endpoint-step sequence).
+// Transporting concrete bounds or deriving unconditional truth bounds belongs
+// to `bound_mapping` and `truth_bounds`; multi-step cast, shift, and
+// correlated forbidden-root chains have their own dedicated checkers under
+// `integer_rules`.
+
 use crate::integer_rules::fixed_integer::fixed_integer_as_i128;
 use crate::integer_rules::integer_affine::bound_mapping::direct_math_leaf;
 use crate::term_matchers::*;
@@ -15,12 +36,12 @@ use definitions::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedIntegerAffineForm {
-    pub(crate) root: ScalarTerm,
-    pub(crate) target: ScalarTerm,
-    pub(crate) integer_type: IntegerType,
-    pub(crate) coefficient: i128,
-    pub(crate) offset: i128,
-    pub(crate) endpoint_steps: Vec<CheckedIntegerEndpointStep>,
+    pub(crate) root: ScalarTerm, // Value or admitted expression root of the verified chain.
+    pub(crate) target: ScalarTerm, // Final value or in-place expression reached by the chain.
+    pub(crate) integer_type: IntegerType, // Shared computational integer carrier across all steps.
+    pub(crate) coefficient: i128, // Accumulated linear scale from `root` to `target` (1 for non-linear routes).
+    pub(crate) offset: i128, // Accumulated linear offset from `root` to `target` (0 for non-linear routes).
+    pub(crate) endpoint_steps: Vec<CheckedIntegerEndpointStep>, // Ordered per-step transformers replayed during bound mapping.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +109,8 @@ impl CheckedIntegerEndpointStep {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LandedInteger<'a> {
-    term: &'a ScalarTerm,
-    literal: std::borrow::Cow<'a, ScalarTerm>,
+    term: &'a ScalarTerm, // `ScalarTerm::Value` bound by a prior literal equality axiom.
+    literal: std::borrow::Cow<'a, ScalarTerm>, // Normalized integer literal the prior axiom equates `term` to.
 }
 
 impl CheckedIntegerAffineForm {

@@ -1,3 +1,5 @@
+// Unit tests for the strict `(machine, runtime_position)` ordering rule on `access_view_inputs`.
+
 use super::{AccessViewPlanError, validate_access_view_plans};
 use semantic_vocabulary::MachineId;
 use terminal_psi::{

@@ -1,4 +1,15 @@
-//! Default integer storage geometry for reflection and native calls.
+// Computes the default byte size and alignment (`StorageGeometry`) for closed
+// fixed-width integers (1..=4096 bits) used by reflection and native call ABIs.
+//
+// Byte size is `ceil(bits / 8)`. Alignment rounds `byte_size` up to the next
+// power of two, capped at 8 bytes for standalone integers and 16 bytes for
+// record fields. Widths outside `1..=4096` have no default host layout and
+// return `None`.
+//
+// Scope boundary: this crate only defines default host geometry for concrete
+// fixed-width integers (and re-exports conventional record/sum packing from
+// `layout_plans`). Explicit layout overrides and target-specific ABI exceptions
+// live in `layout_plans` and `psi-to-code`.
 #![forbid(unsafe_code)]
 use layout_plans::StorageGeometry;
 pub use layout_plans::packing::{conventional_record_geometry, conventional_sum_geometry};

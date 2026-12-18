@@ -1,3 +1,5 @@
+// Support for descriptor_results::payload::entry: derives integer order discreteness and translated linear inequality proofs from a single premise.
+
 use semantic_vocabulary::{IntegerMathTerm, Proposition, PropositionContext};
 use terminal_psi::{PrimitiveJudgment, ProofNode, ProofRule};
 
@@ -63,6 +65,9 @@ pub(crate) fn derive(
     let Proposition::IntegerMathLessOrEqual(left, right) = &relation.conclusion else {
         return None;
     };
+    // Shift `left <= right` by `goal_left - left` so the lower endpoint matches
+    // `goal_left`, reducing the goal to a closed primitive check on the upper
+    // endpoint followed by transitivity.
     let addend = IntegerMathTerm::Subtract(Box::new(goal_left.clone()), Box::new(left.clone()));
     let translated_right = IntegerMathTerm::Add(Box::new(right.clone()), Box::new(addend.clone()));
     let upper = primitive(

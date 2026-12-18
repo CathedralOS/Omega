@@ -1,13 +1,5 @@
-//! Scoped contradiction elimination
-//! (`wiki/spec/proofs/classicality.md#contradiction-elimination`): an arrival
-//! whose premises contradict each other closes any well-formed goal, but only
-//! through a checked derivation from premises that are actually in scope.
-//!
-//! The derivation is the one the specification names: transitivity of
-//! `3 <= counter` and `counter < 3` gives the closed relation `3 < 3`, whose
-//! predicate denotation is `Falsehood`; that converts to `Falsehood AND goal`,
-//! and conjunction elimination yields the goal. Each negative removes one
-//! condition the ratified text imposes.
+// Integration tests for scoped contradiction elimination, verifying that contradictory
+// in-scope premises close well-formed goals while retaining all premise dependencies.
 
 use proof_admission::{
     ProofError, ProofNode, ProofRule, accept_proof_evidence, check_proof_evidence,

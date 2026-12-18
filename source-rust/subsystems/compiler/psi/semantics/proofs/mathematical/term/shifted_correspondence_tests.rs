@@ -1,3 +1,5 @@
+// Unit tests verifying shifted structural correspondence, binder-cycle rejection, and `FlatSmallSet` inline-to-spilled transitions.
+
 use super::{Term, TermArena};
 
 #[test]

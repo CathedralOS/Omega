@@ -1,3 +1,6 @@
+// Resolves `DescriptorContentsQuery` reads and writes across references, element views,
+// fixed arrays, and captured return rosters, installing merged updates into dataflow state.
+
 use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, StorageResolution, Value};
 use super::*;
 
@@ -1175,6 +1178,8 @@ impl DescriptorDataflow<'_> {
                 if length == 0 {
                     return Some(PayloadTargetSet::new());
                 }
+                // Plain owned elements carry no interior descriptors of their own, so every
+                // index shares the same structural target shape and element 0 suffices.
                 if crate::descriptor_results::plain_owned_shape_indexed(&self.type_index, *element)
                 {
                     let mut child = selected.clone();
@@ -1182,6 +1187,8 @@ impl DescriptorDataflow<'_> {
                     return self
                         .contents_targets_at(machine, state, &child, suffix, depth, account);
                 }
+                // Cap fixed-array expansion to keep per-step target sets bounded; larger
+                // descriptor-bearing arrays fail closed and fall back to invalidation.
                 if length > 4096 {
                     return None;
                 }

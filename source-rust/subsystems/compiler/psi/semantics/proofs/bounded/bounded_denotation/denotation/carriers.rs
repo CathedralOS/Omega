@@ -1,3 +1,7 @@
+// Denotes scalar carriers, IEEE float literals and exactness predicates, content
+// algebras, fixed-width and mathematical integer terms, and leaf propositions
+// into `mathematical_kernel` terms.
+
 use super::denotation::flat_index_hash;
 use super::*;
 
@@ -1426,6 +1430,8 @@ impl Denotation {
                 ) {
                     match prop {
                         Proposition::Equal(..) => {
+                            // Canonicalize operand order so `a == b` and `b == a` on simple
+                            // computational scalars denote the same kernel `Id` type.
                             if ml > mr {
                                 std::mem::swap(&mut ml, &mut mr);
                             }

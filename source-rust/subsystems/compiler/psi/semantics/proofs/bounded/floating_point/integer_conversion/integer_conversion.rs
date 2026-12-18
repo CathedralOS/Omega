@@ -1,10 +1,27 @@
-//! Check exact integer/float casts before the compiler calls a rounded
-//! converter. Integer sources use exact representability; float sources need
-//! finite, integral, in-range meaning without negative zero. Total conversion
-//! graphs retain named converter behavior separately from these obligations.
-//! IEEE equality can transport float-source semantic goals
-//! only at a finite nonzero literal, whose meaning has one representation.
-//! In particular, an equality with zero cannot discard a negative zero sign.
+// Exactness and conversion-rule checker for integer/IEEE-float casts.
+//
+// We check four things without invoking rounded converters as evidence:
+// 1. `closed_float_integer_relation` decides closed `IeeeFloatIntegerExact`
+//    (finite, integral, in-range, and not `-0.0`) and closed
+//    `FloatIntegerConversion` graphs under a 4096-bit endpoint budget.
+// 2. `float_integer_conversion_substitution` rewrites a goal across an IEEE
+//    equality to a finite nonzero literal by reusing scalar substitution inside
+//    this checked rule without publishing a raw bit-identity node.
+// 3. `check_float_integer_conversion` verifies either that an exact-eligibility
+//    premise entails a converter precondition, or that a transported goal matches
+//    the independently proved substituted premise.
+// 4. `check_integer_float_exact` admits integer-to-float casts when either the
+//    entire source carrier fits within `(precision, maximum_exponent)` or a
+//    literal's stripped significand fits.
+
+// Scope boundary: IEEE equality transports float-source goals only at a finite
+// nonzero literal, because a finite nonzero value has a unique bit encoding in
+// its format whereas zero equality (`-0.0 == +0.0`) would erase a negative zero
+// sign. Total conversion graphs keep their named converter semantics separately
+// from exactness obligations, and resource limits propagate as errors rather
+// than folding to `false`.
+
+// Provenance: exhaustive miniature-format and literal-boundary tests live in `tests.rs`.
 
 use crate::float_meaning::meaning;
 use numerics::float_semantics::{FloatMeaning, FloatSemanticEvaluationError};
@@ -168,6 +185,8 @@ pub fn check_float_integer_conversion(
     }
 }
 
+// Strip trailing powers of two so `bits - trailing_zeros` is the exact
+// significand width; `bits - 1` is the unbiased exponent of the leading bit.
 fn integer_magnitude_exact(magnitude: u128, precision: u64, maximum_exponent: u64) -> bool {
     magnitude == 0 || {
         let bits = u64::from(u128::BITS - magnitude.leading_zeros());

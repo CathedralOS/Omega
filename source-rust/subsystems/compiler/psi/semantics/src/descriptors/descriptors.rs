@@ -1,8 +1,17 @@
-/*
-Semantic judgments for borrowed byte/element descriptors, observable descriptor lifetimes
-(`descriptor_lifetimes`), returned descriptor backing origins and payload histories
-(`descriptor_results`), and membership presentations across selections and primitive stores.
-*/
+// Semantic judgments for borrowed byte/element descriptors, reference lifetimes,
+// storage backing origins, and domain membership preservation.
+//
+// The submodules form a layered pipeline:
+// - `descriptor_lifetimes`: canonical descriptor locations, path projections,
+//   and per-step flow graphs for observable lifetimes and value locations.
+// - `descriptor_results`: adapts `TerminalMachine`s into `DescriptorMachine`
+//   rows, resolves payload histories and path versions, and checks value identity.
+// - `dataflow`: runs fixed-point interprocedural origin and access propagation
+//   over adapted `DescriptorMachine` rows.
+// - `row_source`: shares adapted descriptor rows and type indexes through
+//   `ModuleAnalyses` so multiple semantic checks avoid rebuilding closures.
+// - `membership_presentations` and `primitive_store_memberships`: judge domain
+//   membership preservation across carrier presentations and primitive stores.
 
 #[path = "dataflow/dataflow.rs"]
 pub(crate) mod dataflow;

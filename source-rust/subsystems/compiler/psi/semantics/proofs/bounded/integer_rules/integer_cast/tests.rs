@@ -1,3 +1,5 @@
+// Tests cast-chain normalization, carrier-interval intersection, bound conversion, and rejection of widening, non-native, or cyclic chains.
+
 use super::super::value;
 use super::{
     CheckedIntegerCastChain, IntegerCastBoundConversionError, IntegerCastChainWitness,

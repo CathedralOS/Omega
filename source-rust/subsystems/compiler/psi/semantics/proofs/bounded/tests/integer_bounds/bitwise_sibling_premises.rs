@@ -1,13 +1,5 @@
-//! A bound through `x & y` or `x | y` must cite every axiom it uses.
-//!
-//! `IntegerAffineBound` replays a bitwise step only when the other operand
-//! is a literal, either written in place or fixed by a cited landing axiom
-//! `y == literal` (`wiki/spec/terminal-psi/integer_proof_evidence.md`,
-//! "IntegerAffineBound"). The kernel once also searched earlier axioms for
-//! `y <= U` and used it without citing it, so the mathematical core assumed
-//! `z == x & y ⊢ z <= 3` alone, which `x = y = 255` falsifies. Each positive
-//! case below has a negative twin that differs only in that `y` is bounded
-//! rather than fixed, and the kernel must refuse it.
+// Integration tests ensuring `IntegerAffineBound` bitwise steps require a cited
+// literal equality (`y == literal`) rather than an uncited upper bound (`y <= U`).
 
 use proof_admission::{
     IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence,

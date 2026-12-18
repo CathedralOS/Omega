@@ -170,10 +170,10 @@ pub(super) fn root_bit(root: semantic_vocabulary::PlaceId) -> u64 {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct StepRootMasks {
-    pub(super) observed: u64,
-    pub(super) definitions: u64,
-    pub(super) derivations: u64,
-    pub(super) authority_derivations: u64,
+    pub(super) observed: u64, // 64-bit bloom filter over `PlaceId & 63` of `observed_inputs()`.
+    pub(super) definitions: u64, // 64-bit bloom filter over `PlaceId & 63` of `definitions`.
+    pub(super) derivations: u64, // 64-bit bloom filter over `PlaceId & 63` of `derivations` sources.
+    pub(super) authority_derivations: u64, // 64-bit bloom filter over `PlaceId & 63` of `authority_derivations` sources.
 }
 
 impl StepRootMasks {
@@ -200,11 +200,11 @@ const STEP_INDEX_THRESHOLD: usize = 8;
 /// Sorted prefix/target indices for large flow steps (`>= 8` rows), avoiding
 /// O(N) scans over every field/array slot of large aggregates like `AccessPlan`.
 pub(super) struct StepIndex<'a> {
-    observed: Option<LocationCoverage<'a>>,
-    definitions: Option<LocationCoverage<'a>>,
-    derivations_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
-    auth_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
-    auth_by_dst: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>,
+    observed: Option<LocationCoverage<'a>>, // Present when `observed_inputs` has `>= STEP_INDEX_THRESHOLD` rows.
+    definitions: Option<LocationCoverage<'a>>, // Present when `definitions` has `>= STEP_INDEX_THRESHOLD` rows.
+    derivations_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `derivations.len() >= STEP_INDEX_THRESHOLD`.
+    auth_by_src: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by source location when `authority_derivations.len() >= STEP_INDEX_THRESHOLD`.
+    auth_by_dst: Option<Box<[(&'a DescriptorLocation, &'a DescriptorLocation)]>>, // Sorted by destination location for reverse authority lookups.
 }
 
 #[inline]
@@ -368,14 +368,14 @@ fn build_pred_edges_csr<'a>(
 }
 
 pub struct FlowPredecessors<'a> {
-    pub(super) positions: Vec<DescriptorPosition>,
-    pub(super) steps: Vec<&'a DescriptorFlowStep>,
-    pub(super) root_masks: Vec<StepRootMasks>,
-    pub(super) step_indices: Vec<Option<Box<StepIndex<'a>>>>,
-    edge_target_offsets: Vec<u32>,
-    edge_targets: Vec<u32>,
-    pred_edge_offsets: Vec<u32>,
-    pred_edges: Vec<(u32, &'a DescriptorFlowEdge)>,
+    pub(super) positions: Vec<DescriptorPosition>, // Strictly ascending positions; dense index `0..positions.len()` keys every parallel array.
+    pub(super) steps: Vec<&'a DescriptorFlowStep>, // Flow step at each dense position index.
+    pub(super) root_masks: Vec<StepRootMasks>, // Per-step root bloom filters to skip unrelated steps in O(1).
+    pub(super) step_indices: Vec<Option<Box<StepIndex<'a>>>>, // Optional sorted sub-indices for steps with `>= STEP_INDEX_THRESHOLD` rows.
+    edge_target_offsets: Vec<u32>, // CSR offsets (`len == positions.len() + 1`) into `edge_targets`.
+    edge_targets: Vec<u32>, // Dense target index per successor edge, or `u32::MAX` if target is absent from `positions`.
+    pred_edge_offsets: Vec<u32>, // CSR offsets (`len == positions.len() + 1`) into `pred_edges`.
+    pred_edges: Vec<(u32, &'a DescriptorFlowEdge)>, // Incoming `(src_idx, edge)` pairs grouped by target position.
 }
 
 impl<'a> FlowPredecessors<'a> {

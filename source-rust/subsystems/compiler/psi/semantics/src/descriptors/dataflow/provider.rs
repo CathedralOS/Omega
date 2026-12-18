@@ -1,3 +1,6 @@
+// Substitutes and queries `DescriptorProviderOrigin` values, flattening transitive
+// lifetime dependencies across provider and produced-contents boundaries.
+
 use super::engine::{DescriptorReadDepth, Origin, OriginSet, State, Value};
 use super::*;
 
@@ -83,6 +86,8 @@ impl DescriptorDataflow<'_> {
                 self.substitute_with_depth(machine, state, call, &dependency.origin, reads)?
             {
                 match captured {
+                    // Flatten nested provider/produced-contents debts into this provider's
+                    // dependency list so downstream loan checks see every underlying lender directly.
                     Origin::Provider(previous) => {
                         dependencies.extend(previous.lifetime_dependencies);
                     }

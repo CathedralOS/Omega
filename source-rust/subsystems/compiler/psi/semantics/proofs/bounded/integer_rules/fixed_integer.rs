@@ -1,3 +1,5 @@
+// Shared helpers for reading and constructing 8/16/32/64-bit non-address fixed native integer carriers and their `i128` intervals.
+
 use semantic_vocabulary::{IntegerType, IntegerValue, ScalarTerm};
 
 pub(crate) fn has_native_width(integer_type: IntegerType) -> bool {

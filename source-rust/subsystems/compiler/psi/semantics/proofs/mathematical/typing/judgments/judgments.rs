@@ -1,3 +1,33 @@
+// Iterative judgment engine (`infer`, `check`, `convert`) and scope-keyed
+// inference cache (`InferredTypes`) for the mathematical proof kernel.
+//
+// Rather than recursing on the host stack, we execute typing and conversion as
+// an explicit state machine in `driver.rs`: `Operation` names the current goal,
+// `Pending` frames hold suspended continuations, and `SpineBuffers` stores
+// peeled `Apply` spines and elimination payloads in flat reusable vectors.
+// `VerifyScratch` pools both the `JudgmentStack` and `InferredTypes` per thread
+// (up to 4 slots) so signature and proof checking reuse buffers across queries.
+//
+// `InferredTypes` memoizes inferred types per `(InferenceScope, TermHandle)`
+// within one signature/universe scope. Closed terms (`InferenceScope(0)`) and
+// the fixed assumption prefix (`PROOF_BASE_SCOPE`) share a stamped dense vector
+// (`scope_zero`) for newly allocated local terms (`index > existing_terms`),
+// while pre-existing terms stay sparse in `FlatOpenMap` so touching one
+// high-index term in a large arena never allocates a full-arena table. Bumping
+// `scope_zero_stamp` or `base_scope_stamp` invalidates entries in O(1) without
+// zeroing the vector; nested local binders intern scope IDs through a trie in
+// `scopes` keyed by `(parent_scope, binder_domain)`.
+
+// Scope boundary: this module owns the iterative judgment machine, continuation
+// framing, and per-drive inference caching. Leaf typing, `Context`, `CoreError`,
+// and public entry points live in `typing.rs`; weak-head normalization and
+// reduction budgets live in `conversion/`.
+
+// Companion files: `driver.rs` runs the main loop and `Apply`-spine advancement;
+// `operations.rs` dispatches each `Operation`; `inferred_frames.rs` and
+// `compared.rs` resume continuations after inference and conversion;
+// `comparison.rs` implements the type-directed conversion state machine.
+
 //! Infer, check and compare mathematical terms in the supplied context.
 
 mod compared;
@@ -74,11 +104,11 @@ fn drive<'a>(
 
 #[derive(Default)]
 pub(super) struct SpineBuffers {
-    pub(super) args: Vec<TermHandle>,
-    pub(super) prefixes: Vec<TermHandle>,
-    eliminations: Vec<IdentityElimination>,
-    motive_uses: Vec<MotiveUse>,
-    identity_motives: Vec<IdentityMotiveFrame>,
+    pub(super) args: Vec<TermHandle>, // Peeled `Apply` arguments in left-to-right application order.
+    pub(super) prefixes: Vec<TermHandle>, // Matching function prefix handle for each arg, used in `NotAFunction` errors.
+    eliminations: Vec<IdentityElimination>, // Side storage keeping `Pending` enum size small.
+    motive_uses: Vec<MotiveUse>,          // Side storage for `MotiveType`/`MotiveDomain` frames.
+    identity_motives: Vec<IdentityMotiveFrame>, // Side storage for `IdentityMotiveDomain` frames.
 }
 
 impl SpineBuffers {
@@ -122,10 +152,10 @@ impl SpineBuffers {
 
 #[derive(Clone, Copy)]
 pub(super) struct ApplySpineState {
-    pub(super) args_start: u32,
-    pub(super) args_len: u32,
-    pub(super) next_arg: u32,
-    pub(super) applied_base: u32,
+    pub(super) args_start: u32, // Starting slice index in `SpineBuffers::{args, prefixes}`.
+    pub(super) args_len: u32,   // Number of peeled arguments in this spine.
+    pub(super) next_arg: u32,   // Offset (`0..args_len`) of the next argument to check.
+    pub(super) applied_base: u32, // Absolute index in `args` of the first argument not yet substituted into `raw_type`.
 }
 
 #[derive(Default)]
@@ -351,8 +381,8 @@ const FLAT_MAP_LINEAR_LIMIT: usize = 8;
 /// power-of-two `buckets: Vec<u32>` (`0` = empty, `entry - 1` = index in
 /// `entries`) for larger scopes while retaining capacity across `clear()`.
 struct FlatOpenMap<K: FlatMapKey, V: Copy> {
-    entries: Vec<(K, V)>,
-    buckets: Vec<u32>,
+    entries: Vec<(K, V)>, // Dense key-value storage; scanned linearly while `buckets.is_empty()`.
+    buckets: Vec<u32>, // Power-of-2 open-addressed index table (`0` = empty, `entry - 1` = index in `entries`).
 }
 
 impl<K: FlatMapKey, V: Copy> Default for FlatOpenMap<K, V> {
@@ -512,8 +542,8 @@ const MAX_RETAINED_SCOPE_ZERO: usize = 4_096;
 
 #[derive(Clone, Copy)]
 struct ScopeZeroSlot {
-    stamp: u32,
-    generation: u32,
+    stamp: u32, // Matches `scope_zero_stamp` (bit 31 clear) or `base_scope_stamp` (bit 31 set) when live.
+    generation: u32, // Handle generation guard preventing stale slot reuse.
     ty: TermHandle,
 }
 
@@ -548,14 +578,14 @@ pub(crate) struct InferredTypes {
     // Index pre-existing terms by full handle and allocate dense slots only
     // for the suffix created after `existing_terms`. Handles are one-based.
     existing_terms: usize,
-    scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>,
-    active_bindings: Vec<(TermHandle, InferenceScope)>,
-    existing_scope_zero: FlatOpenMap<TermHandle, TermHandle>,
-    existing_base_scope: FlatOpenMap<TermHandle, TermHandle>,
-    scope_zero: Vec<ScopeZeroSlot>,
-    scope_zero_stamp: u32,
-    base_scope_stamp: u32,
-    types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>,
+    scopes: FlatOpenMap<(InferenceScope, TermHandle), InferenceScope>, // Trie mapping `(parent_scope, domain)` to a unique nested scope ID.
+    active_bindings: Vec<(TermHandle, InferenceScope)>, // Cached path from `initial_bindings` to the last queried `context.bindings`.
+    existing_scope_zero: FlatOpenMap<TermHandle, TermHandle>, // Sparse cache for closed terms with `arena_index <= existing_terms`.
+    existing_base_scope: FlatOpenMap<TermHandle, TermHandle>, // Sparse cache for `PROOF_BASE_SCOPE` terms with `arena_index <= existing_terms`.
+    scope_zero: Vec<ScopeZeroSlot>, // Dense stamped cache for terms with `arena_index > existing_terms`.
+    scope_zero_stamp: u32, // Monotonic stamp in `1..BASE_SCOPE_STAMP_BIT` for closed terms.
+    base_scope_stamp: u32, // Monotonic stamp with `BASE_SCOPE_STAMP_BIT` set for `PROOF_BASE_SCOPE` terms.
+    types: FlatOpenMap<(InferenceScope, TermHandle), TermHandle>, // General cache for nested non-base scopes.
 }
 
 const BASE_SCOPE_STAMP_BIT: u32 = 1u32 << 31;

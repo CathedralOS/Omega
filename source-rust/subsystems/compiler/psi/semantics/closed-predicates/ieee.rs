@@ -1,4 +1,5 @@
-//! Evaluate closed IEEE comparisons and equations between mathematical float meanings.
+// Evaluates closed IEEE float comparisons, float-to-integer conversions, and
+// mathematical float-meaning equality graphs.
 
 use numerics::float_semantics::{
     FloatFormat, FloatMeaning, FloatSemanticEvaluationError, FloatSemanticOperand,
@@ -74,6 +75,8 @@ pub fn closed_float_integer_conversion(
     {
         Ok(FloatSemanticResult::Integer(actual)) => Ok(Some(actual == expected)),
         Ok(_) => Err(FloatSemanticEvaluationError::ResultSignatureMismatch),
+        // Non-finite or out-of-range inputs produce no integer, so asserting equality
+        // with a concrete integer literal is definitively false rather than an error.
         Err(FloatSemanticEvaluationError::IntegerConversion(
             FloatToIntegerError::NonFinite | FloatToIntegerError::OutOfRange,
         )) => Ok(Some(false)),
@@ -105,6 +108,8 @@ pub(crate) fn closed_float_meaning_equality(
     clause: &ClauseIdentity,
     observe: &impl Fn(&ScalarTerm) -> Option<FloatMeaning>,
 ) -> Option<bool> {
+    // `validate` guarantees rows are topologically ordered, so every `Meaning(slot)`
+    // reference below resolves to an entry already pushed into `values`.
     clause.validate().ok()?;
     let mut values: Vec<FloatMeaning> = Vec::with_capacity(clause.values.len());
     let mut arguments: Vec<FloatSemanticOperand> = Vec::new();

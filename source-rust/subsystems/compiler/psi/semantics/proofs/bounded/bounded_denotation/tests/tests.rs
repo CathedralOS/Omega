@@ -1,3 +1,5 @@
+// End-to-end kernel verification and forgery-rejection tests for bounded denotation rules and source theories.
+
 use super::*;
 use crate::{
     CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness, IntegerAffineWitness,

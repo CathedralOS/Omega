@@ -1,5 +1,4 @@
-//! Track joined loan-authority choices along predecessor edges for returned
-//! and reborrowed descriptors.
+// Support for descriptor_lifetimes: resolves and records per-predecessor loan-authority choices for returned and reborrowed descriptors.
 
 use super::{
     DescriptorFlowEdge, DescriptorFlowStep, DescriptorLifetime, DescriptorLocation,
@@ -14,8 +13,8 @@ pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 /// keeps the edge that selected its parent even after later moves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescriptorLoanChoice {
-    pub root: LoanChoiceLocation,
-    pub nodes: Vec<(LoanChoiceLocation, LoanChoice)>,
+    pub root: LoanChoiceLocation, // Query position and descriptor where the authority tree starts.
+    pub nodes: Vec<(LoanChoiceLocation, LoanChoice)>, // Sorted by location key so get() and take_root() can binary search.
 }
 
 impl DescriptorLoanChoice {
@@ -31,6 +30,9 @@ impl DescriptorLoanChoice {
         if parents.len() != family.alternatives {
             return None;
         }
+        // Track seen source indices in a 64-bit mask first so the common
+        // case (<= 64 alternatives) does zero heap allocation, spilling to
+        // a bool vec and overflow list only for wider families.
         let mut seen_mask = 0u64;
         let mut seen_extended = if family.alternatives > u64::BITS as usize {
             vec![false; family.alternatives - u64::BITS as usize]
@@ -375,6 +377,8 @@ fn joined_with_base(
             LoanChoice::CallResult { .. } | LoanChoice::Elements(_) => {}
         }
     }
+    // Build a flat CSR reverse graph from the arrival edges so inductive
+    // grounding runs in linear time without a Vec per node.
     let mut grounded_count = worklist.len();
     if grounded_count < node_count {
         let mut reverse_offsets = Vec::with_capacity(node_count + 1);
@@ -429,9 +433,9 @@ const EMPTY_SLOT: u32 = u32::MAX;
 /// and resolves grounding edges in O(1), sorting once on completion.
 #[derive(Default)]
 struct LoanChoiceNodeTable {
-    nodes: Vec<(LoanChoiceLocation, LoanChoice)>,
-    hashes: Vec<u64>,
-    slots: Option<Box<[u32]>>,
+    nodes: Vec<(LoanChoiceLocation, LoanChoice)>, // Append-only during the walk; sorted once in into_sorted_nodes().
+    hashes: Vec<u64>, // Parallel to nodes so probing skips key equality on hash mismatch.
+    slots: Option<Box<[u32]>>, // None while nodes.len() <= 16 (linear scan); power-of-two index table using EMPTY_SLOT once promoted.
 }
 
 impl LoanChoiceNodeTable {
@@ -493,6 +497,7 @@ impl LoanChoiceNodeTable {
             }
             return;
         }
+        // Keep load factor at or below 70% using integer math to avoid division.
         if let Some(slots) = &self.slots
             && self.nodes.len() * 10 > slots.len() * 7
         {

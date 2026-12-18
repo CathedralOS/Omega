@@ -1,3 +1,23 @@
+// Exact integer shift-chain witness checker: validates an
+// `IntegerShiftChainWitness` over strictly ascending `ExactIntegerShiftLeft`
+// and `ExactIntegerShiftRight` equality axioms into a `CheckedIntegerShiftChain`.
+//
+// Every step must keep the root's fixed native value carrier, link `current` to
+// a fresh acyclic `ScalarTerm::Value`, use a fixed native count carrier whose
+// shift count is either an inline literal or landed by a strictly prior
+// equality axiom (`count_axiom < definition_axiom`), and satisfy
+// `0 <= count < width`. To detect value cycles without hashing overhead on
+// typical chains, `SeenValueIds` uses a stack array up to 16 steps, then a
+// 4096-bit dense bitset for low IDs plus a power-of-two open-addressed `u64`
+// table (0 as empty sentinel, since `ValueId` is non-zero) for sparse IDs.
+
+// Scope boundary: restricted to exact shifts over fixed native (8/16/32/64-bit)
+// non-address value and count carriers with statically landed counts. Wrapping
+// or runtime-count shifts and endpoint bound mapping are handled elsewhere.
+
+// Provenance: unit tests live in `tests.rs` and the inline `seen_value_ids_tests`
+// module at the bottom of this file.
+
 use crate::integer_rules::fixed_integer::fixed_native;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
@@ -9,13 +29,13 @@ const DENSE_VALUE_ID_BITSET_LIMIT: usize = 4096;
 
 enum SeenValueIds {
     Small {
-        ids: [u64; SMALL_CHAIN_CYCLE_LIMIT + 1],
-        len: usize,
+        ids: [u64; SMALL_CHAIN_CYCLE_LIMIT + 1], // Inline buffer for root + up to `SMALL_CHAIN_CYCLE_LIMIT` step targets.
+        len: usize,                              // Number of occupied entries in `ids`.
     },
     Dense {
-        words: Vec<u64>,
-        overflow_slots: Option<Box<[u64]>>,
-        overflow_count: usize,
+        words: Vec<u64>, // Bitset covering raw `ValueId` values `< DENSE_VALUE_ID_BITSET_LIMIT`.
+        overflow_slots: Option<Box<[u64]>>, // Open-addressed power-of-two table for IDs `>= DENSE_VALUE_ID_BITSET_LIMIT`; 0 marks empty (`ValueId` is non-zero).
+        overflow_count: usize, // Occupied entries in `overflow_slots`; grown at 75% load.
     },
 }
 
@@ -140,24 +160,24 @@ pub enum IntegerShiftDirection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegerShiftStepWitness {
-    pub definition_axiom: usize,
-    pub count_axiom: Option<usize>,
+    pub definition_axiom: usize, // Index in `semantic_axioms` of the exact shift equality defining the next value.
+    pub count_axiom: Option<usize>, // Prior equality axiom landing a non-literal count; must be `None` when count is inline.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntegerShiftChainWitness {
-    pub root: ScalarTerm,
-    pub target: ScalarTerm,
-    pub steps: Vec<IntegerShiftStepWitness>,
+    pub root: ScalarTerm, // Starting `ScalarTerm::Value` on a fixed native integer carrier.
+    pub target: ScalarTerm, // Expected final `ScalarTerm::Value` after replaying all `steps`.
+    pub steps: Vec<IntegerShiftStepWitness>, // Non-empty, strictly ascending by `definition_axiom`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedIntegerShiftStep {
-    direction: IntegerShiftDirection,
-    count_type: IntegerType,
-    count: u128,
-    definition_axiom: usize,
-    count_axiom: Option<usize>,
+    direction: IntegerShiftDirection, // Left or right exact shift.
+    count_type: IntegerType,          // Fixed native carrier of the shift count operand.
+    count: u128, // Verified non-negative shift count strictly less than the value carrier's bit width.
+    definition_axiom: usize, // Index of the shift equality in `semantic_axioms`.
+    count_axiom: Option<usize>, // Index of the prior count-landing axiom, if the count was not an inline literal.
 }
 
 impl CheckedIntegerShiftStep {
@@ -184,10 +204,10 @@ impl CheckedIntegerShiftStep {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedIntegerShiftChain {
-    root: ScalarTerm,
-    target: ScalarTerm,
-    value_type: IntegerType,
-    steps: Vec<CheckedIntegerShiftStep>,
+    root: ScalarTerm,                    // Starting value of the verified shift chain.
+    target: ScalarTerm,                  // Final value reached by `steps`.
+    value_type: IntegerType, // Fixed native integer carrier shared across every step in the chain.
+    steps: Vec<CheckedIntegerShiftStep>, // Non-empty ordered shift steps from `root` to `target`.
 }
 
 impl CheckedIntegerShiftChain {

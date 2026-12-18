@@ -25,8 +25,8 @@ const MAX_EXCLUDED_PATHS: usize = 64;
 /// operations across CFG copies and joins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ZeroedExclusions {
-    offsets: Vec<u32>,
-    segments: Vec<DescriptorPathSegment>,
+    offsets: Vec<u32>, // Always length `path_count + 1` with `offsets[0] == 0`; path `i` is `segments[offsets[i]..offsets[i + 1]]`.
+    segments: Vec<DescriptorPathSegment>, // Flattened relative exclusion paths stored in canonical sorted order after compaction.
 }
 
 impl ZeroedExclusions {
@@ -258,7 +258,7 @@ impl ZeroedExclusions {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ZeroedSubtree {
-    pub(crate) structural_type: StructuralTypeId,
+    pub(crate) structural_type: StructuralTypeId, // Declared type of the zeroed root; `rel_path` queries walk downward from this type.
     /// Relative paths beneath the zeroed root whose tags may have been
     /// overwritten since zero-initialization. `None` when empty (zero allocation);
     /// otherwise sorted, deduplicated, and stripped of paths already subsumed

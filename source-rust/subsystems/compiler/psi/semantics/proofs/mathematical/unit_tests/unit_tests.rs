@@ -1,3 +1,14 @@
+// Anchor for the mathematical proof-kernel unit test suite. We wire up the
+// per-topic test submodules here and share thin `TermArena` builders, default
+// conversion budgets, and quotient-family fixtures (`two_quotient`,
+// `equivalence_hypotheses`, `quotient_signature`) so individual tests can
+// assemble de Bruijn terms without repeating boilerplate.
+//
+// We intentionally construct terms directly in `TermArena` rather than parsing
+// or lowering Omega source: that keeps every test focused on a single kernel
+// judgment (typing, conversion, strict-layer separation, worklist traversal,
+// or assumption closure) without coupling failures to frontend stages.
+
 mod extended_signatures;
 
 mod conversion_judgments;

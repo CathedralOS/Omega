@@ -1,4 +1,5 @@
-//! Charge the complete shape of predicates and their operands before evaluation.
+// Charges the full syntactic shape and bit-width of predicates against a shared
+// traversal budget before evaluation.
 
 use semantic_vocabulary::{
     ContentTerm, IntegerMathTerm, Proposition, ScalarTerm, scalar_term_predicate_quint_pattern,
@@ -6,7 +7,7 @@ use semantic_vocabulary::{
 
 /// One traversal budget shared by a group of predicates and any intermediate terms.
 pub struct PredicateBudget {
-    remaining: usize,
+    remaining: usize, // Decremented monotonically from `NODE_LIMIT` (4096); never reset mid-group.
 }
 
 const NODE_LIMIT: usize = 4096;
@@ -35,13 +36,16 @@ impl Default for PredicateBudget {
 impl PredicateBudget {
     #[inline]
     pub fn step(&mut self, depth: usize) -> Result<(), PredicateSizeLimit> {
+        // Bound recursion depth independently of total node count so deeply nested
+        // chains cannot blow the host stack before exhausting `remaining`.
         if depth >= 64 {
             return Err(PredicateSizeLimit);
         }
         self.count(1)
     }
 
-    /// Charge the same work as a previously checked group of predicates.
+    // Charge the exact work already spent by `checked` so callers can compose
+    // pre-validated predicate groups without re-walking them.
     #[inline]
     pub fn include(&mut self, checked: &Self) -> Result<(), PredicateSizeLimit> {
         self.count(NODE_LIMIT - checked.remaining)

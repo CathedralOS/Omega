@@ -1,3 +1,5 @@
+// Resolves transitive call-result backing origins for a producing invocation, filtering to returned view slots when `follows_current_returns` is set.
+
 use super::*;
 
 impl DescriptorAnalysis<'_> {

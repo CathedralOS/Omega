@@ -1,3 +1,5 @@
+// Tests shift-chain witness verification across mixed directions, landed count axioms, count-reuse rejections, and out-of-range or reordered steps.
+
 use super::super::value;
 use super::{
     IntegerShiftChainWitness, IntegerShiftChainWitnessError, IntegerShiftDirection,

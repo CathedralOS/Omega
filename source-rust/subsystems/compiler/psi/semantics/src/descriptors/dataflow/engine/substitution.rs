@@ -15,10 +15,10 @@ struct BooleanWord {
 /// bindings. The argument table already stores sorted, unique formal IDs.
 pub(super) struct CallInputs<'a> {
     pub(super) machine: MachineId,
-    arguments: &'a [(ValueId, ScalarTerm)],
-    first: BooleanWord,
-    additional: Box<[BooleanWord]>,
-    remaining: &'a AtomicUsize,
+    arguments: &'a [(ValueId, ScalarTerm)], // Sorted unique formal ValueIds; bit position matches slice index.
+    first: BooleanWord, // Inline bitset for the first 64 arguments (zero heap allocation in the common case).
+    additional: Box<[BooleanWord]>, // Overflow bitset words for arguments 64+; empty unless a known Boolean sits at index >= 64.
+    remaining: &'a AtomicUsize, // Shared specialization budget decremented across nested calls to cap exponential blowup.
 }
 
 impl<'a> CallInputs<'a> {
@@ -192,6 +192,8 @@ impl<'a> DescriptorDataflow<'a> {
         let Some(body) = self.machine(callee) else {
             return general;
         };
+        // Skip specializing machines whose entry block is a loop header; backedges
+        // into entry can re-enter with different state than the call-site Boolean.
         if body
             .flow
             .values()

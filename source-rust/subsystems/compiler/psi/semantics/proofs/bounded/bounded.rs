@@ -1,5 +1,16 @@
-//! Check bounded Psi obligations from their supplied evidence. The mathematical
-//! kernel checks the translated judgment when a rule family has a denotation.
+// Crate entry point for checking bounded Psi proof obligations against their
+// supplied evidence.
+//
+// We wire together four layers and re-export their public surface: `admission`
+// checks that an obligation's evidence route is authorized, `kernel` decides
+// primitive judgments directly, `proof` validates `ProofNode` trees and
+// integer/float domain rules, and `bounded_denotation` elaborates covered proof
+// evidence into `mathematical_kernel` terms so the mathematical core independently
+// re-checks the judgment.
+//
+// Scope boundary: this crate verifies supplied evidence and translates covered
+// rule families into the mathematical core. It does not search for proofs,
+// synthesize witnesses, or execute programs.
 
 #![forbid(unsafe_code)]
 

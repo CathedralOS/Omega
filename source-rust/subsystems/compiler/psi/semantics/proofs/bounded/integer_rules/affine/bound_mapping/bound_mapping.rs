@@ -1,3 +1,24 @@
+// Bound-mapping engine for `CheckedIntegerAffineForm` witnesses.
+//
+// We dispatch each checked affine form through `bound_route` to its exact
+// mapping rule: remainder/quotient/multiple-remainder (`super::remainder`),
+// correlated add/subtract/multiply, direct exact/wrapping/saturating binary
+// operations (2-endpoint or 4-corner interval images), direct shifts, bitwise
+// prefix images (`super::bitwise_prefix`), relative additive translation
+// (`relative_translation`), or the general endpoint-step chain
+// (`walk_endpoint_steps`). As we walk a chain, we track order reversal across
+// negative multiplications/divisions and collect every wrapping headroom guard
+// that `integer_affine_wrapping_evidence` expects in the root conjunction.
+
+// Scope boundary: we compute only the exact image determined by the witness
+// and root premise — never silently relaxing a tighter bound to a looser one
+// (callers compose order transitivity explicitly). Wrapping additive and
+// multiply bounds require both ends of the interval to fit in the carrier so
+// wraparound cannot invert the bound.
+
+// Provenance: unit tests live in `../tests/bound_mapping.rs` and
+// `relative_translation/tests.rs`.
+
 use crate::integer_rules::integer_affine::CheckedIntegerAffineForm;
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
 use bignum::BigInt;
@@ -87,8 +108,8 @@ fn bound_route(form: &CheckedIntegerAffineForm) -> BoundRoute {
 
 struct ChainWalk {
     mapped: BigInt,
-    reverses_order: bool,
-    required_evidence: Vec<Proposition>,
+    reverses_order: bool, // Flips whenever a step multiplies or divides by a negative literal.
+    required_evidence: Vec<Proposition>, // Wrapping headroom guards that must match the root conjunction.
 }
 
 fn walk_endpoint_steps(
@@ -289,8 +310,8 @@ pub fn map_integer_affine_bound(
 struct ChainRootBound<'a> {
     strict: bool,
     bound: &'a ScalarTerm,
-    root_is_lower_endpoint: bool,
-    evidence_members: &'a [Proposition],
+    root_is_lower_endpoint: bool, // True for `bound <= root` (or `<`), false for `root <= bound`.
+    evidence_members: &'a [Proposition], // Trailing conjuncts after the root relation (wrapping guards).
 }
 
 fn destructure_chain_root_bound<'a>(

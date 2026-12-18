@@ -1,3 +1,25 @@
+// Cut-indexed payload membership history, copy-on-write contract snapshots, and
+// incremental reuse across queries on one machine.
+//
+// We track per-place `PayloadMembershipContract` values, scalar observations,
+// and shared scalar premises (`PremiseTable` / `SharedPremise`) across control
+// flow up to a requested cut (`BeforeOperation`,
+// `BeforeOperationWithDeclaredBytes`, or `NormalCompletion`).
+// `PayloadMembershipHistory` caches the backward reachability slice, interned
+// premises, and prior-cut `State` snapshots so later queries on the same
+// immutable source graph and `DescriptorSlotKind` resume from the previous
+// frontier in `contract_at_cut.rs`. Copy-on-write `Arc<PayloadMembershipContract>`
+// rows in `PayloadContracts` keep untouched places shared across blocks and
+// detach only modified rows during publication, retirement (`retirement.rs`),
+// or meet.
+//
+// Scope boundary: a `PayloadMembershipHistory` is bound to one immutable source
+// graph and one `DescriptorSlotKind` inventory (`require_analysis_context` fails
+// closed if either changes). Entry-time scalar snapshots are collected lazily in
+// `entry_snapshots.rs` only when `scalar_snapshot_in` is called.
+//
+// Provenance: unit tests live in `history/tests.rs` and `premise_table/tests.rs`.
+
 pub(crate) mod entry_snapshots;
 pub(crate) mod premise_table;
 
@@ -61,9 +83,9 @@ impl std::ops::Index<&PlaceId> for PayloadContracts {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
-    values: PayloadContracts,
-    scalar_requirements: Arc<Vec<SharedPremise>>,
-    shared_requirements: Arc<Vec<SharedPremise>>,
+    values: PayloadContracts, // Copy-on-write per-place payload contracts active at this cut.
+    scalar_requirements: Arc<Vec<SharedPremise>>, // Sorted, deduplicated ambient scalar premises proved along all paths here.
+    shared_requirements: Arc<Vec<SharedPremise>>, // Subset of `scalar_requirements` already factored out of per-place contracts by `publish_requirements()`.
 }
 
 impl State {
@@ -188,9 +210,9 @@ struct HistorySnapshots {
 struct PayloadDataflow {
     // Immutable declaration classification shared by this history's cuts.
     content_independent: Option<Vec<semantic_vocabulary::StructuralDomainId>>,
-    premises: PremiseTable,
-    prior_cut: Option<HistorySnapshots>,
-    inventory: Option<DescriptorSlotKind>,
+    premises: PremiseTable, // Interned propositions shared across cuts so rank-based ordering stays consistent.
+    prior_cut: Option<HistorySnapshots>, // Converged snapshots from the previous query; reused when the next cut extends its frontier.
+    inventory: Option<DescriptorSlotKind>, // Locked on the first query so mixed slot inventories fail closed.
 }
 
 enum PayloadSources<'input> {

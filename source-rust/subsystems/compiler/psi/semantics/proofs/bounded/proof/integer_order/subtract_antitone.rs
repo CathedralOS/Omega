@@ -1,3 +1,5 @@
+// Local checker for `IntegerSubtractAntitone`, covering both unsigned saturating/exact difference monotonicity and exact subtraction antitonicity.
+
 use semantic_vocabulary::{IntegerSign, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;
@@ -6,10 +8,10 @@ use super::ProofError;
 /// difference has the same value as a clamped difference wherever it
 /// forms. A value's reflexive equation supplies the difference from zero.
 pub struct UnsignedDifference<'a> {
-    pub result: &'a ScalarTerm,
-    pub minuend: &'a ScalarTerm,
-    pub subtrahend: ScalarTerm,
-    pub saturated: bool,
+    pub result: &'a ScalarTerm,  // Defined unsigned output term.
+    pub minuend: &'a ScalarTerm, // Left operand (or `result` itself for a reflexive `x == x` premise).
+    pub subtrahend: ScalarTerm,  // Right operand (or carrier zero for a reflexive premise).
+    pub saturated: bool,         // True iff defined by `SaturatingIntegerSubtract` (clamps at 0).
 }
 
 pub fn unsigned_difference(premise: &Proposition) -> Option<UnsignedDifference<'_>> {

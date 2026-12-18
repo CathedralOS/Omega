@@ -1,3 +1,5 @@
+// Propagates callee summary effects, result slots, unknown contents, and authority derivations into a caller's `DescriptorFlowStep`.
+
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {

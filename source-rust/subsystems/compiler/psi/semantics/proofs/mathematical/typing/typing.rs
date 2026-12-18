@@ -1,12 +1,29 @@
-/*
-    Predicative dependent typing, sort inference, and typed conversion judgments
-    for the mathematical core (`Pi`, `Sigma`, `Two`, `Id`, native inductives, and strict
-    propositions).
+// Predicative dependent typing, sort inference, and typed conversion entry
+// points for the mathematical proof kernel (`Pi`, `Sigma`, `Two`, `Id`,
+// `Empty`, `Squash`, `Box`, and native inductives).
+//
+// `Context` pairs an immutable `Signature` and universe `level_arity` with a
+// stack of De Bruijn binder domains (`bindings`, outermost first; `lookup`
+// shifts the stored domain by `index + 1` into the current scope). Leaf terms
+// (`Variable`, `Sort`, `Two`, `TwoZero`, `TwoOne`, `Empty`, `Constant`) are
+// inferred directly in `infer_leaf_type`; compound terms, checking, and typed
+// conversion delegate to the iterative state machine in `judgments/` so deep
+// telescopes never overflow the host call stack.
+//
+// `checked_environment` records whether the signature and context prefix have
+// already been verified by the kernel (for example inside `check_signature` and
+// `check_proof_evidence_context`). When set, exact handle matches on already-
+// formed domains can skip redundant sort re-checks while preserving regularity.
 
-    We infer sorts and types, check dependent pair and lambda continuations off
-    the host call stack, and decide typed conversion with strict proof
-    irrelevance gated solely on the shared type's `Strict` sort.
-*/
+// Scope boundary: this module owns the public typing API (`Context`,
+// `CoreError`, `infer_type`, `infer_sort`, `check_type`, `convert_retaining`),
+// leaf inference, and iterative level-scope checking (`check_level`). Signature
+// admission lives in `signature.rs`, inductive checking in `inductive/`, and
+// weak-head reduction in `conversion/`.
+
+// Companion files: `judgments/judgments.rs` drives the iterative judgment
+// engine; `context_lookup_tests.rs` and `inference_reuse_tests.rs` test
+// De Bruijn lookup bounds and scope-aware inference caching.
 
 use crate::conversion::{Budget, InlineLevels, weak_head_normalize};
 use crate::signature::Signature;
@@ -36,10 +53,10 @@ macro_rules! row {
 
 #[derive(Clone, Debug, Default)]
 pub struct Context {
-    bindings: Vec<TermHandle>,
-    level_arity: u32,
+    bindings: Vec<TermHandle>, // Binder domains outermost-first; `Variable(0)` refers to the last entry.
+    level_arity: u32, // Number of universe parameters in scope (`Level::Parameter(0..level_arity)`).
     signature: Signature,
-    checked_environment: bool,
+    checked_environment: bool, // True only when `signature` and `bindings` are already kernel-checked; cleared by `extend`/`with_signature`.
 }
 
 impl Context {

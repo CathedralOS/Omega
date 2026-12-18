@@ -1,26 +1,39 @@
+// This module owns equality transport, iterative proposition coercion, and closed inhabitants
+// and refutations inside `Denotation`, delegating closed evaluation rewrites to `closed_eval`
+// and proof-term transport planning to `transport`.
+//
+// `IdentityGraph` compresses the cited equality edges into a compact CSR adjacency list over
+// only the endpoints mentioned in the step, finds shortest paths by BFS, and folds each path
+// into a balanced transitivity tree so deep chains do not blow kernel reduction depth. On top
+// of that, `oriented_coercion` runs an explicit worklist with failure memoization (`failed_pairs`)
+// to coerce premise evidence into a goal across symmetry, boolean `case_two` transport, integer
+// comparison/conjunction bridges, Sigma/Pi structural shuffles, and closed refutations without
+// Rust recursion.
+//
+// Only propositions already denoted into kernel `TermHandle`s are handled here; integer bound
+// arithmetic lives under `arithmetic/`, and surface `Proposition` elaboration lives in
+// `elaboration.rs`.
+
 use super::booleans::{AtomRewrite, BooleanEval};
 use super::*;
 
-// ============================================================================
-// Equality transport, iterative coercion, closed inhabitants & refutations
-// ============================================================================
-
 #[derive(Clone, Copy)]
 pub(super) struct Equation {
-    pub(super) carrier: TermHandle,
-    pub(super) from: TermHandle,
-    pub(super) to: TermHandle,
-    pub(super) evidence: TermHandle,
+    pub(super) carrier: TermHandle,  // carrier type `T` of `Id T from to`
+    pub(super) from: TermHandle,     // left endpoint to rewrite away
+    pub(super) to: TermHandle,       // right endpoint to rewrite toward
+    pub(super) evidence: TermHandle, // proof term of `Id carrier from to`
 }
 pub(super) struct Replacement {
     pub(super) equation: Equation,
-    pub(super) context: TermHandle,
+    pub(super) context: TermHandle, // motive `lam x : carrier. P[x]` abstracting rewritten slots
 }
 
+// Compact CSR adjacency list over only the `TermHandle`s cited as equality endpoints.
 struct IdentityGraph {
-    terms: Vec<TermHandle>,
-    neighbor_offsets: Vec<usize>,
-    neighbors: Vec<(usize, Equation)>,
+    terms: Vec<TermHandle>, // sorted, deduplicated arena handles of cited endpoints
+    neighbor_offsets: Vec<usize>, // CSR row offsets (`terms.len() + 1` entries)
+    neighbors: Vec<(usize, Equation)>, // `(target_slot, oriented_edge)` pairs per endpoint
 }
 
 impl IdentityGraph {

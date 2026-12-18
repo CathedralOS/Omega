@@ -1,3 +1,5 @@
+// Tests single-item proof evidence checking across pairs, dependent eliminators, strict sorts, level arity, and assumption closures.
+
 use super::{
     CoreError, Declaration, MathematicalProofEvidence, TermArena, TermHandle,
     proof_evidence_assumption_closure, verify_mathematical_proof_evidence,

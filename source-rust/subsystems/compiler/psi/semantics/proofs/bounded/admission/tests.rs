@@ -1,3 +1,6 @@
+// Unit tests for obligation verification, borrowed proof envelopes, admission
+// refusal priority, and strict `ProofSystemMarker` versioning.
+
 use super::{
     AdmissionEvidence, AdmissionKind, AdmissionSiteId, AuthorizedAdmission, EvidenceError,
     EvidenceIdentity, EvidenceRoute, Obligation, ObligationClass, ObligationId, ProofSystemMarker,

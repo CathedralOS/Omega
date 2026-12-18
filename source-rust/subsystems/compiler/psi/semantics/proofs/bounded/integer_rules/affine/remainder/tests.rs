@@ -1,3 +1,5 @@
+// Full-width unsigned remainder, missing-premise, definition-drift, and signed/undeclared refusal tests.
+
 use super::*;
 use crate::proof::assumption_proof;
 use crate::{

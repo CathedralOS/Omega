@@ -1,3 +1,5 @@
+// Tests value-indexed inductive lowering, universe lifting, assumption abstraction, and budget-bounded vector induction.
+
 use super::*;
 use crate::{
     MathematicalProofEvidence, abstract_proof_evidence_assumptions, check_signature, check_type,

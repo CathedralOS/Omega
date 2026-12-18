@@ -1,5 +1,20 @@
 //! Check explicit mathematical proof evidence records with the selected predicative kernel.
 //! Terms, declarations, reductions and typing judgments belong to this package.
+
+// Predicative dependent-type proof-checking kernel for Psi mathematical evidence.
+//
+// We separate the kernel into a small checking core (`term`, `substitution`,
+// `conversion`, `typing`, `signature`, `inductive`) and zero-assumption
+// foundational libraries built on top of it (`arithmetic`, `quotient`,
+// `plain_data`, `indexed_data`, `scheme_dsl`). `proof_evidence` and its
+// `abstraction`/`strict` siblings package full signatures, contexts, and
+// judgments for single and batched verification while tracking exact
+// assumption-closure attribution.
+//
+// This crate is a `#![forbid(unsafe_code)]` verifier only: it checks explicit
+// proof terms and emits self-contained foundational theories, and intentionally
+// does not perform proof search, tactic synthesis, or compiler-side lowering.
+
 #![forbid(unsafe_code)]
 
 #[path = "arithmetic/arithmetic.rs"]

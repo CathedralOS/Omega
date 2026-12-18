@@ -1,3 +1,17 @@
+// Proves the zero-axiom IEEE-754 roundtrip law `ieee_narrow_64_to_32 (ieee_widen_32_to_64 x) = x`.
+//
+// We split the proof into two declaration stages over `IeeeBasicOps`:
+// `bitlist_lemmas` proves generic length, append, zero-padding, and `split_bits`
+// invertibility lemmas for `BitList` and `Count`, and `narrow_roundtrip` applies
+// those lemmas across subnormal (`lm1` in `0..=22`), normal (`exp32` in `1..=254`),
+// and out-of-range magnitudes to discharge `narrow_mag (widen_mag mag) = NFin mag`
+// before lifting the equality to all `IeeeMeaning` values.
+//
+// The proof relies on `widen_mag` and `narrow_mag` in `basic_ops` using the same
+// carry-free `split_bits 7` + `split_bits 4` exponent decomposition and on
+// `narrow_norm` checking overflow only on the round-up branch, so zero-padded
+// widened fractions reduce directly to `NFin` without inequality proofs.
+
 use super::*;
 
 mod bitlist_lemmas;

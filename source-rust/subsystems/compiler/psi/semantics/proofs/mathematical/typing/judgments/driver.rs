@@ -1,3 +1,5 @@
+// Iterative judgment driver loop executing `Operation` steps, `Pending` continuations, and peeled `Apply` spines off the call stack.
+
 //! Iterative judgment driver loop orchestrating operations, conversions, and pending frames.
 
 use super::compared::resume_compared;

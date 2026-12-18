@@ -1,3 +1,6 @@
+// Integration tests for `PredicateDenotation` conversions across booleans, fixed/unbounded
+// integers, IEEE float negations, and denotation resource limits.
+
 use crate::common::*;
 use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::IntegerType;

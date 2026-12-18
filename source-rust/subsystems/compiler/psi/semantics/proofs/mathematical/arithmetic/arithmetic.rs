@@ -1,15 +1,24 @@
-//! Checked integer arithmetic and order theory inside the mathematical kernel.
-//!
-//! All types (`Nat`, `Int`), operations (`+`, `-`, `*`, `double`, `odd`,
-//! `negate`, `<=`, `<`, `pow2`), and theorems are built directly from native
-//! inductive declarations and checked definitions with zero assumptions.
-//!
-//! Layers are emitted lazily on demand so small proof evidence records only include the
-//! declarations they cite:
-//! - [`IntegerCore`]: `Nat`, `Int`, arithmetic operations, numerals, and order relations.
-//! - [`IntegerOrderLaws`]: additive group, subtraction, order, discreteness, numeral order, and divisor case split.
-//! - [`IntegerMulLaws`]: ring laws, distributivity, commutativity, and multiplication monotonicity/antitonicity.
-//! - [`IntegerPow2Laws`]: `pow2` (`2^n` for `n >= 0`) and power-of-two monotonicity/binary evaluation.
+// Checked integer arithmetic, binary numeral, and IEEE-754 theory emitted inside
+// the mathematical kernel with zero assumptions.
+//
+// Every type (`Nat`, `Int`, binary numerals, IEEE meaning), operation, and theorem
+// is built directly from native inductive declarations and checked definitions.
+// We emit theory layers lazily through `IntegerTheory` so small proof evidence
+// records only include the declarations they cite, and we cache pre-checked
+// prefixes per `IntegerTheoryTier` in `OnceLock` statics as `CheckedIntegerPrefix`.
+// Each cached prefix freezes its `TermArena` into a shared `Arc<FrozenTermPrefix>`
+// keyed by `prefix_id`; `verify_proof_evidence_with_assumption_count` and
+// `verify_delta_proof_evidence_with_assumption_count` then check only declarations
+// added after the prefix and skip walking the assumption-free frozen prefix when
+// counting assumption closures, falling back to full verification on any mismatch.
+//
+// Scope boundary: this module owns only the static, assumption-free kernel theory
+// and its prefix-verification fast path. Translating bounded proof rules and
+// surface obligations into kernel terms lives in the `bounded` crate.
+//
+// Provenance: individual theory layers live in the sibling submodules (`core`,
+// `order`, `clamp`, `compare`, `mul`, `div`, `pow2`, `bitwise`, `binary`, `ieee`,
+// `ieee_arith`), and unit tests live in `tests.rs` (`mod tests`).
 
 use std::cell::RefCell;
 
@@ -964,11 +973,11 @@ pub enum IntegerTheoryTier {
 /// proof evidence's own judgment (falling back to full verification if the arena
 /// or prefix signature differs in any way).
 pub struct CheckedIntegerPrefix {
-    frozen: std::sync::Arc<crate::term::FrozenTermPrefix>,
-    prefix_id: u64,
+    frozen: std::sync::Arc<crate::term::FrozenTermPrefix>, // Immutable arena backing shared by every delta `TermArena`.
+    prefix_id: u64, // Non-zero identity tying an arena's frozen base to this exact checked prefix.
     signature: Signature,
     theory: IntegerTheory,
-    assumption_free_closed: bool,
+    assumption_free_closed: bool, // True only when every prefix decl is assumption-free and all frozen constants stay within `signature.len()`.
 }
 
 impl CheckedIntegerPrefix {
@@ -981,6 +990,7 @@ impl CheckedIntegerPrefix {
             IntegerTheoryTier::Standard => checked_standard_prefix(),
             IntegerTheoryTier::Div => checked_div_prefix(),
             IntegerTheoryTier::Bitwise | IntegerTheoryTier::DivBitwise => {
+                // Share one prefix across both tiers so bitwise laws are kernel-checked at most once per process.
                 checked_div_bitwise_prefix()
             }
             IntegerTheoryTier::IeeeArith => checked_ieee_arith_prefix(),
@@ -1438,6 +1448,8 @@ fn checked_order_prefix() -> &'static CheckedIntegerPrefix {
                 },
             )
         } else {
+            // If `Order` is requested before `Core`, snapshot `CORE_PREFIX` mid-build so
+            // a later `Core` lookup reuses the already-checked prefix instead of rebuilding it.
             CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
                 check_prefix_stage(
                     theory,
@@ -1502,6 +1514,8 @@ fn checked_standard_prefix() -> &'static CheckedIntegerPrefix {
                 },
             )
         } else {
+            // Snapshot `CORE_PREFIX` and `ORDER_PREFIX` as we pass them so lower tiers
+            // never re-run kernel checking if requested after `Standard`.
             CheckedIntegerPrefix::build_stages(|theory, arena, declarations, signature, scratch| {
                 check_prefix_stage(
                     theory,
@@ -1690,8 +1704,8 @@ fn checked_ieee_div_sqrt_prefix() -> &'static CheckedIntegerPrefix {
 /// Named-binder term builder over `TermArena` for readable, de-Bruijn-safe proof construction.
 /// Uses interior mutability so nested proof expressions like `b.sym(..., b.app2(...))` compose naturally.
 pub(super) struct Builder<'a> {
-    arena: RefCell<&'a mut TermArena>,
-    scope: RefCell<Vec<&'static str>>,
+    arena: RefCell<&'a mut TermArena>, // Borrowed only inside leaf helpers so nested closure calls never overlap borrows.
+    scope: RefCell<Vec<&'static str>>, // Active binder names from outermost to innermost; de Bruijn index is `len - 1 - pos`.
 }
 
 impl<'a> Builder<'a> {

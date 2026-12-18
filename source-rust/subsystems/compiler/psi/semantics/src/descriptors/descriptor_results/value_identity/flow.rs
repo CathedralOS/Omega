@@ -1,3 +1,6 @@
+// Builds a pruned, acyclic value-identity flow graph over the predecessor cut of
+// an observation point by resolving definitions, invalidations, and identity transfers.
+
 use super::*;
 
 pub(crate) fn adapt(
@@ -145,6 +148,9 @@ pub(crate) fn identity_operation(operation: &OperationKind) -> bool {
     )
 }
 
+// Kahn's topological sort seeded solely from `entry`: requires `entry` to have
+// zero in-degree and every position in the cut to be visited, rejecting both
+// cycles and nodes unreachable from `entry`.
 fn check_csr_acyclic(
     positions: &[DescriptorPosition],
     incoming: &mut [usize],

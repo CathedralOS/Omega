@@ -1,3 +1,5 @@
+// Flow-edge arrival sources, content queries, and parameter bindings for descriptor lifetimes.
+
 use super::{DescriptorLocation, DescriptorPathSegment};
 use crate::storage::borrowed_storage::Projection;
 use semantic_vocabulary::{PlaceId, ScalarTerm, StructuralTypeId};
@@ -36,8 +38,8 @@ impl DescriptorContentsStep {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DescriptorContentsQuery {
-    pub root: PlaceId,
-    pub steps: Vec<DescriptorContentsStep>,
+    pub root: PlaceId, // Base place whose stored descriptor contents are queried.
+    pub steps: Vec<DescriptorContentsStep>, // Projection and element-selection steps from `root`, in access order.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,9 +76,9 @@ impl DescriptorFlowSource {
 
 #[derive(Clone)]
 pub struct DescriptorFlowBinding {
-    pub source: DescriptorFlowSource,
-    pub parameter: DescriptorLocation,
-    pub access: StructuralAccess,
+    pub source: DescriptorFlowSource, // Value, contents query, or unavailable root supplying this parameter.
+    pub parameter: DescriptorLocation, // Destination block-parameter location installed on the target cut.
+    pub access: StructuralAccess,      // Access mode declared by the target block parameter.
     /// Permission held by the actual projection before this edge.
     /// A weaker header starts a child borrow, not a second name for
     /// its parent's authority.

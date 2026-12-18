@@ -39,8 +39,8 @@ pub(crate) enum RawWriteFrameMapping {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RawWriteFrameArgTargets {
-    pub(crate) offsets: Vec<u32>,
-    pub(crate) targets: Vec<RawWriteFrameTarget>,
+    pub(crate) offsets: Vec<u32>, // CSR offsets (length = formal_count + 1, offsets[0] == 0); formal `i` spans `offsets[i]..offsets[i + 1]`.
+    pub(crate) targets: Vec<RawWriteFrameTarget>, // Flattened write targets resolved for each callee structural and native-address formal.
 }
 
 impl RawWriteFrameArgTargets {
@@ -2408,6 +2408,8 @@ impl<'a> ForwardedWriteSiteLookup<'a> {
     }
 }
 
+// In lexicographic `StorageWriteTarget` order, a prefix storage path always sorts
+// immediately before its descendants, so one linear pass drops every subsumed write.
 fn compact_sorted_write_targets(writes: &mut Vec<StorageWriteTarget>) {
     if writes.len() <= 1 {
         return;

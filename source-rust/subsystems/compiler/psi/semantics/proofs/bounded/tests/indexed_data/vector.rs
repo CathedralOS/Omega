@@ -1,14 +1,5 @@
-//! The profile's "Vector length indices" demonstration: a native
-//! length-indexed inductive family checked end-to-end by the kernel.
-//!
-//! ```text
-//! Vec  : Π(n : Nat). Type 0
-//! nil  : Vec zeroN
-//! cons : Π(e : Elem). Π(n : Nat). Π(t : Vec n). Vec (succN n)
-//! ```
-//!
-//! `Nat`, `zeroN`, `succN` and `Elem` are signature *assumptions* at positions
-//! 0–3; `Vec`, `nil`, `cons`, and `Vec.rec` sit at positions 4–7.
+// Integration tests for the length-indexed `Vec` native inductive family, checking
+// one-step iota-reduction and refusals for index, universe, and strict-motive errors.
 
 use crate::common::*;
 use proof_admission::{

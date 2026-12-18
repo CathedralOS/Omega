@@ -1,3 +1,19 @@
+// Per-machine descriptor flow graphs, invocation targets, result-slot origin
+// tables, and flat sorted containers (`FlatIdMap`, `FlatIdSet`).
+//
+// We adapt `TerminalMachine` bodies into `DescriptorMachine` records that carry
+// per-position descriptor flow steps, originations, projections, contents
+// queries, payload scalar/case facts, and ordered `DescriptorInvocation` rosters.
+// `DescriptorResultSlot` canonicalizes returned and carried slot paths in sorted
+// order so prefix matching (`matching`) runs by binary search without scanning
+// the whole frontier. Top-level `terminal_graph*` entry points delegate closure
+// construction to `crate::module_analyses::ModuleAnalyses`.
+//
+// Scope boundary: this module defines the adapted graph representation, origin
+// vocabulary, and per-machine queries. The interprocedural fixed-point dataflow
+// engine lives in `super::dataflow`, and per-instruction lowering from Terminal
+// Psi lives in `terminal_flow/`.
+
 pub(crate) use super::dataflow;
 
 pub(crate) use crate::exactly_one::exactly_one;
@@ -392,7 +408,7 @@ pub(crate) type DescriptorReadQueries = FlatIdMap<
 >;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FlatIdMap<K, V>(Vec<(K, V)>);
+pub struct FlatIdMap<K, V>(Vec<(K, V)>); // Sorted by unique `K`; binary search for lookup, O(1) push when keys arrive in order.
 
 impl<K, V> Default for FlatIdMap<K, V> {
     fn default() -> Self {
@@ -1319,13 +1335,13 @@ pub struct DescriptorActualInputs<'a> {
 }
 
 pub struct DescriptorInvocation {
-    pub native_address_arguments: Vec<NativeAddressActual>,
-    pub scalar_arguments: Vec<(ValueId, semantic_vocabulary::ScalarTerm)>,
-    pub owner: DescriptorInvocationOwner,
-    pub target: DescriptorInvocationTarget,
-    pub arguments: Vec<Option<DescriptorLocation>>,
-    pub argument_contents: Vec<Option<DescriptorContentsQuery>>,
-    pub result: Option<DescriptorLocation>,
+    pub native_address_arguments: Vec<NativeAddressActual>, // Scalar actuals that may supply a native address for reference formation.
+    pub scalar_arguments: Vec<(ValueId, semantic_vocabulary::ScalarTerm)>, // Sorted by formal `ValueId` with no duplicates.
+    pub owner: DescriptorInvocationOwner, // Direct operation or ordered cleanup-edge action owning this call.
+    pub target: DescriptorInvocationTarget, // Resolved callee machine, prepared worker, provider, or public contract.
+    pub arguments: Vec<Option<DescriptorLocation>>, // Positional structural arguments; `None` when no exact location exists.
+    pub argument_contents: Vec<Option<DescriptorContentsQuery>>, // Parallel contents queries for indexed or indirect arguments.
+    pub result: Option<DescriptorLocation>, // Destination location for a structural return value, if any.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1475,8 +1491,8 @@ impl DescriptorInvocation {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct DescriptorResultSlot {
-    pub path: Vec<DescriptorPathSegment>,
-    pub origins: Vec<DescriptorStoredOrigin>,
+    pub path: Vec<DescriptorPathSegment>, // Canonical path within the result; slices of slots are sorted and unique by `path`.
+    pub origins: Vec<DescriptorStoredOrigin>, // Possible origins supplying this slot (or nested `Carried` element rosters).
 }
 
 /// Keep the first nonempty leaf inline. Only selections spanning multiple

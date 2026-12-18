@@ -1,3 +1,6 @@
+// Emits parity-based binary addition step lemmas (`int_succ_double`, `int_succ_odd`,
+// `int_add_{dd,do,od,oo}`, and `int_sub_add_cancel_right`) for `IntegerBinaryAddLaws`.
+
 use super::*;
 
 pub(in crate::arithmetic) fn emit_binary_add_laws(

@@ -1,4 +1,5 @@
-//! Evaluate closed mathematical integers within per-invocation node, allocation and work limits.
+// Evaluates closed unbounded `IntegerMathTerm` expressions under cumulative
+// per-invocation node, depth, bit-width, allocation, and limb-work limits.
 
 use std::cmp::Ordering;
 
@@ -26,9 +27,9 @@ impl std::error::Error for ClosedIntegerEvaluationError {}
 
 #[derive(Default)]
 pub struct ClosedIntegerEvaluator {
-    term_nodes: usize,
-    allocation_limbs: usize,
-    limb_work: usize,
+    term_nodes: usize, // Cumulative AST nodes visited across all calls; capped at `MAXIMUM_TERM_NODES`.
+    allocation_limbs: usize, // Cumulative 64-bit limbs budgeted for BigInt results; never reset between calls.
+    limb_work: usize, // Cumulative quadratic/linear limb-operation work; capped at `MAXIMUM_LIMB_WORK`.
 }
 
 impl ClosedIntegerEvaluator {
@@ -37,6 +38,7 @@ impl ClosedIntegerEvaluator {
         left: &IntegerMathTerm,
         right: &IntegerMathTerm,
     ) -> Result<Option<Ordering>, ClosedIntegerEvaluationError> {
+        // Bound AST size and recursion depth upfront before allocating any `BigInt`.
         self.check_term_size(left)?;
         self.check_term_size(right)?;
         let Some(left) = self.evaluate(left)? else {
@@ -175,6 +177,8 @@ impl ClosedIntegerEvaluator {
                 0,
             ),
             IntegerMathTerm::Quotient(_, _) | IntegerMathTerm::Remainder(_, _) => {
+                // Division by zero has no closed mathematical value, so leave the
+                // comparison unknown instead of panicking or blaming resource limits.
                 if right.is_zero() {
                     return Ok(None);
                 }
@@ -185,6 +189,8 @@ impl ClosedIntegerEvaluator {
                 )
             }
             IntegerMathTerm::ShiftLeft { .. } => {
+                // Negative shift counts are outside the closed relation; huge positive
+                // counts must fail the bit-width check before `shl_bits` allocates.
                 if right.is_negative() {
                     return Ok(None);
                 }
@@ -211,6 +217,8 @@ impl ClosedIntegerEvaluator {
         if result_bits > MAXIMUM_RESULT_BITS {
             return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
         }
+        // Charge estimated allocation and limb work before running the `BigInt` op
+        // so a single oversized multiply, divide, or shift trips the budget first.
         let allocation_limbs = 4 * (left_limbs + right_limbs + result_bits.div_ceil(64) + 1);
         self.charge(allocation_limbs, work)?;
         let result = match term {

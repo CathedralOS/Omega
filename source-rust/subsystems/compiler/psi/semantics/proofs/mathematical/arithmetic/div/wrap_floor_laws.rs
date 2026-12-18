@@ -1,3 +1,6 @@
+// Emits modular wrap-range (`IntegerWrapLaws`) and floor-division bound laws
+// (`IntegerFloorDivLaws`) built over `IntegerDivLaws`.
+
 use super::*;
 
 pub(in crate::arithmetic) fn emit_wrap_laws(

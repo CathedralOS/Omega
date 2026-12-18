@@ -1,3 +1,5 @@
+// Emits checked `int_le`/`int_lt` order laws, binary numeral order steps, and divisor case splits over `GroupLaws`.
+
 use super::group_laws::GroupLaws;
 use super::*;
 

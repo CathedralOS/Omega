@@ -1,3 +1,5 @@
+// Iterative type-directed conversion state machine with strict proof irrelevance, delta congruence, and speculative spine comparison.
+
 use super::super::{
     Context, CoreError, box_body_type, inferred_sort_handle, inferred_sort_is_strict,
 };
@@ -31,7 +33,7 @@ fn terms(left: TermHandle, right: TermHandle) -> Terms {
 pub(super) struct Query<'a> {
     pub terms: Terms,
     pub shared_type: TermHandle,
-    pub retained: Retention<'a>,
+    pub retained: Retention<'a>, // Predicate returning true for definitions held opaque during WHNF and delta congruence.
 }
 
 impl Query<'_> {
@@ -137,15 +139,15 @@ pub(super) struct PairFirstWork<'a> {
 }
 
 pub(super) struct SpeculativeSpineTypeWork<'a> {
-    fallback: Query<'a>,
-    remaining: Vec<Terms>,
+    fallback: Query<'a>, // Full-WHNF query to resume if any speculative argument check fails.
+    remaining: Vec<Terms>, // Argument pairs stored right-to-left so `pop()` visits them left-to-right.
 }
 
 pub(super) struct SpeculativeSpineArgWork<'a> {
-    fallback: Query<'a>,
+    fallback: Query<'a>, // Full-WHNF query to resume if this argument pair is not convertible.
     codomain: TermHandle,
-    substitution: TermHandle,
-    remaining: Vec<Terms>,
+    substitution: TermHandle, // Left argument substituted into `codomain` once the pair is proved equal.
+    remaining: Vec<Terms>,    // Remaining argument pairs right-to-left.
 }
 
 pub(super) struct MotiveTypeWork<'a> {

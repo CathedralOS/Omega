@@ -1,3 +1,6 @@
+// Joins per-realization summaries for public-dispatch calls into a single conservative
+// `Summary`, merging result contents, unknown paths, and parameter side effects.
+
 use super::engine::{
     EffectObservations, ResultObservations, StorageFrame, Summary, UnobservedWrite,
 };
@@ -21,6 +24,8 @@ pub(super) fn join<Source: AsRef<Summary>>(
     else {
         return None;
     };
+    // Keep 0/1/2-realization dispatches on the stack; most public interfaces have at
+    // most two realizations in a module, so we only heap-allocate for wider fan-outs.
     let mut realization_storage;
     let resolved: &[Source] = match realizations.as_slice() {
         [] => &[],
@@ -164,6 +169,8 @@ fn join_effects(resolved: &[impl AsRef<Summary>]) -> EffectObservations {
             {
                 effect.origins.extend_from_slice(&source.origins);
             } else {
+                // A realization that does not write this slot leaves the caller's entry
+                // contents intact, so the joined effect must retain the incoming value.
                 effect
                     .origins
                     .push(DescriptorStoredOrigin::IncomingContents {

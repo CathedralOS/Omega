@@ -1,3 +1,6 @@
+// Lowers block terminators into successor arrival edges, structural returns,
+// terminal invocations, cleanup rosters, and normal-exit borrow handbacks.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource,
@@ -6,13 +9,13 @@ use crate::exactly_one::exactly_one;
 use semantic_vocabulary::ScalarTerm;
 
 enum ScalarArrival<'a> {
-    Values(&'a [semantic_vocabulary::ValueId]),
+    Values(&'a [semantic_vocabulary::ValueId]), // Ordinary jump/conditional scalar arguments.
     CasePayload {
         source: PlaceId,
         path: &'a [StructuralPathSegment],
         case: semantic_vocabulary::StructuralCaseId,
         fields: &'a [semantic_vocabulary::StructuralFieldId],
-    },
+    }, // `StructuralCase` branch binding payload fields directly from the dispatched sum's storage.
 }
 
 impl FlowAdapter<'_> {

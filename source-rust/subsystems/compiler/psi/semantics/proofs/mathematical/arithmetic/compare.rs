@@ -1,5 +1,9 @@
+// Emits `Two`-valued integer comparison operators (`IntegerCompareOps`) and their
+// soundness/completeness theorems against `int_le` and `int_lt` (`IntegerCompareLaws`).
+
 use super::*;
 
+// @Copypasta: `two_disc` is duplicated across `compare.rs`, `ieee.rs`, and `binary.rs`.
 fn two_disc(b: &Builder<'_>, left_is_one: bool, goal: TermHandle, eq: TermHandle) -> TermHandle {
     let two = b.two();
     let z = b.two_zero();

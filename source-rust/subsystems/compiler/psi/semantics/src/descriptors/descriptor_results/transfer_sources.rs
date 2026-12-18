@@ -1,3 +1,6 @@
+// Validates that move and leaf-copy results only claim structural domains their
+// source still holds at the transfer point.
+
 //! A saved transfer may only keep the domains its source still holds.
 //!
 //! A move or leaf copy names the domains its result carries. The declared

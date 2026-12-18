@@ -1,3 +1,5 @@
+// Re-exports budgeted closed integer evaluation and combines it with open-term constant-difference ordering in `compare_integer_math_terms`.
+
 use super::open_terms;
 use semantic_vocabulary::IntegerMathTerm;
 use std::cmp::Ordering;

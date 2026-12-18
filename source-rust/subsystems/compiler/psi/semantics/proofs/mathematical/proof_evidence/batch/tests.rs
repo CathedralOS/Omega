@@ -1,3 +1,5 @@
+// Tests batch proof verification, cross-arena term import, prefix-trie sharing, inductive block boundaries, and stack safety.
+
 use super::*;
 use crate::Context;
 use crate::Level;

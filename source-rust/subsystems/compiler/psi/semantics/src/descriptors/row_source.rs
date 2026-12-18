@@ -1,3 +1,6 @@
+// Lazily supplies descriptor graph closures and structural-type indexes from
+// either a caller-provided `ModuleAnalyses` bundle or a module-local fallback.
+
 //! Where a semantic builder reads its descriptor rows.
 //!
 //! A builder that several checks of one module run used to rebuild every
@@ -29,7 +32,7 @@ mod tests;
 
 pub(crate) struct DescriptorRowSource<'a, 'm> {
     module: &'m TerminalModule,
-    given: Option<&'a ModuleAnalyses<'m>>,
+    given: Option<&'a ModuleAnalyses<'m>>, // Caller-owned bundle; when `Some`, `built` is never populated.
     /// The bundle built on the first closure when no caller supplied one,
     /// or why the module has none.
     built: OnceLock<Result<ModuleAnalyses<'m>, DescriptorGraphError>>,

@@ -1,3 +1,5 @@
+// Queries resolved storage coordinates, captured address families, write and access frames, and payload targets at flow cuts.
+
 use super::*;
 
 fn has_unpublishable_indirection(targets: &[StorageWriteTarget]) -> bool {

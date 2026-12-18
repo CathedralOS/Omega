@@ -1,3 +1,7 @@
+// Derives `IntegerBitwiseLiteralWithinPrefix` bounds for bitwise AND/OR over a
+// shared binary prefix directly in the checked mathematical kernel in
+// `O(bit_length)` zero-conversion steps without rule assumptions.
+
 use super::*;
 
 impl Denotation {
@@ -665,6 +669,8 @@ impl Denotation {
         };
 
         // 3. Compute shared prefix parameters.
+        // `k` is the number of low bits where `lower` and `upper` can differ, so
+        // every `x` in `[lower, upper]` shares `prefix_u128` above bit `k`.
         let k = (128 - (lower ^ upper).leading_zeros()) as usize;
         let low_u128: u128 = if k >= 127 {
             i128::MAX as u128

@@ -1,13 +1,16 @@
+// Emits remainder `< |b|` bounds, negative-divisor remainder invariance, and
+// non-strict quotient interval bounds (`DivBoundLaws`).
+
 use super::core_rem::DivCoreRemLaws;
 use super::*;
 
 pub(super) struct DivBoundLaws {
     pub(super) int_div_bound_nonneg: u32,
     pub(super) int_div_bound_nonpos: u32,
-    pub(super) nat_rem_lt: u32,
-    pub(super) int_rem_lt_pos: u32,
-    pub(super) int_rem_gt_neg_pos: u32,
-    pub(super) int_rem_neg_divisor: u32,
+    pub(super) nat_rem_lt: u32,          // `0 < d -> nat_rem a d < d`.
+    pub(super) int_rem_lt_pos: u32,      // `0 < b -> int_rem a b < b`.
+    pub(super) int_rem_gt_neg_pos: u32,  // `0 < b -> -b < int_rem a b`.
+    pub(super) int_rem_neg_divisor: u32, // `int_rem a (-b) = int_rem a b`.
     pub(super) int_quot_bound_pos_upper: u32,
     pub(super) int_quot_bound_pos_lower: u32,
     pub(super) int_quot_bound_neg_upper: u32,

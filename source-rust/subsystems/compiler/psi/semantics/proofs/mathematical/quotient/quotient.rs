@@ -1,3 +1,12 @@
+// Defines the 20-declaration set-quotient scheme and concrete `QuotientFamily` application helpers.
+//
+// `declarations::quotient_scheme` emits 7 primitive set-quotient assumptions
+// (`QUOTIENT`, `QUOTIENT_PROJECT`, `QUOTIENT_SET`, `QUOTIENT_SOUND`,
+// `QUOTIENT_EFFECTIVE`, `QUOTIENT_ELIM`, `QUOTIENT_BETA`) and 13 kernel-checked
+// derived definitions (`is_set`, transport, lifting, propositional induction,
+// coverage, uniqueness, and lift-beta). `QuotientFamily` instantiates those
+// declaration slots at a concrete carrier `A`, relation `R`, and universe levels.
+
 use super::scheme_dsl::{
     Syntax, app, apps, assume, box_elim, box_intro, boxed, id, jelim, lam, lams, pair, pi, pis,
     refl, scheme_at, sigma, sort, squash, squash_intro, strict, theorem, ty, v,
@@ -8,6 +17,7 @@ use super::term::{Level, Term, TermArena, TermHandle};
 mod declarations;
 pub use declarations::quotient_scheme;
 
+// @Volatile: indices must stay in lockstep with the vector order in `declarations::quotient_scheme`.
 pub const QUOTIENT_IS_SET: u32 = 0;
 pub const QUOTIENT: u32 = 1;
 pub const QUOTIENT_PROJECT: u32 = 2;
@@ -114,9 +124,9 @@ pub struct EquivalenceProofs {
 
 #[derive(Clone, Debug)]
 pub struct QuotientFamily {
-    pub levels: [Level; 2],
-    pub carrier: TermHandle,
-    pub relation: TermHandle,
+    pub levels: [Level; 2], // `[carrier_level, relation_level]` matching scheme parameters 0 and 1
+    pub carrier: TermHandle, // carrier type `A : Type levels[0]`
+    pub relation: TermHandle, // relation `R : A -> A -> Type levels[1]`
 }
 
 impl QuotientFamily {

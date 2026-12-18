@@ -1,3 +1,6 @@
+// Emits strict quotient interval bounds and exact-multiple zero-remainder laws
+// (`int_rem_mul_zero_{pos,neg}`), assembling the complete `IntegerDivLaws` bundle.
+
 use super::bounds::DivBoundLaws;
 use super::core_rem::DivCoreRemLaws;
 use super::*;

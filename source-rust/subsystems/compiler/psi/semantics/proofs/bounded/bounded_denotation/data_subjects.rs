@@ -1,9 +1,6 @@
-//! A sum input of a theorem is one value of the sum's inductive declaration:
-//! mathematical_bindings.md, "A sum input in a logical contract denotes a
-//! single mathematical value of that sum's checked inductive declaration".
-//! Its case tests and payload reads denote through the declaration's
-//! recursor, and an Identity between two of them is the kernel's identity at
-//! that type.
+// Denotes theorem sum inputs as inductive `PlainData` declarations so case
+// tests, case exhaustions, payload reads, and identities compute through the
+// kernel recursor.
 
 use super::{
     BoundedDenotationError, Denotation, ProofError, Proposition, ScalarTerm, ScalarType, TermHandle,
@@ -44,8 +41,7 @@ pub struct DataSubject {
 pub(super) struct DeclaredData {
     shape: DataSubjectShape,
     data: PlainData,
-    /// The entry of its inductive type.
-    entry: u32,
+    entry: u32, // Signature index of the inductive type declaration in `Denotation.declarations`.
 }
 
 /// A theorem has a handful of sum inputs, so these are short lists.

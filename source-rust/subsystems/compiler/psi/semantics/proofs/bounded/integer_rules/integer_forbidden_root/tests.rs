@@ -1,3 +1,5 @@
+// Tests correlated forbidden-root witness checking for safe intervals, completely forbidden intervals, and rejection of partial safety or branch/bound drift.
+
 use super::{
     CorrelatedAffineBranch, CorrelatedAffineBranchWitness, IntegerCorrelatedForbiddenRootWitness,
     IntegerCorrelatedForbiddenRootWitnessError, IntegerSign, IntegerType, IntegerValue,

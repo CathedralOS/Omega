@@ -1,3 +1,5 @@
+// Local checker for `IntegerStrictOrderTransitivity`: composes two same-domain integer order edges (at least one strict) into `<`.
+
 use semantic_vocabulary::{Proposition, ScalarType};
 
 use super::{ProofError, mathematical_order, scalar_order};
@@ -42,6 +44,7 @@ fn endpoints<Term: Eq>(
     left: &Term,
     right: &Term,
 ) -> Result<(), ProofError> {
+    // Composing two weak (`<=`) edges cannot yield a strict (`<`) conclusion.
     if !first.0 && !second.0 {
         return Err(ProofError::RulePremiseMismatch("strict integer order edge"));
     }

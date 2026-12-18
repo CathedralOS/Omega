@@ -1,3 +1,5 @@
+// Lifts non-dependent proof evidence contexts and conclusions into `Squash` propositions and composes with abstraction.
+
 //! Scalar proof evidence records use ordinary identity types internally. Their
 //! logical use must expose only Strict conclusions, without extracting a
 //! relevant value from a Strict premise.

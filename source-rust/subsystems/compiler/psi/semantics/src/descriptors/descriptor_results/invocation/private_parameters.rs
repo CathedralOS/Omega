@@ -1,4 +1,4 @@
-//! A call cannot write a caller's private home without a route to its bytes.
+// Support for descriptor_results::invocation: tracks private caller inputs, unexposed locals, private sum tags, and per-call mutable-argument restorations that checked calls cannot overwrite.
 
 use super::{DescriptorLocation, DescriptorPosition, PlaceId};
 use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule};
@@ -7,11 +7,11 @@ use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalMod
 /// restores on normal return for its actual argument location.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RestoredMutableArgument {
-    pub(crate) root: PlaceId,
-    pub(crate) exact_path: Option<Vec<terminal_psi::StructuralPathSegment>>,
-    pub(crate) fixed_array_prefix: Option<Vec<terminal_psi::StructuralPathSegment>>,
-    pub(crate) qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
-    pub(crate) projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
+    pub(crate) root: PlaceId, // Root place of the mutable argument whose contract restores on return.
+    pub(crate) exact_path: Option<Vec<terminal_psi::StructuralPathSegment>>, // Exact static path when the argument is not runtime-indexed.
+    pub(crate) fixed_array_prefix: Option<Vec<terminal_psi::StructuralPathSegment>>, // Enclosing fixed-array prefix when indexed at runtime.
+    pub(crate) qualifications: Vec<semantic_vocabulary::StructuralDomainId>, // Whole-value domain memberships restored on return.
+    pub(crate) projected_qualifications: Vec<terminal_psi::StructuralPathQualification>, // Sub-path domain memberships restored on return.
 }
 
 const CALL_RESTORATION_INLINE_LIMIT: usize = 16;
@@ -24,8 +24,8 @@ fn hash_descriptor_position(position: DescriptorPosition) -> u64 {
 
 #[derive(Default)]
 pub(crate) struct CallRestorationTable {
-    entries: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(DescriptorPosition, Vec<RestoredMutableArgument>)>, // Append-only per-position restoration rows.
+    slots: Option<Box<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two open-addressed index once promoted.
 }
 
 impl CallRestorationTable {
@@ -123,14 +123,14 @@ impl CallRestorationTable {
 /// call can also preserve a selected case whose tag the caller never exposes.
 #[derive(Default)]
 pub struct PrivateStorage {
-    observations: Vec<DescriptorPosition>,
-    roots: Vec<PlaceId>,
-    pub(crate) read_only_boundary_calls: Vec<DescriptorPosition>,
+    observations: Vec<DescriptorPosition>, // Sorted positions of zero-arg closed scalar/unit boundary observations.
+    roots: Vec<PlaceId>, // Sorted owned scalar-record parameter places never exposed to any storage use.
+    pub(crate) read_only_boundary_calls: Vec<DescriptorPosition>, // Sorted closed boundary calls with no mutable/write arguments or reference outputs.
     /// Synchronous provider calls with a fixed empty service contract.
-    pub(crate) closed_provider_calls: Vec<DescriptorPosition>,
-    pub(crate) unexposed_locals: Vec<PlaceId>,
-    pub(crate) case_tags: Vec<DescriptorLocation>,
-    pub(crate) typed_memory: bool,
+    pub(crate) closed_provider_calls: Vec<DescriptorPosition>, // Sorted for binary search.
+    pub(crate) unexposed_locals: Vec<PlaceId>, // Sorted local places whose address never escapes.
+    pub(crate) case_tags: Vec<DescriptorLocation>, // Sum tag locations whose enclosing storage is never exposed to a call.
+    pub(crate) typed_memory: bool, // True when the machine stays within typed memory (no raw-memory escape).
     /// True when the machine's published service ceiling excludes both
     /// `BorrowMutabilityUpgrade` and `RawMemoryWrite`. Defaults to `false`
     /// (fail-closed) when no contract ceiling was computed.

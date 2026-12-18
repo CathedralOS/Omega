@@ -1,3 +1,5 @@
+// Constructs the 20 declarations of the set-quotient scheme (7 primitive assumptions and 13 derived kernel theorems).
+
 use super::*;
 
 fn is_set_declaration(arena: &mut TermArena) -> Declaration {

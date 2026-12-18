@@ -1,3 +1,6 @@
+// Unit tests for scalar write/arrival captures, resident value transfers,
+// sequence capture cuts, and cleanup/external-completion access frames.
+
 use super::*;
 use crate::descriptor_results::{
     DescriptorCallOrigin, DescriptorInvocation, DescriptorInvocationOwner,

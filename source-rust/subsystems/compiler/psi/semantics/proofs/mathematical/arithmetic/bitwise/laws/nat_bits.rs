@@ -1,17 +1,20 @@
+// Emits `Nat` bit decomposition/reconstruction roundtrips, `Nat` order helpers,
+// and fuel-independence/unfolding lemmas for `nat_bit_op` (`NatBitLemmas`).
+
 use super::*;
 
 pub(super) struct NatBitLemmas {
     pub(super) int_nonneg_inj: u32,
-    pub(super) nat_reconstruct: u32,
+    pub(super) nat_reconstruct: u32, // `nat_bit_cons (nat_lsb n) (nat_half n) = n`.
     pub(super) nat_le_succ_mono: u32,
     pub(super) nat_le_succ_self: u32,
     pub(super) nat_le_pred_of_succ: u32,
-    pub(super) nat_half_le_pred: u32,
+    pub(super) nat_half_le_pred: u32, // `nat_half (S k) <= k`, establishing strict decrease for fuel proofs.
     pub(super) nat_eq_zero_of_le_zero: u32,
     pub(super) nat_le_add_left: u32,
     pub(super) nat_le_add_right: u32,
-    pub(super) nat_bit_op_unfold: u32,
-    pub(super) nat_bit_op_step_cons: u32,
+    pub(super) nat_bit_op_unfold: u32, // One-step fuel-independent unfolding of `nat_bit_op` on `(a, y)`.
+    pub(super) nat_bit_op_step_cons: u32, // `nat_bit_op` on `nat_bit_cons b1 a` and `nat_bit_cons b2 y`.
 }
 
 pub(super) fn emit_nat_bit_lemmas(

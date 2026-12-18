@@ -1,3 +1,28 @@
+// Anchor module for the descriptor dataflow engine (`DescriptorDataflow`).
+//
+// We drive per-machine forward fixed-point analysis over `DescriptorMachine` CFGs,
+// caching per-position snapshots (`PreparedStates`) and interprocedural `Summary`
+// records keyed by `MachineId`. Submodules partition the solver by responsibility:
+//   - `origin_set.rs`: inline-empty/singleton sorted set of `Origin` values.
+//   - `state.rs`: copy-on-write `State`, `Slots` with indirect `AliasIndex`,
+//     `FlatSortedMap`, `StorageResolution`, and lattice joins (`merge_state`).
+//   - `states.rs`: worklist fixed-point solver in reverse postorder (`RankTable`,
+//     `PendingRanks`), pruned case-arm fallback snapshots, and shared `PermissionStates`.
+//   - `transfer.rs`: per-operation and per-edge state transfer functions.
+//   - `storage_resolution.rs`: canonical storage coordinate resolution across borrows.
+//   - `substitution.rs`: instantiating callee `Summary` origins and effects at call sites.
+//   - `summaries.rs` & `prepared_worker.rs`: machine summary construction and worker custody.
+//   - `write_frames.rs`: bottom-up write-frame and semantic-access derivation.
+//
+// `DescriptorReadDepth` threads recursion depth (capped at `DATAFLOW_CALL_DEPTH_LIMIT = 128`)
+// and active capture-cut history (`HistoryStates`) through nested reads without
+// inflating every call signature with mutable state.
+
+// Scope boundary: `DescriptorDataflow` holds per-analysis mutable caches (`summaries`,
+// `snapshots`, `requested_machines`) and is single-threaded. Cross-analysis sharing
+// flows strictly through read-only/atomic `ModuleSummaries`, `PermissionStates`, and
+// `OnceLock` precomputed slices attached at construction.
+
 use super::dispatch::join;
 use super::*;
 use crate::descriptors::descriptor_lifetimes;
@@ -261,8 +286,8 @@ impl<T> std::ops::Index<&MachineId> for MachineTable<T> {
 pub(crate) struct DescriptorDataflow<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: DataflowTypeIndex<'a>,
-    pub(crate) slot_kind: DescriptorSlotKind,
-    pub(crate) follows_current_returns: bool,
+    pub(crate) slot_kind: DescriptorSlotKind, // Selects which descriptor family (views, references, borrowed storage, access origins) populates slots.
+    pub(crate) follows_current_returns: bool, // When true, direct calls whose callee has no normal exit stop local propagation.
     /// Exact Boolean inputs for a call whose possible returned loans depend on them.
     call_inputs: Option<&'a CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
@@ -280,7 +305,7 @@ pub(crate) struct DescriptorDataflow<'a> {
     /// workers, indexed by `MachineId::get()`.
     pub(crate) precomputed_graphs:
         Option<&'a [std::sync::OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>]>,
-    pub(crate) snapshots: MachineTable<PreparedStateCache>,
+    pub(crate) snapshots: MachineTable<PreparedStateCache>, // Caches `Preparing` / `Ready` / `Failed` per machine to break recursive cycles cleanly.
     permission_states: Option<&'a PermissionStates<'a>>,
     /// Local validated graph postorder table when neither `shared` nor
     /// `precomputed_graphs` is attached, indexed by `MachineId::get()`.
@@ -319,11 +344,11 @@ impl<'state> HistoryStates<'state> {
 const DATAFLOW_CALL_DEPTH_LIMIT: usize = 128;
 #[derive(Default)]
 pub(crate) struct DescriptorReadDepth<'state> {
-    depth: std::cell::Cell<usize>,
-    pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>,
-    pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>,
-    pub(super) history_fallback: Option<&'state States>,
-    pub(super) live: Option<(&'state DescriptorMachine, &'state State)>,
+    depth: std::cell::Cell<usize>, // Incremented by `enter()`; refuses reads at `DATAFLOW_CALL_DEPTH_LIMIT`.
+    pub(super) captured: std::cell::Cell<Option<(MachineId, DescriptorPosition)>>, // Active frozen snapshot cut for reading captured return rosters.
+    pub(super) history: Option<(&'state DescriptorMachine, HistoryStates<'state>)>, // In-progress or completed per-position states for the machine being read.
+    pub(super) history_fallback: Option<&'state States>, // Pruned-arm states consulted only when `history` has no entry for a position.
+    pub(super) live: Option<(&'state DescriptorMachine, &'state State)>, // Current live state to restore when crossing a reference out of a captured cut.
 }
 
 pub(crate) struct DescriptorReadGuard<'depth> {

@@ -1,3 +1,5 @@
+// Unit tests verifying default-stack iterative normalization, deep typed conversion budgets, and structural equality worklists.
+
 use super::{constant, default_budget, pi, two};
 use crate::{
     Budget, Context, CoreError, Declaration, Term, TermArena, check_signature, convertible,

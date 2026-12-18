@@ -1,3 +1,6 @@
+// Bridges binary order comparisons (`pos_cmp_acc`, `pos_lt`, `pos_le`) to `Int` order
+// and emits `pos_div_rem`, `pos_isqrt_rem`, and their pure-binary uniqueness theorems.
+
 use super::nat_div::NatDivOps;
 use super::nat_isqrt::NatIsqrtOps;
 use super::pos_homomorphisms::PosHomomorphisms;

@@ -1,3 +1,7 @@
+// Converts closed primitive-scalar structural domain predicates into
+// `ScalarRefinement`s, intersects receiving restrictions, checks structural/scalar
+// theory equivalence, and lifts scalar predicates onto primitive places.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
     IntegerMathTerm, Proposition, ScalarRefinement, ScalarTerm, ScalarType, StructuralTypeId,
@@ -33,6 +37,10 @@ pub(crate) fn primitive_carrier<'types>(
     }
 }
 
+// Rewrites references to `predicate.subject` into `ScalarRefinement::SUBJECT`,
+// bounded to 4096 AST nodes so pathological predicates fail closed. Rejects
+// `Entry`-versioned fields because a store restriction must constrain the
+// current value being written.
 fn bind_subject(
     carrier: ScalarType,
     predicate: &StructuralDomainPredicate,

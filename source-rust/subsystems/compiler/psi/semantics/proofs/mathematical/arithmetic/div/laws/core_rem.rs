@@ -1,13 +1,16 @@
+// Emits `nat_add` identities, `nat_div_rem_spec`, `int_quot_rem_eq`, remainder sign
+// laws, and dividend-magnitude bounds (`DivCoreRemLaws`).
+
 use super::*;
 
 pub(super) struct DivCoreRemLaws {
     pub(super) nat_add_zero_right: u32,
     pub(super) nat_add_succ_right: u32,
     pub(super) nat_add_comm: u32,
-    pub(super) nat_div_rem_spec: u32,
-    pub(super) int_quot_rem_eq: u32,
-    pub(super) int_rem_nonneg: u32,
-    pub(super) int_rem_nonpos: u32,
+    pub(super) nat_div_rem_spec: u32, // `q * d + r = a` for unary rollover `nat_div`/`nat_rem`.
+    pub(super) int_quot_rem_eq: u32,  // `int_quot a b * b + int_rem a b = a` for all `a, b`.
+    pub(super) int_rem_nonneg: u32,   // `0 <= a -> 0 <= int_rem a b`.
+    pub(super) int_rem_nonpos: u32,   // `a <= 0 -> int_rem a b <= 0`.
     pub(super) nat_rem_le_dividend: u32,
     pub(super) int_rem_le_upper: u32,
     pub(super) int_rem_ge_lower: u32,

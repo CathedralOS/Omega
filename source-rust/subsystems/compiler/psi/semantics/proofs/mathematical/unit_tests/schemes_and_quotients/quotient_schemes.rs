@@ -1,3 +1,5 @@
+// Unit tests for the quotient scheme declarations, propositional beta, lift congruences, and admitted assumption set.
+
 use crate::unit_tests::{
     apply, constant, default_budget, id, is_set_zero, lambda, pi, quotient_signature, two,
     two_identity, two_quotient, type_sort, variable,

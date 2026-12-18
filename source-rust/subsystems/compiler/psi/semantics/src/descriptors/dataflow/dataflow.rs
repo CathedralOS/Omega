@@ -1,8 +1,33 @@
-/*
-Position-sensitive descriptor contents dataflow engine (`DescriptorAnalysis`, `reconstruct_source_origins`,
-`reconstruct_stored_effects`) tracking descriptor slot origins, case-flow narrowing, and symbolic
-incoming-family joins across `TerminalMachine` control-flow graphs.
-*/
+// Anchor module for position-sensitive descriptor contents dataflow over `TerminalMachine`
+// control-flow graphs.
+//
+// We track where borrowed descriptors (views, references, access views, and erased-lifetime
+// carriers) point at each program position, along with sum/mixed case-flow narrowing and
+// symbolic incoming-family joins. The module splits into:
+//   - `engine/`: fixed-point worklist solver, abstract `State`, transfer functions, call
+//     summary substitution, and per-position snapshot caching.
+//   - `contents_queries.rs`: resolves indirect reads and writes through references, element
+//     views, fixed arrays, and captured return rosters into live or incoming targets.
+//   - `case_flow/`: tracks known sum/mixed tags, value-equality copy classes, and symbolic
+//     zero-initialized subtrees (`ZeroedSubtree`) without exploding fixed arrays.
+//   - `location_map.rs`: copy-on-write map from `DescriptorLocation` to abstract values,
+//     splitting whole-place slots from projected subpaths.
+//   - `module_summaries.rs` & `summary_interface.rs`: cross-machine summary publication,
+//     SCC fixed-point iteration, and boundary serialization.
+//   - `dispatch.rs`, `provider.rs`, `input_contents.rs`: public-dispatch realization joins,
+//     access-view/slice provider origins, and retained input-debt queries.
+//   - `analysis/`: public query facade (`DescriptorAnalysis`, `DescriptorSourceObservations`).
+//
+// This file itself owns the shared public vocabulary (`DescriptorSlotKind`,
+// `DescriptorStoredOrigin`, `DescriptorStoredEffect`, `DescriptorResultContents`), the
+// compact `WorkerResultTable` CSR layout, and slot-inventory enumeration (both unindexed
+// and `StructuralTypeIndex`-cached template paths).
+
+// Scope boundary: this subsystem computes sound, target-neutral origin sets and case facts
+// on Terminal Psi; it does not emit diagnostics, enforce lifetime verdicts, or perform
+// target ABI lowering. When a type exceeds the 4096-slot enumeration cap, crosses an
+// unknown recursive referent, or hits an unlocated write, we fail closed (`None` or
+// `contents_invalidated`) and let the lowered-form checker refuse the obligation.
 
 use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, descriptor_path};
 use crate::descriptors::descriptor_results::*;
@@ -75,10 +100,10 @@ pub struct DescriptorResultContents {
 /// Flat CSR table of sorted unique `(path, sources)` rows for worker result slots.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorkerResultTable<Source> {
-    path_segments: Vec<DescriptorPathSegment>,
-    path_ends: Vec<u32>,
-    sources: Vec<Source>,
-    source_ends: Vec<u32>,
+    path_segments: Vec<DescriptorPathSegment>, // Concatenated paths for all rows; row `i` spans `path_ends[i - 1]..path_ends[i]`.
+    path_ends: Vec<u32>, // Exclusive end offsets into `path_segments`; strictly sorted by row path for binary search.
+    sources: Vec<Source>, // Concatenated origins for all rows; row `i` spans `source_ends[i - 1]..source_ends[i]`.
+    source_ends: Vec<u32>, // Exclusive end offsets into `sources`; always same length as `path_ends`.
 }
 
 impl<Source> Default for WorkerResultTable<Source> {
@@ -854,8 +879,8 @@ impl DescriptorSlotKind {
 
 #[derive(Default)]
 pub struct DescriptorSlotInventory {
-    pub slots: Vec<DescriptorLocation>,
-    pub unknown_contents: Vec<UnknownDescriptorContents>,
+    pub slots: Vec<DescriptorLocation>, // Enumerated concrete descriptor slots within the 4096-entry cap.
+    pub unknown_contents: Vec<UnknownDescriptorContents>, // Opaque type parameters, recursive referents, or symbolic-length arrays that carry unenumerated loans.
 }
 
 impl DescriptorSlotInventory {

@@ -1,12 +1,24 @@
-/*
-    Denotation and elaboration of bounded `ProofNode` proof evidence into the
-    common mathematical core: propositional connectives, Boolean case analysis,
-    value-equality transport, signed binary numerals, and table-driven integer
-    arithmetic and order laws.
-
-    Every covered proof evidence elaborates into a `Term` judgment and is
-    re-decided through `verify_mathematical_proof_evidence`.
-*/
+// Denotation and elaboration of bounded `ProofNode` evidence into the
+// `mathematical_kernel`: propositional connectives, Boolean case analysis,
+// value-equality transport, sum-input data subjects, IEEE float semantics,
+// signed binary numerals, and table-driven integer arithmetic/order laws.
+//
+// Every covered proof elaborates into a `Term` judgment and is independently
+// re-checked through `verify_mathematical_proof_evidence`. We expose two
+// verification paths: `verify_bounded_proof_evidence_with_receipt` builds a
+// fresh `Denotation` seeded from the smallest `CheckedIntegerPrefix` tier
+// covering the proof and returns the full `BoundedDenotation`;
+// `verify_bounded_proof_evidence_receipt_only` reuses a thread-local
+// `PooledBoundedVerifier` (`BOUNDED_VERIFIER_POOL`) and verifies only the
+// declaration delta past the checked prefix, avoiding prefix cloning and
+// re-checking on every obligation. `required_integer_theory_tier` scans the
+// goal, premises, and proof DAG to choose that prefix tier as a pure hint — if
+// elaboration demands a higher layer later, `Denotation` appends it after the
+// prefix and the delta verifier checks it.
+//
+// Scope boundary: any proof rule or operand shape without a checked kernel
+// translation returns `BoundedDenotationError::Unsupported` rather than
+// silently introducing an unchecked assumption.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -301,9 +313,9 @@ pub(crate) fn verify_bounded_proof_evidence_with_receipt(
 }
 
 struct PooledBoundedVerifier {
-    tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>,
-    denotation: Option<Denotation>,
-    scratch: elaboration::ElaborationScratch,
+    tier: Option<mathematical_kernel::arithmetic::IntegerTheoryTier>, // Prefix tier currently loaded in `denotation`.
+    denotation: Option<Denotation>, // Taken during elaboration and restored before drop.
+    scratch: elaboration::ElaborationScratch, // Reusable buffers for context bindings and memo tables.
 }
 
 impl PooledBoundedVerifier {
@@ -344,6 +356,9 @@ impl BoundedVerifierGuard {
 
 impl Drop for BoundedVerifierGuard {
     fn drop(&mut self) {
+        // Clean transient state unconditionally on drop (including early errors) so
+        // the next obligation on this thread never observes stale declarations or
+        // scratch entries.
         if let Some(mut verifier) = self.verifier.take()
             && let Some(denotation) = verifier.denotation.as_mut()
         {

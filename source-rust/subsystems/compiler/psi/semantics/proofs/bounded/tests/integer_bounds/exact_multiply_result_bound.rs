@@ -1,17 +1,6 @@
-//! The kernel's verdict on a bound for the result of an exact multiply.
-//!
-//! No rule is specific to this: three existing rules compose. Given
-//! `product = left * right` as semantic axiom 0 and the operand bounds as
-//! assumptions,
-//!
-//! 1. `IntegerAffineBound` bounds the mathematical product term by the least
-//!    or greatest of the four corner products (`map_direct_multiply_bound`);
-//! 2. `ValueEqualityTransport` rewrites that term to the value the result
-//!    equation defines;
-//! 3. `IntegerOrderSubstitution` with a reflexive equality restates the
-//!    mathematical order as the carrier-typed `product <= literal`.
-//!
-//! Every test goes through `verify_obligation` on the proof evidence route.
+// Integration tests verifying exact-multiply result bounds composed from
+// `IntegerAffineBound`, `ValueEqualityTransport`, and `IntegerOrderSubstitution`
+// through `verify_obligation`.
 
 use proof_admission::{
     AcceptedFactRoute, EvidenceError, EvidenceRoute, IntegerAffineWitness,

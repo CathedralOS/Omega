@@ -1,3 +1,5 @@
+// Unit tests for the strict proposition layer: `Empty`, `Squash`, and `Box` formation, irrelevance, and elimination boundaries.
+
 use super::{
     apply, box_elim, box_intro, boxed, default_budget, empty, empty_elim, lambda, pi, sigma,
     squash, squash_elim, squash_intro, strict_sort, two, type_sort, variable,

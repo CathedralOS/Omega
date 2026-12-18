@@ -1,14 +1,5 @@
-//! The quotient-at-most-dividend form of `IntegerAffineBound`, a provisional
-//! rule (`wiki/spec/proofs/foundation.md`, "Admitting an arithmetic rule").
-//!
-//! For `result = dividend / divisor`, an exact quotient whose divisor is a
-//! value, the kernel concludes `result <= dividend` once the dividend is
-//! proved at least a nonnegative literal and the divisor proved positive.
-//! The first test evaluates that against computed arithmetic for every pair
-//! of `i8` and of `u8` operands, including the pairs the side conditions
-//! exclude: a zero divisor, a negative divisor (with it `MIN / -1`), and a
-//! negative dividend, where the statement is false for some pairs. The rest
-//! check whole proof evidence records at the edges and remove one condition at a time.
+// Integration tests for the quotient-at-most-dividend form of `IntegerAffineBound`,
+// exhaustively validating 8-bit signed/unsigned pairs and premise/definition refusals.
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,

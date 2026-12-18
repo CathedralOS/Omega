@@ -1,3 +1,5 @@
+// Tests integer affine witness checking across direct remainders, landed sibling literals, backward exact addition, and bitwise mask rejections.
+
 use super::{literal, unsigned_literal, value};
 use crate::integer_rules::integer_affine::{
     IntegerAffineWitness, IntegerAffineWitnessError, check_integer_affine_witness,

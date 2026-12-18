@@ -1,3 +1,6 @@
+// Integration tests for `check_predicate_denotations`, validating structural identity,
+// exact IEEE bit identity, boolean truth preservation, and resource limits.
+
 use proof_admission::{
     PredicateDenotationError, PrimitiveJudgment, ProofNode, ProofRule, check_predicate_denotations,
 };

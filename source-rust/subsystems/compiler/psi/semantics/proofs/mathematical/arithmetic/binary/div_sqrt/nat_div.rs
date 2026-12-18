@@ -1,10 +1,13 @@
+// Emits unary `Nat` Euclidean division (`nat_div_rem`), its specification and uniqueness
+// theorems, and shared `NatPair`/`BinDivRem` inductives for `binary/div_sqrt`.
+
 use super::*;
 
 pub(super) struct NatDivOps {
-    pub(super) nat_pair_ty: u32,
+    pub(super) nat_pair_ty: u32, // `NatPair := MkNP Nat Nat` carrying `(q, r)` or `(s, r)`.
     pub(super) np_mk: u32,
     pub(super) np_rec: u32,
-    pub(super) bin_div_rem_ty: u32,
+    pub(super) bin_div_rem_ty: u32, // `BinDivRem := MkBDR BinInt BinInt` for lifted binary outputs.
     pub(super) bin_div_rem_mk: u32,
     pub(super) bin_div_rem_rec: u32,
     pub(super) int_nonneg_inj: u32,
@@ -12,7 +15,7 @@ pub(super) struct NatDivOps {
     pub(super) nat_nonneg: u32,
     pub(super) nat_le_neq_to_lt: u32,
     pub(super) nat_eq_from_not_lt: u32,
-    pub(super) nat_div_rem: u32,
+    pub(super) nat_div_rem: u32, // Rollover counter on `a`: increments `r`, resets to 0 when `S r == d`.
     pub(super) nat_div_rem_unique: u32,
 }
 
@@ -528,14 +531,14 @@ pub(super) fn emit_nat_div_ops(
                         b.app1(o.int_le_refl, one),
                     ],
                 );
-                // NonNeg (Succ a) == int_succ (NonNeg a), and int_add x 1 == int_succ x (Refl!)
+                // @Cleanup: `e_a`, `nsa`, and `nsb` are dead because
+                // `int_add (NonNeg a) (NonNeg (Succ 0))` reduces to `NonNeg (Succ a)` by `Refl`.
                 let e_a = b.sym(
                     i,
                     b.app2(c.int_add, na, one),
                     nsa,
                     b.app1(o.int_add_zero_right, nsa),
                 );
-                // Actually: int_add (NonNeg a) (NonNeg (Succ 0)) = int_add_nat (NonNeg a) (Succ 0) = int_succ (NonNeg a) = NonNeg (Succ a) BY REFL!!
                 let _ = e_a;
                 let _ = (nsa, nsb);
                 le1

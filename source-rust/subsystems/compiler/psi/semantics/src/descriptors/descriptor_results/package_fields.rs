@@ -1,4 +1,4 @@
-//! Transfer a constructor operand into the concrete field coordinates of its public package.
+// Support for descriptor_results: maps constructor operands onto the concrete field coordinates of their public package storage row.
 use super::*;
 
 impl DescriptorFlowStep {
@@ -68,6 +68,8 @@ fn package_field_paths(
         paths.push((prefix_a.clone(), prefix_b.clone()));
         return Some(());
     }
+    // Cyclic structural declarations cannot be finitely unrolled into concrete
+    // field-path pairs, so fail closed.
     if ancestors.contains(&public) {
         return None;
     }

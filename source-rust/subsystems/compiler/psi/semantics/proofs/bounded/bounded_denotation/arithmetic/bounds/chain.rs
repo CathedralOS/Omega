@@ -1,3 +1,7 @@
+// Derives multi-step `BoundRoute::Chain`, `Truth`-rooted, and relative-translation
+// bounds across exact, saturating, wrapping, division, remainder, shift, and
+// bitwise steps directly in the checked mathematical kernel.
+
 use super::chain_parse::{ChainOp, DivPolicy};
 use super::*;
 
@@ -321,6 +325,9 @@ impl Denotation {
                 _ => false,
             })
             .count();
+        // Each negative multiplier or divisor flips lower <-> upper bounds, so the
+        // starting direction at `witness.root` must differ from `goal_lower` iff
+        // the chain contains an odd number of sign-reversing steps.
         let flips_parity = reversals % 2 == 1;
         let parsed_root = if is_truth_root {
             None

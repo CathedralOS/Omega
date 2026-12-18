@@ -1,3 +1,5 @@
+// Tests for descriptor_results::payload::entry::order: checks exact-subtraction range rearrangement proofs and rejects mismatched subjects or wrapping arithmetic.
+
 use super::*;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType, ValueId,

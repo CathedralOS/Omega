@@ -1,3 +1,19 @@
+// Entry-point payload qualification closure and bounded kernel proof search.
+//
+// `close` walks up to 4096 structural sub-paths of a payload root (depth <= 64,
+// fixed arrays <= 4096) and discharges each domain's introduction predicate
+// against `machine.payload_entry_predicates` via `proof_admission`, recording
+// every proved membership on `contract`. `prove` searches within a 4096-step,
+// depth-64 budget over primitive judgments, fixed/mathematical integer relation
+// lifting and lowering, conjunction/disjunction introduction and elimination,
+// and linear integer order rearrangements in `order.rs`.
+//
+// Scope boundary: this module proves only entry-level domain introductions and
+// bounded structural/order consequences accepted by `proof_admission`; cut-by-cut
+// flow propagation and retirement live in `payload/history/`.
+//
+// Provenance: unit tests live in `entry/tests.rs` and `entry/order/tests.rs`.
+
 use super::*;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Segment, Proposition};
 use terminal_psi::{ProofNode, ProofRule, StructuralDomainDeclaration};

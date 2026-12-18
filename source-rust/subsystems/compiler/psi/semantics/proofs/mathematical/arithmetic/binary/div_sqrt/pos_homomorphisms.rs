@@ -1,11 +1,14 @@
+// Emits `pos_to_nat` and the `BinPos -> Int` arithmetic homomorphisms (`succ`, `add`,
+// `mul`, and positivity) needed to transport binary equations to unary `Int`.
+
 use super::*;
 
 pub(super) struct PosHomomorphisms {
-    pub(super) pos_to_nat: u32,
-    pub(super) pos_to_nat_eq_int: u32,
+    pub(super) pos_to_nat: u32, // Structural conversion `BinPos -> Nat` (`2*ih` / `S (2*ih)`).
+    pub(super) pos_to_nat_eq_int: u32, // `NonNeg (pos_to_nat a) = pos_to_int a`.
     pub(super) pos_to_int_add: u32,
     pub(super) pos_to_int_mul: u32,
-    pub(super) pos_to_int_pos: u32,
+    pub(super) pos_to_int_pos: u32, // `0 < pos_to_int a` for all `a : BinPos`.
 }
 
 pub(super) fn emit_pos_homomorphisms(

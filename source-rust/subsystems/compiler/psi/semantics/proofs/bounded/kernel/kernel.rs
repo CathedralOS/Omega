@@ -1,10 +1,24 @@
-/*
-    Closed primitive judgment decider and fixed-carrier integer bound checks.
+// Closed primitive judgment decider for bounded proofs: validates proposition
+// size and context, then dispatches `PrimitiveJudgment` variants (`Truth`,
+// `IntegerCarrierBound`, `ReflexiveEquality`, `ClosedIntegerRelation`,
+// `ClosedIeeeFloatRelation`, `ClosedFloatIntegerRelation`) without proof
+// search.
+//
+// `ClosedIntegerRelation` layers closed constant evaluation, lifted exact
+// integer math (`compare_integer_math_terms`), modular wrapping-word equality
+// (`wrapping_equality`), pointwise bitwise relations (`bitwise_relation`),
+// guarded bit-serial additive comparisons (`additive_comparison`), saturating
+// cancellation (`saturating_cancellation`), and closed-divisor quotient/
+// remainder rules (`quotient_remainder`). Negation implications (`P => False`)
+// accept only when the underlying closed decider explicitly returns
+// `Some(false)`, never on unavailable evaluation.
 
-    We re-decide closed reflexivity, constant comparisons, carrier minimum and
-    maximum bounds, and closed mathematical integer relations without proof
-    search.
-*/
+// Scope boundary: this kernel decides single primitive judgments directly from
+// the goal proposition; multi-step proof trees, axiom chains, and witness
+// replay live in `proof` and `integer_rules`.
+
+// Provenance: unit tests live in `tests.rs` and `carrier_bounds.rs`, plus
+// per-decider test suites under `additive_comparison/` and `bitwise_relation/`.
 
 use crate::integer_rules::closed_integer::{
     ClosedIntegerEvaluationError, check_integer_math_term_size, compare_integer_math_terms,

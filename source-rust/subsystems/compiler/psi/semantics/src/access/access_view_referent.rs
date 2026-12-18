@@ -1,3 +1,5 @@
+// Validates access-view referent projection paths, canonical qualification lists, and `TerminalAccessViewInput` parameter bindings.
+
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{StructuralDomainId, StructuralTypeId};
 use terminal_psi::{

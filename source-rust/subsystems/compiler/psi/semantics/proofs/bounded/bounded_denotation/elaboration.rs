@@ -1,3 +1,6 @@
+// Iteratively elaborates `ProofNode` DAGs into de Bruijn `mathematical_kernel`
+// terms with scope-aware memoization and rule-by-rule premise validation.
+
 use super::*;
 
 // ============================================================================
@@ -28,10 +31,10 @@ enum ElaboratedTermHit {
 
 #[derive(Default)]
 struct ElaborationTermTable {
-    scoped_entries: Vec<ScopedTermEntry>,
-    scoped_buckets: Vec<u32>,
-    ambient_entries: Vec<AmbientTermEntry>,
-    ambient_buckets: Vec<u32>,
+    scoped_entries: Vec<ScopedTermEntry>, // Exact `(scope_id, node_address)` memo hits.
+    scoped_buckets: Vec<u32>, // Open-addressed index into `scoped_entries` (`EMPTY_TERM_BUCKET` = empty).
+    ambient_entries: Vec<AmbientTermEntry>, // Scope-independent (`!uses_local`) hits reusable at any `depth >= entry.depth`.
+    ambient_buckets: Vec<u32>,              // Open-addressed index into `ambient_entries`.
 }
 
 impl ElaborationTermTable {
@@ -182,6 +185,8 @@ impl ElaborationTermTable {
             }
             let entry = &mut self.ambient_entries[entry_slot as usize];
             if entry.node_address == node_address {
+                // Keep the shallowest depth seen so later lookups at any deeper
+                // scope can shift upward (`current_depth - entry.depth >= 0`).
                 if depth < entry.depth {
                     entry.depth = depth;
                     entry.term = term;
@@ -274,17 +279,17 @@ pub(super) struct Elaboration<'a> {
     pub(super) ambient_assumptions: &'a [Proposition],
     pub(super) axioms: &'a [Proposition],
     pub(super) machine_parameter_values: &'a [ValueId],
-    pub(super) ambient: usize,
+    pub(super) ambient: usize, // Count of ambient assumptions; local hypotheses start at `index >= ambient`.
     pub(super) context_bindings: Vec<TermHandle>,
     pub(super) expected: TermHandle,
-    pub(super) local_roster: Vec<Proposition>,
-    pub(super) local_positions: Vec<u32>,
+    pub(super) local_roster: Vec<Proposition>, // Hypotheses pushed by `ImplicationIntroduction` / `DisjunctionElimination`.
+    pub(super) local_positions: Vec<u32>, // Binder depth where each local hypothesis was introduced.
     term_table: ElaborationTermTable,
-    pub(super) depth: u32,
-    pub(super) scope_id: u64,
-    pub(super) next_scope: u64,
+    pub(super) depth: u32, // Total active binders (`ambient + axioms + local/intermediate`).
+    pub(super) scope_id: u64, // Monotonic ID identifying the current binder stack for memoization.
+    pub(super) next_scope: u64, // Next unused `scope_id`; never decremented on scope exit.
     pub(super) prevalidated: bool,
-    pub(super) steps: u64,
+    pub(super) steps: u64, // Elaboration step counter capped at `MAX_ELABORATION_NODES`.
     pub(super) rules: crate::proof::AcceptedRuleSet,
     pub(super) assumptions: PremiseRoster,
     pub(super) semantic_axioms: PremiseRoster,

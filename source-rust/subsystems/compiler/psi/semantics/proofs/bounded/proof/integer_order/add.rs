@@ -1,3 +1,5 @@
+// Local checker for `IntegerAddOrder`: `result == left + right` and `0 < right` yield `left < result` on a computational carrier.
+
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;

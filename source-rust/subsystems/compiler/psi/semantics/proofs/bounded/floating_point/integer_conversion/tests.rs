@@ -1,3 +1,5 @@
+// Exhaustive miniature-model, literal-boundary, and proof-evidence tests for integer/float exactness and conversion rules.
+
 use super::*;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, PrimitiveJudgment, ProofNode, ProofRule,

@@ -1,3 +1,18 @@
+// Integer division, remainder, Euclidean wrap, and floor-division operations
+// (`IntegerDivOps`) plus shared sign-discrimination and trichotomy helpers.
+//
+// `nat_rem` and `nat_div` are defined as structural rollover counters on the
+// dividend `a` (increment `r`, reset to `0` and bump `q` whenever `S r == d`),
+// avoiding subtraction or well-founded recursion in the kernel.
+//
+// `int_quot` and `int_rem` truncate toward zero so the remainder carries the
+// dividend's sign and `int_quot a b * b + int_rem a b = a`. `int_wrap_range`
+// and `int_floor_div` adjust negative remainders to Euclidean / floor semantics.
+//
+// Submodules:
+//   - `laws.rs`: quotient/remainder identity, sign, bound, and multiple-of-divisor laws.
+//   - `wrap_floor_laws.rs`: modular wrap-range and floor-division tight bound laws.
+
 use super::*;
 
 pub(super) fn emit_div_ops(

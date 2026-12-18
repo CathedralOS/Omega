@@ -1,3 +1,5 @@
+// Tests for descriptor_results::definitions: verifies linear operation-scan scaling, setup error refusals for missing or ambiguous owners, and parameter declaration-order resolution.
+
 use super::*;
 use crate::descriptor_results::{DescriptorGraphError, DescriptorSlotKind, terminal_graph_closure};
 use crate::module_analyses::tests::machine;

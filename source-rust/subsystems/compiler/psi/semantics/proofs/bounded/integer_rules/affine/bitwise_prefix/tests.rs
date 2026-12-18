@@ -1,3 +1,5 @@
+// Exhaustive u8 range/literal soundness and side-condition refusal tests for bitwise prefix images.
+
 use super::image;
 
 /// Against computed arithmetic, for every range `L..=U` and every literal of

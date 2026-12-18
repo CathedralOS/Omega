@@ -1,3 +1,22 @@
+// Local rule checkers for integer order relations across both fixed-width scalar carriers
+// and mathematical integers (`IntegerMathTerm`).
+//
+// We dispatch arithmetic-order, discreteness, and strict-transitivity rules to sibling
+// modules (`add.rs`, `subtract.rs`, `subtract_antitone.rs`, `discreteness.rs`,
+// `strict_transitivity.rs`) and directly check weakening (`==`/`<` -> `<=`), `<=`
+// transitivity, endpoint and product-factor substitution, mathematical order translation
+// (`a <= b |- a + c <= b + c`), non-negative multiplication monotonicity, and
+// antisymmetry (`a <= b` and `b <= a` -> `a == b`). Where a conclusion crosses between a
+// fixed carrier and `IntegerMathTerm`, we delegate exact lifting/lowering to
+// `integer_math_normalization`.
+
+// Scope boundary: this module checks single-step local rule shape and endpoint agreement
+// only. Context validation, scoped proof traversal, trust-closure recording, and
+// mathematical-core re-decision live in `proof.rs` and `traversal.rs`.
+
+// Sibling checkers live under `integer_order/`; unit tests live in `substitution_tests.rs`
+// and `integer_order/tests/`.
+
 use super::dispatched_rule;
 use super::integer_math_normalization::{
     lift_exact_integer_order, lift_fixed_integer_relation,
@@ -160,8 +179,8 @@ pub(super) fn check_integer_order_substitution(
 }
 
 pub(crate) enum Substitution {
-    Endpoint,
-    ProductFactor,
+    Endpoint,      // Replaced the entire left (0) or right (1) order endpoint directly.
+    ProductFactor, // Replaced one factor inside an `IntegerMathTerm::Multiply` endpoint.
 }
 
 pub(crate) fn endpoint_substitution(
@@ -392,6 +411,7 @@ pub(crate) fn order_antisymmetry(
                     "integer order antisymmetry carrier",
                 ));
             };
+            // Address carriers are excluded from computational integer antisymmetry.
             if carrier.is_address() || b.scalar_type() != ScalarType::Integer(carrier) {
                 return Err(ProofError::RulePremiseMismatch(
                     "integer order antisymmetry carrier",

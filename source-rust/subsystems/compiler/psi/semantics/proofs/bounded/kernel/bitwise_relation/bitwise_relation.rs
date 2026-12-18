@@ -1,7 +1,26 @@
-//! Each bit of a pointwise operation depends only on the bits at that position.
-//! Give each distinct term one Boolean choice and evaluate all positions in
-//! parallel, retaining every literal's actual bit pattern. One input word
-//! may choose different rows at different positions.
+// Pointwise bit-parallel decider for equalities and order relations (`==`, `<`,
+// `<=`) involving bitwise NOT, AND, OR, and XOR on a single fixed-width
+// non-address integer carrier.
+//
+// Because each bit of a pointwise bitwise expression depends only on the input
+// bits at that same position, we compile both sides into a flat `tape` of
+// `Word` ops over deduplicated opaque `atoms` and 64-bit little-endian literal
+// limbs, then evaluate all 64 bit positions of a limb simultaneously across
+// every `2^atoms` Boolean truth-table row. We sweep from the most significant
+// 64-bit limb down so ordered comparisons settle at the highest differing bit
+// (XORing the top limb's sign bit on signed carriers), tracking bitmasks
+// `may_be_greater` (any row has `lhs > rhs` at that bit) and `must_be_less`
+// (every row has `lhs < rhs` at that bit).
+
+// Scope boundary: decides only unconditional `==`, `<`, `<=` where at least one
+// side has a top-level pointwise bitwise operator on a fixed-width non-address
+// carrier, under `MAXIMUM_DEPTH` (128), `MAXIMUM_NODES` (8,192), and
+// `MAXIMUM_EVALUATIONS` (262,144). Non-bitwise subterms are treated as opaque
+// atoms (equal only when structurally identical); shifts and arithmetic
+// carry-dependent relations are outside this module.
+
+// Provenance: unit tests live in `tests.rs`.
+
 use crate::integer_rules::closed_integer::ClosedIntegerEvaluationError;
 use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm};
 

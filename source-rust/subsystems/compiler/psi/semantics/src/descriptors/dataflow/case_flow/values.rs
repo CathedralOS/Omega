@@ -1,12 +1,14 @@
+// Tracks value-equality partitions (`Copies`) and owned-storage metadata (`Storage`)
+// so case-flow analysis can propagate sum tags across copies and skip non-ordinary roots.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorPathSegment};
 use terminal_psi::StructuralFieldType;
 
 #[derive(Clone, Default)]
 pub(crate) struct Copies {
-    // Sorted locations share a label when they are known to hold the same value.
-    members: Vec<(DescriptorLocation, usize)>,
-    groups: usize,
+    members: Vec<(DescriptorLocation, usize)>, // Sorted by location; equal labels mean equal values, and every label 0..groups appears at least twice.
+    groups: usize, // Dense partition count; normalized so singleton classes are dropped immediately.
 }
 
 impl PartialEq for Copies {
@@ -385,13 +387,13 @@ impl<'read> Transfer<'read> {
 pub(crate) struct Storage {
     // Each owned place records whether all of its storage has ordinary value shape.
     // Size this table by the declared places, including for sparse input identities.
-    roots: Vec<(PlaceId, bool)>,
-    copyable_case_types: Vec<StructuralTypeId>,
-    typed_callees: Vec<MachineId>,
-    projection_positions: Vec<DescriptorPosition>,
-    storage_derivation_positions: Vec<DescriptorPosition>,
-    contents_query_positions: Vec<DescriptorPosition>,
-    pub(crate) limit: usize,
+    roots: Vec<(PlaceId, bool)>, // Sorted by PlaceId; true means the owned root has plain value shape with no interior references or access views.
+    copyable_case_types: Vec<StructuralTypeId>, // Sorted; only copyable types containing a sum/mixed case participate in value-copy tracking.
+    typed_callees: Vec<MachineId>, // Sorted; callees whose transitive call graph never performs untyped memory writes.
+    projection_positions: Vec<DescriptorPosition>, // Sorted unique positions; lets transports_value skip map lookups at ordinary steps.
+    storage_derivation_positions: Vec<DescriptorPosition>, // Sorted unique positions; paired with machine.storage_derivations.
+    contents_query_positions: Vec<DescriptorPosition>, // Sorted unique positions; paired with machine.contents_queries.
+    pub(crate) limit: usize, // Hard cap on copy-class expansion per machine (4096 * flow.len(), floor 4096).
 }
 
 fn sorted_unique_positions(
@@ -415,13 +417,15 @@ fn mix_u64_key(raw: u64) -> usize {
     (mixed ^ (mixed >> 31)) as usize
 }
 
+// Small-table map from StructuralTypeId to bool that stays on the stack for <= 16
+// types and spills to a power-of-two linear-probing table at 75% load.
 enum TypeFlagTable {
     Inline {
         entries: [(StructuralTypeId, bool); CASE_FLOW_INLINE_LIMIT],
-        len: usize,
+        len: usize, // Valid prefix of `entries`; remaining slots hold a dummy placeholder id.
     },
     Table {
-        slots: Vec<Option<(StructuralTypeId, bool)>>,
+        slots: Vec<Option<(StructuralTypeId, bool)>>, // Always a power-of-two length so probing uses `& (len - 1)`.
         len: usize,
     },
 }
@@ -540,14 +544,16 @@ impl TypeFlagTable {
     }
 }
 
+// Reusable set of visited MachineIds during transitive callee walks; tracks
+// occupied slot indices so `clear()` zeroes only written slots instead of the whole table.
 enum SeenMachineSet {
     Inline {
         entries: [u64; CASE_FLOW_INLINE_LIMIT],
         len: usize,
     },
     Table {
-        slots: Vec<u64>,
-        occupied: Vec<u32>,
+        slots: Vec<u64>, // Power-of-two open-addressed table; 0 is the empty sentinel (MachineId is NonZeroU64).
+        occupied: Vec<u32>, // Indices of nonzero slots in `slots` for O(len) clearing between callees.
         len: usize,
     },
 }
@@ -1105,6 +1111,9 @@ pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLoc
 
 #[cfg(test)]
 mod tests {
+    // Tracks value-equality partitions (`Copies`) and owned-storage metadata (`Storage`)
+    // so case-flow analysis can propagate sum tags across copies and skip non-ordinary roots.
+
     use super::*;
 
     fn locations(places: &[u64]) -> Vec<DescriptorLocation> {

@@ -1,3 +1,5 @@
+// Unit tests for payload byte-predicate observation and domain-closure gating.
+
 use super::*;
 use semantic_vocabulary::{
     ByteSequencePredicate, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralTypeId,

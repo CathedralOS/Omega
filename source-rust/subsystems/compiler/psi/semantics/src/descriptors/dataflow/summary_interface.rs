@@ -1,3 +1,6 @@
+// Fast-path `empty_interface_summary` check that skips full CFG fixed-point solving
+// for unit-returning machines whose transitive call graph writes no tracked storage.
+
 use super::engine::{
     DescriptorDataflow, EffectObservations, ResultObservations, StorageFrame, Summary,
 };
@@ -6,12 +9,12 @@ use super::*;
 // Mark callees on discovery so cycles and converging calls share one pending
 // entry. A single pending identity covers a straight call chain.
 struct CalleeWorklist {
-    root: MachineId,
-    next: Option<MachineId>,
-    remaining: Vec<MachineId>,
-    inline: [u64; 4],
+    root: MachineId, // Entry machine being checked; ignored on discovery so self-recursion does not re-queue.
+    next: Option<MachineId>, // Inline head slot so straight call chains avoid touching `remaining`.
+    remaining: Vec<MachineId>, // Overflow stack for fan-out calls beyond a single pending callee.
+    inline: [u64; 4], // Dense visited bitset covering `MachineId` values 0..256 without heap allocation.
     // Store only occupied words beyond the inline range, even for sparse IDs.
-    sparse: Vec<(u64, u64)>,
+    sparse: Vec<(u64, u64)>, // Sorted `(word_index, bitmask)` pairs for `MachineId >= 256`.
 }
 
 impl CalleeWorklist {

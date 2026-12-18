@@ -1,3 +1,5 @@
+// Prepares canonicalized per-machine `DescriptorFlowStep` graphs, residence capture edges, and copied-field derivations from dataflow snapshots.
+
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {

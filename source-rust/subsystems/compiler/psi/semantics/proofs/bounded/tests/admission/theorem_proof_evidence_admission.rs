@@ -1,24 +1,6 @@
-//! Tests a theorem machine's obligation discharged through the admission and
-//! judged by the common mathematical core.
-//!
-//! The authored theorem is `machine equal_symmetric(a: u64, b: u64)
-//! requires a == b ensures b == a { }`. Lowering reconstructs its
-//! `ensures` clause as a Terminal obligation whose assumption roster is
-//! the machine's `requires`, and ships the proof evidence
-//! `EqualitySymmetry { Assumption 0 }` in the proof bundle. The verifier
-//! hands that obligation, roster and decoded proof evidence to
-//! `verify_obligation`, which is what these tests call directly: the
-//! admission re-decides the proof evidence with the bounded rules *and*
-//! denotes it into the core's judgment — `a == b` and `b == a` share
-//! the canonical `Id Int m_a m_b` denotation, so the judgment is
-//! `[h : Id Int m_a m_b] ⊢ h : Id Int m_a m_b`, which the kernel
-//! checks. The accepted fact records the kernel's decision and the
-//! judgment's measurements.
-//!
-//! Four invalid controls each reject: a wrong goal and a wrong proof at
-//! the admission, and a forged closure and a missing dependency at the
-//! kernel on the exact elaborated judgment. This shows the kernel really
-//! decides this proof evidence rather than standing by.
+// Integration tests verifying theorem obligation admission and mathematical-core
+// judgment, including negative controls for wrong goals, wrong proofs, forged
+// closures, and missing declarations.
 
 use proof_admission::{
     AcceptedFactRoute, AcceptedProofRule, Budget, CoreError, DEFAULT_CONVERSION_STEPS,

@@ -1,10 +1,4 @@
-//! Guarded non-clamping cancellation for unsigned fixed-width saturating arithmetic.
-//!
-//! Two identities hold over unsigned fixed-width carrier `[0, max]`:
-//! 1. `(a -| b) +| b == a` (and commuted `b +| (a -| b) == a`) when `b <= a` and `a, b in [0, max]`.
-//! 2. `(a +| b) -| b == a` (and commuted `(b +| a) -| b == a`) when `a + b <= max` and `a, b in [0, max]`.
-//!
-//! Both identities also justify `lhs <= rhs` (and `rhs <= lhs`) when the equality holds.
+// Guarded non-clamping cancellation for unsigned fixed-width saturating arithmetic in the primitive kernel.
 
 use semantic_vocabulary::{
     IntegerCarrier, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, Proposition,
@@ -12,6 +6,8 @@ use semantic_vocabulary::{
 };
 
 pub(crate) fn establishes(premise: &Proposition, conclusion: &Proposition) -> bool {
+    // When either cancellation identity proves `left == right`, it equally proves
+    // `left <= right` (and `right <= left` by the symmetric checks below).
     let (left, right) = match conclusion {
         Proposition::Equal(left, right) | Proposition::LessOrEqual(left, right) => (left, right),
         _ => return false,
@@ -51,6 +47,10 @@ fn term_in_unsigned_carrier_range(term: &ScalarTerm, carrier: IntegerType) -> bo
         ScalarTerm::Integer { scalar_type, value } => {
             *scalar_type == carrier && carrier.admits(*value)
         }
+        // `SaturatingIntegerSubtract` is intentionally omitted here: unsigned saturating
+        // subtraction clamps at 0 but not at `max`, so an unguarded upper operand (e.g.
+        // `ExactIntegerAdd(x, 10) -| 0`) can exceed `max` and must prove its bounds in
+        // `has_unsigned_range`.
         ScalarTerm::SaturatingIntegerAdd { scalar_type, .. }
         | ScalarTerm::SaturatingIntegerMultiply { scalar_type, .. }
         | ScalarTerm::WrappingIntegerAdd { scalar_type, .. }
@@ -148,6 +148,8 @@ fn has_sum_at_most_carrier_max(
     })
 }
 
+// Matches `(a -| b) +| b == a` (or commuted `b +| (a -| b) == a`), which holds without
+// clamping over `[0, max]` whenever `b <= a` and both operands lie in `[0, max]`.
 fn matches_subtract_then_add(
     expr: &ScalarTerm,
     target: &ScalarTerm,
@@ -190,6 +192,8 @@ fn matches_subtract_then_add(
         && has_less_or_equal(subtrahend, target, conjuncts)
 }
 
+// Matches `(a +| b) -| b == a` (or commuted `(b +| a) -| b == a`), which holds without
+// clamping over `[0, max]` whenever `a + b <= max` and both operands lie in `[0, max]`.
 fn matches_add_then_subtract(
     expr: &ScalarTerm,
     target: &ScalarTerm,

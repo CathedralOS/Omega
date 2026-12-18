@@ -1,25 +1,24 @@
-use super::*;
+// Boolean scalar denotation into `Two`, constructive `case_two` goal transport with convoy
+// hypotheses, `Two` identity discrimination, and memoized atom rewriting inside `Denotation`.
 
-// ============================================================================
-// Booleans: scalar denotation, case-analysis transport, and Two discriminant
-// ============================================================================
+use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum BooleanEval {
-    Literal(bool),
-    Blocked(TermHandle),
-    Unsupported,
+    Literal(bool),       // reduced to `two_zero` (false) or `two_one` (true)
+    Blocked(TermHandle), // stuck on a neutral boolean atom that can be case-split
+    Unsupported,         // non-boolean or budget-exhausted term
 }
 pub(super) enum BooleanHead {
-    Lambda(TermHandle),
-    Neutral,
-    Blocked(TermHandle),
+    Lambda(TermHandle),  // beta-reducible abstraction body
+    Neutral,             // assumption or integer/IEEE comparison primitive
+    Blocked(TermHandle), // case_two scrutinee blocked on a neutral boolean atom
     Unsupported,
 }
 #[derive(Clone, Copy)]
 pub(super) enum AtomRewrite {
-    Binder,
-    Literal(TermHandle),
+    Binder,              // replace matched atom with bound de Bruijn variable at current depth
+    Literal(TermHandle), // replace matched atom with a closed `Two` literal
 }
 
 impl Denotation {
@@ -1039,11 +1038,14 @@ pub(super) enum TermRebuildKind {
     CaseTwo,
 }
 
+// Hybrid inline-array / open-addressing memo table keyed by `(term_index, binder_depth)`.
+// Most boolean formulas rewrite fewer than 8 subterms, so the inline array avoids heap allocation
+// until a larger DAG spills into power-of-two `buckets` storing 1-based indices into `entries`.
 struct AtomRewriteTable {
     inline: [((u32, u32), TermHandle); 8],
-    inline_len: usize,
+    inline_len: usize, // active prefix of `inline` while `buckets` is empty
     entries: Vec<((u32, u32), TermHandle)>,
-    buckets: Vec<u32>,
+    buckets: Vec<u32>, // 0 = empty; k > 0 indexes `entries[k - 1]`
 }
 
 impl AtomRewriteTable {

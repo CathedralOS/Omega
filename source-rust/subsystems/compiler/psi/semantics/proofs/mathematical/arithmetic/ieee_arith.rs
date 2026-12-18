@@ -1,6 +1,20 @@
-//! Checked bit-exact IEEE-754 binary32/binary64 arithmetic operations and exact
-//! widening-roundtrip theorem over `IeeeMeaning` (`BinInt`-backed) inside the
-//! mathematical kernel, with zero kernel assumptions.
+// Bit-exact IEEE-754 binary32/binary64 arithmetic operations, format conversions,
+// and the widening-roundtrip theorem over `IeeeMeaning` (`BinInt`-backed) inside the
+// mathematical kernel, with zero kernel assumptions.
+//
+// We split the emitted declarations into four staged bundles so callers only pull in
+// the operations they need:
+//   - `IeeeBasicOps` (`basic_ops.rs`): bit-list helpers, `negate`, `min`, `max`,
+//     exact `f32 -> f64` widening, and nearest-even `f64 -> f32` narrowing.
+//   - `IeeeNarrowWidenLaw` (`narrow_widen.rs`): `narrow_64_to_32 (widen_32_to_64 x) = x`.
+//   - `IeeeArithOps` (`arith_ops.rs`): dyadic decode/round, `add`, `sub`, `mul`, `fma`,
+//     and `from_bin_int` across all four IEEE-754 rounding directions (`RNE`, `RTZ`, `RTP`, `RTN`).
+//   - `IeeeDivSqrtOps` (`div_sqrt_ops.rs`): `ieee_div`, `ieee_sqrt`, and their pure-binary
+//     `Refl` witness-evaluation lemmas (`ieee_div_fin_eq`, `ieee_sqrt_fin_eq`).
+
+// Helper functions in this anchor file (`count_lit`, `pos_lit`, `bi_lit`, `two_*`,
+// `bind_pis`/`bind_lams`/`bind_lams_shifted`, `fold_arrows`) are shared across the
+// four submodules to keep kernel term construction concise.
 
 use super::*;
 
@@ -8,16 +22,16 @@ use super::*;
 /// `f32 -> f64`, and nearest-even narrowing `f64 -> f32`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IeeeBasicOps {
-    pub bit_list: u32,
+    pub bit_list: u32, // `BitList := BNil | B0 BitList | B1 BitList` for mantissa bit slices.
     pub bit_nil: u32,
     pub bit_0: u32,
     pub bit_1: u32,
     pub bit_list_rec: u32,
-    pub count: u32,
+    pub count: u32, // Unary counter inductive used for bounded bit-slice splits/padding.
     pub count_z: u32,
     pub count_s: u32,
     pub count_rec: u32,
-    pub split_bits_ty: u32,
+    pub split_bits_ty: u32, // Result of splitting a `BinPos` at a fixed low-bit count.
     pub split_small: u32,
     pub split_full: u32,
     pub split_bits_rec: u32,
@@ -73,17 +87,17 @@ pub struct IeeeNarrowWidenLaw {
 /// rounding directions (`RNE`, `RTZ`, `RTP`, `RTN`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IeeeArithOps {
-    pub fmt_ty: u32,
+    pub fmt_ty: u32, // `IeeeFmt := Fmt32 | Fmt64`.
     pub fmt_32: u32,
     pub fmt_64: u32,
     pub fmt_rec: u32,
-    pub dir_ty: u32,
+    pub dir_ty: u32, // `RoundDir := RNE | RTZ | RTP | RTN`.
     pub dir_rne: u32,
     pub dir_rtz: u32,
     pub dir_rtp: u32,
     pub dir_rtn: u32,
     pub dir_rec: u32,
-    pub dec_ty: u32,
+    pub dec_ty: u32, // Decoded finite dyadic `(sign, mantissa, exponent)`.
     pub dec_mk: u32,
     pub dec_rec: u32,
     pub ieee_decode: u32,
@@ -102,16 +116,16 @@ pub struct IeeeArithOps {
 /// lemmas (`ieee_div_fin_eq`, `ieee_sqrt_fin_eq`) that check in pure binary `Refl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IeeeDivSqrtOps {
-    pub div_num: u32,
-    pub div_den: u32,
-    pub div_exp: u32,
-    pub sqrt_rad: u32,
-    pub sqrt_exp: u32,
-    pub ieee_div_from_qr: u32,
+    pub div_num: u32, // Scaled positive dividend numerator for binary32/binary64 division.
+    pub div_den: u32, // Scaled positive divisor denominator.
+    pub div_exp: u32, // Target dyadic exponent of the rounded quotient.
+    pub sqrt_rad: u32, // Scaled positive radicand for `ieee_sqrt`.
+    pub sqrt_exp: u32, // Target dyadic exponent of the rounded square root.
+    pub ieee_div_from_qr: u32, // Rounds an already-computed `(q, r)` witness into `IeeeMeaning`.
     pub ieee_div: u32,
-    pub ieee_div_fin_eq: u32,
+    pub ieee_div_fin_eq: u32, // Pure-binary `Refl` witness-verification lemma for finite `ieee_div`.
     pub ieee_sqrt: u32,
-    pub ieee_sqrt_fin_eq: u32,
+    pub ieee_sqrt_fin_eq: u32, // Pure-binary `Refl` witness-verification lemma for finite `ieee_sqrt`.
 }
 
 fn count_lit(b: &Builder<'_>, cz: u32, cs: u32, n: u32) -> TermHandle {

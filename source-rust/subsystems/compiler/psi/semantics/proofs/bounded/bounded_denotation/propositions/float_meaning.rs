@@ -1,3 +1,5 @@
+// Proof-producing e-graph and closed-operation kernel witnesses for float meaning normalization.
+
 use std::collections::VecDeque;
 use std::hash::BuildHasher;
 
@@ -81,43 +83,33 @@ struct ProofEdge {
 
 const NO_LIST_NODE: u32 = u32::MAX;
 
-/// Proof-producing congruence closure for `ProofRule::FloatMeaningNormalization`.
-///
-/// Mirrors the exact normalization rules checked by
-/// `check_float_meaning_normalization`, while retaining every raw node's exact
-/// kernel `TermHandle` and an acyclic timestamped proof forest so every merged
-/// pair extracts a checked `mathematical-kernel` identity term with zero
-/// `rule_instance` or `CoreLaw` assumptions.
+// Proof-producing congruence closure for `ProofRule::FloatMeaningNormalization`.
+//
+// We mirror the exact normalization rules checked by
+// `check_float_meaning_normalization`, while retaining every raw node's exact
+// kernel `TermHandle` and an acyclic timestamped proof forest so every merged
+// pair extracts a checked `mathematical-kernel` identity term with zero
+// `rule_instance` or `CoreLaw` assumptions.
 struct FloatMeaningEGraph {
     values: Vec<RawValue>,
     terms: Vec<TermHandle>,
-    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
-    /// keyed by `self.values[id]`. Replaces `BTreeMap<RawValue, usize>` with
-    /// zero duplicate key storage.
-    raw_buckets: Vec<u32>,
+    raw_buckets: Vec<u32>, // Power-of-two open-addressed table storing `id + 1` (0 = empty), keyed by `values[id]`.
     parents: Vec<usize>,
     sizes: Vec<usize>,
-    /// Flat intrusive singly-linked user lists per e-class root (mirrors
-    /// `propositions_float_meaning.omg::UserNode`), eliminating per-node Vecs.
-    user_head: Vec<u32>,
+    user_head: Vec<u32>, // Intrusive singly-linked user list per e-class root (`NO_LIST_NODE` = empty).
     user_tail: Vec<u32>,
     user_nodes: Vec<(usize, u32)>,
-    literals: Vec<Option<(IeeeFloatValue, usize)>>,
-    represented: Vec<bool>,
-    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
-    /// keyed by `self.active_keys[id]`. Replaces `BTreeMap<CanonAppKey, usize>`
-    /// with zero duplicate key storage and backward-shift deletion.
-    key_buckets: Vec<u32>,
+    literals: Vec<Option<(IeeeFloatValue, usize)>>, // Canonical literal value and its node id per e-class root.
+    represented: Vec<bool>, // True once the class contains a literal or source projection in its format.
+    key_buckets: Vec<u32>, // Power-of-two open-addressed table storing `id + 1` (0 = empty), with backward-shift deletion.
     key_count: usize,
     active_keys: Vec<Option<CanonAppKey>>,
     pending: VecDeque<usize>,
     queued: Vec<bool>,
-    proof_edges: Vec<ProofEdge>,
-    /// Flat intrusive proof-forest adjacency lists (mirrors
-    /// `propositions_float_meaning.omg::AdjNode`), eliminating per-node Vecs.
-    adj_head: Vec<u32>,
+    proof_edges: Vec<ProofEdge>, // Append-only merge log; edge indices act as timestamps to keep proof extraction acyclic.
+    adj_head: Vec<u32>, // Intrusive proof-forest adjacency list per node (`NO_LIST_NODE` = empty).
     adj_nodes: Vec<(usize, usize, u32)>,
-    edge_proofs: Vec<Option<TermHandle>>,
+    edge_proofs: Vec<Option<TermHandle>>, // Memoized kernel evidence per proof edge index.
     convert: FloatSemanticContractIdentity,
     multiply_then_add: FloatSemanticContractIdentity,
     multiply: FloatSemanticContractIdentity,
@@ -1340,6 +1332,8 @@ impl Denotation {
             IeeeFloatFormat::Binary64 => ia.fmt_64,
         });
         let direction_constant = self.constant(rounding_direction.decl(ia));
+        // Precision + 1 guard bit (24 + 1 for binary32, 53 + 1 for binary64) ensures
+        // the integer quotient holds enough bits for IEEE rounding with the remainder as sticky.
         let base_shift = match format {
             IeeeFloatFormat::Binary32 => 25u32,
             IeeeFloatFormat::Binary64 => 54u32,
@@ -1445,6 +1439,8 @@ impl Denotation {
             IeeeFloatFormat::Binary64 => ia.fmt_64,
         });
         let direction_constant = self.constant(rounding_direction.decl(ia));
+        // 2 * (precision + 1) bits so `isqrt(radicand)` produces precision + 1 bits,
+        // and parity alignment keeps `(operand.exp - significand_shift)` even for exact halving.
         let target_bit_length = match format {
             IeeeFloatFormat::Binary32 => 50u32,
             IeeeFloatFormat::Binary64 => 108u32,

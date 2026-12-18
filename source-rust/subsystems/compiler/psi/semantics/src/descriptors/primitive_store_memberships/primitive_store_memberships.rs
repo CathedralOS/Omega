@@ -1,3 +1,21 @@
+// We judge how structural domain memberships constrain primitive stores and
+// reads. `IntrinsicMemberships` precomputes a sorted table mapping each closed,
+// self-contained scalar domain to every evidence-bearing `StructuralFieldType`
+// restriction declared in the view that entails it, turning admission queries
+// into binary searches. `primitive_store_restriction` and
+// `primitive_store_byte_predicates` combine declared projection restrictions,
+// whole-scalar domain refinements (`scalar.rs`), and enclosing `[u8; N]` byte
+// predicates (`AsciiOnly` / `NoNul` -> `BoundedInteger`), skipping expiring
+// pure-predicate input qualifications and leaving clause-only aggregate domains
+// to invariant windows. `primitive_store_preserves_scalar_memberships` and
+// `primitive_scalar_memberships` bridge structural domains with
+// `ScalarQualificationCatalog` sets.
+//
+// This module checks only declared restrictions and single-store local bounds;
+// it never proves that a runtime value satisfies a predicate or checks
+// multi-field invariant-window restoration (the lowered-form checker enforces
+// both at store and use sites).
+
 pub(crate) mod scalar;
 pub use scalar::lift_scalar_predicate_to_primitive_place;
 
@@ -32,14 +50,14 @@ use terminal_psi::{
 /// entailment again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrinsicMemberships {
-    domains: Vec<IntrinsicDomain>,
+    domains: Vec<IntrinsicDomain>, // Sorted by `id`; duplicate domain IDs in the input view are excluded.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IntrinsicDomain {
     id: StructuralDomainId,
     carrier: StructuralTypeId,
-    entailed_by: Vec<StructuralFieldType>,
+    entailed_by: Vec<StructuralFieldType>, // Sorted unique declared restrictions that entail `id`.
 }
 
 impl IntrinsicMemberships {
@@ -495,8 +513,8 @@ pub fn primitive_scalar_memberships<'types, 'domain>(
 }
 
 enum InputPredicateStatus<'domain> {
-    Expired,
-    Active(Option<(StructuralTypeId, &'domain StructuralDomainDeclaration)>),
+    Expired, // Pure-predicate `additional_input` qualification that a write is allowed to drop.
+    Active(Option<(StructuralTypeId, &'domain StructuralDomainDeclaration)>), // Still governs the write; carries already-resolved `(carrier, domain)` when checked.
 }
 
 fn resolve_expiring_input_predicate<'types, 'domain>(

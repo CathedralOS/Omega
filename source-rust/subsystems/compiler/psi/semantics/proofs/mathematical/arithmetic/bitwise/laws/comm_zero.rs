@@ -1,3 +1,6 @@
+// Emits commutativity, zero identities, `pow2` step helpers, and the eight 1-bit
+// `int_double`/`int_odd` step laws for `int_and` and `int_or` (`CommZeroLaws`).
+
 use super::nat_bits::NatBitLemmas;
 use super::*;
 
@@ -14,7 +17,7 @@ pub(super) struct CommZeroLaws {
     pub(super) int_pow2_step: u32,
     pub(super) int_mul_pow2_zero: u32,
     pub(super) int_mul_pow2_step: u32,
-    pub(super) int_and_double_double: u32,
+    pub(super) int_and_double_double: u32, // 1-bit step laws for binary numeral evaluation.
     pub(super) int_and_double_odd: u32,
     pub(super) int_and_odd_double: u32,
     pub(super) int_and_odd_odd: u32,

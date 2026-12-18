@@ -1,3 +1,5 @@
+// Checked declaration signatures, inductive/constructor/recursor tables, and assumption-closure walks for the mathematical proof kernel.
+
 use std::sync::Arc;
 
 use super::conversion::Budget;
@@ -26,9 +28,9 @@ pub enum DeclarationKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, record_storage::Record)]
 pub struct Declaration {
-    pub level_arity: u32,
+    pub level_arity: u32, // Number of universe parameters bound across `ty` and `body`.
     pub ty: TermHandle,
-    pub body: Option<TermHandle>,
+    pub body: Option<TermHandle>, // `None` for assumptions, inductives, constructors, and recursors.
     pub kind: DeclarationKind,
 }
 
@@ -114,12 +116,12 @@ impl Declaration {
 
 #[derive(Clone, Debug, Default)]
 pub struct Signature {
-    base: Option<Arc<Vec<Declaration>>>,
-    base_len: usize,
-    declarations: Arc<Vec<Declaration>>,
-    constructors: Arc<Vec<(u32, ConstructorInfo)>>,
-    recursors: Arc<Vec<(u32, RecursorInfo)>>,
-    checked: bool,
+    base: Option<Arc<Vec<Declaration>>>, // Shared immutable prefix for delta forks; `None` on flat signatures.
+    base_len: usize, // Cached prefix length (0 when flat) so local lookups avoid touching `base`.
+    declarations: Arc<Vec<Declaration>>, // Flat declarations, or the local tail appended after `base_len`.
+    constructors: Arc<Vec<(u32, ConstructorInfo)>>, // Sorted by declaration index for binary search.
+    recursors: Arc<Vec<(u32, RecursorInfo)>>, // Sorted by declaration index for binary search.
+    checked: bool, // True once every declaration in `base` and `declarations` has passed kernel checking.
 }
 
 impl Signature {
@@ -261,6 +263,8 @@ impl Signature {
     }
 }
 
+// Check the two endpoints before binary-searching: most registrations append
+// monotonically at the tail, and out-of-range probes short-circuit in two comparisons.
 #[inline]
 fn lookup_sorted_entry<T>(entries: &[(u32, T)], index: u32) -> Option<&T> {
     let &(first, _) = entries.first()?;
@@ -622,6 +626,7 @@ fn walk_assumption_closure(
                        visited_decls: &mut Vec<u64>,
                        decl_stack: &mut Vec<u32>| {
         while let Some(term) = term_stack.pop() {
+            // Skip subtrees whose binding summary proves they contain no constants.
             if arena.has_constants(term) == Some(false) {
                 continue;
             }

@@ -1,3 +1,5 @@
+// Captures, joins, queries, and installs return-value sum-case facts (`ResultCases`) across a machine's normal exits.
+
 use super::*;
 
 #[cfg(test)]
@@ -6,9 +8,9 @@ use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 
 #[derive(Clone, Default)]
 pub(crate) struct ResultCases {
-    root_type: Option<StructuralTypeId>,
-    facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)>,
-    zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)>,
+    root_type: Option<StructuralTypeId>, // `None` when return roots are absent or disagree across exits; grants no case evidence.
+    facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)>, // Sorted, unique relative paths from the returned root for binary search and linear merge.
+    zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)>, // Sorted, unique relative paths of zero-initialized subtrees surviving to return.
 }
 
 impl ResultCases {

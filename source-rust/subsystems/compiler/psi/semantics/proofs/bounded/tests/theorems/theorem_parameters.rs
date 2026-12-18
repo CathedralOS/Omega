@@ -1,3 +1,6 @@
+// Integration tests for bounded theorem parameter telescopes, carrier bounds,
+// hypotheses, address subjects, and IEEE float order chains.
+
 use proof_admission::{
     BoundedTheoremError, Budget, Context, PrimitiveJudgment, ProofNode, ProofRule, Signature, Term,
     denote_bounded_implication_type, infer_sort, verify_bounded_theorem,

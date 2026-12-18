@@ -18,8 +18,8 @@ pub(crate) struct PermissionStates<'a> {
     rows: crate::module_analyses::DescriptorRowView<'a>,
     types: &'a [StructuralTypeDeclaration],
     owner: Option<&'a ModuleSummaries<'a>>,
-    machines: Vec<(MachineId, PermissionSlot)>,
-    remaining: AtomicUsize,
+    machines: Vec<(MachineId, PermissionSlot)>, // Sorted by `MachineId` for `unique_machine_row` lookup.
+    remaining: AtomicUsize, // Global flow-position budget (`BASE_POSITIONS + RESERVED_POSITIONS`) capping retained histories across workers.
 }
 
 #[derive(Default)]
@@ -113,7 +113,7 @@ impl RankLink {
 
 pub(crate) struct RankTable<'flow> {
     rows: &'flow [(DescriptorPosition, DescriptorFlowStep)],
-    links: Box<[RankLink]>,
+    links: Box<[RankLink]>, // Bijection between `rows` indices and DFS postorder ranks (higher rank = visited earlier in RPO).
     /// Per-block `[start..end)` slice bounds in `rows` when block IDs are dense.
     block_offsets: &'flow [u32],
 }
@@ -195,6 +195,8 @@ impl PendingRanks<'_> {
         self.active_words = self.active_words.max(word_index + 1);
     }
 
+    // Pop the highest pending rank so we drain the worklist in reverse postorder
+    // (acyclic predecessors before their joins), using `leading_zeros` for O(1) bit scan.
     #[inline]
     fn pop_last(&mut self) -> Option<(usize, bool)> {
         while self.active_words != 0 {
@@ -1566,10 +1568,13 @@ fn hash_pruned_edge_key(key: (DescriptorPosition, usize)) -> u64 {
     arena::BuildIndexHasher.hash_one(key)
 }
 
+// Small-table map from pruned `(position, successor_ordinal)` edges to their incoming
+// state; scans `entries` linearly up to `PRUNED_EDGE_INLINE_LIMIT` before building an
+// open-addressed index in `slots` (rehashed above 70% load).
 #[derive(Default)]
 struct PrunedEdgeTable {
-    entries: Vec<((DescriptorPosition, usize), State)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<((DescriptorPosition, usize), State)>, // Insertion-ordered storage; index into this Vec is stored in `slots`.
+    slots: Option<Box<[u32]>>, // Power-of-two linear-probing index into `entries` (`EMPTY_SLOT` = vacant).
 }
 
 impl PrunedEdgeTable {

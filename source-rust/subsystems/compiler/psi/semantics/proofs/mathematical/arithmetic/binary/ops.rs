@@ -1,3 +1,6 @@
+// Emits the `Cmp3`, `BinPos`, and `BinInt` inductives together with their O(bits)
+// negation and comparison operators (`BinaryOps`).
+
 use super::*;
 
 /// Emit `Cmp3`, `BinPos`, `BinInt`, and their O(bits) comparison operators.

@@ -1,6 +1,9 @@
+// Emits O(bits) binary arithmetic operations (`succ`, `pred`, paired-carry `add`,
+// paired-borrow `sub`, `mul`, shifts, and `pos_sub_add_cancel`) for `BinPos` and `BinInt`.
+
 use super::*;
 
-/// Emit O(bits) binary arithmetic operations (`succ`, `pred`, `add`, `sub`, `mul`, `div_rem`, `isqrt`).
+/// Emit O(bits) binary arithmetic operations (`succ`, `pred`, `add`, `sub`, `mul`, shifts).
 pub(in crate::arithmetic) fn emit_binary_arith_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

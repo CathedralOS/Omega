@@ -1,3 +1,27 @@
+// Correlated forbidden-root witness checker for signed fixed native integer
+// division: proves that an exact dividend and divisor defined as two affine
+// chains from the same signed machine-parameter root either avoid all forbidden
+// division roots (`divisor == 0`, or `divisor == -1` with `dividend == MIN`)
+// across the root's tight signature interval, or hit forbidden roots at every
+// integer in that interval (justifying `Proposition::Falsehood`).
+//
+// We replay each branch backward from `target` to `root` against the latest
+// non-stale equality axioms in `semantic_axioms[..definition_axiom_count]`,
+// require `dividend` axioms to strictly precede `divisor` axioms, scan
+// `semantic_axioms[definition_axiom_count..]` for the tightest lower/upper
+// literal bounds on `root`, solve the two linear root equations in `i128`, and
+// verify the witness conclusion against the forbidden-root count. When zero
+// forbidden roots fall in the interval,
+// `check_integer_correlated_forbidden_root_conversion` certifies the 3-way
+// safe-division disjunction (`divisor <= -2 || 1 <= divisor || (divisor <= -1 && MIN + 1 <= dividend)`).
+
+// Scope boundary: restricted to signed fixed native (8/16/32/64-bit) roots that
+// appear in `machine_parameter_values`, with non-constant exact affine branches
+// (`+`, `-`, `*`) and tight literal bounds on both sides. Unsigned carriers,
+// wrapping/saturating operations, and partially unsafe intervals are rejected.
+
+// Provenance: unit tests live in `tests.rs`.
+
 pub use terminal_psi::{
     CorrelatedAffineBranchWitness, CorrelatedAffineStepWitness,
     IntegerCorrelatedForbiddenRootWitness,
@@ -13,20 +37,20 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedIntegerCorrelatedForbiddenRoots {
-    integer_type: IntegerType,
-    root: ScalarTerm,
-    dividend: ScalarTerm,
-    divisor: ScalarTerm,
-    dividend_coefficient: i128,
-    dividend_offset: i128,
-    divisor_coefficient: i128,
-    divisor_offset: i128,
-    lower_bound_axiom: usize,
-    upper_bound_axiom: usize,
-    interval: (i128, i128),
-    forbidden_roots: [i128; 2],
-    forbidden_root_count: u8,
-    conclusion: Proposition,
+    integer_type: IntegerType, // Signed fixed native carrier shared by `root`, `dividend`, and `divisor`.
+    root: ScalarTerm, // Machine-parameter `ScalarTerm::Value` shared by both affine branches.
+    dividend: ScalarTerm, // Final value of the dividend branch.
+    divisor: ScalarTerm, // Final value of the divisor branch.
+    dividend_coefficient: i128, // Nonzero linear slope of `dividend` in `root`.
+    dividend_offset: i128, // Linear constant offset of `dividend` in `root`.
+    divisor_coefficient: i128, // Nonzero linear slope of `divisor` in `root`.
+    divisor_offset: i128, // Linear constant offset of `divisor` in `root`.
+    lower_bound_axiom: usize, // Index in `semantic_axioms` of the tightest lower bound on `root`.
+    upper_bound_axiom: usize, // Index in `semantic_axioms` of the tightest upper bound on `root`.
+    interval: (i128, i128), // Closed `[min, max]` interval established by those two bounds (`min <= max`).
+    forbidden_roots: [i128; 2], // Sorted distinct forbidden roots inside `interval`; only `..forbidden_root_count` is valid.
+    forbidden_root_count: u8,   // Number of active entries in `forbidden_roots` (0, 1, or 2).
+    conclusion: Proposition, // Either `lower && upper` (when 0 forbidden roots) or `Falsehood` (when every point is forbidden).
 }
 
 impl CheckedIntegerCorrelatedForbiddenRoots {
@@ -97,11 +121,11 @@ fn insert_forbidden_root(roots: &mut [i128; 2], count: &mut u8, root: i128) {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CheckedBranch {
-    integer_type: IntegerType,
-    coefficient: i128,
-    offset: i128,
-    first_axiom: usize,
-    last_axiom: usize,
+    integer_type: IntegerType, // Signed fixed native carrier of the branch.
+    coefficient: i128,         // Composed linear slope from `root` to `target`.
+    offset: i128,              // Composed linear offset from `root` to `target`.
+    first_axiom: usize, // Earliest `definition_axiom` index in the branch (steps are strictly ascending).
+    last_axiom: usize,  // Latest `definition_axiom` index in the branch.
 }
 
 pub fn check_integer_correlated_forbidden_root_witness(
@@ -468,12 +492,12 @@ fn landed_literal(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SelectedBounds<'a> {
-    lower_axiom: usize,
-    upper_axiom: usize,
-    lower: &'a Proposition,
-    upper: &'a Proposition,
-    interval: (i128, i128),
-    carrier_minimum: i128,
+    lower_axiom: usize, // Index of the tightest `lit <= root` axiom strictly above `carrier_minimum`.
+    upper_axiom: usize, // Index of the tightest `root <= lit` axiom strictly below carrier maximum.
+    lower: &'a Proposition, // Reference to the selected lower-bound proposition.
+    upper: &'a Proposition, // Reference to the selected upper-bound proposition.
+    interval: (i128, i128), // Tightest closed `(min, max)` interval with `min <= max`.
+    carrier_minimum: i128, // Minimum representable value of the signed carrier (checked for `MIN / -1`).
 }
 
 fn selected_signature_bounds<'a>(

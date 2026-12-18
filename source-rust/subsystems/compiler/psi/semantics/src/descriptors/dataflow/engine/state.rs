@@ -84,7 +84,7 @@ impl IndependentRoots {
 pub(super) struct AliasIndex {
     /// Independent root storage classification. Dependent roots map to `Dependent`.
     pub(super) independent: IndependentRoots,
-    pub(super) indirect: Arc<Vec<DescriptorLocation>>,
+    pub(super) indirect: Arc<Vec<DescriptorLocation>>, // Sorted unique keys currently in `Slots::values` whose path may redirect through a borrow or opaque packet.
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -672,7 +672,7 @@ impl Slots {
 /// snapshots (`States`, `InvocationStates`, and `State::contents`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FlatSortedMap<K, V> {
-    entries: Vec<(K, V)>,
+    entries: Vec<(K, V)>, // Strictly sorted by `K` with unique keys; lookups binary search and ascending inserts append in O(1).
 }
 
 impl<K, V> Default for FlatSortedMap<K, V> {
@@ -818,14 +818,14 @@ pub(crate) type ContentsMap = FlatSortedMap<DescriptorContentsQuery, Value>;
 
 #[derive(Clone, Default, Eq)]
 pub(crate) struct State {
-    pub(crate) cases: Arc<super::super::case_flow::CurrentCases>,
-    pub(crate) slots: Arc<Slots>,
+    pub(crate) cases: Arc<super::super::case_flow::CurrentCases>, // Known sum tags, copy partitions, and symbolic zeroed subtrees at this point.
+    pub(crate) slots: Arc<Slots>, // Abstract origin sets for concrete descriptor slots (None = unknown/invalidated).
     /// Borrowed non-descriptor headers hold addresses independently of
     /// the values stored through them. Replacing a referent must not
     /// replace the header's captured backing with the replacement value.
     pub(crate) arrival_backing: Arc<Slots>,
-    pub(crate) contents: Arc<ContentsMap>,
-    pub(crate) contents_invalidated: bool,
+    pub(crate) contents: Arc<ContentsMap>, // Symbolic incoming-contents updates for caller parameters written through views/arrays.
+    pub(crate) contents_invalidated: bool, // Monotone poison flag set when an unresolved or frozen write prevents exact contents tracking.
 }
 
 impl PartialEq for State {

@@ -1,3 +1,6 @@
+// Verifies that observed storage locations and captured SSA scalars remain
+// unmodified along every feasible control-flow path from producer or entry to use.
+
 use super::{
     DescriptorAnalysis, DescriptorContentsQuery, DescriptorMachine, DescriptorPayloadTarget,
     FlatIdMap, descriptor_machine,
@@ -27,12 +30,12 @@ pub(crate) enum ScalarCaptureFailure {
 }
 
 pub(crate) struct ScalarCaptureAnalysis {
-    coordinates: Vec<DescriptorPosition>,
-    entry: usize,
-    steps: Vec<ScalarCaptureStep>,
-    versions: Vec<Option<bool>>,
-    queued: Vec<bool>,
-    pending: VecDeque<usize>,
+    coordinates: Vec<DescriptorPosition>, // Sorted positions; indices are the dense node IDs for `steps` and buffers.
+    entry: usize,                         // Dense index of the machine's entry position.
+    steps: Vec<ScalarCaptureStep>,        // Parallel to `coordinates`.
+    versions: Vec<Option<bool>>, // Reusable per-solve must-analysis lattice (`None` = unvisited).
+    queued: Vec<bool>, // Reusable worklist membership flags preventing duplicate enqueues.
+    pending: VecDeque<usize>, // Reusable BFS worklist cleared at the start of each `solve`.
 }
 
 impl ScalarCaptureAnalysis {
@@ -153,8 +156,8 @@ impl ScalarCaptureAnalysis {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProducedPayloadVersion {
-    pub producer: DescriptorPosition,
-    pub payload: DescriptorLocation,
+    pub producer: DescriptorPosition, // Unique local whole-value producer step for `payload.root`.
+    pub payload: DescriptorLocation, // Unmodified whole-value storage home observed at the query point.
 }
 
 pub fn unchanged_payload_producer(
@@ -397,9 +400,9 @@ pub(crate) fn require_unchanged_entry_storage_with_incoming(
 
 #[derive(Clone, Copy)]
 enum VersionStart {
-    Entry,
-    Before(DescriptorPosition),
-    Completed(DescriptorPosition),
+    Entry, // Alive before the entry instruction (so a write at entry invalidates it).
+    Before(DescriptorPosition), // Alive before `position` executes (so a write by `position` itself invalidates it).
+    Completed(DescriptorPosition), // Becomes alive only after `position` completes.
 }
 
 fn require_unchanged_from(
@@ -630,6 +633,10 @@ pub(crate) fn require_completed_scalar_capture(
     }
 }
 
+// Forward must-analysis over the predecessor-filtered edge mask: every feasible
+// path from `entry` to `observation_index` must carry `true` (via `old && arrival`)
+// with no intervening write or edge parameter replacement. `writes` memoizes
+// `modifies` per node so worklist revisits do not repeat alias queries.
 fn version_flow_from_dense(
     flow: &FlatIdMap<DescriptorPosition, DescriptorFlowStep>,
     incoming: &super::payload_reachability::IncomingFlow,

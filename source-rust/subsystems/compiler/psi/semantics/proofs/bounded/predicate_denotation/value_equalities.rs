@@ -1,3 +1,5 @@
+// Indexed value-equality tables and copy-on-write cycle-checked substitution for `predicate_denotation`.
+
 use arena::BuildIndexHasher;
 use semantic_vocabulary::{
     IntegerMathTerm, Proposition, ScalarReadProjection, ScalarTerm, ScalarType, ValueId,
@@ -10,8 +12,8 @@ use super::{Budget, PredicateDenotationError};
 const HASH_INDEX_THRESHOLD: usize = 8;
 const DENSE_VALUE_ID_LIMIT: usize = 4096;
 const DENSE_VALUE_THRESHOLD: usize = 4;
-const EMPTY_VALUE_SLOT: u32 = u32::MAX;
-const MULTI_VALUE_SLOT: u32 = u32::MAX - 1;
+const EMPTY_VALUE_SLOT: u32 = u32::MAX; // :ValueDenseFallback
+const MULTI_VALUE_SLOT: u32 = u32::MAX - 1; // :ValueDenseFallback
 
 #[inline]
 fn hash_scalar_term(term: &ScalarTerm) -> u64 {
@@ -25,8 +27,8 @@ fn hash_scalar_term(term: &ScalarTerm) -> u64 {
 /// populated, resolves subjects in O(1) against caller-owned storage.
 #[derive(Default)]
 struct ScalarTermIndex {
-    entries: Vec<(u64, usize)>,
-    buckets: Vec<u32>,
+    entries: Vec<(u64, usize)>, // `(hash, def_pos)` pairs; `buckets` stores 1-based indices into this vec.
+    buckets: Vec<u32>, // Power-of-two linear-probing table; 0 means empty, >=1 means `entries[v - 1]`.
 }
 
 impl ScalarTermIndex {
@@ -106,25 +108,32 @@ pub(super) trait EqualityLookup {
     fn lookup(&self, original: &ScalarTerm) -> Option<(usize, &ScalarTerm)>;
 }
 
+// :ValueDenseFallback
+// `value_dense` maps small `ValueId`s (< `DENSE_VALUE_ID_LIMIT`) directly to a definition
+// position in O(1). A slot holds `EMPTY_VALUE_SLOT` when unseen, a position when unique, or
+// `MULTI_VALUE_SLOT` if multiple definitions share the same raw `ValueId` (e.g., distinct
+// types). Whenever a slot hits `MULTI_VALUE_SLOT` or an ID exceeds `DENSE_VALUE_ID_LIMIT`,
+// we set `needs_sorted_value_defs` and sort `value_defs` in `finish()` so lookups fall back
+// to `find_value_def_start`.
 pub(super) struct ValueEqualities<'input> {
     definitions: Vec<(&'input ScalarTerm, &'input ScalarTerm)>,
-    value_defs: Vec<(ValueId, usize)>,
-    value_dense: Vec<u32>,
-    needs_sorted_value_defs: bool,
-    other_defs: Vec<usize>,
-    other_index: ScalarTermIndex,
+    value_defs: Vec<(ValueId, usize)>, // `(id, pos)` into `definitions`; sorted iff `needs_sorted_value_defs`.
+    value_dense: Vec<u32>, // :ValueDenseFallback; stays empty below `DENSE_VALUE_THRESHOLD`.
+    needs_sorted_value_defs: bool, // :ValueDenseFallback
+    other_defs: Vec<usize>, // Positions of non-`Value` subjects in `definitions`.
+    other_index: ScalarTermIndex, // Activated once `other_defs.len() >= HASH_INDEX_THRESHOLD`.
 }
 
 /// Owned, pre-indexed equation table for callers that reuse a fixed set of
 /// checked equations across many queries without re-validating or re-indexing.
 pub(super) struct OwnedValueEqualities {
-    equations: Box<[Proposition]>,
-    def_eq_indices: Box<[usize]>,
-    value_defs: Box<[(ValueId, usize)]>,
-    value_dense: Box<[u32]>,
-    needs_sorted_value_defs: bool,
-    other_defs: Box<[usize]>,
-    other_index: ScalarTermIndex,
+    equations: Box<[Proposition]>, // Caller's checked `Equal(subject, rhs)` propositions.
+    def_eq_indices: Box<[usize]>,  // Maps dense definition `pos` -> index in `equations`.
+    value_defs: Box<[(ValueId, usize)]>, // `(id, pos)` into `def_eq_indices`; sorted iff `needs_sorted_value_defs`.
+    value_dense: Box<[u32]>,             // :ValueDenseFallback
+    needs_sorted_value_defs: bool,       // :ValueDenseFallback
+    other_defs: Box<[usize]>,            // Positions of non-`Value` subjects in `def_eq_indices`.
+    other_index: ScalarTermIndex, // Activated once `other_defs.len() >= HASH_INDEX_THRESHOLD`.
 }
 
 #[inline]
@@ -315,6 +324,8 @@ fn find_value_def_start(value_defs: &[(ValueId, usize)], id: ValueId) -> Option<
     if id > last {
         return None;
     }
+    // Fast probe: when `ValueId`s are dense and contiguous starting at `first`,
+    // `id - first` lands directly on the first matching entry without binary search.
     if let Ok(delta) = usize::try_from(id.get() - first.get())
         && delta < value_defs.len()
         && value_defs[delta].0 == id
@@ -583,10 +594,13 @@ impl EqualityLookup for ValueEqualities<'_> {
 
 const INLINE_ACTIVE_DEFS: usize = 8;
 
+// Cycle-detection stack of currently expanding definition positions. Most substitution
+// chains are shallow (<= 8), so we keep the active set inline on the stack and only
+// spill to `overflow` for deeper chains.
 struct ActiveDefinitions {
     inline: [usize; INLINE_ACTIVE_DEFS],
-    inline_len: usize,
-    overflow: Vec<usize>,
+    inline_len: usize,    // Number of valid entries in `inline[..inline_len]`.
+    overflow: Vec<usize>, // Used only once `inline` is full; popped before `inline`.
 }
 
 impl ActiveDefinitions {

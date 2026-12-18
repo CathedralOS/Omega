@@ -1,3 +1,5 @@
+// Continuation handlers resuming typing, elimination, and checking frames once a subterm's type has been inferred.
+
 //! Continuation frames that consume an inferred term type in `drive_in_context`.
 
 use super::operations::StepOutcome;

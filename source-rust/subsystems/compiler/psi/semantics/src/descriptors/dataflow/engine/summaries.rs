@@ -4,20 +4,20 @@ use super::*;
 
 #[derive(Clone)]
 pub(crate) struct Summary {
-    pub(crate) result: ResultObservations,
-    pub(crate) result_cases: super::super::case_flow::ResultCases,
-    pub(crate) effects: EffectObservations,
-    pub(crate) invalidates_contents: bool,
-    pub(crate) storage_frame: StorageFrame,
+    pub(crate) result: ResultObservations, // Returned descriptor slots, opaque value packets, and unresolved paths (or no normal exit).
+    pub(crate) result_cases: super::super::case_flow::ResultCases, // Sum/mixed case facts guaranteed on the returned value across all normal exits.
+    pub(crate) effects: EffectObservations, // Parameter-slot side effects (or incomplete/unobserved write ceiling).
+    pub(crate) invalidates_contents: bool, // True if any normal exit saw an unresolved write that invalidates indirect contents.
+    pub(crate) storage_frame: StorageFrame, // Lazily populated write-frame and semantic-access coordinates (`Arc`-shared across clones).
 }
 
 /// One unknown observation on any return is enough to withhold a slot's
 /// backing. Positions stay in inventory order until all returns are checked.
 #[derive(Default)]
 struct UnknownResultSlots {
-    first: u64,
-    additional: Box<[u64]>,
-    count: usize,
+    first: u64,             // Inline bitset for result slot positions 0..64.
+    additional: Box<[u64]>, // Overflow words allocated only when a marked slot index is >= 64.
+    count: usize, // Exact number of marked bits so `separate` can pre-size its output Vec.
 }
 
 impl UnknownResultSlots {
@@ -1434,9 +1434,11 @@ fn hash_written_effect_key(parameter: usize, steps: &[DescriptorContentsStep]) -
 
 const EMPTY_SLOT: u32 = u32::MAX;
 
+// Open-addressed linear-probing index over `written` effect rows when a machine
+// accumulates more than 16 parameter writes, avoiding O(N^2) scans during exit merges.
 struct WrittenEffectSlots {
-    hashes: Vec<u64>,
-    slots: Box<[u32]>,
+    hashes: Vec<u64>, // Cached hash per `written` row so `grow()` rehashes without recomputing step hashes.
+    slots: Box<[u32]>, // Power-of-two table mapping hashed buckets to `written` indices (`EMPTY_SLOT` = vacant; grows at 75% load).
 }
 
 impl WrittenEffectSlots {

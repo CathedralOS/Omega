@@ -1,21 +1,23 @@
+// Emits generic BitList, Count, and SplitBits lemmas used by the IEEE-754 narrow-widen roundtrip proof.
+
 use super::*;
 
 pub(super) struct BitlistLemmas {
-    pub(super) bitlist_len: u32,
-    pub(super) bitlist_append: u32,
-    pub(super) split_bits_prepend_exact: u32,
-    pub(super) bitlist_zeros: u32,
-    pub(super) count_add: u32,
-    pub(super) split_bits_prepend_zeros_full: u32,
-    pub(super) prepend_bits_zeros_append: u32,
-    pub(super) split_bitlist_zeros: u32,
-    pub(super) strip_msb_spec: u32,
-    pub(super) count_lt: u32,
-    pub(super) strip_len: u32,
-    pub(super) split_bits_spec: u32,
-    pub(super) pad_to_bits_len: u32,
-    pub(super) bitlist_to_bin_pad: u32,
-    pub(super) rem_info_zeros: u32,
+    pub(super) bitlist_len: u32,                   // BitList -> Count
+    pub(super) bitlist_append: u32,                // BitList -> BitList -> BitList
+    pub(super) split_bits_prepend_exact: u32, // split_bits (len lo) (prepend_bits lo hi) = SFull hi lo
+    pub(super) bitlist_zeros: u32,            // Count -> BitList of all B0
+    pub(super) count_add: u32,                // Count -> Count -> Count
+    pub(super) split_bits_prepend_zeros_full: u32, // lifts SFull across n prepended zero bits
+    pub(super) prepend_bits_zeros_append: u32, // prepend_bits (zeros n ++ lo) hi = prepend_zeros n (prepend_bits lo hi)
+    pub(super) split_bitlist_zeros: u32, // split_bitlist n (zeros n ++ lo) = MkSL (zeros n) lo
+    pub(super) strip_msb_spec: u32, // strip_msb q produces tail with len = c and prepend_bits tail 1 = q
+    pub(super) count_lt: u32,       // Count -> Count -> Two strict order
+    pub(super) strip_len: u32,      // BinPos -> Count (bit length minus 1)
+    pub(super) split_bits_spec: u32, // characterizes both SSmall and SFull branches of split_bits
+    pub(super) pad_to_bits_len: u32, // bitlist_len (pad_to_bits n q) = n
+    pub(super) bitlist_to_bin_pad: u32, // bitlist_to_bin (pad_to_bits n q) = BPos q when strip_len q < n
+    pub(super) rem_info_zeros: u32,     // bitlist_rem_info (bitlist_zeros n) = MkRI Zero Zero
 }
 
 pub(super) fn emit_bitlist_lemmas(
@@ -1966,30 +1968,8 @@ pub(super) fn emit_bitlist_lemmas(
         },
     )?;
 
-    // (k) `narrow_widen_mag : Π(mag : BinPos). Id NarrowRes (narrow_mag (widen_mag mag)) (NFin mag)`
-    //     Helper lemma for `narrow_norm` on `(exp32, zeros29 ++ frac23)` when `exp32 <= 254` (`mag32 != 0x7f80_0000`)!
-    //     Wait: `pos_eq (prepend_bits frac23 exp32) 0x7f80_0000 = Zero` whenever `exp32` is NOT `255`!
-    //     Even better: check `pos_eq` in `narrow_norm` ONLY on the round-up branch (`round_up == One`)!
-    //     WAIT A SECOND!! Look at `narrow_norm` above:
-    //     In `narrow_norm`, when `rem29` is all zeros, `round_up_pos` returns `mag32` UNCHANGED, AND
-    //     `mag32` CANNOT equal `0x7f80_0000` (since `exp32 <= 254`)!
-    //     If `narrow_norm` ONLY checks overflow (`pos_eq (pos_succ mag32) 0x7f80_0000`) inside the `round_up == One` branch,
-    //     then when `rem29 = zeros29` (`round_up == Zero`), `narrow_norm exp32 (zeros29 ++ frac23)` reduces
-    //     IMMEDIATELY to **`NFin (prepend_bits frac23 exp32)`** WITHOUT EVEN CALLING `pos_eq`!!
-    //     WHOA!! Let's check that! Can an unrounded normal Binary32 (`exp32 <= 254`) EVER be `0x7f80_0000` (`exp32 == 255`)?
-    //     NO!! ONLY rounding up (`pos_succ`) can turn `0x7f7f_ffff` into `0x7f80_0000`!!
-    //     Let's update `narrow_norm` right here — actually `narrow_norm` is already emitted above, so let's
-    //     keep the clean helper right in `narrow_norm` on our next edit, or check!
-    //     Wait: we can just edit `narrow_norm` right now before emitting `narrow_widen_mag`!
-    //     Actually we're writing the whole file in one go right now, so let's check `narrow_norm` above —
-    //     we haven't saved yet? No, we ARE writing the file right now! Let's rewrite `narrow_norm` above?
-    //     Let's define `narrow_norm_inline` or wait: we can just use `round_up_pos_or_inf` right here!
-    //     Wait: `narrow_mag` above already used `narrow_norm`! That's easy — after `write_file`, we'll make
-    //     that 5-line improvement to `narrow_norm` (check overflow only when rounding up!) so `narrow_widen_mag`
-    //     needs ZERO `pos_eq` inequality proofs!
-
-    // Helper: `narrow_norm_exact` (assuming `narrow_norm` checks overflow only on round-up):
-    // When `rem29 = zeros29`, `bitlist_rem_info zeros29 = MkRI Zero Zero` -> `up = Zero` -> `NFin (prepend_bits frac23 exp32)`!
+    // `narrow_norm` checks overflow only on the round-up branch, so `rem_info_zeros`
+    // lets `narrow_roundtrip` discharge normal magnitudes without any `pos_eq` proof.
     Some(BitlistLemmas {
         bitlist_len,
         bitlist_append,

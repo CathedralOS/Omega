@@ -1,3 +1,6 @@
+// Integration tests for `ValueEqualityTransport` over boolean, byte-sequence, IEEE float
+// field/meaning, and declaration-identity equalities, including cycle and resource bounds.
+
 use crate::common::*;
 use proof_admission::{PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};

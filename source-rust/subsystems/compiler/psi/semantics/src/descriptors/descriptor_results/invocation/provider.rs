@@ -1,10 +1,12 @@
+// Support for descriptor_results::invocation: verifies provider reference-output coverage and builds descriptor invocations for provider and standalone owned-activation prepare calls.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::BoundaryReferenceDestination;
 
 struct WritableSlot<'a> {
-    path: &'a [DescriptorPathSegment],
-    covered: bool,
+    path: &'a [DescriptorPathSegment], // Borrowed slot path within one structural parameter.
+    covered: bool, // Flipped once when a matching `reference_outputs` row consumes this slot.
 }
 
 // All locations for this parameter share a root. Keep only borrowed paths and
@@ -13,6 +15,8 @@ fn parameter_outputs_cover_slots(
     slots: &mut [WritableSlot<'_>],
     outputs: impl Iterator<Item = Option<DescriptorLocation>>,
 ) -> bool {
+    // Duplicate writable paths across the References and Views walks would make
+    // one-to-one output coverage ambiguous, so fail closed.
     if !slots.is_sorted_by(|left, right| left.path < right.path) {
         slots.sort_unstable_by_key(|slot| slot.path);
         if slots.windows(2).any(|pair| pair[0].path == pair[1].path) {

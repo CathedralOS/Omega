@@ -1,3 +1,5 @@
+// Continuation handlers resuming typing and elimination judgments after a conversion query completes.
+
 //! Continuation handling after a conversion check resolves in `drive_in_context`.
 
 use super::operations::StepOutcome;

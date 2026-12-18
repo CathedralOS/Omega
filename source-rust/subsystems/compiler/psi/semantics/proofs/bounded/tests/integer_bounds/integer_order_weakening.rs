@@ -1,3 +1,6 @@
+// Integration tests for `IntegerOrderWeakening` and `IntegerCastBound`, checking
+// carrier mismatches, cross-carrier mathematical weakening, and checked-theorem elaboration.
+
 use proof_admission::{ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::{
     IntegerSign, IntegerType, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,

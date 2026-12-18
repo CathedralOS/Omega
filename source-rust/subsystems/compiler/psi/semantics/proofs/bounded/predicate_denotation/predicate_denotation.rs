@@ -1,11 +1,24 @@
-/*
-    Checked denotation of boolean scalar predicate trees and value equalities
-    into propositions under explicit node and size budgets.
+// Checked denotation of boolean scalar predicate trees and value-equality chains into
+// canonical `Proposition`s under explicit node and depth budgets.
+//
+// Every entry point validates its inputs against `PropositionContext` and charges them
+// against a `Budget` before rewriting. `transport_denotation` runs in two copy-on-write
+// passes: first `value_equalities::proposition_cow` substitutes cited `subject == rhs`
+// definitions while guarding against cycles, then `normalize_cow` folds closed integer
+// literal comparisons, flattens/sorts/dedups `Conjunction` and `Disjunction`, expands
+// boolean equalities, and rewrites negated `ScalarIeeeFloatComparison` into its exact
+// logical complement kind. Callers that query many goals against one fixed equation
+// roster use `CheckedValueEquations` (borrowed) or `OwnedCheckedValueEquations` (owned)
+// so we validate and index the roster once and add its precomputed `cost` to each goal's
+// budget instead of re-walking the equations on every query.
 
-    We verify that claimed propositions match the exact denotation of scalar
-    predicate trees and value-equality substitutions without unbudgeted
-    traversal.
-*/
+// Scope boundary: we normalize predicate structure, but we never decide IEEE float
+// relations (even on literals like `+0 == -0` or `NaN == NaN`, where a boolean decision
+// would erase signed-zero or NaN semantics) and we never supply proof evidence for the
+// substituted equations. Callers still prove arrivals and cite equations explicitly.
+
+// Value-equality indexing and substitution live in `value_equalities.rs`; unit tests
+// live in `value_equality_tests.rs` and `ieee_tests.rs`.
 
 use semantic_vocabulary::{
     Proposition, PropositionContext, PropositionError, ScalarTerm, ScalarType,
@@ -57,9 +70,13 @@ fn checked_denotations<'input>(
 }
 
 pub struct CheckedPredicateDenotations<'input> {
+    // Original slices retained so `check_proof_evidence` can re-validate them against the
+    // caller's context before checking proof evidence on the denoted forms.
     original_goal: &'input Proposition,
     original_requirements: &'input [Proposition],
     original_semantic_axioms: &'input [Proposition],
+
+    // Denoted forms passed to `check_proof_evidence`.
     goal: Proposition,
     requirements: Vec<Proposition>,
     semantic_axioms: Vec<Proposition>,
@@ -139,7 +156,7 @@ pub fn check_predicate_denotations_with_value_equalities<'input>(
 pub struct CheckedValueEquations<'input> {
     context: &'input PropositionContext,
     equalities: value_equalities::ValueEqualities<'input>,
-    cost: Budget,
+    cost: Budget, // Precomputed budget charge of the entire roster, added to each query.
 }
 
 impl<'input> CheckedValueEquations<'input> {
@@ -186,7 +203,7 @@ impl<'input> CheckedValueEquations<'input> {
 /// re-validating, re-budgeting, or re-indexing those equations on every query.
 pub struct OwnedCheckedValueEquations {
     equalities: value_equalities::OwnedValueEqualities,
-    cost: Budget,
+    cost: Budget, // Precomputed budget charge of the owned roster, added to each query.
 }
 
 impl OwnedCheckedValueEquations {
@@ -357,6 +374,8 @@ fn normalize_cow<'a>(
             Ok((Cow::Borrowed(proposition), false))
         }
         Proposition::Equal(left, right) if left.scalar_type() == ScalarType::Boolean => {
+            // Fast path: two distinct, already-ordered non-literal boolean atoms are already
+            // canonical, so we skip constructing `boolean_equality`'s owned result.
             if boolean_atom(left)
                 && boolean_atom(right)
                 && !matches!(left, ScalarTerm::Boolean(_))
@@ -384,6 +403,8 @@ fn normalize_cow<'a>(
             let conjunction = matches!(proposition, Proposition::Conjunction(_));
             let mut any_changed = false;
             let mut owned: Option<Vec<Proposition>> = None;
+            // Track whether children are already flat, strictly sorted, and free of
+            // Truth/Falsehood so canonical connectives return `Cow::Borrowed` without cloning.
             let mut already_canonical = children.len() >= 2;
             for (i, child) in children.iter().enumerate() {
                 let (c, child_changed) = normalize_cow(child, budget, depth + 1)?;

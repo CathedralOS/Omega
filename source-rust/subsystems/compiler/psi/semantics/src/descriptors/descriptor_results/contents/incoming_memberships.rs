@@ -1,3 +1,5 @@
+// Support for descriptor_results::contents: selects and intersects payload membership contracts across element-view and fixed-array element steps.
+
 use super::*;
 
 fn intersect_sorted<T: Ord>(left: &mut Vec<T>, right: &[T]) {
@@ -98,6 +100,9 @@ pub(crate) fn select(
                     }
                 }
             }
+            // Empty arrays have no elements to select, and arrays above 4096
+            // elements with fixed-index qualifications refuse enumeration so
+            // huge arrays cannot blow up per-index intersection.
             if length == 0 || (length > 4096 && has_fixed_index) {
                 return None;
             }

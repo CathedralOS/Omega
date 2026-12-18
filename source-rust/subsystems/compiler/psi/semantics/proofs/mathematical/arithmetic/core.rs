@@ -1,3 +1,7 @@
+// Emits the `Nat` and `Int` (`NonNeg Nat | NegSucc Nat`) inductives, core arithmetic
+// operations (`add`, `sub`, `mul`, `double`, `odd`), and witness-carrying `int_le`/`int_lt`
+// order types (`IntegerCore`).
+
 use super::*;
 
 pub(super) fn emit_core(

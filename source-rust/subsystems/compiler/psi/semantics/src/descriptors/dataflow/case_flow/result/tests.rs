@@ -1,3 +1,5 @@
+// Unit tests for `ResultCases` capture/join/install, indexed case subjects, private-tag preservation, and zeroed array case survival.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{DescriptorFlowEdge, DescriptorFlowStep};
 use semantic_vocabulary::{BlockId, OperationId};

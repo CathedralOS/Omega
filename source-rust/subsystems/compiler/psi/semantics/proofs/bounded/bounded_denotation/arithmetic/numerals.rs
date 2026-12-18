@@ -1,3 +1,7 @@
+// Declares and adopts signed binary numerals (`zero`, `double`, `odd`,
+// `negate`), proves literal orderings and powers of two, and derives
+// discreteness and cached numeral arithmetic equations.
+
 use super::*;
 use crate::bounded_denotation::vocabulary::fixed_magnitude;
 

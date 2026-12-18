@@ -1,3 +1,5 @@
+// Unit tests verifying iterative assumption-closure traversal on deep telescopes and signature-isolated shared term DAGs.
+
 use super::{constant, default_budget, pi, two, type_sort};
 use crate::{
     Declaration, MathematicalProofEvidence, Term, TermArena, check_signature,

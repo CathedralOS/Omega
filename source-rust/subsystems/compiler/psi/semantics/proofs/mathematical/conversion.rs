@@ -1,3 +1,5 @@
+// Implements budgeted weak-head normalization and delegates typed definitional conversion for the kernel.
+
 use super::signature::Signature;
 use super::substitution::{instantiate_levels, substitute};
 use super::term::{Level, Term, TermArena, TermHandle};
@@ -6,9 +8,9 @@ use super::typing::{Context, CoreError};
 const INLINE_LEVELS: usize = 4;
 
 pub(crate) struct InlineLevels {
-    inline: [Level; INLINE_LEVELS],
-    len: usize,
-    spill: Vec<Level>,
+    inline: [Level; INLINE_LEVELS], // stack-allocated fast path for <= 4 universe levels
+    len: usize,                     // valid prefix of `inline` when `spill` is empty
+    spill: Vec<Level>,              // non-empty iff the slice exceeded `INLINE_LEVELS`
 }
 
 impl InlineLevels {
@@ -68,7 +70,7 @@ macro_rules! row {
 pub const DEFAULT_CONVERSION_STEPS: u32 = 262_144;
 
 pub struct Budget {
-    remaining_steps: u32,
+    remaining_steps: u32, // decremented on every delta, beta, projection, and iota step
 }
 
 impl Budget {
@@ -106,10 +108,12 @@ pub fn weak_head_normalize(
 
 const INLINE_FRAMES: usize = 16;
 
+// Small-buffer frame stack holding `(eliminator_node, focus_slot)` frames so
+// weak-head normalization runs iteratively without growing the Rust call stack.
 struct FrameStack {
-    inline: [(TermHandle, usize); INLINE_FRAMES],
-    len: usize,
-    spill: Vec<(TermHandle, usize)>,
+    inline: [(TermHandle, usize); INLINE_FRAMES], // stack storage for spines up to 16 frames deep
+    len: usize,                                   // total pushed frames across `inline` and `spill`
+    spill: Vec<(TermHandle, usize)>,              // overflow frames beyond `INLINE_FRAMES`
 }
 
 impl Default for FrameStack {

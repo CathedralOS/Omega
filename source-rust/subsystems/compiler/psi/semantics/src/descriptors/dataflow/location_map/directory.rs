@@ -10,12 +10,12 @@ const LEAF_CAPACITY: usize = 32;
 
 #[derive(Clone, Debug)]
 pub(super) enum Directory<Value> {
-    Leaf(Vec<Page<Value>>),
+    Leaf(Vec<Page<Value>>), // Strictly sorted by page number; splits into a `Branch` when length exceeds `LEAF_CAPACITY` (32).
     Branch {
-        split: u64,
-        len: usize,
-        left: Arc<Self>,
-        right: Arc<Self>,
+        split: u64, // Aligned power-of-two boundary from `boundary(low, high)`; all `left` pages are `< split` and all `right` pages are `>= split`.
+        len: usize, // Cached total page count across `left` and `right` for O(1) indexed descent.
+        left: Arc<Self>, // Non-empty subtree; collapsing an emptied child replaces the branch with its sibling.
+        right: Arc<Self>, // Non-empty subtree.
     },
 }
 

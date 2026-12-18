@@ -1,18 +1,6 @@
-//! The profile's "derivation context/conclusion indices" demonstration:
-//! a native two-index inductive family of natural-deduction derivations
-//! checked end-to-end by the kernel.
-//!
-//! ```text
-//! Deriv : Π(Γ : Ctx). Π(φ : Frm). Type 0
-//! assm  : Π(φ : Frm). Π(Γ : Ctx). Deriv (consF φ Γ) φ
-//! impI  : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx).
-//!           Π(d : Deriv (consF φ Γ) ψ). Deriv Γ (impF φ ψ)
-//! impE  : Π(φ : Frm). Π(ψ : Frm). Π(Γ : Ctx).
-//!           Π(d₁ : Deriv Γ (impF φ ψ)). Π(d₂ : Deriv Γ φ). Deriv Γ ψ
-//! ```
-//!
-//! `Ctx`, `Frm`, `consF` and `impF` are signature *assumptions* at positions
-//! 0–3; `Deriv`, `assm`, `impI`, `impE`, and `Deriv.rec` sit at positions 4–8.
+// Integration tests for a two-index native inductive family of natural-deduction
+// derivations (`Deriv : Π(Γ : Ctx). Π(φ : Frm). Type 0`), checking dependent
+// elimination, iota-reduction step cost, and malformed judgment rejections.
 
 use crate::common::*;
 use proof_admission::{

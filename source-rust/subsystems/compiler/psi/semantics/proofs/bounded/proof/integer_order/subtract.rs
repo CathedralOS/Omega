@@ -1,3 +1,5 @@
+// Local checker for `IntegerSubtractOrder`: `result == left - right` and `0 < right` yield `result < left` on a computational carrier.
+
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ScalarType};
 
 use super::ProofError;

@@ -1,3 +1,6 @@
+// Classifies captured storage sources, collects residence rules, and lowers
+// native-address borrows and mutability upgrades into descriptor originations.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
     StructuralTypeIndex, descriptor_location, descriptor_location_type,
@@ -241,16 +244,16 @@ pub(crate) fn residence_rules(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CapturedBacking {
-    StorageAddress,
-    DescriptorPayload,
-    AccessInterpretation,
-    ByteWindow,
+    StorageAddress,    // Direct address of inline/owned storage (or fixed-array window).
+    DescriptorPayload, // Backing reached through a descriptor's payload rather than its home slot.
+    AccessInterpretation, // Backing reached through an access-projection type.
+    ByteWindow,        // Indexed window into a byte sequence.
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CapturePurpose {
-    Address,
-    Loan,
+    Address, // Native address or reference establishment: runtime-indexed arrays must be plain owned shapes.
+    Loan, // Ordinary borrow/loan: also allows runtime-indexed `FixedArray`s whose elements carry descriptors.
 }
 
 fn classify_captured_storage_source<'t, L: StructuralTypeLookup<'t>>(

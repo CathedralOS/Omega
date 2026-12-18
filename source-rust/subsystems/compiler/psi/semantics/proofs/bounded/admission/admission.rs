@@ -1,4 +1,17 @@
-//! Check the selected evidence route against the obligation and its authorized premises.
+// Verifies an `Obligation` against its selected `EvidenceRoute` and authorized
+// premises, returning an `AcceptedFact` that records the checked route.
+//
+// `verify_obligation_with_machine_parameters` validates `obligation.proposition`
+// against `PropositionContext` first, then dispatches by route: `KernelDerived`
+// runs `decide_validated_primitive`; `ProofEvidenceDerived` checks the proof tree
+// through `accept_proof_evidence_with_machine_parameters` and preserves the
+// envelope identity and `ProofSystemMarker`; `Admitted` enforces the fail-closed
+// authorization ladder below; and `SourceChecked` is rejected outside operation
+// checking.
+//
+// Scope boundary: receiver-side admission evidence is never accepted here
+// (`AdmissionNotAcceptedByProfile`), and `SourceChecked` routes are only valid
+// inside an enclosing operation gate.
 
 pub use terminal_psi::ProofSystemMarker;
 pub use terminal_psi::{AdmissionEvidence, AdmissionKind, EvidenceRoute, ProofEvidenceEnvelope};
@@ -13,9 +26,9 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthorizedAdmission {
-    pub site: AdmissionSiteId,
-    pub kind: AdmissionKind,
-    pub authority_identity: EvidenceIdentity,
+    pub site: AdmissionSiteId, // Exact admission site authorized for this obligation.
+    pub kind: AdmissionKind,   // Must match `AdmissionEvidence.kind` verbatim.
+    pub authority_identity: EvidenceIdentity, // Prevents substituting another authority's evidence.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +113,9 @@ pub fn verify_obligation_with_machine_parameters(
             }
         }
         EvidenceRoute::Admitted(evidence) => {
+            // Check in strict priority order: an obligation must be authorized for
+            // admission, must not already be derivable by a primitive judgment, and
+            // must match site/kind/authority before failing closed at the profile gate.
             let ObligationClass::AdmissionAuthorized(authorized) = obligation.class else {
                 return Err(EvidenceError::AdmissionCannotReplaceDerivation);
             };

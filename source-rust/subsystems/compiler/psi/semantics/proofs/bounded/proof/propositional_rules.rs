@@ -1,3 +1,5 @@
+// Local checkers for primitive judgments, premise citations (`Assumption`/`SemanticAxiom`), and propositional connectives.
+
 use super::dispatched_rule;
 use super::integer_math_normalization::propositions_match_under_integer_math_normalization;
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};

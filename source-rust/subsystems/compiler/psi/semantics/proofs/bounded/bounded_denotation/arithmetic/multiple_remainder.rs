@@ -1,3 +1,7 @@
+// Derives `IntegerMultipleRemainder` by normalizing the dividend as a
+// polynomial over `Int`, eliminating disjunctive divisibility premises, and
+// factoring every monomial as a multiple of the literal divisor.
+
 use super::*;
 
 type VarKey = (IntegerType, ValueId);

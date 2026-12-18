@@ -1,3 +1,7 @@
+// Adapts indirect machine calls, direct/requirement calls, and boundary/provider
+// calls into `DescriptorInvocation` entries, opaque occupancy fallbacks, and
+// mutable-argument restoration records.
+
 use super::*;
 use crate::access::access_ram_correspondence::validate_access_ram_plan_correspondence;
 use crate::exactly_one::exactly_one;
@@ -785,6 +789,8 @@ impl FlowAdapter<'_> {
         Some(())
     }
 
+    // Only inline paths without indirections or view projections can be
+    // restored directly onto caller storage or a fixed-array prefix.
     fn record_mutable_call_restorations(
         &mut self,
         position: DescriptorPosition,

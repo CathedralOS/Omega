@@ -1,4 +1,4 @@
-//! Premise canonicalization, snapshot intersection, scalar observation, and payload retirement helpers.
+// Support for descriptor_results::payload::history: implements sorted premise merging and intersection, scalar observation updates, and payload qualification retirement on writes and calls.
 
 use super::*;
 
@@ -17,6 +17,8 @@ pub(super) fn contains_rebound_premises(
         .all(|premise| next_premise_is(&mut remaining, premise))
 }
 
+// Advance a sorted `Peekable` cursor in linear time so meet and retirement
+// avoid O(N log M) binary searches when both slices are already canonical.
 pub(super) fn next_premise_is<'a, Premise: PartialOrd + 'a>(
     remaining: &mut std::iter::Peekable<impl Iterator<Item = &'a Premise>>,
     premise: &Premise,

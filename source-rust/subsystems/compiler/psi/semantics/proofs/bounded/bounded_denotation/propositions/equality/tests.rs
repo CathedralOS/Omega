@@ -1,3 +1,6 @@
+// Unit tests for `ValueEqualityTransport` across integer comparison/conjunction bridges,
+// closed quot/rem/bitwise/wrapping-shift folding, raw float bits, and hardware-write predicates.
+
 use crate::bounded_denotation::denote_bounded_proof_evidence;
 use mathematical_kernel::proof_evidence_assumption_closure;
 use semantic_vocabulary::{
