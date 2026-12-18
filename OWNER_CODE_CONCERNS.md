@@ -88,13 +88,6 @@ framework or a list of unimplemented features.
 - Cost: `omega build --every-validator` rejects the image driver. Preserving a typed copy at selection alone still loses the field binding during structural rewrites. Carry the field identity through substitutions and reject a different field or storage version.
 - Reported: 2026-12-17, Codex, while measuring TIFF Predictor 2
 
-### Some x86 byte copies still select AVX without a deployment guarantee
-- Category: One idea, several implementations.
-- Where: [Inline copies](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/views_and_bytes/byte_copy.rs#L36) and [streaming fallback](source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/byte_loops/copy_bytes.rs#L214)
-- Saw: Inline copies select YMM registers based on the architecture and copy policy. The streaming fallback calls the AVX copy encoder for unaligned inputs. Both decisions bypass the feature check in bulk byte promotion.
-- Cost: A deployment that guarantees only SSE can receive instructions it cannot execute.
-- Reported: 2026-12-17, Codex, while checking SSE4.1 counted loops
-
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)

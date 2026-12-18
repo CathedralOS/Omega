@@ -4278,7 +4278,7 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
     let operands = views(physical, &["rax", "rcx", "rdx", "r8", "r9"]);
     let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
     let expected_clobbers =
-        register_model::sorted_units(["condition_flags", "ymm0", "xmm1"].into_iter().flat_map(
+        register_model::sorted_units(["condition_flags", "xmm0", "xmm1"].into_iter().flat_map(
             |name| {
                 physical
                     .model()
@@ -4293,6 +4293,58 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
         encoded.footprint().encoded.implicit_unit_clobbers,
         expected_clobbers
     );
+    // StreamingCopy must stay within baseline SSE2 (zero VEX/AVX prefixes) and
+    // end with the exact scalar CopyBytes fallback loop.
+    assert!(
+        !encoded.bytes().contains(&0xc4) && !encoded.bytes().contains(&0xc5),
+        "StreamingCopy must not emit VEX/AVX bytes: {:02x?}",
+        encoded.bytes()
+    );
+    let scalar_copy = encode_x86_64_selected_form(
+        physical,
+        Kind::CopyBytes,
+        Key {
+            family: Family::CopyBytes,
+            variant: 0,
+        },
+        &operands,
+    )
+    .unwrap();
+    assert!(
+        encoded.bytes().ends_with(scalar_copy.bytes()),
+        "StreamingCopy fallback must match baseline scalar CopyBytes"
+    );
+    // Contrast with VectorCopyBytes (selected only when AVX2 is guaranteed):
+    // it emits 3-byte VEX (0xc4) vmovdqu ymm0 and clobbers ymm0.
+    let vector_copy = encode_x86_64_selected_form(
+        physical,
+        Kind::VectorCopyBytes,
+        Key {
+            family: Family::VectorCopyBytes,
+            variant: 0,
+        },
+        &operands,
+    )
+    .unwrap();
+    assert!(
+        vector_copy.bytes().contains(&0xc4),
+        "VectorCopyBytes must emit VEX/AVX bytes"
+    );
+    assert!(
+        physical
+            .model()
+            .view_named("ymm0")
+            .unwrap()
+            .units
+            .iter()
+            .all(|unit| {
+                vector_copy
+                    .footprint()
+                    .encoded
+                    .implicit_unit_clobbers
+                    .contains(unit)
+            })
+    );
     for bytes in [
         &[0x40, 0xf6, 0xc1, 15][..],
         &[0x40, 0xf6, 0xc1, 31],
@@ -4304,6 +4356,61 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
                 .bytes()
                 .windows(bytes.len())
                 .any(|window| window == bytes)
+        );
+    }
+    let ymm0_upper_units: Vec<_> = physical
+        .model()
+        .view_named("ymm0")
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .filter(|unit| {
+            !physical
+                .model()
+                .view_named("xmm0")
+                .unwrap()
+                .units
+                .contains(unit)
+        })
+        .collect();
+    assert!(!ymm0_upper_units.is_empty());
+    for register_names in [
+        ["rax", "rcx", "rdx", "r8", "r9"],
+        ["r12", "r13", "r14", "r15", "rbx"],
+        ["rbp", "r11", "rdi", "rsi", "r10"],
+    ] {
+        let case_operands = views(physical, &register_names);
+        let case_encoded =
+            encode_x86_64_selected_form(physical, kind, alternative, &case_operands).unwrap();
+        let case_scalar = encode_x86_64_selected_form(
+            physical,
+            Kind::CopyBytes,
+            Key {
+                family: Family::CopyBytes,
+                variant: 0,
+            },
+            &case_operands,
+        )
+        .unwrap();
+        assert!(
+            (138..=150).contains(&case_encoded.bytes().len()),
+            "StreamingCopy length {} outside declared 138..=150 for {register_names:?}",
+            case_encoded.bytes().len()
+        );
+        assert!(
+            case_encoded.bytes().ends_with(case_scalar.bytes()),
+            "StreamingCopy fallback must match baseline scalar CopyBytes for {register_names:?}"
+        );
+        assert!(
+            ymm0_upper_units.iter().all(|unit| {
+                !case_encoded
+                    .footprint()
+                    .encoded
+                    .implicit_unit_clobbers
+                    .contains(unit)
+            }),
+            "StreamingCopy must not clobber upper ymm0 for {register_names:?}"
         );
     }
     assert_eq!(

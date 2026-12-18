@@ -876,7 +876,7 @@ pub(super) fn declaration(
                 count_operand: 2,
             },
             match semantic {
-                Semantic::StreamingCopy => crate::encoder_resolved(154, Some(200)),
+                Semantic::StreamingCopy => crate::encoder_resolved(138, Some(150)),
                 Semantic::VectorCopyBytes => Size::ExactBytes(94),
                 _ => Size::ExactBytes(60),
             },
