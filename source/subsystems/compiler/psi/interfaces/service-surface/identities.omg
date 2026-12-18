@@ -17,6 +17,11 @@ public data ProviderIdentitySpan [copy] {
     len: u64;
 }
 
+public data ProviderIdentityCursors [copy] {
+    count: u64;
+    pool_len: u64;
+}
+
 public data ProviderIdentityTable {
     count: u64;
     starts: [u64; 128];
@@ -41,6 +46,13 @@ public machine provider_table_init(
 ) {
     table.count = 0u64;
     table.pool_len = 0u64;
+}
+
+public machine provider_cursors_init(
+) -> ProviderIdentityCursors
+    ensures result.count == 0u64 && result.pool_len == 0u64
+{
+    ProviderIdentityCursors { count: 0u64, pool_len: 0u64 }
 }
 
 machine pool_eq(
@@ -76,6 +88,111 @@ machine pool_eq(
     }
 }
 
+// Unbounded caller-slice lookup matching `provider_table_find` without the 128-entry / 8 KiB caps.
+public machine provider_slices_find(
+    starts: @[u64],
+    lens: @[u64],
+    count: u64,
+    pool: @[u8],
+    pool_len: u64,
+    text: @[u8]
+) -> ProviderIdentityId
+    requires count <= starts.length && count <= lens.length && pool_len <= pool.length
+{
+    scan(starts, lens, pool, pool_len, text, 0u64, count)
+
+    machine scan(
+        starts: @[u64],
+        lens: @[u64],
+        pool: @[u8],
+        pool_len: u64,
+        text: @[u8],
+        slot_index: u64,
+        entry_count: u64
+    ) -> ProviderIdentityId
+        requires slot_index <= entry_count && entry_count <= starts.length && entry_count <= lens.length && pool_len <= pool.length
+        terminates by entry_count - slot_index
+    {
+        transition slot_index < entry_count {
+            true -> {
+                let start: u64 = starts[slot_index];
+                let len: u64 = lens[slot_index];
+                match start <= pool_len && len <= pool_len - start && start <= pool.length && len <= pool.length - start && slot_index < 4294967295u64 {
+                    true ->
+                        match pool_eq(pool, start, len, text) {
+                            true -> ProviderIdentityId { raw: (slot_index + 1u64) as u32 },
+                            _ -> scan(starts, lens, pool, pool_len, text, slot_index + 1u64, entry_count)
+                        },
+                    _ -> scan(starts, lens, pool, pool_len, text, slot_index + 1u64, entry_count)
+                }
+            },
+            _ -> provider_id_invalid()
+        }
+    }
+}
+
+// Unbounded caller-slice intern matching `provider_table_intern`, failing closed on slice capacity.
+public machine provider_slices_intern(
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable ProviderIdentityCursors,
+    text: @[u8]
+) -> ProviderIdentityId
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
+    let existing: ProviderIdentityId = provider_slices_find(@starts[..], @lens[..], cursors.count, @pool[..], cursors.pool_len, text);
+    match provider_id_is_valid(existing) {
+        true -> existing,
+        _ -> {
+            let slot: u64 = cursors.count;
+            let pool_len: u64 = cursors.pool_len;
+            match slot < starts.length && slot < lens.length && slot < 4294967295u64 && pool_len <= pool.length && text.length <= pool.length - pool_len {
+                false -> provider_id_invalid(),
+                true -> {
+                    let write_result: |cb|::WriteResult = |cb|::write_bytes(pool, pool_len, text);
+                    match write_result.ok {
+                        false -> provider_id_invalid(),
+                        true -> {
+                            starts[slot] = pool_len;
+                            lens[slot] = text.length;
+                            cursors.count = slot + 1u64;
+                            cursors.pool_len = pool_len + text.length;
+                            ProviderIdentityId { raw: (slot + 1u64) as u32 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Unbounded caller-slice span lookup matching `provider_table_span`.
+public machine provider_slices_span(
+    starts: @[u64],
+    lens: @[u64],
+    count: u64,
+    pool_len: u64,
+    id: ProviderIdentityId
+) -> ProviderIdentitySpan
+    requires count <= starts.length && count <= lens.length
+{
+    let raw: u64 = id.raw as u64;
+    match raw > 0u64 && raw <= count {
+        false -> ProviderIdentitySpan { start: 0u64, len: 0u64 },
+        true -> {
+            let slot: u64 = raw - 1u64;
+            let start: u64 = starts[slot];
+            let len: u64 = lens[slot];
+            match start <= pool_len && len <= pool_len - start {
+                true -> ProviderIdentitySpan { start: start, len: len },
+                _ -> ProviderIdentitySpan { start: 0u64, len: 0u64 }
+            }
+        }
+    }
+}
+
 public machine provider_table_find(
     table: @ProviderIdentityTable,
     text: @[u8]
@@ -84,33 +201,11 @@ public machine provider_table_find(
         true -> table.count,
         _ -> MAX_PROVIDER_IDENTITIES
     };
-    scan(table, text, 0u64, entry_count)
-
-    machine scan(
-        table: @ProviderIdentityTable,
-        text: @[u8],
-        slot_index: u64,
-        entry_count: u64
-    ) -> ProviderIdentityId
-        requires slot_index <= entry_count && entry_count <= MAX_PROVIDER_IDENTITIES
-        terminates by entry_count - slot_index
-    {
-        transition slot_index < entry_count {
-            true -> {
-                let start: u64 = table.starts[slot_index];
-                let len: u64 = table.lens[slot_index];
-                match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
-                    true ->
-                        match pool_eq(@table.pool[..], start, len, text) {
-                            true -> ProviderIdentityId { raw: (slot_index + 1u64) as u32 },
-                            _ -> scan(table, text, slot_index + 1u64, entry_count)
-                        },
-                    _ -> scan(table, text, slot_index + 1u64, entry_count)
-                }
-            },
-            _ -> provider_id_invalid()
-        }
-    }
+    let pool_len: u64 = match table.pool_len <= MAX_PROVIDER_POOL_BYTES {
+        true -> table.pool_len,
+        _ -> MAX_PROVIDER_POOL_BYTES
+    };
+    provider_slices_find(@table.starts[..], @table.lens[..], entry_count, @table.pool[..], pool_len, text)
 }
 
 // Interns `text` into `table`, returning existing or newly allocated 1-based `ProviderIdentityId`,
@@ -119,33 +214,20 @@ public machine provider_table_intern(
     table: @mutable ProviderIdentityTable,
     text: @[u8]
 ) -> ProviderIdentityId {
-    let existing: ProviderIdentityId = provider_table_find(table, text);
-    match provider_id_is_valid(existing) {
-        true -> existing,
-        _ -> append_new(table, text)
-    }
-
-    machine append_new(
-        table: @mutable ProviderIdentityTable,
-        text: @[u8]
-    ) -> ProviderIdentityId {
-        let slot: u64 = table.count;
-        let pool_len: u64 = table.pool_len;
-        match slot < MAX_PROVIDER_IDENTITIES && pool_len <= MAX_PROVIDER_POOL_BYTES && text.length <= MAX_PROVIDER_POOL_BYTES - pool_len {
-            false -> provider_id_invalid(),
-            true -> {
-                let write_result: |cb|::WriteResult = |cb|::write_bytes(@mutable table.pool[..], pool_len, text);
-                match write_result.ok {
-                    false -> provider_id_invalid(),
-                    true -> {
-                        table.starts[slot] = pool_len;
-                        table.lens[slot] = text.length;
-                        table.count = slot + 1u64;
-                        table.pool_len = pool_len + text.length;
-                        ProviderIdentityId { raw: (slot + 1u64) as u32 }
-                    }
-                }
-            }
+    match table.count <= MAX_PROVIDER_IDENTITIES && table.pool_len <= MAX_PROVIDER_POOL_BYTES {
+        false -> provider_id_invalid(),
+        true -> {
+            mutable cursors: ProviderIdentityCursors = ProviderIdentityCursors { count: table.count, pool_len: table.pool_len };
+            let result_id: ProviderIdentityId = provider_slices_intern(
+                @mutable table.starts[..],
+                @mutable table.lens[..],
+                @mutable table.pool[..],
+                @mutable cursors,
+                text
+            );
+            table.count = cursors.count;
+            table.pool_len = cursors.pool_len;
+            result_id
         }
     }
 }
@@ -155,17 +237,13 @@ public machine provider_table_span(
     table: @ProviderIdentityTable,
     id: ProviderIdentityId
 ) -> ProviderIdentitySpan {
-    let raw: u64 = id.raw as u64;
-    match raw > 0u64 && raw <= table.count && raw <= MAX_PROVIDER_IDENTITIES {
-        false -> ProviderIdentitySpan { start: 0u64, len: 0u64 },
-        true -> {
-            let slot: u64 = raw - 1u64;
-            let start: u64 = table.starts[slot];
-            let len: u64 = table.lens[slot];
-            match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
-                true -> ProviderIdentitySpan { start: start, len: len },
-                _ -> ProviderIdentitySpan { start: 0u64, len: 0u64 }
-            }
-        }
-    }
+    let entry_count: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
+        true -> table.count,
+        _ -> MAX_PROVIDER_IDENTITIES
+    };
+    let pool_len: u64 = match table.pool_len <= MAX_PROVIDER_POOL_BYTES {
+        true -> table.pool_len,
+        _ -> MAX_PROVIDER_POOL_BYTES
+    };
+    provider_slices_span(@table.starts[..], @table.lens[..], entry_count, pool_len, id)
 }
