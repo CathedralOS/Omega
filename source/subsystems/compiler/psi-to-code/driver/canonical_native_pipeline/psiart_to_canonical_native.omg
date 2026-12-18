@@ -427,8 +427,7 @@ machine lower_one_scalar_op(
             let start: u64 = out_input.arguments.count;
             transition {
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
-                op.record_result.place != 0 && !|record_fields|::bind_record(locals, op.record_result.place, op.result.id, op.record_result.count) ->
-                    failed_scalar_op(dest_cursor),
+                op.record_result.place != 0 && !|record_fields|::bind_result(locals, op.record_result, op.result.id) -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
@@ -964,12 +963,20 @@ machine translate_machines(
             let record: |inputs|::RecordResult = machine_summary.body.record_result;
             mutable result_fields: |abstract_calls|::RecordFields;
             let register_target: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
-            let valid_record: bool = record.count == 0 || ((record.count == 1 || register_target) && record.first <= machine_summary.body.layout.fields.length
-                && record.count <= machine_summary.body.layout.fields.length - record.first && result_types(
-                @machine_summary.body.layout.fields[record.first..record.first + record.count],
-                @mutable result_fields,
-                0
-            ));
+            let valid_record: bool = match record.reference {
+                true -> {
+                    result_fields.count = 1;
+                    result_fields.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+                    record.count == 1
+                },
+                false ->
+                    record.count == 0 || ((record.count == 1 || register_target) && record.first <= machine_summary.body.layout.fields.length
+                        && record.count <= machine_summary.body.layout.fields.length - record.first && result_types(
+                        @machine_summary.body.layout.fields[record.first..record.first + record.count],
+                        @mutable result_fields,
+                        0
+                    ))
+            };
             transition !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params
                     || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base || machine_op_base > ops.length
                     || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor

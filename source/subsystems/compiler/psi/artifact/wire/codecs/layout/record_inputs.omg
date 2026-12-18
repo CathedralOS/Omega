@@ -24,6 +24,9 @@ public data Input [copy] {
 // different result place and each return supplies its own source.
 // Storage IDs, unlike place ordinals, are comparable across machines.
 public data RecordResult [copy] {
+    // Reference results use the ordinary one-register return convention.
+    // Their field range describes storage at the returned address.
+    reference: bool;
     place: u64;
     storage: u64;
     // Range in the enclosing machine's FieldLayout. On a return the

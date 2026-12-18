@@ -22,6 +22,7 @@ use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
+use {psi_callable_encoding}/result_and_proof_evidence.omg as origins;
 use {psi_callable_encoding}/machine_declarations.omg as declaration;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_wire_terminator_wire}/terminator_wire.omg as terminator;
@@ -81,12 +82,18 @@ public machine storage_observation(
     kind == |structural|::OP_STORAGE_ALIGNMENT || kind == |structural|::OP_STORAGE_ADDRESS
 }
 
+public machine reference_operation(
+    kind: u8
+) -> bool {
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_RELEASE_REFERENCE
+}
+
 public machine local_record_operation(
     kind: u8
 ) -> bool {
     kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
         || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind)
 }
 
 public machine direct_call(
@@ -388,6 +395,7 @@ machine record_result(
         !record_fields(@layout.fields[home.first..home.first + home.count], home.count) -> invalid,
         _ -> |inputs|::RecordResult {
                 place: place,
+                reference: home.referent != 0,
                 storage: home.storage,
                 first: home.first,
                 count: home.count
@@ -418,9 +426,10 @@ machine result_carrier(
     layout: @FieldLayout,
     result: |inputs|::RecordResult
 ) -> ScalarType {
-    transition result.count == 1 && result.first < layout.fields.length {
-        true -> layout.fields[result.first],
-        false -> unit_result_type()
+    transition {
+        result.reference -> unsigned_type(64),
+        result.count == 1 && result.first < layout.fields.length -> layout.fields[result.first],
+        _ -> unit_result_type()
     }
 }
 
@@ -1154,6 +1163,20 @@ machine write_successor(
     }
 }
 
+machine unit_operation(
+    kind: u8
+) -> bool {
+    kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE
+        || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
+}
+
+machine storage_operation(
+    kind: u8
+) -> bool {
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
+}
+
 machine read_operations(
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
@@ -1217,8 +1240,7 @@ machine read_operations(
                     };
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
-                        !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (returns_record(op.kind) || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
-                            false,
+                        !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
                         (call && (site.block != block_id || next_site >= sites.length)) || (site.operation == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
@@ -1334,6 +1356,15 @@ public machine read_scalar_projection(
     mutable path: |local_records|::FieldPath;
     transition {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
+        locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
+            mutable projection: |places|::StructuralPathList;
+            let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable projection);
+            pos.offset = reader.offset;
+            op.left = place;
+            op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+            !observe && place == locals.open_reference && status == |err|::CODEC_OK && projection.len == 1 && projection.segments[0].tag == |places|::SEG_REFERENT
+                && same_type(op.result.scalar_type, local_field_type(layout, place, 0))
+        },
         |local_records|::read_field_path(@mutable reader, bytes, true, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
         observe && path.len == 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
@@ -1506,6 +1537,22 @@ machine record_arguments(
     }
 }
 
+machine pass_argument(
+    locals: @mutable |local_records|::Locals,
+    source: @|operands|::StructuralArgument
+) -> bool {
+    let place: u64 = source.place;
+    transition {
+        locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
+        place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            home.live && home.referent != 0 && source.path.len == 1 && source.path.segments[0].tag == |places|::SEG_REFERENT && (source.access == |tags|::ACCESS_SHARED_BORROW
+                || source.access == home.access)
+        }
+    }
+}
+
 machine read_record_arguments(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1526,9 +1573,9 @@ machine read_record_arguments(
             pos.offset = reader.offset;
             mutable uses: |inputs|::Uses = prior;
             transition {
-                status != |err|::CODEC_OK || source.path.len != 0 || source.place == 0 || source.place > locals.slots.length -> false,
+                status != |err|::CODEC_OK || source.place == 0 || source.place > locals.slots.length -> false,
                 !|inputs|::record_use(@mutable uses, source.place, source.access) -> false,
-                !|local_records|::pass_record(locals, source.place, source.access) -> false,
+                !pass_argument(locals, @source) -> false,
                 _ -> {
                     match !locals.closed && source.access == |tags|::ACCESS_MUTABLE_BORROW {
                         true -> {
@@ -1539,7 +1586,10 @@ machine read_record_arguments(
                     let home: |local_records|::Place = locals.slots[source.place - 1];
                     let value: |inputs|::Input = |inputs|::Input {
                         place: source.place,
-                        storage: home.storage,
+                        storage: match home.referent == 0 {
+                            true -> home.storage,
+                            false -> home.referent
+                        },
                         count: home.count,
                         access: source.access,
                         ..
@@ -1548,6 +1598,70 @@ machine read_record_arguments(
                         true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
                         false -> false
                     }
+                }
+            }
+        }
+    }
+}
+
+machine mark_address(
+    locals: @mutable |local_records|::Locals,
+    layout: @FieldLayout,
+    records: @mutable |inputs|::Table,
+    place: u64,
+    entry: bool
+) -> bool {
+    transition {
+        |local_records|::is_shared(locals, place) -> {
+            let parameters: |inputs|::Span = layout.parameters.span;
+            let index: u64 = (parameters.first as u64) +| (place -| 1);
+            transition place > 0 && place <= (parameters.count as u64) && index < records.count && index < records.rows.length {
+                false -> false,
+                true -> {
+                    records.rows[index].observes_address = true;
+                    true
+                }
+            }
+        },
+        entry -> {
+            locals.addressed = |sets|::set(locals.addressed, place, true);
+            true
+        },
+        _ -> true
+    }
+}
+
+// Preserve the borrowed parameter as the origin. An owned local lives
+// only for this invocation and cannot supply a returned address.
+machine establish_reference(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    locals: @mutable |local_records|::Locals,
+    produced: @|result_wire|::DecodeOperationResult,
+    layout: @FieldLayout,
+    records: @mutable |inputs|::Table
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable source: |operands|::StructuralArgument;
+    let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
+    pos.offset = reader.offset;
+    let place: u64 = source.place;
+    let result: u64 = produced.prefix.slot_id;
+    transition {
+        status != |err|::CODEC_OK || source.path.len != 0 || place == 0 || place > locals.slots.length || result == 0 || result > locals.slots.length -> false,
+        !|local_records|::is_shared(locals, place) && !|sets|::contains (locals.mutable_parameters, place) -> false,
+        !|local_records|::pass_record(locals, place, source.access) -> false,
+        _ -> {
+            let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
+            transition {
+                !home.live || home.referent == 0 || home.referent != locals.slots[place - 1].storage || source.access != home.access -> false,
+                _ -> {
+                    op.left = result;
+                    op.right = place;
+                    locals.open_reference = result;
+                    locals.slots[result - 1].origin = place;
+                    mark_address(locals, layout, records, place, false)
                 }
             }
         }
@@ -1570,6 +1684,19 @@ machine read_operands(
     transition {
         locals.vacant != 0 && op.kind != |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT -> false,
         locals.discard != 0 -> false,
+        // A returned loan stays within its block until release or transfer
+        // to the result. During this interval, access it via its referent.
+        op.kind == |structural|::OP_RELEASE_REFERENCE -> {
+            let source: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            op.left = |local_records|::local_id(locals, source.value);
+            source.ok && |local_records|::finish_reference(locals, op.left, false)
+        },
+        locals.open_reference != 0 && (storage_operation(op.kind) || (unit_operation(op.kind) && op.kind != UNIT_CALL)) -> false,
+        locals.open_reference != 0 && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && (local_record_operation(op.kind) || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ) ->
+            false,
+        op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE -> establish_reference(bytes, pos, op, locals, produced, layout, records),
+        produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !returns_record(op.kind) ->
+            false,
         returns_record(op.kind) -> {
             // Arguments cannot observe the destination of this call.
             transition {
@@ -1579,6 +1706,12 @@ machine read_operands(
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
                     let record: |inputs|::RecordResult = record_result(layout, place, home);
                     locals.ordered = locals.ordered || !entry;
+                    match record.reference {
+                        true -> {
+                            locals.open_reference = place;
+                        },
+                        false -> {}
+                    };
                     op.record_result = record;
                     op.result.scalar_type = result_carrier(layout, record);
                     op.kind = SCALAR_CALL;
@@ -1738,22 +1871,7 @@ machine read_operands(
             let ok: bool = read_scalar_projection(bytes, pos, op, locals, layout, entry);
             transition {
                 !ok || op.kind != |structural|::OP_STORAGE_ADDRESS -> ok,
-                |local_records|::is_shared(locals, op.left) -> {
-                    let parameters: |inputs|::Span = layout.parameters.span;
-                    let index: u64 = (parameters.first as u64) +| (op.left -| 1);
-                    transition op.left > 0 && op.left <= (parameters.count as u64) && index < records.count && index < records.rows.length {
-                        false -> false,
-                        true -> {
-                            records.rows[index].observes_address = true;
-                            true
-                        }
-                    }
-                },
-                entry -> {
-                    locals.addressed = |sets|::set(locals.addressed, op.left, true);
-                    true
-                },
-                _ -> true
+                _ -> mark_address(locals, layout, records, op.left, entry)
             }
         },
         op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {
@@ -2475,6 +2593,7 @@ machine read_ordinary_exit(
         decoded.code != |terminator|::OK || head.list_count_b != 0 -> false,
         locals.discard != 0 && head.tag != |terminator|::TAG_JUMP -> false,
         (head.tag == |terminator|::TAG_JUMP || head.tag == |terminator|::TAG_CONDITIONAL) && head.list_count_a != 0 -> false,
+        locals.open_reference != 0 && head.tag != |terminator|::TAG_RETURN_STRUCTURAL -> false,
         head.tag == |terminator|::TAG_RETURN_STRUCTURAL -> {
             let source: u64 = |local_records|::local_id(locals, head.secondary_id);
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -2486,7 +2605,8 @@ machine read_ordinary_exit(
                     transition {
                         record.storage == 0 -> false,
                         body.record_result.storage != 0 && body.record_result.storage != home.storage -> false,
-                        !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED) -> false,
+                        record.reference && !|local_records|::finish_reference(locals, source, true) -> false,
+                        !record.reference && (locals.open_reference != 0 || !|local_records|::pass_record(locals, source, |tags|::ACCESS_OWNED)) -> false,
                         _ -> {
                             body.record_result = record;
                             body.result.scalar_type = result_carrier(@body.layout, record);
@@ -2849,7 +2969,7 @@ machine contract_tail(
     locals: @|local_records|::Locals,
     body: @mutable ScalarBodyResult
 ) -> bool {
-    // No result lifetimes, entry claims, service reach or synchronous entries.
+    // No boundary lifetimes, entry claims, service reach or synchronous entries.
     // Explicit crash routes (empty or unconditional Trap/Abort) and explicit
     // non-suspending/non-blocking promises.
     transition {
@@ -3090,6 +3210,51 @@ machine signature_parameters(
     }
 }
 
+// The signature names the borrowed parameters that can supply the
+// result. Check both directions against the producers on the return edges.
+public machine result_origins(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @|local_records|::Locals,
+    reference: bool
+) -> bool {
+    let expected: |sets|::PlaceSet = locals.returned_parameters;
+    transition {
+        !reference -> |sets|::empty(expected) && count_is(bytes, pos, 0),
+        |sets|::empty(expected) || !count_is(bytes, pos, 1) || !count_is(bytes, pos, 0) -> false,
+        _ -> {
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            count.ok && (count.value as u64) <= locals.count && origins_match(bytes, pos, locals, expected, count.value as u64)
+        }
+    }
+
+    machine origins_match(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        locals: @|local_records|::Locals,
+        expected: |sets|::PlaceSet,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> |sets|::empty(expected),
+            false -> {
+                let decoded: |origins|::DecodeRefOriginResult = |origins|::decode_reference_origin_header(bytes, pos.offset);
+                let origin: |origins|::ReferenceOriginHeader = decoded.header;
+                let place: u64 = |local_records|::local_id(locals, origin.id);
+                pos.offset = decoded.next_offset;
+                transition {
+                    decoded.status != |declaration|::CALLABLE_OK || origin.kind != |origins|::REF_ORIGIN_PARAMETER || origin.extent != |origins|::REF_EXTENT_PROJECTED ->
+                        false,
+                    origin.access != locals.returned_access || !|sets|::contains (expected, place) || !count_is(bytes, pos, 0) -> false,
+                    _ -> origins_match(bytes, pos, locals, |sets|::set(expected, place, false), remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 machine signature(
     bytes: @[u8],
     identities: @[|names|::IdentitySlot],
@@ -3131,7 +3296,13 @@ machine signature(
                                 storage.value,
                                 decl.declaration.result_type,
                                 multiplicity.value
-                            ) && empty_lists(bytes, pos, 3) && contract_tail(bytes, pos, values, locals, body)
+                            ) && empty_lists(bytes, pos, 2) && result_origins(bytes, pos, locals, body.record_result.reference) && contract_tail(
+                                bytes,
+                                pos,
+                                values,
+                                locals,
+                                body
+                            )
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = ScalarValue { id: 0, scalar_type: unit_result_type() };
@@ -4823,7 +4994,7 @@ machine matching_record_results(
     expected: |inputs|::RecordResult
 ) -> bool {
     transition {
-        actual.storage != expected.storage || actual.count != expected.count -> false,
+        actual.storage != expected.storage || actual.count != expected.count || actual.reference != expected.reference -> false,
         actual.storage == 0 -> actual.count == 0 && actual.place == 0 && expected.place == 0,
         actual.place == 0 || expected.place == 0 || actual.count == 0 -> false,
         actual.first > caller.fields.length || actual.count > caller.fields.length - actual.first -> false,
