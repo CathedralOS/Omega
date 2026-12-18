@@ -175,27 +175,38 @@ machine chain_contains(
     }
 }
 
+data AncestryBuildResult [copy] {
+    len: u64;
+    truncated: bool;
+}
+
 machine build_ancestry_loop(
     obs: @[Observation],
     cur_idx: u64,
     chain: @mutable [u64],
     len: u64
-) -> u64
+) -> AncestryBuildResult
     requires len <= chain.length
+    ensures result.len <= chain.length
     terminates by chain.length - len
 {
-    transition (cur_idx < obs.length && len < chain.length) {
-        false -> len,
+    transition (cur_idx < obs.length) {
+        false -> AncestryBuildResult { len: len, truncated: false },
         true -> {
             let o: Observation = obs[cur_idx];
             transition (!o.valid) {
-                true -> len,
+                true -> AncestryBuildResult { len: len, truncated: false },
                 false -> {
-                    transition (chain_contains(obs, chain, len, cur_idx, 0u64)) {
-                        true -> len,
+                    transition (chain_contains(obs, @chain[..], len, cur_idx, 0u64)) {
+                        true -> AncestryBuildResult { len: len, truncated: false },
                         false -> {
-                            chain[len] = cur_idx;
-                            build_ancestry_loop(obs, o.copied_from_idx, chain, len + 1u64)
+                            transition (len < chain.length) {
+                                false -> AncestryBuildResult { len: len, truncated: true },
+                                true -> {
+                                    chain[len] = cur_idx;
+                                    build_ancestry_loop(obs, o.copied_from_idx, chain, len + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -259,27 +270,29 @@ machine any_pair_outer(
     }
 }
 
-public machine ancestry_related(
+// Unbounded copy-ancestry relation using caller-owned chain scratch slices.
+// Fails closed (`false`) if either chain exceeds its scratch slice without terminating.
+public machine ancestry_related_with_scratch(
     obs: @[Observation],
     is_unrestricted_record: bool,
     left_has_rt_index: bool,
     right_has_rt_index: bool,
     left_start_idx: u64,
     right_start_idx: u64,
-    requires_copy: bool
+    requires_copy: bool,
+    left_chain: @mutable [u64],
+    right_chain: @mutable [u64]
 ) -> bool {
     transition (!is_unrestricted_record || left_has_rt_index || right_has_rt_index) {
         true -> false,
         false -> {
-            mutable left_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            let left_len: u64 = build_ancestry_loop(obs, left_start_idx, @mutable left_chain[..], 0u64);
+            let left_res: AncestryBuildResult = build_ancestry_loop(obs, left_start_idx, left_chain, 0u64);
             // Short-circuit before building right ancestry (matching Rust backport).
-            transition (left_len == 0u64) {
+            transition (left_res.truncated || left_res.len == 0u64) {
                 true -> false,
                 false -> {
-                    mutable right_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let right_len: u64 = build_ancestry_loop(obs, right_start_idx, @mutable right_chain[..], 0u64);
-                    transition (right_len == 0u64) {
+                    let right_res: AncestryBuildResult = build_ancestry_loop(obs, right_start_idx, right_chain, 0u64);
+                    transition (right_res.truncated || right_res.len == 0u64) {
                         true -> false,
                         false -> {
                             let l0_idx: u64 = left_chain[0u64];
@@ -291,7 +304,7 @@ public machine ancestry_related(
                                     transition (same_home_blocked) {
                                         true -> false,
                                         false -> {
-                                            any_pair_outer(obs, @left_chain[..], left_len, @right_chain[..], right_len, 0u64)
+                                            any_pair_outer(obs, @left_chain[..], left_res.len, @right_chain[..], right_res.len, 0u64)
                                         }
                                     }
                                 }
@@ -302,6 +315,30 @@ public machine ancestry_related(
             }
         }
     }
+}
+
+public machine ancestry_related(
+    obs: @[Observation],
+    is_unrestricted_record: bool,
+    left_has_rt_index: bool,
+    right_has_rt_index: bool,
+    left_start_idx: u64,
+    right_start_idx: u64,
+    requires_copy: bool
+) -> bool {
+    mutable left_chain: [u64; 8];
+    mutable right_chain: [u64; 8];
+    ancestry_related_with_scratch(
+        obs,
+        is_unrestricted_record,
+        left_has_rt_index,
+        right_has_rt_index,
+        left_start_idx,
+        right_start_idx,
+        requires_copy,
+        @mutable left_chain[..],
+        @mutable right_chain[..]
+    )
 }
 
 public machine classify_owned_write(
@@ -352,18 +389,42 @@ public machine classify_owned_write(
     }
 }
 
-machine trace_origin_loop(
+machine clear_seen_prefix(
+    seen: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= seen.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> {},
+        false -> {
+            seen[idx] = false;
+            clear_seen_prefix(seen, len, idx + 1u64)
+        }
+    }
+}
+
+machine trace_origin_slice_loop(
     links: @[ReachLink],
+    place_count: u64,
+    cut_count: u64,
+    total_slots: u64,
     place: u64,
     cut: u64,
-    seen_mask: u64,
-    steps: u64
+    steps: u64,
+    seen: @mutable [bool]
 ) -> OwnedOriginResult
-    requires steps <= 17u64
-    terminates by 17u64 - steps
+    requires place_count <= 4294967295u64
+    requires cut_count <= 4294967295u64
+    requires total_slots <= seen.length
+    requires total_slots <= 18446744073709551614u64
+    requires steps <= total_slots
+    terminates by total_slots - steps
 {
-    // Encode state (place 0..3, cut 0..3) -> slot = place * 4 + cut in 0..15.
-    transition (place < 4u64 && cut < 4u64 && steps <= 16u64) {
+    transition (place < place_count && cut < cut_count && steps < total_slots) {
         false -> {
             OwnedOriginResult {
                 found: false,
@@ -373,8 +434,8 @@ machine trace_origin_loop(
             }
         },
         true -> {
-            let slot: u64 = place * 4u64 + cut;
-            transition (slot < links.length) {
+            let slot: u64 = place * cut_count + cut;
+            transition (slot < links.length && slot < seen.length) {
                 false -> {
                     OwnedOriginResult {
                         found: false,
@@ -407,7 +468,7 @@ machine trace_origin_loop(
                                 false -> {
                                     let na: u64 = link.a;
                                     let nb: u64 = link.b;
-                                    transition (link.src_kind == WRITE_MOVE && na < 4u64 && nb < 4u64) {
+                                    transition (link.src_kind == WRITE_MOVE && na < place_count && nb < cut_count) {
                                         false -> {
                                             OwnedOriginResult {
                                                 found: false,
@@ -417,20 +478,33 @@ machine trace_origin_loop(
                                             }
                                         },
                                         true -> {
-                                            let next_slot: u64 = na * 4u64 + nb;
-                                            let next_bit: u64 = 1u64 << next_slot;
-                                            let cur_bit: u64 = 1u64 << slot;
-                                            let is_cycle: bool = next_slot == slot || ((seen_mask & next_bit) != 0u64);
-                                            transition (is_cycle) {
-                                                true -> {
+                                            let next_slot: u64 = na * cut_count + nb;
+                                            transition (next_slot < seen.length) {
+                                                false -> {
                                                     OwnedOriginResult {
                                                         found: false,
                                                         opening_index: 0u64,
                                                         producer_op: 0u64,
-                                                        steps: steps + 1u64
+                                                        steps: steps
                                                     }
                                                 },
-                                                false -> trace_origin_loop(links, na, nb, seen_mask | cur_bit, steps + 1u64)
+                                                true -> {
+                                                    let is_cycle: bool = next_slot == slot || seen[next_slot];
+                                                    transition (is_cycle) {
+                                                        true -> {
+                                                            OwnedOriginResult {
+                                                                found: false,
+                                                                opening_index: 0u64,
+                                                                producer_op: 0u64,
+                                                                steps: steps + 1u64
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            seen[slot] = true;
+                                                            trace_origin_slice_loop(links, place_count, cut_count, total_slots, na, nb, steps + 1u64, seen)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -444,14 +518,20 @@ machine trace_origin_loop(
     }
 }
 
-public machine trace_owned_origin(
+// Unbounded `(place, cut)` reaching-definition origin trace over a dense
+// `place_count * cut_count` link grid (`slot = place * cut_count + cut`).
+// Fails closed if dimensions are empty, overflow, or exceed `seen.length`.
+public machine trace_owned_origin_with_scratch(
     origins_non_empty: bool,
     links: @[ReachLink],
+    place_count: u64,
+    cut_count: u64,
     start_place: u64,
-    start_cut: u64
+    start_cut: u64,
+    seen: @mutable [bool]
 ) -> OwnedOriginResult {
     // Empty-origins fast path matching Rust backport.
-    transition (!origins_non_empty) {
+    transition (!origins_non_empty || place_count == 0u64 || cut_count == 0u64 || place_count > 4294967295u64 || cut_count > 4294967295u64) {
         true -> {
             OwnedOriginResult {
                 found: false,
@@ -461,7 +541,31 @@ public machine trace_owned_origin(
             }
         },
         false -> {
-            trace_origin_loop(links, start_place, start_cut, 0u64, 0u64)
+            let total_slots: u64 = place_count * cut_count;
+            transition (total_slots > seen.length) {
+                true -> {
+                    OwnedOriginResult {
+                        found: false,
+                        opening_index: 0u64,
+                        producer_op: 0u64,
+                        steps: 0u64
+                    }
+                },
+                false -> {
+                    clear_seen_prefix(seen, total_slots, 0u64);
+                    trace_origin_slice_loop(links, place_count, cut_count, total_slots, start_place, start_cut, 0u64, seen)
+                }
+            }
         }
     }
+}
+
+public machine trace_owned_origin(
+    origins_non_empty: bool,
+    links: @[ReachLink],
+    start_place: u64,
+    start_cut: u64
+) -> OwnedOriginResult {
+    mutable seen: [bool; 16];
+    trace_owned_origin_with_scratch(origins_non_empty, links, 4u64, 4u64, start_place, start_cut, @mutable seen[..])
 }

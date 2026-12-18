@@ -275,3 +275,124 @@ public machine test_owned_origin_chain_and_cycle_rejection()
     let r_ambig: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links[..], 0u64, 0u64);
     assert_true(!r_ambig.found);
 }
+
+public machine test_unbounded_ancestry_and_owned_origin_past_legacy_caps()
+    satisfies PackageSubjectsAndOwnedTests::run
+    crashes? Trap
+{
+    // 1. Copy-ancestry chain of length 20 (past legacy [u64; 8] cap).
+    // obs[0]: root home 100 at site 1 (Parameter, unchanged_from_origin).
+    // obs[1..19]: distinct homes 101..119 each copied from idx - 1.
+    // obs[20]: sibling observation of root home 100 at site 2 (Parameter, unchanged_from_origin).
+    mutable obs: [|pso|::Observation; 21];
+    obs[0u64] = |pso|::Observation {
+        valid: true,
+        home_id: 100u64,
+        at_site: 1u64,
+        home_kind: |pso|::PLACE_PARAM,
+        unchanged_to_mask: 0u64,
+        unchanged_from_origin: true,
+        copied_from_idx: 99u64
+    };
+    fill_copy_chain(@mutable obs[..], 1u64, 20u64);
+    obs[20u64] = |pso|::Observation {
+        valid: true,
+        home_id: 100u64,
+        at_site: 2u64,
+        home_kind: |pso|::PLACE_PARAM,
+        unchanged_to_mask: 0u64,
+        unchanged_from_origin: true,
+        copied_from_idx: 99u64
+    };
+
+    mutable left_buf: [u64; 24];
+    mutable right_buf: [u64; 24];
+    mutable tiny_buf: [u64; 8];
+
+    assert_true(|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 19u64, 20u64, true, @mutable left_buf[..], @mutable right_buf[..]));
+    // Negative twin: undersized left_chain scratch (< 20) fails closed instead of silently truncating.
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 19u64, 20u64, true, @mutable tiny_buf[..], @mutable right_buf[..]));
+    // Negative twin: breaking unchanged_from_origin on sibling breaks relation.
+    obs[20u64].unchanged_from_origin = false;
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 19u64, 20u64, true, @mutable left_buf[..], @mutable right_buf[..]));
+
+    // 2. Owned origin trace on an 8x6 = 48-slot grid (past legacy 4x4 = 16 cap).
+    // Chain of 35 moves across places 0..7 and cuts 0..5 ending in Opening(91, 777) at slot 0.
+    mutable links: [|pso|::ReachLink; 48];
+    mutable seen: [bool; 48];
+    mutable tiny_seen: [bool; 16];
+    links[0u64] = |pso|::ReachLink {
+        source_count: 1u64,
+        src_kind: |pso|::WRITE_OPENING,
+        a: 91u64,
+        b: 777u64
+    };
+    fill_move_grid(@mutable links[..], 1u64, 36u64, 6u64);
+
+    // Start at slot 35 = (place=5, cut=5): 35 moves + 1 opening = 36 steps.
+    let res_ok: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 8u64, 6u64, 5u64, 5u64, @mutable seen[..]);
+    assert_true(res_ok.found && res_ok.opening_index == 91u64 && res_ok.producer_op == 777u64 && res_ok.steps == 36u64);
+
+    // Negative twin: undersized seen scratch (< 48) fails closed in 0 steps.
+    let res_short: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 8u64, 6u64, 5u64, 5u64, @mutable tiny_seen[..]);
+    assert_true(!res_short.found && res_short.steps == 0u64);
+
+    // Negative twin: cycle closing slot 0 back to (place=5, cut=5) fails closed in 36 steps.
+    links[0u64] = |pso|::ReachLink {
+        source_count: 1u64,
+        src_kind: |pso|::WRITE_MOVE,
+        a: 5u64,
+        b: 5u64
+    };
+    let res_cyc: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 8u64, 6u64, 5u64, 5u64, @mutable seen[..]);
+    assert_true(!res_cyc.found && res_cyc.steps == 36u64);
+
+    machine fill_copy_chain(
+        obs: @mutable [|pso|::Observation],
+        idx: u64,
+        limit: u64
+    )
+        requires limit <= obs.length && limit <= 1000u64 && idx >= 1u64 && idx <= limit
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> {},
+            true -> {
+                obs[idx] = |pso|::Observation {
+                    valid: true,
+                    home_id: 100u64 + idx,
+                    at_site: 10u64 + idx,
+                    home_kind: |pso|::PLACE_OTHER,
+                    unchanged_to_mask: 0u64,
+                    unchanged_from_origin: false,
+                    copied_from_idx: idx - 1u64
+                };
+                fill_copy_chain(obs, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_move_grid(
+        links: @mutable [|pso|::ReachLink],
+        slot: u64,
+        limit: u64,
+        cut_count: u64
+    )
+        requires cut_count > 0u64 && limit <= links.length && slot >= 1u64 && slot <= limit
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let prev: u64 = slot - 1u64;
+                links[slot] = |pso|::ReachLink {
+                    source_count: 1u64,
+                    src_kind: |pso|::WRITE_MOVE,
+                    a: prev / cut_count,
+                    b: prev % cut_count
+                };
+                fill_move_grid(links, slot + 1u64, limit, cut_count)
+            }
+        }
+    }
+}
