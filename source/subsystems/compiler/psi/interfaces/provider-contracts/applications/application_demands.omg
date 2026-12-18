@@ -1,6 +1,6 @@
 // Port of `source-rust/subsystems/compiler/psi/interfaces/provider_contracts/application_demands.rs`.
 
-use applications.omg as app;
+use applications/applications.omg as app;
 
 public data ScopedDemandsHeader [copy] {
     ok: bool;
