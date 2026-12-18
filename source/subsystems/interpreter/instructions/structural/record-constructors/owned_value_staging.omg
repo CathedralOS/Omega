@@ -187,3 +187,123 @@ machine finalize_custody(
             }
     }
 }
+
+// =========================================================================
+// Unbounded slice-backed owned-value staging (removes MAX_OWNED_FRONTIER = 8)
+// =========================================================================
+
+machine lower_bound_owned_place_slice(
+    rows: @[OwnedFrontierRow],
+    low_index: u64,
+    high_index: u64,
+    place_id: u64
+) -> u64
+    requires high_index <= rows.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates by high_index - low_index
+{
+    transition (low_index == high_index) {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition (rows[middle_index].place_id < place_id) {
+                true -> {
+                    let next_low: u64 = middle_index + 1u64;
+                    transition (high_index - next_low < high_index - low_index) {
+                        true -> lower_bound_owned_place_slice(rows, next_low, high_index, place_id),
+                        false -> high_index
+                    }
+                },
+                false -> {
+                    transition (middle_index - low_index < high_index - low_index) {
+                        true -> lower_bound_owned_place_slice(rows, low_index, middle_index, place_id),
+                        false -> middle_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_place_overlap_slice(
+    frontier: @[OwnedFrontierRow],
+    row_index: u64,
+    frontier_len: u64,
+    source_place: u64,
+    multiplicity: u64,
+    inspected_count: u64
+) -> StageOwnedOutcome
+    requires frontier_len <= frontier.length
+    requires row_index <= frontier_len
+    terminates by frontier_len - row_index
+{
+    transition (row_index >= frontier_len) {
+        true -> finalize_custody(multiplicity, false, inspected_count),
+        false -> {
+            let row: OwnedFrontierRow = frontier[row_index];
+            let next_inspected: u64 = match inspected_count < 18446744073709551615u64 {
+                true -> inspected_count + 1u64,
+                false -> inspected_count
+            };
+            transition (row.place_id != source_place) {
+                true -> finalize_custody(multiplicity, false, next_inspected),
+                false -> {
+                    transition (row.overlaps_source) {
+                        true -> finalize_custody(multiplicity, true, next_inspected),
+                        false -> scan_place_overlap_slice(frontier, row_index + 1u64, frontier_len, source_place, multiplicity, next_inspected)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_stage_owned_value_slice(
+    source_access: u64,
+    has_live_loan: bool,
+    multiplicity: u64,
+    has_claims: bool,
+    source_place: u64,
+    frontier: @[OwnedFrontierRow],
+    frontier_len: u64
+) -> StageOwnedOutcome {
+    transition (source_access != ACCESS_OWNED) {
+        true -> StageOwnedOutcome {
+                status: STAGE_CLAIM_MISMATCH,
+                transfers_custody: false,
+                rows_inspected: 0u64
+            },
+        false -> {
+            transition (has_live_loan) {
+                true -> StageOwnedOutcome {
+                        status: STAGE_LIVE_LOAN,
+                        transfers_custody: false,
+                        rows_inspected: 0u64
+                    },
+                false -> {
+                    transition (multiplicity > MULT_LINEAR || frontier_len > frontier.length) {
+                        true -> StageOwnedOutcome {
+                                status: STAGE_AFFINE_MISMATCH,
+                                transfers_custody: false,
+                                rows_inspected: 0u64
+                            },
+                        false -> {
+                            transition (has_claims) {
+                                true -> StageOwnedOutcome {
+                                        status: STAGE_OK,
+                                        transfers_custody: true,
+                                        rows_inspected: 0u64
+                                    },
+                                false -> {
+                                    let start_index: u64 = lower_bound_owned_place_slice(frontier, 0u64, frontier_len, source_place);
+                                    scan_place_overlap_slice(frontier, start_index, frontier_len, source_place, multiplicity, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

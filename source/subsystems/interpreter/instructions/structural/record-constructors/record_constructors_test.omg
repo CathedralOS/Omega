@@ -162,3 +162,166 @@ public machine test_unified_record_constructors_entrypoints()
     assert_true(|entry|::validate_immutable_seq_header(false, false, false, true, true) == |arr|::ARR_OK);
     assert_true(|entry|::validate_immutable_seq_header(false, true, false, true, true) == |arr|::ARR_MALFORMED);
 }
+
+machine populate_frontier_16(
+    rows: @mutable [|ov|::OwnedFrontierRow],
+    row_index: u64,
+    row_count: u64
+)
+    requires row_index <= row_count
+    requires row_count == 16u64
+    requires rows.length >= 16u64
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        false -> {},
+        true -> {
+            rows[row_index] = |ov|::OwnedFrontierRow {
+                place_id: 10u64 + row_index * 2u64,
+                path_tag: row_index,
+                overlaps_source: row_index == 13u64
+            };
+            populate_frontier_16(rows, row_index + 1u64, row_count)
+        }
+    }
+}
+
+machine populate_record_12(
+    decls: @mutable [|rec|::RecordDeclField],
+    inits: @mutable [|rec|::RecordInitField],
+    field_index: u64,
+    field_count: u64
+)
+    requires field_index <= field_count
+    requires field_count == 12u64
+    requires decls.length >= 14u64
+    requires inits.length >= 12u64
+    terminates by field_count - field_index
+{
+    transition field_index < field_count {
+        false -> {},
+        true -> {
+            let is_scalar: bool = (field_index % 2u64) == 0u64;
+            let field_kind: u64 = match is_scalar {
+                true -> |rec|::INIT_SCALAR,
+                false -> |rec|::INIT_STRUCTURAL
+            };
+            decls[field_index] = |rec|::RecordDeclField {
+                field_id: 100u64 + field_index,
+                is_erased: false,
+                expected_type: 500u64 + field_index
+            };
+            inits[field_index] = |rec|::RecordInitField {
+                field_id: 100u64 + field_index,
+                kind: field_kind,
+                actual_type: 500u64 + field_index,
+                is_owned: true,
+                replaces_public_owner: !is_scalar && field_index >= 9u64
+            };
+            populate_record_12(decls, inits, field_index + 1u64, field_count)
+        }
+    }
+}
+
+machine populate_array_12(
+    elements: @mutable [|arr|::ArrayElementInput],
+    element_index: u64,
+    element_count: u64
+)
+    requires element_index <= element_count
+    requires element_count == 12u64
+    requires elements.length >= 12u64
+    terminates by element_count - element_index
+{
+    transition element_index < element_count {
+        false -> {},
+        true -> {
+            let direct_proj: bool = (element_index % 3u64) != 0u64;
+            elements[element_index] = |arr|::ArrayElementInput {
+                place_id: 100u64 + element_index,
+                is_owned: true,
+                element_type: 77u64,
+                whole_qual_mask: 3u64,
+                proj_qual_mask: match direct_proj {
+                    true -> 4u64,
+                    false -> 0u64
+                },
+                inactive_proj_mask: match direct_proj {
+                    true -> 0u64,
+                    false -> 4u64
+                }
+            };
+            populate_array_12(elements, element_index + 1u64, element_count)
+        }
+    }
+}
+
+public machine test_record_constructors_unbounded_slices()
+    satisfies RecordConstructorsTests::run
+    crashes? Trap
+{
+    // 1. Owned-value staging over 16 sorted frontier rows (> legacy MAX_OWNED_FRONTIER = 8).
+    mutable frontier_16: [|ov|::OwnedFrontierRow; 16];
+    populate_frontier_16(@mutable frontier_16[..], 0u64, 16u64);
+    let stage_hit: |ov|::StageOwnedOutcome = |entry|::check_stage_owned_value_slice(
+        |ov|::ACCESS_OWNED,
+        false,
+        |ov|::MULT_AFFINE,
+        false,
+        36u64,
+        @frontier_16[..],
+        16u64
+    );
+    assert_true(stage_hit.status == |ov|::STAGE_OK && stage_hit.transfers_custody && stage_hit.rows_inspected == 1u64);
+    // Negative twin: affine move without overlapping frontier row fails closed.
+    let stage_miss: |ov|::StageOwnedOutcome = |entry|::check_stage_owned_value_slice(
+        |ov|::ACCESS_OWNED,
+        false,
+        |ov|::MULT_AFFINE,
+        false,
+        34u64,
+        @frontier_16[..],
+        16u64
+    );
+    assert_true(stage_miss.status == |ov|::STAGE_AFFINE_MISMATCH);
+
+    // 2. Record establishment over 14 declarations (2 erased + 12 live > legacy MAX_REC_FIELDS = 8).
+    mutable decls_14: [|rec|::RecordDeclField; 14];
+    mutable inits_12: [|rec|::RecordInitField; 12];
+    populate_record_12(@mutable decls_14[..], @mutable inits_12[..], 0u64, 12u64);
+    decls_14[12u64] = |rec|::RecordDeclField { field_id: 200u64, is_erased: true, expected_type: 0u64 };
+    decls_14[13u64] = |rec|::RecordDeclField { field_id: 201u64, is_erased: true, expected_type: 0u64 };
+    let rec_ok: |rec|::RecordEstablishResult = |entry|::validate_record_establishment_slices(false, @decls_14[..], 14u64, @inits_12[..], 12u64);
+    assert_true(rec_ok.status == |rec|::REC_OK && rec_ok.staged_scalars == 6u64 && rec_ok.staged_structurals == 6u64 && rec_ok.recorded_owners == 2u64);
+    // Negative twin: type mismatch on 12th field fails closed.
+    inits_12[11u64].actual_type = 9999u64;
+    let rec_bad: |rec|::RecordEstablishResult = |entry|::validate_record_establishment_slices(false, @decls_14[..], 14u64, @inits_12[..], 12u64);
+    assert_true(rec_bad.status == |rec|::REC_MALFORMED);
+
+    // 3. Structural array establishment over 12 elements (> legacy MAX_ARR_ELEMS = 8), 4 lazy case lookups.
+    mutable elems_12: [|arr|::ArrayElementInput; 12];
+    populate_array_12(@mutable elems_12[..], 0u64, 12u64);
+    let arr_ok: |arr|::ArrayEstablishOutcome = |entry|::validate_structural_array_establishment_slice(
+        |arr|::SHAPE_FIXED_ARRAY,
+        12u64,
+        999u64,
+        77u64,
+        3u64,
+        4u64,
+        @elems_12[..],
+        12u64
+    );
+    assert_true(arr_ok.status == |arr|::ARR_OK && arr_ok.elements_validated == 12u64 && arr_ok.lazy_case_lookups == 4u64);
+    // Negative twin: self-aliasing destination place 111 (12th element) fails closed.
+    let arr_alias: |arr|::ArrayEstablishOutcome = |entry|::validate_structural_array_establishment_slice(
+        |arr|::SHAPE_FIXED_ARRAY,
+        12u64,
+        111u64,
+        77u64,
+        3u64,
+        4u64,
+        @elems_12[..],
+        12u64
+    );
+    assert_true(arr_alias.status == |arr|::ARR_MALFORMED && arr_alias.elements_validated == 11u64);
+}

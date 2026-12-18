@@ -59,3 +59,47 @@ public machine validate_structural_array_establishment(
         elem_count
     )
 }
+
+public machine check_stage_owned_value_slice(
+    source_access: u64,
+    has_live_loan: bool,
+    multiplicity: u64,
+    has_claims: bool,
+    source_place: u64,
+    frontier: @[|ov|::OwnedFrontierRow],
+    frontier_len: u64
+) -> |ov|::StageOwnedOutcome {
+    |ov|::check_stage_owned_value_slice(source_access, has_live_loan, multiplicity, has_claims, source_place, frontier, frontier_len)
+}
+
+public machine validate_record_establishment_slices(
+    dest_occupied: bool,
+    decls: @[|rec|::RecordDeclField],
+    decl_count: u64,
+    inits: @[|rec|::RecordInitField],
+    init_count: u64
+) -> |rec|::RecordEstablishResult {
+    |rec|::validate_record_establishment_slices(dest_occupied, decls, decl_count, inits, init_count)
+}
+
+public machine validate_structural_array_establishment_slice(
+    shape_kind: u64,
+    declared_len: u64,
+    dest_place: u64,
+    expected_element_type: u64,
+    required_whole_mask: u64,
+    required_proj_mask: u64,
+    elements: @[|arr|::ArrayElementInput],
+    element_count: u64
+) -> |arr|::ArrayEstablishOutcome {
+    |arr|::validate_structural_array_establishment_slice(
+        shape_kind,
+        declared_len,
+        dest_place,
+        expected_element_type,
+        required_whole_mask,
+        required_proj_mask,
+        elements,
+        element_count
+    )
+}
