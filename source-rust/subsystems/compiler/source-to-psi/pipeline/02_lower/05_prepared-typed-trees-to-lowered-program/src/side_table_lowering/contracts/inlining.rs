@@ -362,9 +362,19 @@ pub(super) fn lower_inlined_result(
             )
         })
         .collect();
-    let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
+    let Some(inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
     };
+    project_state_result(context, inlined_scope, state, project)
+}
+
+pub(super) fn project_state_result(
+    context: &SideTableContext<'_>,
+    mut inlined_scope: ClauseScope<'_>,
+    state: &State,
+    project: impl Fn(&ClauseScope<'_>, ExpressionHandle) -> Checked<Option<Proposition>>,
+) -> Checked<Option<Proposition>> {
+    let machine_id = inlined_scope.machine_id;
     let stmts = context.syntax.items.statements(state.statements);
     if stmts.is_empty() {
         return Ok(None);
@@ -463,13 +473,13 @@ pub(super) fn lower_inlined_result(
                     let mut parts = Vec::new();
                     push_flattened_conjunction(guard_prop, &mut parts);
                     push_flattened_conjunction(t, &mut parts);
-                    crate::canonical::conjunction(parts, scope.machine_id)?
+                    crate::canonical::conjunction(parts, machine_id)?
                 }
                 (Proposition::Truth, f) => {
                     let mut parts = Vec::new();
                     push_flattened_disjunction(guard_prop, &mut parts);
                     push_flattened_disjunction(f, &mut parts);
-                    crate::canonical::disjunction(parts, scope.machine_id)?
+                    crate::canonical::disjunction(parts, machine_id)?
                 }
                 (t, f) => {
                     let pos = Proposition::Implication {
@@ -480,7 +490,7 @@ pub(super) fn lower_inlined_result(
                         premise: Box::new(negate_proposition(guard_prop)),
                         conclusion: Box::new(f),
                     };
-                    crate::canonical::conjunction(vec![pos, neg], scope.machine_id)?
+                    crate::canonical::conjunction(vec![pos, neg], machine_id)?
                 }
             };
             Ok(Some(combined))

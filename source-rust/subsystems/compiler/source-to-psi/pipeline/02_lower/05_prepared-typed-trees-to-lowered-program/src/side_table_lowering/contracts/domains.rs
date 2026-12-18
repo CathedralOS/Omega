@@ -45,7 +45,14 @@ pub(in super::super) fn domain_predicate(
             clauses
         }
         ValueType::Record(record, ..) => {
-            let scope = ClauseScope::for_data_record(machine, &[], record);
+            let mut scope = ClauseScope::for_data_record(machine, &[], record);
+            if let Some(StorageShape::Reference { referent, .. }) =
+                context.records.get(record).map(|row| &row.shape)
+                && let Some((_, path, subject)) = &mut scope.self_structural
+            {
+                path.push(CanonicalStructuralPathSegment::Referent);
+                *subject = *referent;
+            }
             let mut clauses = Vec::new();
             lower_qualified_facts(context, &scope, definition, Some(carrier), &mut clauses)?;
             clauses
@@ -385,6 +392,26 @@ pub(super) fn expand_type_ref_domain_constraints(
 ) -> Checked<()> {
     if !type_reference.is_valid() {
         return Ok(());
+    }
+    if let syntax_trees::types::TypeReferenceNode::Reference { referee, .. } = context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+        && let ValueType::Record(descriptor, qualification, regions) = value_type
+        && let Some(StorageShape::Reference { referent, .. }) =
+            context.records.get(descriptor).map(|row| &row.shape)
+    {
+        let mut projected = path.to_vec();
+        projected.push(CanonicalStructuralPathSegment::Referent);
+        let backing = match context.records.get(*referent).map(|row| &row.shape) {
+            Some(StorageShape::PrimitiveScalar { scalar_type, .. }) => {
+                ValueType::Scalar(*scalar_type, qualification)
+            }
+            _ => ValueType::Record(*referent, qualification, regions),
+        };
+        return expand_type_ref_domain_constraints(
+            context, scope, root_place, &projected, backing, *referee, out,
+        );
     }
     let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } = context
         .syntax

@@ -270,6 +270,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(StorageShape::FixedArray { .. } | StorageShape::Record(_))
                     )
                 {
+                    let carrier = if let ExpressionKind::Borrow { access, .. } = operand.kind {
+                        let descriptor = self.context.intern_reference_record(
+                            self.machine_id,
+                            carrier,
+                            crate::lower::places::borrowed_access(access),
+                        )?;
+                        let ValueType::Record(_, qualification, regions) = carrier else {
+                            unreachable!()
+                        };
+                        let held = ValueType::Record(descriptor, qualification, regions);
+                        operand.result = Some(held);
+                        held
+                    } else {
+                        carrier
+                    };
                     let predicate = super::super::contracts::domain_predicate(
                         self.context,
                         self.machine_id,

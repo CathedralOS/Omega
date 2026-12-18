@@ -776,7 +776,9 @@ impl<'a> Lowering<'a> {
                     && !clauses.is_empty()
                     && matches!(
                         self.record_type(record)?.shape,
-                        StorageShape::FixedArray { .. } | StorageShape::Record(_)
+                        StorageShape::FixedArray { .. }
+                            | StorageShape::Record(_)
+                            | StorageShape::Reference { .. }
                     ))
                 && (!matches!(
                     self.record_type(record)?.shape,
