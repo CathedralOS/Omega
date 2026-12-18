@@ -240,6 +240,8 @@ machine inventory_rows(
 }
 
 public data CaseFields [copy] {
+    // One bit per case row, distinct even for two values of the same sum.
+    bit: u64;
     place_start: u64;
     case_id: u64;
     count: u64;
@@ -281,6 +283,7 @@ public data Place [copy] {
 // A zero root means the incoming path owes no discard. Block IDs
 // belong to the artifact and need not be dense.
 data BlockRoot [copy] {
+    excluded: u64;
     block: u64;
     root: |sets|::PlaceSet;
     copies: |sets|::PlaceSet;
@@ -325,6 +328,8 @@ public data Locals {
     roots: |sets|::PlaceSet;
     plain: |sets|::PlaceSet;
     copies: |sets|::PlaceSet;
+    // A case is impossible here only if every incoming edge rules it out.
+    excluded: u64;
     cases: [CaseFields; 64];
     case_count: u64;
     // At most one member per scalar per representable path segment.
@@ -397,6 +402,7 @@ public machine declarations(
     locals.retire = |sets|::PlaceSet { .. };
     locals.total = 0;
     locals.case_count = 0;
+    locals.excluded = 0;
     locals.established = 0;
     locals.vacant = 0;
     locals.discard = 0;
@@ -457,6 +463,7 @@ machine read_parameter_layout(
         row >= records.length -> false,
         records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE ->
             parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home),
+        records[row].header.shape.shape_tag == |types|::TAG_SUM -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && read_storage(
                 bytes,
@@ -786,7 +793,7 @@ machine read_storage(
             place.first_case = locals.case_count;
             place.case_count = row.case_count;
             transition {
-                !plain_sum(@row) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+                !plain_sum(@row) || !reserve_discriminant(locals) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
                 _ -> {
                     let input: @[u8] = @bytes[..row.payload_end];
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -922,6 +929,29 @@ machine plain_local(
         && h.quotient_carrier == 0
 }
 
+// A scalarized owned sum travels in the ordinary record argument span.
+// Its first word is the wire case identity. The remaining positions
+// retain each alternative's exact field types and declaration order.
+machine reserve_discriminant(
+    locals: @mutable Locals
+) -> bool {
+    let index: u64 = locals.total;
+    transition {
+        index >= locals.scalars.length || index >= locals.first_member.length -> false,
+        _ -> {
+            locals.first_member[index] = locals.members.length;
+            locals.scalars[index] = |places|::ScalarTypeWire {
+                tag: |places|::SCALAR_INTEGER,
+                sub_tag: |places|::INT_WIRE_UNSIGNED,
+                width_bits: 64,
+                ..
+            };
+            locals.total = index + 1;
+            true
+        }
+    }
+}
+
 machine read_cases(
     module_bytes: @[u8],
     records: @[|catalog|::StructuralRow],
@@ -946,6 +976,7 @@ machine read_cases(
                     false,
                 _ -> {
                     locals.cases[index] = CaseFields {
+                        bit: 1u64 << index,
                         place_start: locals.total,
                         case_id: id.value,
                         count: n.value as u64
@@ -992,13 +1023,57 @@ public machine bind_case(
     }
 }
 
+public machine live_sum(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    place != 0 && place <= locals.count && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].case_count != 0
+        && (owns_root(locals, place) || |sets|::contains (locals.copies, place))
+}
+
+machine case_mask(
+    home: Place
+) -> u64 {
+    transition {
+        home.case_count == 0 || home.case_count > 64 || home.first_case > 64 - home.case_count -> 0,
+        _ -> (18446744073709551615u64 >>(64 - home.case_count)) << home.first_case
+    }
+}
+
+// A positive observation excludes all sibling alternatives, while
+// its opposite excludes only the observed case. Keep the incoming
+// constraints on other places on both edges.
+public machine refine_cases(
+    locals: @mutable Locals,
+    place: u64,
+    tag: u64,
+    present: bool
+) {
+    match live_sum(locals, place) && place > 0 && place <= locals.slots.length {
+        true -> {
+            let home: Place = locals.slots[place - 1];
+            let bit: u64 = case_fields(locals, home, tag, home.case_count).bit;
+            match bit != 0 && (case_mask(home) & bit) != 0 {
+                true -> {
+                    let excluded: u64 = match present {
+                        true -> case_mask(home) ^ bit,
+                        false -> bit
+                    };
+                    locals.excluded = locals.excluded | excluded;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 public machine active_case(
     locals: @Locals,
     place: u64
 ) -> u64 {
     transition {
-        place == 0 || place > locals.count || place > locals.slots.length -> 0,
-        !locals.slots[place - 1].live || (!owns_root(locals, place) && !|sets|::contains (locals.copies, place)) -> 0,
+        !live_sum(locals, place) || place == 0 || place > locals.slots.length -> 0,
         _ -> locals.slots[place - 1].selected_case
     }
 }
@@ -1534,15 +1609,22 @@ public machine record_arrival(
                     let prior: BlockRoot = locals.arrivals[slot];
                     transition {
                         !|sets|::equal(prior.root, root) -> false,
-                        prior.entered -> |sets|::subset(prior.copies, locals.copies),
+                        prior.entered -> |sets|::subset(prior.copies, locals.copies) && (prior.excluded & locals.excluded) == prior.excluded,
                         _ -> {
                             locals.arrivals[slot].copies = |sets|::intersection(prior.copies, locals.copies);
+                            locals.arrivals[slot].excluded = prior.excluded & locals.excluded;
                             true
                         }
                     }
                 },
                 _ -> {
-                    locals.arrivals[slot] = BlockRoot { block: block, root: root, copies: locals.copies, .. };
+                    locals.arrivals[slot] = BlockRoot {
+                        block: block,
+                        root: root,
+                        copies: locals.copies,
+                        excluded: locals.excluded,
+                        ..
+                    };
                     locals.arrival_count = slot + 1;
                     true
                 }
@@ -1575,6 +1657,7 @@ public machine enter_branch(
             let slot: u64 = arrival_slot(locals, block, 0);
             locals.roots = |sets|::PlaceSet { .. };
             locals.copies = |sets|::PlaceSet { .. };
+            locals.excluded = 0;
             transition {
                 // A later predecessor may only confirm the state used here.
                 slot >= locals.arrival_count -> record_arrival(locals, block, |sets|::PlaceSet { .. }),
@@ -1582,6 +1665,7 @@ public machine enter_branch(
                 _ -> {
                     locals.roots = locals.arrivals[slot].root;
                     locals.copies = locals.arrivals[slot].copies;
+                    locals.excluded = locals.arrivals[slot].excluded;
                     locals.arrivals[slot].entered = true;
                     true
                 }
@@ -1663,9 +1747,10 @@ public machine pass_record(
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
-                !home.live || home.referent != 0 || home.case_count != 0 || home.count == 0 || home.extent != 0 -> false,
+                !home.live || home.referent != 0 || home.count == 0 || home.extent != 0 -> false,
+                home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,
                 borrowed_parameter(locals, place) -> permits_loan(locals, place, access),
-                stable_record(locals, place) -> {
+                stable_record(locals, place) || (home.case_count != 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) -> {
                     match !loan {
                         true -> {
                             locals.retire = |sets|::set(locals.retire, place, true);
@@ -1767,7 +1852,33 @@ public machine field_position(
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
-                !home.live || home.case_count != 0 || home.first >= locals.first_member.length || home.count == 0 -> locals.scalars.length,
+                !home.live || home.first >= locals.first_member.length || home.count == 0 -> locals.scalars.length,
+                home.case_count != 0 -> {
+                    transition {
+                        identity || path.identities || path.len == 0 || path.segments[0].tag != |paths|::SEG_CASE || !live_sum(locals, place) ->
+                            locals.scalars.length,
+                        _ -> {
+                            let payload: CaseFields = case_fields(locals, home, path.segments[0].value, home.case_count);
+                            let possible: u64 = case_mask(home) ^ (case_mask(home) & locals.excluded);
+                            transition {
+                                payload.count == 0 || payload.bit == 0 || payload.place_start >= locals.first_member.length -> locals.scalars.length,
+                                home.selected_case == 0 && possible != payload.bit -> locals.scalars.length,
+                                home.selected_case != 0 && home.selected_case != payload.case_id -> locals.scalars.length,
+                                _ ->
+                                    descend(
+                                        locals,
+                                        path,
+                                        field,
+                                        false,
+                                        home.first,
+                                        member_start(locals, payload.place_start),
+                                        payload.place_start +| payload.count,
+                                        1
+                                    )
+                            }
+                        }
+                    }
+                },
                 home.extent != 0 -> {
                     let offset: u64 = match path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX {
                         true -> element_offset(home, path.segments[0].value, locals.scalars.length),

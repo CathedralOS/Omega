@@ -96,7 +96,7 @@ public machine local_record_operation(
     kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
         || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
         || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
-        || reference_operation(kind)
+        || reference_operation(kind) || kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP
 }
 
 public machine direct_call(
@@ -1327,14 +1327,21 @@ machine read_membership(
     let id: u64 = |local_records|::local_id(locals, place.value);
     let selected: u64 = |local_records|::active_case(locals, id);
     transition {
-        !place.ok || id == 0 || id > locals.slots.length || selected == 0 -> false,
+        !place.ok || id == 0 || id > locals.slots.length || !|local_records|::live_sum(locals, id) -> false,
         !is_boolean(op.result.scalar_type) || !count_is(bytes, pos, 0) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[id - 1];
             let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             let item: |local_records|::CaseFields = |local_records|::case_fields(locals, home, key.value, home.case_count);
             transition {
-                !home.live || !key.ok || key.value == 0 || item.case_id != key.value -> false,
+                !key.ok || key.value == 0 || item.case_id != key.value -> false,
+                selected == 0 -> {
+                    // The caller supplies the discriminant in the first record slot.
+                    op.left = id;
+                    op.right = key.value;
+                    locals.ordered = true;
+                    true
+                },
                 _ -> {
                     op.kind = BOOLEAN_CONSTANT;
                     op.constant = match key.value == selected {
@@ -1907,7 +1914,10 @@ machine read_operands(
                 _ -> {
                     op.left = produced.prefix.slot_id;
                     op.right = id.value;
-                    op.constant = row.place_start - home.first;
+                    // As for a leaf copy, carry the complete home width
+                    // separately from the selected payload offset.
+                    op.constant = home.count;
+                    op.constant_high = row.place_start - home.first;
                     read_initializers(bytes, pos, locals, records, op, row.place_start, @mutable arguments[..base + row.count], row.count) && |local_records|::bind_case(
                         locals,
                         op.left,
@@ -2042,7 +2052,8 @@ machine read_operands(
                 store && ((!entry && !|sets|::contains (locals.addressed, place_id)) || (path.len != 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX) || |local_records|::is_shared(locals, place_id)) ->
                     false,
                 |local_records|::is_write_only(locals, place_id) -> store && primitive && store_field_value(bytes, pos, op, locals, place_id, index),
-                !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) -> false,
+                !entry && (path.len == 0 || path.segments[0].tag != |paths|::SEG_FIXED_INDEX) && !|local_records|::readable_record(locals, place_id) && !|local_records|::live_sum(locals, place_id) ->
+                    false,
                 !store -> {
                     let boolean_read: bool = op.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
@@ -2555,6 +2566,7 @@ machine read_blocks(
                                 let ok: bool = read_operations(locals, bytes, pos, ops, sites, row.id, body, @mutable table.records, arguments, end, start);
                                 mutable guards: CrashGuards = CrashGuards { .. };
                                 transition ok && locals.vacant == 0 && read_exit(
+                                        @ops[..end],
                                         locals,
                                         bytes,
                                         pos,
@@ -2710,6 +2722,7 @@ machine read_crash_exit(
 }
 
 machine read_exit(
+    ops: @[ScalarOperation],
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2723,11 +2736,12 @@ machine read_exit(
     let offset: u64 = pos.offset;
     transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH {
         true -> |sets|::empty(locals.roots) && locals.discard == 0 && read_crash_exit(bytes, pos, body, row, guards),
-        false -> read_ordinary_exit(locals, bytes, pos, arguments, body, row, records, transfers)
+        false -> read_ordinary_exit(ops, locals, bytes, pos, arguments, body, row, records, transfers)
     }
 }
 
 machine read_ordinary_exit(
+    ops: @[ScalarOperation],
     locals: @mutable |local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2787,11 +2801,25 @@ machine read_ordinary_exit(
             // local to the edge, including a split in the entry block.
             let incoming: |sets|::PlaceSet = locals.roots;
             let retire: |sets|::PlaceSet = locals.retire;
+            let excluded: u64 = locals.excluded;
+            let test: BooleanGuard = normalize_guard(ops, ops.length, BooleanGuard { value: head.primary_id, expected: true });
+            let producer_slot: u64 = producer(ops, ops.length, test.value);
+            let subject: u64 = match producer_slot < ops.length && ops[producer_slot].kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP {
+                true -> ops[producer_slot].left,
+                false -> 0
+            };
+            let tag: u64 = match producer_slot < ops.length {
+                true -> ops[producer_slot].right,
+                false -> 0
+            };
             locals.closed = true;
+            |local_records|::refine_cases(locals, subject, tag, test.expected);
             let yes: ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.taken);
             let ok: bool = edge_cleanup(bytes, pos, locals, yes, false);
             locals.roots = incoming;
             locals.retire = retire;
+            locals.excluded = excluded;
+            |local_records|::refine_cases(locals, subject, tag, !test.expected);
             let no: ScalarSuccessor = read_successor(bytes, pos, arguments, body, locals, records, @mutable transfers.other);
             row.exit = ScalarExit::Conditional { condition: head.primary_id, when_true: yes, when_false: no };
             ok && yes.edge != no.edge && edge_cleanup(bytes, pos, locals, no, false) && byte_is(bytes, pos, 0)
@@ -4553,10 +4581,7 @@ machine valid_initializers(
         field == op.argument_count -> true,
         base >= arguments.length || field >= arguments.length - base -> false,
         _ -> {
-            let offset: u64 = match case_constructor(op.kind) {
-                true -> op.constant +| field,
-                false -> scalar_position(@table.records, op.record_arguments.first as u64, op.record_arguments.count as u64, field)
-            };
+            let offset: u64 = op.constant_high +| scalar_position(@table.records, op.record_arguments.first as u64, op.record_arguments.count as u64, field);
             let expected: ScalarType = match {
                 op.kind != |structural|::OP_ESTABLISH_SCALAR_ARRAY -> local_field_type(@body.layout, op.left, offset),
                 op.left == 0 || op.left > locals.slots.length -> unknown_type(),
