@@ -1023,13 +1023,6 @@ machine resolve_machine_local_block_id(
     }
 }
 
-machine fixed_scalar_element(
-    typed: @|typed_table|::TypedSyntaxSideTable,
-    array: u32
-) -> u32 {
-    |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
-}
-
 // Each array owns its own place and ordered list of operands. The u8
 // constants are immutable and can be shared within a single basic block.
 // Only borrowed literals consume byte-sequence destination ordinals.
@@ -1119,9 +1112,9 @@ machine emit_array(
         _ -> {
             let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
             let element: u32 = |typed_table|::type_data_a(@typed.pool, inst.type_id);
-            let storage: u64 = match fixed_scalar_element(typed, inst.type_id) == |typed_table|::TYPE_NONE {
-                true -> array.target_type,
-                false -> 0
+            let storage: u64 = match |storage|::scalar_referent(typed, element) {
+                true -> 0,
+                false -> array.target_type
             };
             transition {
                 array.array_length != count -> 0,
@@ -1896,8 +1889,8 @@ machine emit_array_access(
             transition {
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
-                structural_element && |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
-                !structural_element && fixed_scalar_element(typed, collection) != inst.type_id -> invalid,
+                |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
+                !structural_element && !|storage|::scalar_referent(typed, inst.type_id) -> invalid,
                 selector == 0 || !is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
