@@ -1,0 +1,76 @@
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use bank.omg;
+
+// Gaussian [1 2 1] outer product. Round once after both axes.
+machine horizontal(
+    row: @[u8],
+    offset: u64
+) -> u32
+    requires row.length == 24, offset < 16
+    ensures result <= 1020
+{
+    (row[offset] as u32) + 2 * (row[offset + 4] as u32) + (row[offset + 8] as u32)
+}
+
+machine gaussian(
+    top: @[u8],
+    middle: @[u8],
+    bottom: @[u8],
+    offset: u64
+) -> u8
+    requires top.length == 24, middle.length == 24, bottom.length == 24, offset < 16
+{
+    let upper: u32 = horizontal(top, offset);
+    let center: u32 = horizontal(middle, offset);
+    let lower: u32 = horizontal(bottom, offset);
+    |numeric_conversion|::narrow_u32_to_u8_saturating((upper + 2 * center + lower + 8) / 16)
+}
+
+// Porter-Duff source-over applies to alpha as well as premultiplied color.
+machine over(
+    source: u8,
+    background: u8,
+    alpha: u8
+) -> u8 {
+    let uncovered: u32 = 255 - (alpha as u32);
+    let contribution: u32 = ((background as u32) * uncovered + 127) / 255;
+    |numeric_conversion|::narrow_u32_to_u8_saturating((source as u32) + contribution)
+}
+
+public machine render(
+    top: @[u8],
+    middle: @[u8],
+    bottom: @[u8],
+    seed: u32
+) -> u32
+    requires top.length == 24, middle.length == 24, bottom.length == 24
+    terminates?
+{
+    transition {
+        _ -> pixel(top, middle, bottom, 0, seed)
+    }
+
+    machine pixel(
+        top: @[u8],
+        middle: @[u8],
+        bottom: @[u8],
+        offset: u64,
+        hash: u32
+    ) -> u32
+        requires top.length == 24, middle.length == 24, bottom.length == 24, offset <= 12
+        terminates?
+    {
+        let opacity: u8 = gaussian(top, middle, bottom, offset + 3);
+        let red: u8 = over(gaussian(top, middle, bottom, offset), 24, opacity);
+        let green: u8 = over(gaussian(top, middle, bottom, offset + 1), 48, opacity);
+        let blue: u8 = over(gaussian(top, middle, bottom, offset + 2), 96, opacity);
+        let alpha: u8 = over(opacity, 160, opacity);
+        let colors: u32 = |bank|::fold(|bank|::fold(hash, red as u32), green as u32);
+        let rgba: u32 = |bank|::fold(|bank|::fold(colors, blue as u32), alpha as u32);
+        let next_hash: u32 = |bank|::voice(red, green, blue, alpha, rgba);
+        transition offset <= 8 {
+            true -> pixel(top, middle, bottom, offset + 4, next_hash),
+            _ -> (next_hash)
+        }
+    }
+}
