@@ -1,6 +1,7 @@
 use super::*;
 use crate::isa_alpha::{bind, encoding::Tape};
 use allocation::{ScalarFrame, ScalarHome};
+use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
