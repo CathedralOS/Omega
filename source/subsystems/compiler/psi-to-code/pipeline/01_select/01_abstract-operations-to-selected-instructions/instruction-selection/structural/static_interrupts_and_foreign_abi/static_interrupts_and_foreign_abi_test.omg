@@ -604,4 +604,38 @@ public machine test_wired_static_interrupts_and_foreign_abi_entrypoints()
     assert_true(!|ep|::static_interrupt_is_shared_arrival_frame_ref(false, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
     assert_true(|ep|::static_interrupt_status_is_ok(|sil|::SiStatus::Ok));
     assert_true(!|ep|::static_interrupt_status_is_ok(|sil|::SiStatus::Custody));
+
+    let plan: |sifa|::StaticInterruptPlan = |ep|::static_interrupt_plan_op(
+        |sifa|::StaticInterruptOpKind::FinishCompletion,
+        true,
+        false,
+        true,
+        |sifa|::PERMIT_BYTES,
+        |sifa|::INTERRUPT_ALIGNMENT,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(plan.valid && plan.clears_debt_and_frame && plan.word_checks == 3u64);
+    let install_plan: |sifa|::InstallationCallPlan = |ep|::static_interrupt_plan_installation_call(|sifa|::InstallationCallRoleKind::Work);
+    assert_true(!install_plan.appends_boolean_output && install_plan.finishes_installation_work && install_plan.is_no_normal);
+    assert_true(
+        match |ep|::foreign_abi_entry_family(|sifa|::ForeignMechanismKind::SystemCall) {
+            |sifa|::ConstraintFamilyKind::SystemCall -> true,
+            _ -> false
+        }
+    );
+
+    // Unbounded arity check beyond old 1024 cap + full-u64 overflow-free negative twin.
+    assert_true(|ep|::foreign_abi_validate_call_arity(true, false, true, 10000000000u64, 5000000000u64, 3000000000u64, 2000000001u64, 2000000000u64));
+    assert_true(!|ep|::foreign_abi_validate_call_arity(true, false, true, 10u64, 18446744073709551610u64, 10u64, 10u64, 6u64));
+
+    // O(S + P) two-pointer scalar vs private ordinal validation (positive + collision + unsorted negative twins).
+    let scalars_ok: [u64; 4] = [0u64, 2u64, 5u64, 9u64];
+    let priv_ok: [u64; 3] = [1u64, 4u64, 8u64];
+    assert_true(|ep|::foreign_abi_validate_scalar_arguments(@scalars_ok[..], @priv_ok[..], 10u64));
+    let priv_collide: [u64; 3] = [1u64, 5u64, 8u64];
+    assert_true(!|ep|::foreign_abi_validate_scalar_arguments(@scalars_ok[..], @priv_collide[..], 10u64));
+    let priv_unsorted: [u64; 2] = [8u64, 4u64];
+    assert_true(!|ep|::foreign_abi_validate_scalar_arguments(@scalars_ok[..], @priv_unsorted[..], 10u64));
 }
