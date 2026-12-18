@@ -525,3 +525,244 @@ public machine view_access_supply_chain(
 ) -> OptAccess {
     view_chain_loop(nodes, start_idx, false, 0u8, ACCESS_SHARED_BORROW, nodes.length)
 }
+
+// =========================================================================
+// Unbounded caller-slice loan-freedom analysis (removes `MAX_TYPES = 64` cap)
+// =========================================================================
+
+machine clear_bool_slice(
+    buf: @mutable [bool],
+    len: u64,
+    i: u64
+)
+    requires len <= buf.length && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            buf[i] = false;
+            clear_bool_slice(buf, len, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_fields_ready_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    offset: u64,
+    count: u64,
+    i: u64,
+    loan_free: @[bool]
+) -> bool
+    requires offset <= fields.length && count <= fields.length - offset && i <= count && types.length <= loan_free.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let f: LoanFieldDecl = fields[offset + i];
+            let ok: bool = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
+                true -> true,
+                _ ->
+                    match f.field_kind == FIELD_BYTE_SEQUENCE {
+                        true -> !f.is_borrowed,
+                        _ ->
+                            match f.field_kind == FIELD_ERASED {
+                                true -> f.is_erased_relevance,
+                                _ ->
+                                    match f.field_kind == FIELD_STRUCTURAL {
+                                        true -> {
+                                            let c_idx: u64 = find_type_idx(types, f.child_type_id);
+                                            match c_idx < types.length {
+                                                true -> loan_free[c_idx],
+                                                _ -> false
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                    }
+            };
+            match ok {
+                true -> check_fields_ready_slices(types, fields, offset, count, i + 1u64, loan_free),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine check_cases_ready_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    offset: u64,
+    count: u64,
+    i: u64,
+    loan_free: @[bool]
+) -> bool
+    requires offset <= cases.length && count <= cases.length - offset && i <= count && types.length <= loan_free.length
+    terminates by count - i
+{
+    transition i < count {
+        true -> {
+            let c: LoanCaseDecl = cases[offset + i];
+            let ok: bool = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
+                true -> check_fields_ready_slices(types, fields, c.field_offset, c.field_count, 0u64, loan_free),
+                _ -> false
+            };
+            match ok {
+                true -> check_cases_ready_slices(types, fields, cases, offset, count, i + 1u64, loan_free),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine eval_type_loan_free_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    decl: LoanTypeDecl,
+    loan_free: @[bool]
+) -> bool
+    requires types.length <= loan_free.length
+{
+    match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
+        true -> true,
+        _ ->
+            match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
+                true -> !decl.is_borrowed,
+                _ ->
+                    match decl.shape_kind == SHAPE_RECORD {
+                        true ->
+                            match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                true -> check_fields_ready_slices(types, fields, decl.field_offset, decl.field_count, 0u64, loan_free),
+                                _ -> false
+                            },
+                        _ ->
+                            match decl.shape_kind == SHAPE_FIXED_ARRAY {
+                                true -> {
+                                    let e_idx: u64 = find_type_idx(types, decl.element_type_id);
+                                    match e_idx < types.length {
+                                        true -> loan_free[e_idx],
+                                        _ -> false
+                                    }
+                                },
+                                _ ->
+                                    match decl.shape_kind == SHAPE_SUM {
+                                        true ->
+                                            match decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
+                                                true -> check_cases_ready_slices(types, fields, cases, decl.case_offset, decl.case_count, 0u64, loan_free),
+                                                _ -> false
+                                            },
+                                        _ ->
+                                            match decl.shape_kind == SHAPE_MIXED {
+                                                true -> {
+                                                    let f_ok: bool = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                                        true -> check_fields_ready_slices(types, fields, decl.field_offset, decl.field_count, 0u64, loan_free),
+                                                        _ -> false
+                                                    };
+                                                    match f_ok && decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
+                                                        true ->
+                                                            check_cases_ready_slices(types, fields, cases, decl.case_offset, decl.case_count, 0u64, loan_free),
+                                                        _ -> false
+                                                    }
+                                                },
+                                                _ -> false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine loan_free_sweep_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    n: u64,
+    i: u64,
+    changed: bool,
+    loan_free: @mutable [bool]
+) -> bool
+    requires n == types.length && n <= loan_free.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let next_changed: bool = match !loan_free[i] {
+                true ->
+                    match eval_type_loan_free_slices(types, fields, cases, types[i], @loan_free[..]) {
+                        true -> {
+                            loan_free[i] = true;
+                            true
+                        },
+                        _ -> changed
+                    },
+                _ -> changed
+            };
+            loan_free_sweep_slices(types, fields, cases, n, i + 1u64, next_changed, loan_free)
+        },
+        _ -> changed
+    }
+}
+
+machine loan_free_fixpoint_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    n: u64,
+    rem: u64,
+    loan_free: @mutable [bool]
+)
+    requires n == types.length && n <= loan_free.length
+    terminates by rem
+{
+    transition rem > 0u64 {
+        true ->
+            match loan_free_sweep_slices(types, fields, cases, n, 0u64, false, loan_free) {
+                true -> loan_free_fixpoint_slices(types, fields, cases, n, rem - 1u64, loan_free),
+                _ -> {}
+            },
+        _ -> {}
+    }
+}
+
+// Computes exact least-fixed-point loan freedom for arbitrarily many types into
+// caller-provided `loan_free[0..types.length]` (cycles stay `false`).
+public machine compute_loan_freedom_slices(
+    types: @[LoanTypeDecl],
+    fields: @[LoanFieldDecl],
+    cases: @[LoanCaseDecl],
+    loan_free: @mutable [bool]
+) -> bool {
+    let n: u64 = types.length;
+    match n <= 1000000u64 && n <= loan_free.length {
+        true -> {
+            clear_bool_slice(loan_free, n, 0u64);
+            loan_free_fixpoint_slices(types, fields, cases, n, n + 1u64, loan_free);
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine query_loan_freedom_slices(
+    types: @[LoanTypeDecl],
+    loan_free: @[bool],
+    type_id: u64
+) -> bool {
+    match types.length <= loan_free.length {
+        true -> {
+            let idx: u64 = find_type_idx(types, type_id);
+            match idx < types.length {
+                true -> loan_free[idx],
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

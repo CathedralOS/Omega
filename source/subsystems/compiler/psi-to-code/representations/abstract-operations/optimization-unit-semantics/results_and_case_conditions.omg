@@ -722,3 +722,300 @@ public machine lookup_kv(
         _ -> OptU64 { some: false, value: 0u64 }
     }
 }
+
+// =========================================================================
+// Unbounded O(N log N) stable KV table builder & O(1)/O(log N) lookup
+// (lifts `MAX_KV_ROWS = 64`, replaces O(N^2) insertion sort with bottom-up
+// stable merge sort, and mirrors 1-based direct-index fast path in
+// `scalar_expressions.rs`)
+// =========================================================================
+
+public data KvBuildResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine kv_slices_copy(
+    src: @[KvPair],
+    dst: @mutable [KvPair],
+    len: u64,
+    i: u64
+)
+    requires len <= src.length && len <= dst.length && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            dst[i] = src[i];
+            kv_slices_copy(src, dst, len, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine kv_is_strictly_ascending(
+    rows: @[KvPair],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= rows.length && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let next: u64 = i + 1u64;
+            transition next < len {
+                true ->
+                    match rows[i].key < rows[next].key {
+                        true -> kv_is_strictly_ascending(rows, len, next),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+machine kv_is_non_decreasing(
+    rows: @[KvPair],
+    len: u64,
+    i: u64
+) -> bool
+    requires len <= rows.length && i <= len
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let next: u64 = i + 1u64;
+            transition next < len {
+                true ->
+                    match rows[i].key <= rows[next].key {
+                        true -> kv_is_non_decreasing(rows, len, next),
+                        _ -> false
+                    },
+                _ -> true
+            }
+        },
+        _ -> true
+    }
+}
+
+machine merge_two_kv_runs(
+    src: @[KvPair],
+    dst: @mutable [KvPair],
+    left_i: u64,
+    left_end: u64,
+    right_i: u64,
+    right_end: u64,
+    out_i: u64,
+    rem: u64
+)
+    requires left_i <= left_end && left_end <= right_i && right_i <= right_end
+    requires right_end <= src.length && right_end <= dst.length && out_i <= right_end
+    terminates by rem
+{
+    transition rem > 0u64 && out_i < right_end {
+        true ->
+            match left_i < left_end && right_i < right_end {
+                true -> {
+                    // Stability: when keys are equal, pick left run first.
+                    let take_left: bool = src[left_i].key <= src[right_i].key;
+                    match take_left {
+                        true -> {
+                            dst[out_i] = src[left_i];
+                            merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
+                        },
+                        _ -> {
+                            dst[out_i] = src[right_i];
+                            merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
+                        }
+                    }
+                },
+                _ ->
+                    match left_i < left_end {
+                        true -> {
+                            dst[out_i] = src[left_i];
+                            merge_two_kv_runs(src, dst, left_i + 1u64, left_end, right_i, right_end, out_i + 1u64, rem - 1u64)
+                        },
+                        _ ->
+                            match right_i < right_end {
+                                true -> {
+                                    dst[out_i] = src[right_i];
+                                    merge_two_kv_runs(src, dst, left_i, left_end, right_i + 1u64, right_end, out_i + 1u64, rem - 1u64)
+                                },
+                                _ -> {}
+                            }
+                    }
+            },
+        _ -> {}
+    }
+}
+
+machine add_clamped_kv(
+    base: u64,
+    delta: u64,
+    limit: u64
+) -> u64
+    requires base <= limit
+    ensures result >= base && result <= limit
+{
+    match delta <= limit - base {
+        true -> base + delta,
+        _ -> limit
+    }
+}
+
+machine merge_pass_kv(
+    src: @[KvPair],
+    dst: @mutable [KvPair],
+    len: u64,
+    width: u64,
+    start: u64,
+    rem: u64
+)
+    requires len <= 1000000u64 && len <= src.length && len <= dst.length && width >= 1u64 && width <= 1000000u64 && start <= len
+    terminates by rem
+{
+    transition start < len && rem > 0u64 {
+        true -> {
+            let mid: u64 = add_clamped_kv(start, width, len);
+            let right: u64 = add_clamped_kv(mid, width, len);
+            merge_two_kv_runs(src, dst, start, mid, mid, right, start, right - start);
+            merge_pass_kv(src, dst, len, width, right, rem - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine stable_mergesort_kv_loop(
+    out: @mutable [KvPair],
+    scratch: @mutable [KvPair],
+    len: u64,
+    width: u64,
+    rem: u64
+)
+    requires len <= 1000000u64 && len <= out.length && len <= scratch.length && width >= 1u64 && width <= 1000000u64
+    terminates by rem
+{
+    transition width < len && rem > 0u64 {
+        true -> {
+            merge_pass_kv(@out[..], scratch, len, width, 0u64, len);
+            kv_slices_copy(@scratch[..], out, len, 0u64);
+            let next_w: u64 = match width <= 500000u64 {
+                true -> width * 2u64,
+                _ -> len
+            };
+            stable_mergesort_kv_loop(out, scratch, len, next_w, rem - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine compact_kv_slices_loop(
+    out: @mutable [KvPair],
+    read_i: u64,
+    write_i: u64,
+    len: u64,
+    last_wins: bool
+) -> u64
+    requires len <= out.length && read_i <= len && write_i <= read_i
+    ensures result <= len
+    terminates by len - read_i
+{
+    transition read_i < len {
+        true -> {
+            let cur: KvPair = out[read_i];
+            match write_i > 0u64 && out[write_i - 1u64].key == cur.key {
+                true -> {
+                    match last_wins {
+                        true -> {
+                            out[write_i - 1u64] = cur;
+                        },
+                        _ -> {}
+                    };
+                    compact_kv_slices_loop(out, read_i + 1u64, write_i, len, last_wins)
+                },
+                _ -> {
+                    out[write_i] = cur;
+                    compact_kv_slices_loop(out, read_i + 1u64, write_i + 1u64, len, last_wins)
+                }
+            }
+        },
+        _ -> write_i
+    }
+}
+
+// Unbounded O(N log N) stable KV table builder mirroring `scalar_expressions.rs`
+// (`build_first_wins` when `last_wins == false`, `build_last_wins` when `true`).
+public machine build_kv_slices(
+    src: @[KvPair],
+    last_wins: bool,
+    out: @mutable [KvPair],
+    scratch: @mutable [KvPair]
+) -> KvBuildResult
+    ensures result.count <= out.length
+{
+    let n: u64 = src.length;
+    match n <= 1000000u64 && n <= out.length && n <= scratch.length {
+        true -> {
+            kv_slices_copy(src, out, n, 0u64);
+            match n <= 1u64 || kv_is_strictly_ascending(@out[..], n, 0u64) {
+                true -> KvBuildResult { ok: true, count: n },
+                _ -> {
+                    match !kv_is_non_decreasing(@out[..], n, 0u64) {
+                        true -> {
+                            stable_mergesort_kv_loop(out, scratch, n, 1u64, 24u64);
+                        },
+                        _ -> {}
+                    };
+                    let compacted: u64 = compact_kv_slices_loop(out, 0u64, 0u64, n, last_wins);
+                    KvBuildResult { ok: true, count: compacted }
+                }
+            }
+        },
+        _ -> KvBuildResult { ok: false, count: 0u64 }
+    }
+}
+
+machine lookup_kv_slices_binary(
+    rows: @[KvPair],
+    key: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> OptU64
+    requires lo <= hi && hi <= rows.length
+    terminates by rem
+{
+    transition lo < hi && rem > 0u64 {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let row: KvPair = rows[mid];
+            match row.key == key {
+                true -> OptU64 { some: true, value: row.value },
+                _ ->
+                    match row.key < key {
+                        true -> lookup_kv_slices_binary(rows, key, mid + 1u64, hi, rem - 1u64),
+                        _ -> lookup_kv_slices_binary(rows, key, lo, mid, rem - 1u64)
+                    }
+            }
+        },
+        _ -> OptU64 { some: false, value: 0u64 }
+    }
+}
+
+// Mirrors `scalar_expressions.rs::lookup`: O(1) direct-index probe for 1-based
+// dense keys (`key - 1`), falling back to O(log N) binary search.
+public machine lookup_kv_slices(
+    rows: @[KvPair],
+    count: u64,
+    key: u64
+) -> OptU64
+    requires count <= rows.length
+{
+    match key > 0u64 && key - 1u64 < count && rows[key - 1u64].key == key {
+        true -> OptU64 { some: true, value: rows[key - 1u64].value },
+        _ -> lookup_kv_slices_binary(rows, key, 0u64, count, 64u64)
+    }
+}
