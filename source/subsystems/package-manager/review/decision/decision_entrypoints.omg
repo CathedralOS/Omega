@@ -251,3 +251,74 @@ public machine dec_compare_source_replacements_into(
 {
     |cmp|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, out)
 }
+
+public machine dec_recover_package_policy_review_into(
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    template_text: @[u8],
+    template_subjects: @[|dec|::PackagePolicyDecisionSubject],
+    actual_text: @[u8],
+    maximum_bytes: u64,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
+    reaches none
+{
+    |doc|::recover_package_policy_review_into(
+        changes_fingerprint,
+        subjects_in,
+        template_text,
+        template_subjects,
+        actual_text,
+        maximum_bytes,
+        scanned_decisions,
+        sorted_subjects,
+        out_decisions
+    )
+}
+
+public machine dec_begin_streaming_recovery_header(
+    actual_text: @[u8],
+    maximum_bytes: u64
+) -> |doc|::StreamingRecoveryVerifierHeader
+    reaches none
+{
+    |doc|::begin_streaming_recovery_header(actual_text, maximum_bytes)
+}
+
+public machine dec_verify_streaming_line_header(
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    actual_text: @[u8],
+    expected_line: @[u8]
+)
+    reaches none
+{
+    |doc|::verify_streaming_line_header(verifier, actual_text, expected_line);
+}
+
+public machine dec_verify_streaming_choice_into(
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    decisions: @mutable [|dec|::PackagePolicyDecision],
+    actual_text: @[u8],
+    choice_prefix: @[u8],
+    subject: |dec|::PackagePolicyDecisionSubject
+)
+    reaches none
+{
+    |doc|::verify_streaming_choice_into(verifier, decisions, actual_text, choice_prefix, subject);
+}
+
+public machine dec_finish_streaming_recovery_into(
+    verifier: @|doc|::StreamingRecoveryVerifierHeader,
+    decisions: @[|dec|::PackagePolicyDecision],
+    actual_text: @[u8],
+    changes_fingerprint: [u8; 32],
+    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
+    reaches none
+{
+    |doc|::finish_streaming_recovery_into(verifier, decisions, actual_text, changes_fingerprint, subjects_in, sorted_subjects, out_decisions)
+}
