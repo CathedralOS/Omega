@@ -64,3 +64,27 @@ public machine psb_clear_in_process_parses(
 {
     |psb_ts|::clear_in_process_parses(store);
 }
+
+public machine psb_lookup_retained_parse_in_slice(
+    entries: @[|psb_ts|::RetainedParseSlot],
+    key: @[u8; 32],
+    sources: @[u8],
+    source: @[u8]
+) -> u64
+    reaches none
+{
+    |psb_ts|::lookup_retained_parse_in_slice(entries, key, sources, source)
+}
+
+public machine psb_insert_retained_parse_sorted_into(
+    entries: @mutable [|psb_ts|::RetainedParseSlot],
+    count: u64,
+    slot: |psb_ts|::RetainedParseSlot
+) -> u64
+    reaches none
+    requires slot.unit_id > 0
+    requires count <= entries.length
+    ensures result <= entries.length
+{
+    |psb_ts|::insert_retained_parse_sorted_into(entries, count, slot)
+}
