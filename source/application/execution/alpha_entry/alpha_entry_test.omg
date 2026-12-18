@@ -276,4 +276,51 @@ public machine test_alpha_entry_e2e_compile_and_fail_closed()
     require_ok(bad_target.encoded && bad_target.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
     require_ok(bad_target.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_NONE && response[12u64] == 25u8);
+
+    // 8. Positive end-to-end multi-machine twin: compile helper calls + tail call
+    //    (`double` + `add_three` + `main` -> 42 on Alpha VM) through `alpha_entry` (exit 0).
+    let multi_source: @[u8] = "machine double(value: u8) -> u8 { value +% value }\nmachine add_three(a: u8, b: u8, c: u8) -> u8 { a +% b +% c }\nmachine main() -> u8 { add_three(double(15u8), 10u8, 2u8) }";
+    let multi_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, multi_source, "alpha_bootstrap");
+    let multi_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..multi_length],
+        false,
+        @mutable workspace,
+        @mutable response[..]
+    );
+    require_ok(multi_compiled.encoded && multi_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
+    require_ok(multi_compiled.response_length > 31u64 && multi_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
+    // Entry stub: IMM R1; IMM R2; CALL entry (> 31); HALT R0; body includes CALL (19) and RET (20).
+    require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
+    require_ok(contains_byte(@response[31u64..multi_compiled.response_length], 19u8, 0u64));
+    require_ok(contains_byte(@response[31u64..multi_compiled.response_length], 20u8, 0u64));
+
+    // 9. Positive end-to-end tail-recursive branching twin: compile ranked `fib_iter(10u8, 0u8, 1u8)`
+    //    (halts with exit 55 on Alpha VM) through `alpha_entry` (exit 0).
+    let fib_source: @[u8] = "machine fib_iter(remaining: u8, current: u8, next: u8) -> u8 terminates by remaining { transition remaining == 0u8 { true -> current, false -> fib_iter(remaining - 1u8, next, current +% next) } }\nmachine main() -> u8 { fib_iter(10u8, 0u8, 1u8) }";
+    let fib_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, fib_source, "alpha_bootstrap");
+    let fib_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..fib_length],
+        false,
+        @mutable workspace,
+        @mutable response[..]
+    );
+    require_ok(fib_compiled.encoded && fib_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
+    require_ok(fib_compiled.response_length > 31u64 && fib_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
+    require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
+    require_ok(contains_byte(@response[31u64..fib_compiled.response_length], 20u8, 0u64));
+
+    // 10. Negative twin: syntactically valid program failing Stage 06 checking (non-tail runtime recursion)
+    //     fails closed with OCOUT V1 Reject code 90 (exit 1), never emitting a partial tape.
+    let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { transition count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) } }\nmachine main() -> u8 { fib(10u8) }";
+    let bad_check_length: u64 = build_single_file_ocreq(@mutable request_buffer[..], true, bad_check_source, "alpha_bootstrap");
+    let bad_check: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
+        @request_buffer[..bad_check_length],
+        false,
+        @mutable workspace,
+        @mutable response[..]
+    );
+    require_ok(bad_check.encoded && bad_check.exit_code == |entry|::ALPHA_EXIT_REJECT);
+    require_ok(bad_check.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
+    require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
+    require_ok(response[9u64] == |standalone|::SPACE_CANONICAL_SOURCE && response[12u64] == 90u8);
 }
