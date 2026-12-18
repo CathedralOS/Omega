@@ -3402,3 +3402,297 @@ public machine test_prepared_affinities_forward_entry_arg_propagation_and_joins(
     require_ok(entry_masks[7u64] == 3u64 && |hae|::ha_unique_entry_view(@entry_masks[..], 7u64) == |pa|::ENTRY_VIEW_NONE);
     require_ok(|hae|::ha_unique_entry_view(@entry_masks[..], 8u64) == 1u16);
 }
+
+// Mirrors `placement.rs::aarch64_entry_copy_chain_keeps_the_argument_view_unless_it_interferes`:
+// domain 4 has the highest conflict degree and gets placed BEFORE domain 3 (loop parameter)
+// and its transport chain 0 -> 1 -> 2 -> 3. With propagated entry-argument hints, domain 4
+// avoids stealing x0/x5 from domain 3 so 0..3 all keep the incoming argument view, while
+// forcing domain 4 to x0 safely moves domain 3 to another view.
+public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 7 domains (0..6):
+    // Copy chain: 0 -> 1 -> 2 -> 3.
+    // Conflicts: (3, 4), (3, 5), (4, 5), (4, 6) => deg(4) = 3 (placed first among multi-candidate domains),
+    // deg(3) = 2, deg(5) = 2, deg(6) = 1, deg(0..2) = 0.
+    let domain_of: [u32; 7] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32];
+    let affinities: [|pa|::CopyAffinityDesc; 3] = [
+        |pa|::CopyAffinityDesc { source: 0u32, destination: 1u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 1u32, destination: 2u32, block_index: 0u32 },
+        |pa|::CopyAffinityDesc { source: 2u32, destination: 3u32, block_index: 0u32 }
+    ];
+    let block_depths: [u32; 1] = [0u32];
+    mutable aff_offsets: [u32; 8];
+    let z: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable aff_entries: [|pa|::DomainAffinity; 6] = [z, z, z, z, z, z];
+    let total_aff: u64 = |hae|::ha_build_prepared_affinities_weighted(
+        7u64,
+        @domain_of[..],
+        @affinities[..],
+        @block_depths[..],
+        @mutable aff_offsets[..],
+        @mutable aff_entries[..]
+    );
+    require_ok(total_aff == 6u64);
+
+    // Symmetric CSR conflicts for (3,4), (3,5), (4,5), (4,6):
+    // d0..d2: [], d3: [4,5], d4: [3,5,6], d5: [3,4], d6: [4].
+    let conflict_offsets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 2u32, 5u32, 7u32, 8u32];
+    let conflict_neighbors: [u32; 8] = [4u32, 5u32, 3u32, 5u32, 6u32, 3u32, 4u32, 4u32];
+
+    // 8 distinct GPR views (0..7 = x0..x7).
+    let views: [|pl|::PhysicalViewUnit; 8] = [
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 4u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 5u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 6u16 },
+        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 7u16 }
+    ];
+
+    mutable entry_masks: [u64; 7];
+    mutable pending: [u32; 7];
+    mutable active_scratch: [bool; 7];
+    mutable viable_scratch: [u64; 7];
+    mutable degrees_scratch: [u16; 7];
+    mutable init_keys_scratch: [u64; 7];
+    mutable tree_scratch: [u64; 16];
+    mutable homes_out: [u16; 7];
+
+    // Case 1: incoming x0 (view 0) unblocked — without neighbor-stealing avoidance,
+    // domain 4 (highest degree) would pick view 0 first and force domain 3 off x0.
+    // With entry-view stealing avoidance, domain 4 picks a non-x0 view and 0..3 all keep x0.
+    let cands_x0: [u64; 7] = [1u64, 255u64, 255u64, 255u64, 255u64, 255u64, 255u64];
+    let seeds_x0: [|pa|::EntryArgSeed; 1] = [|pa|::EntryArgSeed { source_domain: 0u32, view_id: 0u16 }];
+    let marks_x0: u64 = |hae|::ha_propagate_entry_arg_views_csr(
+        7u64,
+        @aff_offsets[..],
+        @aff_entries[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @cands_x0[..],
+        @seeds_x0[..],
+        @mutable entry_masks[..],
+        @mutable pending[..]
+    );
+    require_ok(marks_x0 == 4u64);
+    let specs_x0: [|pl|::DomainSpec; 7] = [
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            conflict_mask: 0u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: 0u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 2u32,
+            affinity_partner: 1u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 3u32,
+            affinity_partner: 2u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 4u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 5u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 6u32,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    let st_x0: u32 = |hae|::ha_assign_homes_packed_csr_with_entry_views_into(
+        @specs_x0[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @views[..],
+        @entry_masks[..],
+        0u64,
+        8u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(st_x0 == |pl|::ASSIGN_OK);
+    require_ok(homes_out[0u64] == 0u16 && homes_out[1u64] == 0u16 && homes_out[2u64] == 0u16 && homes_out[3u64] == 0u16);
+    require_ok(homes_out[4u64] != 0u16 && homes_out[4u64] != homes_out[3u64]);
+
+    // Case 2: incoming x5 (view 5) unblocked — even though x0 has higher tie-break score,
+    // entry-view preference steers 0..3 onto x5 while domain 4 stays off x5.
+    let cands_x5: [u64; 7] = [32u64, 255u64, 255u64, 255u64, 255u64, 255u64, 255u64];
+    let seeds_x5: [|pa|::EntryArgSeed; 1] = [|pa|::EntryArgSeed { source_domain: 0u32, view_id: 5u16 }];
+    let marks_x5: u64 = |hae|::ha_propagate_entry_arg_views_csr(
+        7u64,
+        @aff_offsets[..],
+        @aff_entries[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @cands_x5[..],
+        @seeds_x5[..],
+        @mutable entry_masks[..],
+        @mutable pending[..]
+    );
+    require_ok(marks_x5 == 4u64);
+    let specs_x5: [|pl|::DomainSpec; 7] = [
+        |pl|::DomainSpec {
+            viable_mask: 32u64,
+            conflict_mask: 0u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: 0u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 2u32,
+            affinity_partner: 1u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 3u32,
+            affinity_partner: 2u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 4u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 5u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 6u32,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    let st_x5: u32 = |hae|::ha_assign_homes_packed_csr_with_entry_views_into(
+        @specs_x5[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @views[..],
+        @entry_masks[..],
+        0u64,
+        8u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(st_x5 == |pl|::ASSIGN_OK);
+    require_ok(homes_out[0u64] == 5u16 && homes_out[1u64] == 5u16 && homes_out[2u64] == 5u16 && homes_out[3u64] == 5u16);
+    require_ok(homes_out[4u64] != 5u16 && homes_out[4u64] != homes_out[3u64]);
+
+    // Case 3: domain 4 is forced to x0 — domain 4 keeps x0 and domain 3 falls back cleanly.
+    let specs_blocked: [|pl|::DomainSpec; 7] = [
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            conflict_mask: 0u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: 0u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 2u32,
+            affinity_partner: 1u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 3u32,
+            affinity_partner: 2u32
+        },
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            conflict_mask: 0u64,
+            first_point: 4u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 5u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 255u64,
+            conflict_mask: 0u64,
+            first_point: 6u32,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    let marks_blk: u64 = |hae|::ha_propagate_entry_arg_views_csr(
+        7u64,
+        @aff_offsets[..],
+        @aff_entries[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @cands_x0[..],
+        @seeds_x0[..],
+        @mutable entry_masks[..],
+        @mutable pending[..]
+    );
+    require_ok(marks_blk == 4u64);
+    let st_blk: u32 = |hae|::ha_assign_homes_packed_csr_with_entry_views_into(
+        @specs_blocked[..],
+        @conflict_offsets[..],
+        @conflict_neighbors[..],
+        @views[..],
+        @entry_masks[..],
+        0u64,
+        8u64,
+        @mutable active_scratch[..],
+        @mutable viable_scratch[..],
+        @mutable degrees_scratch[..],
+        @mutable init_keys_scratch[..],
+        @mutable tree_scratch[..],
+        @mutable homes_out[..]
+    );
+    require_ok(st_blk == |pl|::ASSIGN_OK);
+    require_ok(homes_out[4u64] == 0u16 && homes_out[3u64] != 0u16);
+}

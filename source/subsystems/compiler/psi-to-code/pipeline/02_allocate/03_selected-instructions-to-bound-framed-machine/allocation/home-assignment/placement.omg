@@ -2,7 +2,9 @@
 // register home assignment (`allocation/home_assignment/compute/placement.rs`):
 // 1. Packed 64-bit MRV/degree selection keys and binary tournament `PackedSelectionTree`.
 // 2. Stranding-avoidance lookahead (`strands_neighbor`).
-// 3. Copy-affinity coalescing + preservation cost view preference and bitmask coloring loop.
+// 3. Copy-affinity coalescing, entry-argument hint steering, and preservation cost view preference.
+
+use prepared_affinities.omg as pa;
 
 public const PACKED_EMPTY: u64 = 18446744073709551615u64;
 public const POP_NONE: u64 = 18446744073709551615u64;
@@ -1287,11 +1289,74 @@ machine init_domains_csr_loop(
     }
 }
 
+machine pool_has_affinity_match_loop(
+    pool: u64,
+    partner_view: u16,
+    views: @[PhysicalViewUnit],
+    view: u64
+) -> bool
+    requires view <= 64u64
+    terminates by 64u64 - view
+{
+    transition view < 64u64 {
+        false -> false,
+        true -> {
+            let bit: u64 = 1u64 <<% view;
+            match (pool & bit) != 0u64 && affinity_views_match(views, view as u16, partner_view) {
+                true -> true,
+                false -> pool_has_affinity_match_loop(pool, partner_view, views, view + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of the entry-argument stealing check in `placement.rs::preferred_view_mask`:
+// collects views in `search_mask` that are an active conflicting neighbor's unique
+// incoming entry-argument view and still viable for that neighbor.
+machine compute_entry_stolen_mask_csr_loop(
+    neighbors: @[u32],
+    cursor: u64,
+    end: u64,
+    search_mask: u64,
+    active: @[bool],
+    viable_masks: @[u64],
+    entry_masks: @[u64],
+    stolen_acc: u64
+) -> u64
+    requires end <= neighbors.length && cursor <= end
+    terminates by end - cursor
+{
+    transition cursor < end {
+        false -> stolen_acc,
+        true -> {
+            let nb: u64 = neighbors[cursor] as u64;
+            let next_stolen: u64 = match nb < active.length && nb < viable_masks.length && active[nb] {
+                false -> stolen_acc,
+                true -> {
+                    let ev: u16 = |pa|::unique_entry_view(entry_masks, nb);
+                    match ev < 64u16 {
+                        false -> stolen_acc,
+                        true -> {
+                            let bit: u64 = 1u64 <<% (ev as u64);
+                            match (search_mask & viable_masks[nb] & bit) != 0u64 {
+                                true -> stolen_acc | bit,
+                                false -> stolen_acc
+                            }
+                        }
+                    }
+                }
+            };
+            compute_entry_stolen_mask_csr_loop(neighbors, cursor + 1u64, end, search_mask, active, viable_masks, entry_masks, next_stolen)
+        }
+    }
+}
+
 machine assign_loop_csr(
     specs: @[DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
     views: @[PhysicalViewUnit],
+    entry_masks: @[u64],
     callee_saved_mask: u64,
     used_preserved_mask: u64,
     base: u64,
@@ -1357,21 +1422,64 @@ machine assign_loop_csr(
                                                 },
                                                 false -> VIEW_NONE
                                             };
-                                            let chosen: u16 = pick_best_view_loop(
-                                                pool,
-                                                partner_view,
-                                                views,
-                                                callee_saved_mask,
-                                                used_preserved_mask,
-                                                0u64,
-                                                VIEW_NONE,
-                                                0u64
-                                            );
+                                            let has_partner_match: bool = match partner_view != VIEW_NONE {
+                                                true -> pool_has_affinity_match_loop(pool, partner_view, views, 0u64),
+                                                false -> false
+                                            };
+                                            let dom_entry: u16 = |pa|::unique_entry_view(entry_masks, dom);
+                                            let chosen: u16 = match has_partner_match {
+                                                true ->
+                                                    pick_best_view_loop(
+                                                        pool,
+                                                        partner_view,
+                                                        views,
+                                                        callee_saved_mask,
+                                                        used_preserved_mask,
+                                                        0u64,
+                                                        VIEW_NONE,
+                                                        0u64
+                                                    ),
+                                                false ->
+                                                    match dom_entry < 64u16 && (pool & (1u64 <<% (dom_entry as u64))) != 0u64 {
+                                                        true -> dom_entry,
+                                                        false -> {
+                                                            let stolen_mask: u64 = match entry_masks.length > 0u64 {
+                                                                true ->
+                                                                    compute_entry_stolen_mask_csr_loop(
+                                                                        conflict_neighbors,
+                                                                        ns,
+                                                                        ne,
+                                                                        pool,
+                                                                        @active[..],
+                                                                        @viable_masks[..],
+                                                                        entry_masks,
+                                                                        0u64
+                                                                    ),
+                                                                false -> 0u64
+                                                            };
+                                                            let unstolen: u64 = pool & (stolen_mask ^ 18446744073709551615u64);
+                                                            let search_pool: u64 = match unstolen != 0u64 {
+                                                                true -> unstolen,
+                                                                false -> pool
+                                                            };
+                                                            pick_best_view_loop(
+                                                                search_pool,
+                                                                VIEW_NONE,
+                                                                views,
+                                                                callee_saved_mask,
+                                                                used_preserved_mask,
+                                                                0u64,
+                                                                VIEW_NONE,
+                                                                0u64
+                                                            )
+                                                        }
+                                                    }
+                                            };
                                             match chosen == VIEW_NONE || chosen >= 64u16 {
                                                 true -> ASSIGN_NO_COMPATIBLE_HOME,
                                                 false -> {
                                                     homes[dom] = chosen;
-                                                    let chosen_bit: u64 = 1u64 << (chosen as u64);
+                                                    let chosen_bit: u64 = 1u64 <<% (chosen as u64);
                                                     let next_used_preserved: u64 = match (callee_saved_mask & chosen_bit) != 0u64 {
                                                         true -> used_preserved_mask | chosen_bit,
                                                         false -> used_preserved_mask
@@ -1393,6 +1501,7 @@ machine assign_loop_csr(
                                                         conflict_offsets,
                                                         conflict_neighbors,
                                                         views,
+                                                        entry_masks,
                                                         callee_saved_mask,
                                                         next_used_preserved,
                                                         base,
@@ -1421,13 +1530,16 @@ machine assign_loop_csr(
     }
 }
 
-// Generalizes `assign_homes_packed_with_views` from 16 fixed domains to up to
-// 65,536 domains using CSR conflict adjacency and caller-owned scratch slices.
-public machine assign_homes_packed_csr_into(
+// Generalizes `assign_homes_packed_csr_into` with propagated entry-argument
+// view hints (`prepared_affinities::propagate_entry_arg_views_csr`): prefers a
+// domain's unique incoming entry view (after direct partner coalescing) and
+// avoids stealing active conflicting neighbors' unique incoming entry views.
+public machine assign_homes_packed_csr_with_entry_views_into(
     specs: @[DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
     views: @[PhysicalViewUnit],
+    entry_masks: @[u64],
     callee_saved_mask: u64,
     tree_base: u64,
     active_scratch: @mutable [bool],
@@ -1459,6 +1571,7 @@ public machine assign_homes_packed_csr_into(
                         conflict_offsets,
                         conflict_neighbors,
                         views,
+                        entry_masks,
                         callee_saved_mask,
                         0u64,
                         tree_base,
@@ -1472,6 +1585,40 @@ public machine assign_homes_packed_csr_into(
                 }
             }
     }
+}
+
+// Generalizes `assign_homes_packed_with_views` from 16 fixed domains to up to
+// 65,536 domains using CSR conflict adjacency and caller-owned scratch slices.
+public machine assign_homes_packed_csr_into(
+    specs: @[DomainSpec],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    views: @[PhysicalViewUnit],
+    callee_saved_mask: u64,
+    tree_base: u64,
+    active_scratch: @mutable [bool],
+    viable_masks_scratch: @mutable [u64],
+    degrees_scratch: @mutable [u16],
+    init_keys_scratch: @mutable [u64],
+    tree_scratch: @mutable [u64],
+    homes_out: @mutable [u16]
+) -> u32 {
+    let empty_entry_masks: [u64; 1] = [0u64];
+    assign_homes_packed_csr_with_entry_views_into(
+        specs,
+        conflict_offsets,
+        conflict_neighbors,
+        views,
+        @empty_entry_masks[0u64..0u64],
+        callee_saved_mask,
+        tree_base,
+        active_scratch,
+        viable_masks_scratch,
+        degrees_scratch,
+        init_keys_scratch,
+        tree_scratch,
+        homes_out
+    )
 }
 
 machine domains_conflict_csr(
