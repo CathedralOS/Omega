@@ -34,6 +34,22 @@ public machine symt_owner_key_eq(
     |osr|::owner_key_eq(a, b)
 }
 
+public machine symt_osr_push_slice(
+    rows: @mutable [|osr|::OwnedEntry],
+    len: u64,
+    entry: |osr|::OwnedEntry
+) -> |osr|::OsrPushSliceResult {
+    |osr|::osr_push_slice(rows, len, entry)
+}
+
+public machine symt_osr_positions_owned_by_slice(
+    rows: @[|osr|::OwnedEntry],
+    len: u64,
+    owner: |osr|::OwnerKey
+) -> |osr|::OwnerRange {
+    |osr|::osr_positions_owned_by_slice(rows, len, owner)
+}
+
 // 4. source_selection.omg
 public machine symt_source_selection_includes(
     sel: @|ssel|::SourceSelection,
@@ -47,6 +63,62 @@ public machine symt_sdt_init_default(
     tbl: @mutable |st|::SemanticDomainTable
 ) {
     |st|::sdt_init_default(tbl);
+}
+
+public machine symt_sdt_slice_init_default(
+    spans: @mutable [|st|::DomainNameSpan],
+    byte_pool: @mutable [u8]
+) -> |st|::SdtSliceInitResult {
+    |st|::sdt_slice_init_default(spans, byte_pool)
+}
+
+public machine symt_sdt_slice_intern(
+    spans: @mutable [|st|::DomainNameSpan],
+    domain_count: u64,
+    byte_pool: @mutable [u8],
+    byte_len: u64,
+    name: @[u8]
+) -> |st|::SdtSliceInternResult {
+    |st|::sdt_slice_intern(spans, domain_count, byte_pool, byte_len, name)
+}
+
+public machine symt_service_slice_normalize_into(
+    raw: @[u32],
+    out: @mutable [u32]
+) -> |st|::ServiceSliceNormResult {
+    |st|::service_slice_normalize_into(raw, out)
+}
+
+public machine symt_srr_slice_intern_concrete(
+    rows: @mutable [|st|::ServiceReachRowSpan],
+    row_count: u64,
+    service_pool: @mutable [u32],
+    service_len: u64,
+    raw_services: @[u32],
+    norm_scratch: @mutable [u32]
+) -> |st|::SrrSliceInternResult {
+    |st|::srr_slice_intern_concrete(rows, row_count, service_pool, service_len, raw_services, norm_scratch)
+}
+
+public machine symt_srr_slice_intern_abstract(
+    rows: @mutable [|st|::ServiceReachRowSpan],
+    row_count: u64,
+    service_len: u64,
+    bound: u32
+) -> |st|::SrrSliceInternResult {
+    |st|::srr_slice_intern_abstract(rows, row_count, service_len, bound)
+}
+
+public machine symt_srr_slice_resolve_services(
+    rows: @[|st|::ServiceReachRowSpan],
+    row_count: u64,
+    service_pool: @[u32],
+    service_len: u64,
+    row_id: u32,
+    visited: @mutable [bool],
+    out_services: @mutable [u32]
+) -> |st|::SrrSliceResolveResult {
+    |st|::srr_slice_resolve_services(rows, row_count, service_pool, service_len, row_id, visited, out_services)
 }
 
 // 6. storage.omg

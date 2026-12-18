@@ -482,3 +482,232 @@ public machine test_wired_all_symbol_table_entrypoints(
     require_true(!|ste|::symt_build_call_selection_operation(bc_unsup.call_kind).found);
     require_true(!|ste|::symt_build_call_from_member("unknown_member").found);
 }
+
+machine push_80_owner_rows(
+    rows: @mutable [|osr|::OwnedEntry],
+    len: u64,
+    i: u64
+) -> u64
+    requires rows.length == 80u64 && i <= 80u64
+    terminates by 80u64 - i
+{
+    transition i < 80u64 {
+        false -> len,
+        true -> {
+            // Insert descending owner indices (79..0) mod 20 so every push exercises binary search + shift.
+            let owner_idx: u32 = ((79u64 - i) % 20u64) as u32;
+            let res: |osr|::OsrPushSliceResult = |ste|::symt_osr_push_slice(
+                rows,
+                len,
+                |osr|::OwnedEntry {
+                    owner: |osr|::OwnerKey { arena_index: owner_idx, generation: 1u32 },
+                    label: i as u32
+                }
+            );
+            match res.ok {
+                true -> push_80_owner_rows(rows, res.next_len, i + 1u64),
+                false -> len
+            }
+        }
+    }
+}
+
+machine intern_37_domains(
+    spans: @mutable [|st|::DomainNameSpan],
+    domain_count: u64,
+    byte_pool: @mutable [u8],
+    byte_len: u64,
+    i: u64
+) -> |st|::SdtSliceInternResult
+    requires i <= 37u64
+    terminates by 37u64 - i
+{
+    transition i < 37u64 {
+        false -> |st|::SdtSliceInternResult {
+                ok: true,
+                id: 0u32,
+                next_domain_count: domain_count,
+                next_byte_len: byte_len
+            },
+        true -> {
+            let tag: [u8; 4] = [68u8, (48u64 + (i / 10u64)) as u8, (48u64 + (i % 10u64)) as u8, 95u8];
+            let res: |st|::SdtSliceInternResult = |ste|::symt_sdt_slice_intern(spans, domain_count, byte_pool, byte_len, @tag[..]);
+            match res.ok {
+                true -> intern_37_domains(spans, res.next_domain_count, byte_pool, res.next_byte_len, i + 1u64),
+                false -> res
+            }
+        }
+    }
+}
+
+machine intern_40_abstract_chain(
+    rows: @mutable [|st|::ServiceReachRowSpan],
+    row_count: u64,
+    service_len: u64,
+    prev_id: u32,
+    i: u64
+) -> |st|::SrrSliceInternResult
+    requires i <= 40u64
+    terminates by 40u64 - i
+{
+    transition i < 40u64 {
+        false -> |st|::SrrSliceInternResult {
+                ok: true,
+                id: prev_id,
+                next_row_count: row_count,
+                next_service_len: service_len
+            },
+        true -> {
+            let res: |st|::SrrSliceInternResult = |ste|::symt_srr_slice_intern_abstract(rows, row_count, service_len, prev_id);
+            match res.ok {
+                true -> intern_40_abstract_chain(rows, res.next_row_count, res.next_service_len, res.id, i + 1u64),
+                false -> res
+            }
+        }
+    }
+}
+
+machine dirty_bools(
+    buf: @mutable [bool],
+    i: u64
+)
+    requires i <= buf.length
+    terminates by buf.length - i
+{
+    transition i < buf.length {
+        false -> {},
+        true -> {
+            buf[i] = true;
+            dirty_bools(buf, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    // 1. Unbounded owner_rows: 80 out-of-order entries (> 64 cap) stay sorted & preserve insertion order per owner.
+    mutable osr_rows: [|osr|::OwnedEntry; 80];
+    let osr_len: u64 = push_80_owner_rows(@mutable osr_rows[..], 0u64, 0u64);
+    require_true(osr_len == 80u64);
+    require_true(|osr|::osr_is_sorted_valid_slice(@osr_rows[..], osr_len));
+    let r7: |osr|::OwnerRange = |ste|::symt_osr_positions_owned_by_slice(@osr_rows[..], osr_len, |osr|::OwnerKey { arena_index: 7u32, generation: 1u32 });
+    require_true(r7.end >= r7.start && r7.end - r7.start == 4u64);
+    // Negative twin: pushing into a full 80-row slice fails closed.
+    let osr_full: |osr|::OsrPushSliceResult = |ste|::symt_osr_push_slice(
+        @mutable osr_rows[..],
+        osr_len,
+        |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 99u32, generation: 1u32 }, label: 1u32 }
+    );
+    require_true(!osr_full.ok && osr_full.next_len == 80u64);
+
+    // 2. Unbounded semantic domains: 41 domains (> 32 cap) plus a 48-byte domain name (> 32-byte cap).
+    mutable dom_spans: [|st|::DomainNameSpan; 42];
+    mutable dom_bytes: [u8; 320];
+    let init_dom: |st|::SdtSliceInitResult = |ste|::symt_sdt_slice_init_default(@mutable dom_spans[..], @mutable dom_bytes[..]);
+    require_true(init_dom.ok && init_dom.domain_count == 3u64 && init_dom.byte_len == 26u64);
+    let after_37: |st|::SdtSliceInternResult = intern_37_domains(@mutable dom_spans[..], init_dom.domain_count, @mutable dom_bytes[..], init_dom.byte_len, 0u64);
+    require_true(after_37.ok && after_37.next_domain_count == 40u64);
+    let long_name: @[u8] = "ExtendedUnboundedSemanticDomainIdentifierBeyond32";
+    let long_res: |st|::SdtSliceInternResult = |ste|::symt_sdt_slice_intern(
+        @mutable dom_spans[..],
+        after_37.next_domain_count,
+        @mutable dom_bytes[..],
+        after_37.next_byte_len,
+        long_name
+    );
+    require_true(long_res.ok && long_res.id == 41u32 && long_res.next_domain_count == 41u64);
+    require_true(|st|::sdt_slice_lookup(@dom_spans[..], long_res.next_domain_count, @dom_bytes[..], long_res.next_byte_len, long_name) == 41u32);
+    // Negative twin: undersized byte pool fails closed on init.
+    mutable tiny_bytes: [u8; 10];
+    require_true(!|ste|::symt_sdt_slice_init_default(@mutable dom_spans[..], @mutable tiny_bytes[..]).ok);
+
+    // 3. Unbounded service set heapsort + dedup (> 8 services) and fail-closed capacity check.
+    let raw_16: [u32; 16] = [
+        12u32, 3u32, 9u32, 1u32, 12u32, 7u32, 2u32, 11u32,
+        5u32, 3u32, 10u32, 4u32, 8u32, 6u32, 1u32, 11u32
+    ];
+    mutable norm_buf: [u32; 16];
+    let norm_res: |st|::ServiceSliceNormResult = |ste|::symt_service_slice_normalize_into(@raw_16[..], @mutable norm_buf[..]);
+    require_true(norm_res.ok && norm_res.count == 12u64);
+    require_true(|st|::service_slice_is_strictly_sorted(@norm_buf[..], norm_res.count));
+    require_true(norm_buf[0u64] == 1u32 && norm_buf[11u64] == 12u32);
+    // Negative twin: undersized output slice fails closed instead of silently truncating.
+    mutable small_norm: [u32; 8];
+    require_true(!|ste|::symt_service_slice_normalize_into(@raw_16[..], @mutable small_norm[..]).ok);
+
+    // 4. Unbounded flat-CSR service reach rows: 12-service concrete row + 40-hop abstract chain (> 32 cap).
+    mutable srr_rows: [|st|::ServiceReachRowSpan; 48];
+    mutable srr_pool: [u32; 64];
+    let c_res: |st|::SrrSliceInternResult = |ste|::symt_srr_slice_intern_concrete(
+        @mutable srr_rows[..],
+        0u64,
+        @mutable srr_pool[..],
+        0u64,
+        @raw_16[..],
+        @mutable norm_buf[..]
+    );
+    require_true(c_res.ok && c_res.id == 2u32 && c_res.next_row_count == 2u64 && c_res.next_service_len == 12u64);
+    // Deduplicating an already-sorted 12-service slice returns the exact same ID without growing pool.
+    mutable norm_scratch2: [u32; 16];
+    let c_dup: |st|::SrrSliceInternResult = |ste|::symt_srr_slice_intern_concrete(
+        @mutable srr_rows[..],
+        c_res.next_row_count,
+        @mutable srr_pool[..],
+        c_res.next_service_len,
+        @norm_buf[0u64..12u64],
+        @mutable norm_scratch2[..]
+    );
+    require_true(c_dup.ok && c_dup.id == 2u32 && c_dup.next_row_count == 2u64 && c_dup.next_service_len == 12u64);
+
+    let chain_res: |st|::SrrSliceInternResult = intern_40_abstract_chain(
+        @mutable srr_rows[..],
+        c_res.next_row_count,
+        c_res.next_service_len,
+        c_res.id,
+        0u64
+    );
+    require_true(chain_res.ok && chain_res.next_row_count == 42u64 && chain_res.id == 42u32);
+
+    // Resolve 40-hop chain with pre-dirtied visited scratch -> recovers all 12 sorted services.
+    mutable vis: [bool; 48];
+    dirty_bools(@mutable vis[..], 0u64);
+    mutable out_svcs: [u32; 16];
+    let resolved: |st|::SrrSliceResolveResult = |ste|::symt_srr_slice_resolve_services(
+        @srr_rows[..],
+        chain_res.next_row_count,
+        @srr_pool[..],
+        chain_res.next_service_len,
+        chain_res.id,
+        @mutable vis[..],
+        @mutable out_svcs[..]
+    );
+    require_true(resolved.ok && resolved.count == 12u64 && out_svcs[0u64] == 1u32 && out_svcs[11u64] == 12u32);
+
+    // Negative twin A: undersized output buffer fails closed.
+    mutable tiny_out: [u32; 4];
+    require_true(!|ste|::symt_srr_slice_resolve_services(
+        @srr_rows[..],
+        chain_res.next_row_count,
+        @srr_pool[..],
+        chain_res.next_service_len,
+        chain_res.id,
+        @mutable vis[..],
+        @mutable tiny_out[..]
+    ).ok);
+
+    // Negative twin B: cycle in abstract chain fails closed.
+    srr_rows[2u64].abstract_bound = 42u32;
+    require_true(!|ste|::symt_srr_slice_resolve_services(
+        @srr_rows[..],
+        chain_res.next_row_count,
+        @srr_pool[..],
+        chain_res.next_service_len,
+        chain_res.id,
+        @mutable vis[..],
+        @mutable out_svcs[..]
+    ).ok);
+}

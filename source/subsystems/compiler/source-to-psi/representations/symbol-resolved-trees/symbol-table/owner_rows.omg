@@ -23,6 +23,11 @@ public data OwnerSortedRows {
     rows: [OwnedEntry; 64];
 }
 
+public data OsrPushSliceResult [copy] {
+    ok: bool;
+    next_len: u64;
+}
+
 public machine owner_key_eq(
     a: OwnerKey,
     b: OwnerKey
@@ -50,15 +55,15 @@ public machine osr_init(
     tbl.len = 0u64;
 }
 
-machine osr_upper_bound(
-    tbl: @OwnerSortedRows,
+machine osr_slice_upper_bound(
+    rows: @[OwnedEntry],
     lo: u64,
     span: u64,
     key: OwnerKey
 ) -> u64
-    requires lo <= OSR_MAX_ROWS
-    requires span <= OSR_MAX_ROWS - lo
-    ensures result <= OSR_MAX_ROWS
+    requires lo <= rows.length
+    requires span <= rows.length - lo
+    ensures result <= rows.length
     terminates by span
 {
     transition span == 0u64 {
@@ -66,19 +71,19 @@ machine osr_upper_bound(
         _ -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < OSR_MAX_ROWS - lo {
+            match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition owner_key_le(tbl.rows[mid].owner, key) {
+                    transition owner_key_le(rows[mid].owner, key) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let rem: u64 = span_m1 - half;
-                            match next_lo <= OSR_MAX_ROWS && rem <= OSR_MAX_ROWS - next_lo {
-                                true -> osr_upper_bound(tbl, next_lo, rem, key),
-                                _ -> OSR_MAX_ROWS
+                            match next_lo <= rows.length && rem <= rows.length - next_lo {
+                                true -> osr_slice_upper_bound(rows, next_lo, rem, key),
+                                _ -> rows.length
                             }
                         },
-                        _ -> osr_upper_bound(tbl, lo, half, key)
+                        _ -> osr_slice_upper_bound(rows, lo, half, key)
                     }
                 },
                 _ -> lo
@@ -87,15 +92,15 @@ machine osr_upper_bound(
     }
 }
 
-machine osr_lower_bound(
-    tbl: @OwnerSortedRows,
+machine osr_slice_lower_bound(
+    rows: @[OwnedEntry],
     lo: u64,
     span: u64,
     key: OwnerKey
 ) -> u64
-    requires lo <= OSR_MAX_ROWS
-    requires span <= OSR_MAX_ROWS - lo
-    ensures result <= OSR_MAX_ROWS
+    requires lo <= rows.length
+    requires span <= rows.length - lo
+    ensures result <= rows.length
     terminates by span
 {
     transition span == 0u64 {
@@ -103,19 +108,19 @@ machine osr_lower_bound(
         _ -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < OSR_MAX_ROWS - lo {
+            match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition owner_key_lt(tbl.rows[mid].owner, key) {
+                    transition owner_key_lt(rows[mid].owner, key) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let rem: u64 = span_m1 - half;
-                            match next_lo <= OSR_MAX_ROWS && rem <= OSR_MAX_ROWS - next_lo {
-                                true -> osr_lower_bound(tbl, next_lo, rem, key),
-                                _ -> OSR_MAX_ROWS
+                            match next_lo <= rows.length && rem <= rows.length - next_lo {
+                                true -> osr_slice_lower_bound(rows, next_lo, rem, key),
+                                _ -> rows.length
                             }
                         },
-                        _ -> osr_lower_bound(tbl, lo, half, key)
+                        _ -> osr_slice_lower_bound(rows, lo, half, key)
                     }
                 },
                 _ -> lo
@@ -124,54 +129,52 @@ machine osr_lower_bound(
     }
 }
 
-machine osr_shift_right(
-    tbl: @mutable OwnerSortedRows,
+machine osr_slice_shift_right(
+    rows: @mutable [OwnedEntry],
     pos: u64,
     cur: u64
 )
-    requires pos <= cur && cur < OSR_MAX_ROWS
+    requires pos <= cur && cur < rows.length
     terminates by cur - pos
 {
     transition cur > pos {
         true -> {
-            tbl.rows[cur] = tbl.rows[cur - 1u64];
-            osr_shift_right(tbl, pos, cur - 1u64)
+            rows[cur] = rows[cur - 1u64];
+            osr_slice_shift_right(rows, pos, cur - 1u64)
         },
         _ -> {
         }
     }
 }
 
-// Appends `entry` after existing rows of the same owner (preserving insertion order),
-// with an O(1) fast path when the table is empty or `last.owner <= entry.owner`.
-public machine osr_push(
-    tbl: @mutable OwnerSortedRows,
+// Unbounded slice-backed push preserving insertion order per owner, with an
+// O(1) monotonic tail fast path. Fails closed (`ok: false`) when `len >= rows.length`.
+public machine osr_push_slice(
+    rows: @mutable [OwnedEntry],
+    len: u64,
     entry: OwnedEntry
-) -> bool {
-    let len: u64 = tbl.len;
-    transition len < OSR_MAX_ROWS {
-        false -> false,
+) -> OsrPushSliceResult {
+    transition len < rows.length {
+        false -> OsrPushSliceResult { ok: false, next_len: len },
         true -> {
             let at_tail: bool = match len == 0u64 {
                 true -> true,
-                _ -> owner_key_le(tbl.rows[len - 1u64].owner, entry.owner)
+                _ -> owner_key_le(rows[len - 1u64].owner, entry.owner)
             };
             transition at_tail {
                 true -> {
-                    tbl.rows[len] = entry;
-                    tbl.len = len + 1u64;
-                    true
+                    rows[len] = entry;
+                    OsrPushSliceResult { ok: true, next_len: len + 1u64 }
                 },
                 _ -> {
-                    let pos: u64 = osr_upper_bound(tbl, 0u64, len, entry.owner);
+                    let pos: u64 = osr_slice_upper_bound(rows, 0u64, len, entry.owner);
                     transition pos <= len {
                         true -> {
-                            osr_shift_right(tbl, pos, len);
-                            tbl.rows[pos] = entry;
-                            tbl.len = len + 1u64;
-                            true
+                            osr_slice_shift_right(rows, pos, len);
+                            rows[pos] = entry;
+                            OsrPushSliceResult { ok: true, next_len: len + 1u64 }
                         },
-                        _ -> false
+                        _ -> OsrPushSliceResult { ok: false, next_len: len }
                     }
                 }
             }
@@ -179,33 +182,34 @@ public machine osr_push(
     }
 }
 
-// Returns the half-open range `[start, end)` of rows owned by `owner` in insertion order.
+// Unbounded slice-backed range lookup returning `[start, end)` in insertion order.
 // Skips the second binary search for misses and single-row owners.
-public machine osr_positions_owned_by(
-    tbl: @OwnerSortedRows,
+public machine osr_positions_owned_by_slice(
+    rows: @[OwnedEntry],
+    len: u64,
     owner: OwnerKey
 ) -> OwnerRange {
-    let len: u64 = match tbl.len <= OSR_MAX_ROWS {
-        true -> tbl.len,
-        _ -> OSR_MAX_ROWS
+    let lim: u64 = match len <= rows.length {
+        true -> len,
+        _ -> rows.length
     };
-    let start: u64 = osr_lower_bound(tbl, 0u64, len, owner);
-    transition start < len {
+    let start: u64 = osr_slice_lower_bound(rows, 0u64, lim, owner);
+    transition start < lim {
         false -> OwnerRange { start: start, end: start },
         true -> {
-            transition owner_key_eq(tbl.rows[start].owner, owner) {
+            transition owner_key_eq(rows[start].owner, owner) {
                 false -> OwnerRange { start: start, end: start },
                 true -> {
                     let next: u64 = start + 1u64;
-                    transition next < len {
+                    transition next < lim {
                         false -> OwnerRange { start: start, end: next },
                         true -> {
-                            transition owner_key_eq(tbl.rows[next].owner, owner) {
+                            transition owner_key_eq(rows[next].owner, owner) {
                                 false -> OwnerRange { start: start, end: next },
                                 true -> {
                                     let tail_lo: u64 = next + 1u64;
-                                    let tail_span: u64 = len - tail_lo;
-                                    let end: u64 = osr_upper_bound(tbl, tail_lo, tail_span, owner);
+                                    let tail_span: u64 = lim - tail_lo;
+                                    let end: u64 = osr_slice_upper_bound(rows, tail_lo, tail_span, owner);
                                     OwnerRange { start: start, end: end }
                                 }
                             }
@@ -217,6 +221,66 @@ public machine osr_positions_owned_by(
     }
 }
 
+// Unbounded slice-backed sort validation. Fails closed (`false`) if `len > rows.length`.
+public machine osr_is_sorted_valid_slice(
+    rows: @[OwnedEntry],
+    len: u64
+) -> bool {
+    transition len > rows.length {
+        true -> false,
+        false -> {
+            transition len <= 1u64 {
+                true -> true,
+                _ -> check(rows, 1u64, len)
+            }
+        }
+    }
+
+    machine check(
+        r: @[OwnedEntry],
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i >= 1u64 && i <= lim && lim <= r.length
+        terminates by lim - i
+    {
+        transition i < lim {
+            true -> {
+                transition owner_key_le(r[i - 1u64].owner, r[i].owner) {
+                    true -> check(r, i + 1u64, lim),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Appends `entry` after existing rows of the same owner (preserving insertion order),
+// with an O(1) fast path when the table is empty or `last.owner <= entry.owner`.
+public machine osr_push(
+    tbl: @mutable OwnerSortedRows,
+    entry: OwnedEntry
+) -> bool {
+    let res: OsrPushSliceResult = osr_push_slice(@mutable tbl.rows[..], tbl.len, entry);
+    match res.ok {
+        true -> {
+            tbl.len = res.next_len;
+            true
+        },
+        false -> false
+    }
+}
+
+// Returns the half-open range `[start, end)` of rows owned by `owner` in insertion order.
+// Skips the second binary search for misses and single-row owners.
+public machine osr_positions_owned_by(
+    tbl: @OwnerSortedRows,
+    owner: OwnerKey
+) -> OwnerRange {
+    osr_positions_owned_by_slice(@tbl.rows[..], tbl.len, owner)
+}
+
 // Verifies that rows are non-decreasing by owner key (matching `Record::read` validation).
 public machine osr_is_sorted_valid(
     tbl: @OwnerSortedRows
@@ -225,27 +289,5 @@ public machine osr_is_sorted_valid(
         true -> tbl.len,
         _ -> OSR_MAX_ROWS
     };
-    transition len <= 1u64 {
-        true -> true,
-        _ -> check(tbl, 1u64, len)
-    }
-
-    machine check(
-        t: @OwnerSortedRows,
-        i: u64,
-        lim: u64
-    ) -> bool
-        requires i >= 1u64 && i <= lim && lim <= OSR_MAX_ROWS
-        terminates by lim - i
-    {
-        transition i < lim {
-            true -> {
-                transition owner_key_le(t.rows[i - 1u64].owner, t.rows[i].owner) {
-                    true -> check(t, i + 1u64, lim),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
+    osr_is_sorted_valid_slice(@tbl.rows[..], len)
 }
