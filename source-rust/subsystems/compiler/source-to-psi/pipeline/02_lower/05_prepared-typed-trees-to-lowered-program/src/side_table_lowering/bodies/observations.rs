@@ -17,6 +17,227 @@ use terminal_check_tables::{Checked, Construct, Refusal};
 use terminal_psi::ArrayExtent;
 
 impl BodyLowerer<'_, '_> {
+    /// Lowers zero-argument `size_of::<T>()` and `align_of::<T>()` calls that
+    /// were deferred past Stage 04 into `ScalarApplication::LayoutObservation`.
+    pub(super) fn try_lower_data_layout_query(
+        &mut self,
+        handle: ExpressionHandle,
+        call: &TableCallExpression,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        use language_core::data_layout_queries::DataLayoutQueryKind;
+        use symbol_resolved_trees::side_table::CallRouteKind;
+        use syntax_trees::expression::ExpressionNode;
+        use terminal_psi::LayoutMeasurement;
+
+        let Some(CallRouteKind::DataLayout(query)) = self
+            .context
+            .resolved
+            .call_route_for_expression(self.context.dense_index, handle)
+            .map(|route| route.kind)
+        else {
+            return Ok(None);
+        };
+        if !self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let acknowledgement = call.operational_acknowledgement;
+        if acknowledgement.suspend_modality.is_guaranteed()
+            || acknowledgement.block_modality.is_guaranteed()
+        {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("layout queries never suspend or block"),
+            ));
+        }
+        if call.receiver.is_valid()
+            || !call.lifetime_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("invalid layout query call form"),
+            ));
+        }
+        let syntax = self.context.syntax;
+        let args = if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = syntax.expressions.expression(call.callee)
+        {
+            if application.member.is_valid()
+                || !application.lifetime_arguments.is_empty()
+                || !call.machine_arguments.is_empty()
+            {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("invalid layout query type argument"),
+                ));
+            }
+            &application.arguments[..]
+        } else {
+            &call.machine_arguments[..]
+        };
+        let [operand] = args else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("layout query expects exactly one type argument"),
+            ));
+        };
+        let measurement = match query {
+            DataLayoutQueryKind::Size => LayoutMeasurement::Size,
+            DataLayoutQueryKind::Alignment => LayoutMeasurement::Alignment,
+        };
+        let u64_type = self.unsigned_type(64)?;
+        let spec_type_args: Vec<u32> = self
+            .active_spec
+            .map(|spec_id| {
+                self.context
+                    .prepared
+                    .specialization_type_args(spec_id)
+                    .to_vec()
+            })
+            .unwrap_or_default();
+        let lowered_value_type = if operand.type_reference.is_valid() {
+            let type_id = self
+                .context
+                .type_reference_type(operand.type_reference)
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Type("layout query type operand missing TypeId"),
+                    )
+                })?;
+            self.context.lower_type_for_reference(
+                self.machine_id,
+                operand.type_reference,
+                type_id,
+                &spec_type_args,
+            )?
+        } else if !operand.path.is_empty() && operand.application.is_none() {
+            let last_ident = operand.path.last().expect("non-empty path");
+            if let Some(symbol) = self
+                .context
+                .resolved
+                .static_data_argument(last_ident.source_span())
+            {
+                self.context
+                    .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
+            } else if operand.path.len() == 1 {
+                let spelling = last_ident.as_str(self.context.syntax);
+                match spelling {
+                    "unit" | "Unit" => None,
+                    "bool" => Some(ValueType::plain(ScalarType::Boolean)),
+                    "char" => Some(ValueType::plain(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+                    ))),
+                    "f32" => Some(ValueType::plain(ScalarType::IeeeFloat(
+                        IeeeFloatFormat::Binary32,
+                    ))),
+                    "f64" => Some(ValueType::plain(ScalarType::IeeeFloat(
+                        IeeeFloatFormat::Binary64,
+                    ))),
+                    "address" => Some(ValueType::plain(ScalarType::Integer(
+                        IntegerType::address(64).expect("64-bit address type"),
+                    ))),
+                    "usize" => Some(ValueType::plain(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
+                    ))),
+                    "isize" => Some(ValueType::plain(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
+                    ))),
+                    other => {
+                        let fixed =
+                            numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)
+                                .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type("unresolved layout query type operand"),
+                                )
+                            })?;
+                        let sign = if fixed.is_signed() {
+                            IntegerSign::Signed
+                        } else {
+                            IntegerSign::Unsigned
+                        };
+                        let width = u16::try_from(fixed.width())
+                            .ok()
+                            .and_then(|bits| IntegerType::new(sign, bits).ok())
+                            .ok_or_else(|| {
+                                refuse(
+                                    self.machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type("unsupported integer width in layout query"),
+                                )
+                            })?;
+                        Some(ValueType::plain(ScalarType::Integer(width)))
+                    }
+                }
+            } else {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Type("unresolved qualified layout query type operand"),
+                ));
+            }
+        } else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Type("unsupported applied layout query type operand"),
+            ));
+        };
+        let Some(value_type) = lowered_value_type else {
+            let unit_bytes = match measurement {
+                LayoutMeasurement::Size => 0u128,
+                LayoutMeasurement::Alignment => 1u128,
+            };
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: crate::body::ExpressionKind::Integer(
+                    semantic_vocabulary::IntegerValue::Unsigned(unit_bytes),
+                ),
+                result: Some(u64_type),
+                source,
+            }));
+        };
+        let subject = match value_type {
+            ValueType::Record(record_id, _, _) => record_id,
+            ValueType::Scalar(scalar_type, _) => self
+                .context
+                .intern_scalar_element_record(scalar_type, crate::body::Qualification::NONE),
+            ValueType::Rigid(_) => {
+                return Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("layout query requires a concrete type"),
+                ));
+            }
+        };
+        let application =
+            self.context
+                .intern_layout_observation(self.machine_id, subject, measurement)?;
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::ScalarApplication { application },
+            result: Some(u64_type),
+            source,
+        }))
+    }
+
     pub(super) fn lower_core_observation(
         &mut self,
         operation: CoreObservation,

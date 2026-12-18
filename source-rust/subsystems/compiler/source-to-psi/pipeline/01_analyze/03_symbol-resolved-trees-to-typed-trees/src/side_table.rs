@@ -8727,6 +8727,23 @@ impl<'input> SideTableTyper<'input> {
                         .map(|route| route.kind),
                     Some(CallRouteKind::DataLayout(_))
                 ) {
+                    if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = self.ast.expressions.expression(call.callee)
+                    {
+                        for static_arg in &application.arguments {
+                            if static_arg.type_reference.is_valid() {
+                                let _ = self.lower_type_reference(static_arg.type_reference, span);
+                            }
+                        }
+                    }
+                    for static_arg in &call.machine_arguments {
+                        if static_arg.type_reference.is_valid() {
+                            let _ = self.lower_type_reference(static_arg.type_reference, span);
+                        }
+                    }
                     return Some(TypeId::U64);
                 }
                 return match self.resolved.intrinsic(target.raw()) {

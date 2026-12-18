@@ -12,7 +12,9 @@ use symbol_resolved_trees::side_table::{BuildCall, CallRouteKind};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
 use terminal_check_tables::program::BuildRequestOperation;
-use terminal_check_tables::program::{LoweredBuildApplication, LoweredBuildOperand};
+use terminal_check_tables::program::{
+    LoweredBuildApplication, LoweredBuildOperand, LoweredBuildType,
+};
 use terminal_check_tables::program::{LoweredBuildSelection, LoweredNativeLocator};
 use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
@@ -753,59 +755,224 @@ fn designated_selection(
     })
 }
 
-fn declaration_operand(
-    syntax: &SyntaxTrees,
-    argument: &syntax_trees::expression::StaticMachineArgument,
-) -> Option<LoweredBuildOperand> {
-    fn names<'a>(
-        syntax: &'a SyntaxTrees,
-        argument: &'a syntax_trees::expression::StaticMachineArgument,
-    ) -> Option<&'a [syntax_trees::identifier::Identifier]> {
-        if argument.evidence_projection.is_some() || argument.const_literal.is_some() {
-            return None;
-        }
-        if !argument.path.is_empty() {
-            return Some(&argument.path);
-        }
-        if argument.type_reference.is_valid()
-            && let syntax_trees::types::TypeReferenceNode::Named(name) = syntax
-                .type_references
-                .type_reference(argument.type_reference)
+fn resolve_build_const_override(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<u64> {
+    let syntax = lowerer.context.syntax;
+    if let super::context::MachineSource::Item(item_handle) = lowerer.source
+        && let syntax_trees::item::Item::Machine(machine_def) = syntax.items.item(item_handle)
+    {
+        for (ordinal, parameter) in syntax
+            .items
+            .type_parameters(machine_def.type_parameters)
+            .iter()
+            .enumerate()
         {
-            return Some(std::slice::from_ref(name));
+            if matches!(
+                parameter.kind,
+                syntax_trees::item::TypeParameterKind::Const { .. }
+            ) && parameter.name.as_str(syntax) == name
+                && let Some(&(_, value)) = lowerer
+                    .context
+                    .active_const_overrides
+                    .iter()
+                    .find(|&&(index, _)| index == ordinal)
+            {
+                return Some(value);
+            }
         }
-        None
     }
-    let name = |identifier: &syntax_trees::identifier::Identifier| {
+    None
+}
+
+fn lower_build_type(
+    lowerer: &BodyLowerer<'_, '_>,
+    handle: syntax_trees::types::TypeReferenceHandle,
+) -> Option<LoweredBuildType> {
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+    let syntax = lowerer.context.syntax;
+    let name_pair = |identifier: &syntax_trees::identifier::Identifier| {
         (
             identifier.as_str(syntax).to_owned(),
             identifier.source_span(),
         )
     };
-    let path = names(syntax, argument)?.iter().map(name).collect();
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Unit => Some(LoweredBuildType::Unit),
+        TypeReferenceNode::Named(identifier) => {
+            let text = identifier.as_str(syntax);
+            if let Some(value) = resolve_build_const_override(lowerer, text) {
+                Some(LoweredBuildType::ConstUnsigned(value))
+            } else {
+                Some(LoweredBuildType::Named(
+                    text.to_owned(),
+                    identifier.source_span(),
+                ))
+            }
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            lifetime_arguments,
+            arguments,
+        } => {
+            let lowered_args = syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .map(|&child| lower_build_type(lowerer, child))
+                .collect::<Option<Box<[_]>>>()?;
+            Some(LoweredBuildType::Generic {
+                name: name_pair(base_name),
+                lifetimes: lifetime_arguments.iter().map(name_pair).collect(),
+                arguments: lowered_args,
+            })
+        }
+        TypeReferenceNode::Reference {
+            referee,
+            access,
+            lifetime,
+        } => Some(LoweredBuildType::Reference {
+            referee: Box::new(lower_build_type(lowerer, *referee)?),
+            access: *access,
+            lifetime: lifetime.as_ref().map(name_pair),
+        }),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => {
+            let element = Box::new(lower_build_type(lowerer, *element_type)?);
+            let resolved_length = match length {
+                FixedArrayLength::Literal(count) => *count,
+                FixedArrayLength::ConstParameter(identifier) => usize::try_from(
+                    resolve_build_const_override(lowerer, identifier.as_str(syntax))?,
+                )
+                .ok()?,
+                FixedArrayLength::Expression(expr_ref) => {
+                    match lower_build_type(lowerer, *expr_ref)? {
+                        LoweredBuildType::ConstUnsigned(count) => usize::try_from(count).ok()?,
+                        _ => return None,
+                    }
+                }
+                FixedArrayLength::ConstCall(_) => return None,
+            };
+            Some(LoweredBuildType::Array {
+                element,
+                length: resolved_length,
+            })
+        }
+        TypeReferenceNode::Slice { element_type } => Some(LoweredBuildType::Slice(Box::new(
+            lower_build_type(lowerer, *element_type)?,
+        ))),
+        TypeReferenceNode::ConstExpression(expr_handle) => {
+            let value = lowerer
+                .context
+                .evaluate_const_u64_expression(*expr_handle, false, 0)?;
+            Some(LoweredBuildType::ConstUnsigned(value))
+        }
+        _ => None,
+    }
+}
+
+fn declaration_operand(
+    lowerer: &BodyLowerer<'_, '_>,
+    argument: &syntax_trees::expression::StaticMachineArgument,
+) -> Option<LoweredBuildOperand> {
+    let syntax = lowerer.context.syntax;
+    if argument.evidence_projection.is_some() {
+        return None;
+    }
+    if let Some(const_literal) = &argument.const_literal {
+        let value = const_literal.value_u64()?;
+        return Some(LoweredBuildOperand {
+            path: Box::new([]),
+            application: None,
+            structural_type: None,
+            const_unsigned: Some((value, source_text::SourceSpan::default())),
+        });
+    }
+    let name_pair = |identifier: &syntax_trees::identifier::Identifier| {
+        (
+            identifier.as_str(syntax).to_owned(),
+            identifier.source_span(),
+        )
+    };
+    let path_slice = if !argument.path.is_empty() {
+        if argument.path.len() == 1
+            && argument.application.is_none()
+            && let Some(value) =
+                resolve_build_const_override(lowerer, argument.path[0].as_str(syntax))
+        {
+            return Some(LoweredBuildOperand {
+                path: Box::new([]),
+                application: None,
+                structural_type: None,
+                const_unsigned: Some((value, argument.path[0].source_span())),
+            });
+        }
+        Some(argument.path.as_ref())
+    } else if argument.type_reference.is_valid() {
+        match syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Named(identifier) => {
+                if argument.application.is_none()
+                    && let Some(value) =
+                        resolve_build_const_override(lowerer, identifier.as_str(syntax))
+                {
+                    return Some(LoweredBuildOperand {
+                        path: Box::new([]),
+                        application: None,
+                        structural_type: None,
+                        const_unsigned: Some((value, identifier.source_span())),
+                    });
+                }
+                Some(std::slice::from_ref(identifier))
+            }
+            _ => {
+                let lowered_type = lower_build_type(lowerer, argument.type_reference)?;
+                return Some(LoweredBuildOperand {
+                    path: Box::new([]),
+                    application: None,
+                    structural_type: Some(Box::new(lowered_type)),
+                    const_unsigned: None,
+                });
+            }
+        }
+    } else {
+        None
+    };
+    let path = path_slice?.iter().map(name_pair).collect();
     let application = if let Some(application) = &argument.application {
         let arguments = application
             .arguments
             .iter()
-            .map(|child| declaration_operand(syntax, child))
+            .map(|child| declaration_operand(lowerer, child))
             .collect::<Option<Box<[_]>>>()?;
         let member = if application.member.is_valid() {
             Some(declaration_operand(
-                syntax,
+                lowerer,
                 syntax.expressions.static_member(application.member)?,
             )?)
         } else {
             None
         };
         Some(Box::new(LoweredBuildApplication {
-            lifetimes: application.lifetime_arguments.iter().map(name).collect(),
+            lifetimes: application
+                .lifetime_arguments
+                .iter()
+                .map(name_pair)
+                .collect(),
             arguments,
             member,
         }))
     } else {
         None
     };
-    Some(LoweredBuildOperand { path, application })
+    Some(LoweredBuildOperand {
+        path,
+        application,
+        structural_type: None,
+        const_unsigned: None,
+    })
 }
 fn native_locator(
     context: &super::context::SideTableContext<'_>,
@@ -956,7 +1123,7 @@ fn lower_targeted_selection(
     let operands = call
         .machine_arguments
         .iter()
-        .map(|argument| declaration_operand(syntax, argument))
+        .map(|argument| declaration_operand(lowerer, argument))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| invalid("Build selection needs closed declaration operands"))?;
     if !operation.product_operand_count_valid(operands.len()) {

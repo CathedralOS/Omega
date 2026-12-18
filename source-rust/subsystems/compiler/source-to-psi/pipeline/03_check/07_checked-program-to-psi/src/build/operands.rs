@@ -2,9 +2,10 @@
 //! No source lookup or syntax tree is needed at this boundary.
 use crate::declaration_selection::ProductDeclarationOperand;
 use crate::declaration_selection::product_operands::{
-    ProductOperandName, ProductStaticApplication, ProductStaticOperand, ProductStaticOperandGraph,
+    ProductArrayLength, ProductOperandName, ProductOperandType, ProductStaticApplication,
+    ProductStaticOperand, ProductStaticOperandGraph,
 };
-use terminal_check_tables::program::LoweredBuildOperand;
+use terminal_check_tables::program::{LoweredBuildOperand, LoweredBuildType};
 
 fn name((text, source_span): &(String, source_text::SourceSpan)) -> ProductOperandName {
     ProductOperandName {
@@ -12,6 +13,75 @@ fn name((text, source_span): &(String, source_text::SourceSpan)) -> ProductOpera
         source_span: *source_span,
         ..Default::default()
     }
+}
+
+fn capture_type(
+    lowered_type: &LoweredBuildType,
+    graph: &mut ProductStaticOperandGraph,
+) -> arena::Handle<ProductOperandType> {
+    let node = match lowered_type {
+        LoweredBuildType::Unit => ProductOperandType::Unit,
+        LoweredBuildType::Named(text, span) => {
+            let ident = graph.names.insert(name(&(text.clone(), *span)));
+            ProductOperandType::Named(ident)
+        }
+        LoweredBuildType::Generic {
+            name: base_name,
+            lifetimes,
+            arguments,
+        } => {
+            let base = graph.names.insert(name(base_name));
+            let lifetime_handles = graph.names.insert_many(lifetimes.iter().map(name));
+            let arg_handles = arguments
+                .iter()
+                .map(|argument| capture_type(argument, graph))
+                .collect::<Vec<_>>();
+            ProductOperandType::Generic {
+                name: base,
+                lifetimes: lifetime_handles,
+                arguments: graph.type_arguments.insert_many(arg_handles),
+            }
+        }
+        LoweredBuildType::Reference {
+            referee,
+            access,
+            lifetime,
+        } => {
+            let target = capture_type(referee, graph);
+            let lifetime_handle = lifetime
+                .as_ref()
+                .map(|lifetime_name| graph.names.insert(name(lifetime_name)));
+            ProductOperandType::Reference {
+                referee: target,
+                access: *access,
+                lifetime: lifetime_handle,
+            }
+        }
+        LoweredBuildType::Array { element, length } => {
+            let element_handle = capture_type(element, graph);
+            ProductOperandType::Array {
+                element: element_handle,
+                length: ProductArrayLength::Literal(*length),
+            }
+        }
+        LoweredBuildType::Slice(element) => {
+            let element_handle = capture_type(element, graph);
+            ProductOperandType::Slice(element_handle)
+        }
+        LoweredBuildType::ConstUnsigned(value) => {
+            let spelling = value.to_string();
+            let encoding = format!("integer3:u64{}:{spelling}", spelling.len());
+            ProductOperandType::CanonicalConst(
+                application_identity::const_value::CanonicalConstValue::new(
+                    "u64", encoding, spelling,
+                ),
+            )
+        }
+        LoweredBuildType::ConstBool(value) => ProductOperandType::CanonicalConst(
+            application_identity::const_value::CanonicalConstValue::boolean(*value),
+        ),
+    };
+    graph.types.insert(node)
 }
 
 fn capture(
@@ -23,6 +93,11 @@ fn capture(
         path,
         ..Default::default()
     };
+    if let Some(structural_type) = &operand.structural_type {
+        selected.structural_type = capture_type(structural_type, graph);
+    } else if let Some((value, _)) = operand.const_unsigned {
+        selected.structural_type = capture_type(&LoweredBuildType::ConstUnsigned(value), graph);
+    }
     if let Some(application) = &operand.application {
         let arguments = application
             .arguments

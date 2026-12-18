@@ -1805,6 +1805,39 @@ fn lower_from_side_tables_internal(
     )?;
 
     elaboration.names = names;
+    if !context.layout_observations.is_empty() {
+        let u64_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .expect("u64"),
+        );
+        for (index, &(subject, measurement)) in context.layout_observations.iter().enumerate() {
+            let expected_id = u64::try_from(index + 1)
+                .ok()
+                .and_then(semantic_vocabulary::ScalarApplicationId::new)
+                .ok_or_else(|| {
+                    refuse(
+                        entry,
+                        Construct::Machine,
+                        Unserved::Declaration("scalar application identity overflow"),
+                    )
+                })?;
+            let inserted = elaboration.module.scalars.scalar_applications.insert(
+                terminal_psi::ScalarApplication::LayoutObservation {
+                    subject,
+                    measurement,
+                    semantics_version: terminal_psi::LayoutMeasurement::SEMANTICS_VERSION,
+                    scalar_type: u64_scalar,
+                },
+            );
+            if inserted != Ok(expected_id) {
+                return Err(refuse(
+                    entry,
+                    Construct::Machine,
+                    Unserved::Declaration("layout observation application identity mismatch"),
+                ));
+            }
+        }
+    }
     for &(record, _) in &context.finite_contracts {
         let declarations = &mut elaboration.module.types.structural_types;
         let missing = || {
