@@ -1139,8 +1139,13 @@ public machine test_boolean_cell_has_storage_without_a_numeric_view(
     let cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::boolean_type(), false, 0);
     require_ok(cell == 1);
     require_ok(|canon|::push_primitive_local(@mutable bufs.input, 2, cell, 1) == 1);
+    require_ok(|canon|::reference_type(@mutable bufs.input, cell, |decl_tags|::ACCESS_OWNED) == 0);
+    require_ok(|canon|::reference_type(@mutable bufs.input, cell, |decl_tags|::ACCESS_SHARED_BORROW) == 2);
+    require_ok(|canon|::reference_type(@mutable bufs.input, cell, |decl_tags|::ACCESS_MUTABLE_BORROW) == 3);
+    require_ok(|canon|::reference_type(@mutable bufs.input, cell, |decl_tags|::ACCESS_WRITE_ONLY_BORROW) == 4);
     require_ok(|canon|::shared_scalar_reference_type(@mutable bufs.input, cell) == 0);
     bufs.input.structural_types[0].primitive_scalar.sub_tag = 1;
+    require_ok(|canon|::reference_type(@mutable bufs.input, cell, |decl_tags|::ACCESS_SHARED_BORROW) == 0);
     require_ok(|canon|::push_primitive_local(@mutable bufs.input, 3, cell, 1) == 0);
     bufs.input.structural_types[0].primitive_scalar = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
@@ -9168,7 +9173,7 @@ public machine test_multiblock_shared_borrowed_return_origins(
         ..
     };
     bufs.input.structural_type_count = 1u64;
-    let ref_type: u64 = |canon|::shared_reference_type(@mutable bufs.input, 1u64);
+    let ref_type: u64 = |canon|::reference_type(@mutable bufs.input, 1u64, |decl_tags|::ACCESS_SHARED_BORROW);
     require_ok(ref_type == 2u64);
 
     // Parameters: scalar bool (flag), @Box (a), @Box (b).
@@ -9612,7 +9617,7 @@ public machine test_write_only_reference_return_and_access_isolation(
     |canon|::reset_publish_input(@mutable bufs.input);
     let i32_cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::signed_type(32), false, 0u64);
     require_ok(i32_cell != 0u64);
-    let write_ref_ty: u64 = |canon|::write_only_reference_type(@mutable bufs.input, i32_cell);
+    let write_ref_ty: u64 = |canon|::reference_type(@mutable bufs.input, i32_cell, |decl_tags|::ACCESS_WRITE_ONLY_BORROW);
     require_ok(write_ref_ty != 0u64);
     let shared_ref_ty: u64 = |canon|::shared_scalar_reference_type(@mutable bufs.input, i32_cell);
     require_ok(shared_ref_ty != 0u64);
@@ -10169,12 +10174,12 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     let row_arr: u64 = |canon|::scalar_storage_type(@mutable bufs.input, u64_ty, true, 2u64);
     let row_shared_view: u64 = |canon|::nominal_sequence_type(@mutable bufs.input, row_arr, |canon|::NominalSequence::SharedView);
     let row_mut_view: u64 = |canon|::nominal_sequence_type(@mutable bufs.input, row_arr, |canon|::NominalSequence::MutableView);
-    let mut_i32_ref: u64 = |canon|::mutable_reference_type(@mutable bufs.input, i32_cell);
-    let shared_i32_ref: u64 = |canon|::shared_reference_type(@mutable bufs.input, i32_cell);
+    let mut_i32_ref: u64 = |canon|::reference_type(@mutable bufs.input, i32_cell, |decl_tags|::ACCESS_MUTABLE_BORROW);
+    let shared_i32_ref: u64 = |canon|::reference_type(@mutable bufs.input, i32_cell, |decl_tags|::ACCESS_SHARED_BORROW);
     require_ok(u64_shared_view != 0u64 && u64_mut_view != 0u64 && row_arr != 0u64 && row_shared_view != 0u64 && row_mut_view != 0u64 && mut_i32_ref != 0u64
         && shared_i32_ref != 0u64);
-    // Negative twin 1a: `mutable_reference_type` on a nonexistent type ID must return 0.
-    require_ok(|canon|::mutable_reference_type(@mutable bufs.input, 999u64) == 0u64);
+    // A reference to a missing type must fail.
+    require_ok(|canon|::reference_type(@mutable bufs.input, 999u64, |decl_tags|::ACCESS_MUTABLE_BORROW) == 0u64);
 
     // Positive 2: Shift + trapping add conditional guarantee (`requires x <= 10`, `(x << 2) +_trap 5 -> ensures result <= 45`)
     // and IEEE f32 constant + compare round-trip cleanly through `decode_semantic_module`.

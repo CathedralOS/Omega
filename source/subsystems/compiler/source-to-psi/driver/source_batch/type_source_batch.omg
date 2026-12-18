@@ -199,90 +199,23 @@ machine type_aliases(
     }
 }
 
-// Preserve the binder identity before a reference type loses its lifetime.
-// With one binder, every reference input must use the same written lifetime
-// as the mutable result. Other inputs must be ordinary scalars.
-machine common_mutable_lifetime(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    declaration: |machine_decl|::Machine,
-    typed: @|tside|::TypedSyntaxSideTable
-) -> bool {
-    let binders: |rel|::PageHandleSpan = declaration.generics.lifetime_parameters;
-    let first: u64 = binders.start.arena_index as u64;
-    let params: |rel|::PageHandleSpan = declaration.parameters;
-    transition {
-        binders.count != 1 || first == 0 || first > roots.tables.generics.lifetime_count as u64 || first > roots.tables.generics.lifetimes.length -> false,
-        declaration.generics.type_parameters.count != 0 || params.count == 0 || params.start.arena_index == 0 -> false,
-        _ -> {
-            let binder: |ids|::Identifier = roots.tables.generics.lifetimes[first - 1];
-            matches_binder(source, roots, declaration.return_type, binder, true) && inputs(
-                source,
-                roots,
-                typed,
-                binder,
-                params.start.arena_index as u64,
-                params.count,
-                false
-            )
-        }
-    }
-
-    machine inputs(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        typed: @|tside|::TypedSyntaxSideTable,
-        binder: |ids|::Identifier,
-        first: u64,
-        count: u32,
-        found: bool
-    ) -> bool
-        terminates by count
-    {
-        transition {
-            count == 0 -> found,
-            first == 0 || first > roots.parameters.used as u64 || first > roots.parameters.items.length -> false,
-            _ -> {
-                let param: |machine_decl|::StateParameterNode = roots.parameters.items[first - 1];
-                let reference: u64 = param.type_reference.arena_index as u64;
-                transition {
-                    param.is_const || param.is_erased || reference == 0 || reference > typed.type_ref_types.length -> false,
-                    _ -> {
-                        let ty: u32 = typed.type_ref_types[reference - 1];
-                        let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                        transition {
-                            ty == |tside|::TYPE_BOOL || kind == |tside|::TY_KIND_INT -> inputs(source, roots, typed, binder, first + 1, count - 1, found),
-                            kind != |tside|::TY_KIND_REFERENCE || !matches_binder(source, roots, param.type_reference, binder, true) -> false,
-                            _ -> inputs(source, roots, typed, binder, first + 1, count - 1, true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine matches_binder(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     reference: |rel|::PageHandle,
-    binder: |ids|::Identifier,
-    mutable_only: bool
+    binder: |ids|::Identifier
 ) -> bool {
     let id: u64 = reference.arena_index as u64;
     transition {
         id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length -> false,
         _ ->
             match roots.tables.type_references.nodes[id - 1] {
-                |references|::TypeReferenceNode::Reference { access, lifetime,.. } -> {
+                |references|::TypeReferenceNode::Reference { lifetime,.. } -> {
                     let left: |rel|::SyntaxSpan = binder.source_span.span;
                     let right: |rel|::SyntaxSpan = lifetime.source_span.span;
-                    (!mutable_only || access as u32 == |tside|::REF_ACCESS_MUTABLE) && binder.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lifetime.kind == binder.kind
-                        && lifetime.source_gen == binder.source_gen && binder.source_gen == reference.generation && left.start < left.end && left.end <= source.length
-                        && right.start < right.end && right.end <= source.length && |keywords|::lexeme_equals(
-                        @source[left.start..left.end],
-                        @source[right.start..right.end]
-                    )
+                    binder.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lifetime.kind == binder.kind && lifetime.source_gen == binder.source_gen
+                        && binder.source_gen == reference.generation && left.start < left.end && left.end <= source.length && right.start < right.end
+                        && right.end <= source.length && |keywords|::lexeme_equals(@source[left.start..left.end], @source[right.start..right.end])
                 },
                 _ -> false
             }
@@ -368,7 +301,7 @@ machine result_lifetime_deps(
             index >= 64u64 || remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> acc,
             _ -> {
                 let param: |machine_decl|::StateParameterNode = roots.parameters.items[at - 1];
-                let next_acc: u64 = match !param.is_const && !param.is_erased && matches_binder(source, roots, param.type_reference, target, false) {
+                let next_acc: u64 = match !param.is_const && !param.is_erased && matches_binder(source, roots, param.type_reference, target) {
                     true -> acc | (1u64 << index),
                     false -> acc
                 };
@@ -459,13 +392,6 @@ machine type_signatures(
                                 false -> {
                                     type_signature(roots, resolved, declaration, machine_sym, headers_only, typed);
                                     let id: u64 = machine_sym as u64;
-                                    match !headers_only && id > 0 && id <= typed.common_mutable_lifetime.length && declaration.generics.lifetime_parameters.count == 1 {
-                                        true -> {
-                                            let shared: bool = common_mutable_lifetime(source, roots, declaration, typed);
-                                            typed.common_mutable_lifetime[id - 1] = shared;
-                                        },
-                                        false -> {}
-                                    };
                                     match !headers_only && id > 0 && id <= typed.result_lifetime_deps.length && declaration.generics.lifetime_parameters.count > 0 {
                                         true -> {
                                             typed.result_lifetime_deps[id - 1] = result_lifetime_deps(source, roots, declaration);

@@ -4940,12 +4940,14 @@ public machine push_projected_move(
 }
 
 // A whole nominal referent has an independent storage declaration.
-public machine mutable_reference_type(
+public machine reference_type(
     input: @mutable CanonicalPublishInput,
-    target: u64
+    target: u64,
+    access: u8
 ) -> u64 {
     let slot: u64 = input.structural_type_count;
     transition {
+        access != |decl_tags|::ACCESS_SHARED_BORROW && access != |decl_tags|::ACCESS_MUTABLE_BORROW && access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> 0,
         target == 0 || target > slot || slot >= input.structural_types.length -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
@@ -4955,21 +4957,26 @@ public machine mutable_reference_type(
                 || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
             transition {
                 row.id != target || !valid_target -> 0,
-                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
+                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && primitive_cell(input, target).tag == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
                     let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
-                    let prefix: @[u8] = match wrap_named {
-                        false -> "ref-mut(",
-                        true -> "ref-mut(named(name("
+                    let prefix: @[u8] = match {
+                        access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
+                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
+                        _ -> "ref("
                     };
                     let suffix: @[u8] = match wrap_named {
                         false -> ")",
                         true -> ")))"
                     };
                     |identity|::append(@mutable text[..], @mutable writer, prefix);
+                    match wrap_named {
+                        true -> |identity|::append(@mutable text[..], @mutable writer, "named(name("),
+                        false -> {}
+                    };
                     |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
                     |identity|::append(@mutable text[..], @mutable writer, suffix);
                     let used: u64 = writer.length;
@@ -4990,7 +4997,7 @@ public machine mutable_reference_type(
                                         no_code_affine_cleanup: true,
                                         descriptor_cleanup: true,
                                         target_type: target,
-                                        target_access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+                                        target_access: access,
                                         has_target_access: true,
                                         ..
                                     };
@@ -5012,138 +5019,6 @@ data ReferenceOriginList [copy] {
     cursor: u64;
     parent: u64;
     active: bool;
-}
-
-public machine shared_reference_type(
-    input: @mutable CanonicalPublishInput,
-    target: u64
-) -> u64 {
-    let slot: u64 = input.structural_type_count;
-    transition {
-        target == 0 || target > slot || slot >= input.structural_types.length -> 0,
-        _ -> {
-            let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
-            let start: u64 = row.name_start;
-            let size: u64 = row.name_len;
-            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
-                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
-            transition {
-                row.id != target || !valid_target -> 0,
-                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
-                size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
-                _ -> {
-                    mutable text: [u8; CANONICAL_MAX_NAMES];
-                    mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
-                    let prefix: @[u8] = match wrap_named {
-                        false -> "ref(",
-                        true -> "ref(named(name("
-                    };
-                    let suffix: @[u8] = match wrap_named {
-                        false -> ")",
-                        true -> ")))"
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, prefix);
-                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    |identity|::append(@mutable text[..], @mutable writer, suffix);
-                    let used: u64 = writer.length;
-                    transition writer.ok && used <= text.length {
-                        false -> 0,
-                        true -> {
-                            let name: u64 = push_name_bytes(input, @text[..used]);
-                            transition name < CANONICAL_MAX_NAMES {
-                                false -> 0,
-                                true -> {
-                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
-                                        id: slot + 1,
-                                        name_start: name,
-                                        name_len: used,
-                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-                                        shape_tag: |stype|::TAG_REFERENCE,
-                                        has_type_coordinate: true,
-                                        no_code_affine_cleanup: true,
-                                        descriptor_cleanup: true,
-                                        target_type: target,
-                                        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
-                                        has_target_access: true,
-                                        ..
-                                    };
-                                    input.structural_type_count = slot + 1;
-                                    slot + 1
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine write_only_reference_type(
-    input: @mutable CanonicalPublishInput,
-    target: u64
-) -> u64 {
-    let slot: u64 = input.structural_type_count;
-    transition {
-        target == 0 || target > slot || slot >= input.structural_types.length -> 0,
-        _ -> {
-            let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
-            let start: u64 = row.name_start;
-            let size: u64 = row.name_len;
-            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
-                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
-            transition {
-                row.id != target || !valid_target -> 0,
-                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
-                size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
-                _ -> {
-                    mutable text: [u8; CANONICAL_MAX_NAMES];
-                    mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
-                    let prefix: @[u8] = match wrap_named {
-                        false -> "ref-write(",
-                        true -> "ref-write(named(name("
-                    };
-                    let suffix: @[u8] = match wrap_named {
-                        false -> ")",
-                        true -> ")))"
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, prefix);
-                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    |identity|::append(@mutable text[..], @mutable writer, suffix);
-                    let used: u64 = writer.length;
-                    transition writer.ok && used <= text.length {
-                        false -> 0,
-                        true -> {
-                            let name: u64 = push_name_bytes(input, @text[..used]);
-                            transition name < CANONICAL_MAX_NAMES {
-                                false -> 0,
-                                true -> {
-                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
-                                        id: slot + 1,
-                                        name_start: name,
-                                        name_len: used,
-                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
-                                        shape_tag: |stype|::TAG_REFERENCE,
-                                        has_type_coordinate: true,
-                                        no_code_affine_cleanup: true,
-                                        descriptor_cleanup: true,
-                                        target_type: target,
-                                        target_access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
-                                        has_target_access: true,
-                                        ..
-                                    };
-                                    input.structural_type_count = slot + 1;
-                                    slot + 1
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // A shared scalar view names the original cell type separately from the

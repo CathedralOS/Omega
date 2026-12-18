@@ -65,21 +65,13 @@ public machine describe(
                 |storage|::Declaration::Ready { id } -> id,
                 _ -> 0
             };
-            let wire_access: u8 = match {
-                borrow_kind == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
-                borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY -> |tags|::ACCESS_WRITE_ONLY_BORROW,
-                _ -> |tags|::ACCESS_SHARED_BORROW
-            };
+            let wire_access: u8 = |projection|::borrow_access(borrow_kind);
             transition referent == 0 {
                 true -> plain,
                 false -> {
                     match map.ids[key] == 0 {
                         true -> {
-                            map.ids[key] = match {
-                                borrow_kind == |types|::REF_ACCESS_MUTABLE -> |codec|::mutable_reference_type(input, referent),
-                                borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY -> |codec|::write_only_reference_type(input, referent),
-                                _ -> |codec|::shared_reference_type(input, referent)
-                            };
+                            map.ids[key] = |codec|::reference_type(input, referent, wire_access);
                         },
                         false -> {}
                     };

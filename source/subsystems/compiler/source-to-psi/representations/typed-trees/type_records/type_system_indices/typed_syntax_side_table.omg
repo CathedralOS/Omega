@@ -400,8 +400,6 @@ public data TypedSyntaxSideTable {
     selection_ids: [u32; MAX_EXPR_TYPES];
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
-    // True when all reference parameters and the result name one mutable lifetime.
-    common_mutable_lifetime: [bool; MAX_TYPED_SYMBOLS];
     // Result lifetime binder and bitmask of parameters carrying that written lifetime.
     result_lifetime_deps: [ResultLifetimeDeps; MAX_TYPED_SYMBOLS];
     boundary_applications: [BoundaryApplication; MAX_TYPES];
@@ -2176,7 +2174,6 @@ public machine init_typed_side_table(
 ) {
     typed.projection = ProjectionSymbols { .. };
     typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
-    typed.common_mutable_lifetime = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.result_lifetime_deps = zero_value::<[ResultLifetimeDeps; MAX_TYPED_SYMBOLS]>();
     typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;

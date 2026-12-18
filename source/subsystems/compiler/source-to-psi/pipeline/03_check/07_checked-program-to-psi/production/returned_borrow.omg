@@ -1,5 +1,4 @@
-// A checked helper returning its only mutable parameter establishes a new
-// reference carrier. The projected source must remain that same parameter.
+// A checked return preserves the access and identity of its source parameter.
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -98,6 +97,23 @@ public machine write_destination(
     }
 }
 
+// Only the consuming call or read retires a returned loan. Boundary
+// registrations have block scope and keep their original resident source.
+public machine temporary(
+    op: u8,
+    place: |projection|::Place,
+    input: @|codec|::CanonicalPublishInput
+) -> bool {
+    let first: u64 = place.first_seg as u64;
+    transition {
+        place.resident_source != 0 -> false,
+        (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
+        place.access != |tags|::ACCESS_MUTABLE_BORROW && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
+        first >= input.path_seg_count || first >= input.path_segs.length -> false,
+        _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
+    }
+}
+
 // An uninterrupted chain of stores and reloads transfers the same
 // returned carrier. No other use can intervene before the consumer.
 public machine consumer_slot(
@@ -111,6 +127,11 @@ public machine consumer_slot(
 {
     transition {
         remaining == 0 || next >= program.insts.length || next >= program.inst_count as u64 -> 0,
+        program.insts[next].op == |ir|::OP_DEREF ->
+            match program.insts[next].arg_a as u64 == next && program.insts[next].type_id == |types|::type_data_a(@typed.pool, reference) {
+                true -> next,
+                false -> 0
+            },
         consumer(typed, program, next) -> next,
         remaining < 3 || next + 1 >= program.insts.length || next + 1 >= program.inst_count as u64 -> 0,
         _ -> {
@@ -118,7 +139,7 @@ public machine consumer_slot(
             let reload: |ir|::LoweredInst = program.insts[next + 1];
             let local: u64 = binding.arg_a as u64;
             transition {
-                |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_MUTABLE ->
+                |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE || (|types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_MUTABLE && |types|::type_data_b(@typed.pool, reference) != |types|::REF_ACCESS_SHARED) ->
                     0,
                 binding.op != |ir|::OP_STORE_LOCAL || binding.type_id != reference || binding.arg_b as u64 != next || binding.imm_u64 != 0 -> 0,
                 local == 0 || local > program.locals.length || local > program.local_count as u64 || program.locals[local - 1].is_param || program.locals[local - 1].type_id != reference ->

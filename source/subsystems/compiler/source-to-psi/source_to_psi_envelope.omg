@@ -935,24 +935,23 @@ machine supported_machine(
     declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration, 0, 0)
 }
 
-// A caller-chosen lifetime cannot be inferred from the erased reference
-// type. Accept a common mutable input lifetime only with the retained
-// binder identity. Without an input lifetime every return must be static.
+// Stage 06 checks each return against the parameters named by the
+// result binder. A static byte string instead needs a literal on every exit.
 machine borrowed_result(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u32,
     declaration: |machine_decl|::Machine
 ) -> bool {
+    let lifetimes: u32 = declaration.generics.lifetime_parameters.count;
     transition {
-        declaration.generics.lifetime_parameters.count != 1 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, 1) ->
-            false,
+        lifetimes == 0 || declaration.satisfies_clause.arena_index != 0 || !supported_shape(roots, declaration, 0, lifetimes) -> false,
         _ -> {
             let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_MACHINE);
             let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
             let id: u64 = |lpir|::find_machine_by_spec(@workspace.lowered, spec) as u64;
             transition {
-                symbol == 0 || symbol as u64 > workspace.typed.common_mutable_lifetime.length || id == 0 || id > workspace.lowered.machines.length -> false,
+                symbol == 0 || id == 0 || id > workspace.lowered.machines.length || id > workspace.lowered.machine_count as u64 -> false,
                 _ -> {
                     let body: |lpir|::LoweredMachine = workspace.lowered.machines[id - 1];
                     let result: u32 = body.return_type;
@@ -960,8 +959,10 @@ machine borrowed_result(
                     let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
                     transition {
                         body.sym_id != symbol || |tside|::type_kind(@workspace.typed.pool, result) != |tside|::TY_KIND_REFERENCE -> false,
-                        access == |tside|::REF_ACCESS_MUTABLE ->
-                            |field_storage|::scalar_referent(@workspace.typed, element) && workspace.typed.common_mutable_lifetime[(symbol - 1) as u64],
+                        |field_storage|::scalar_referent(@workspace.typed, element) ->
+                            (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && workspace.lowered.machine_result_lifetime_binder[id - 1]
+                                && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,
+                        lifetimes != 1 -> false,
                         access != |tside|::REF_ACCESS_SHARED || |tside|::type_kind(@workspace.typed.pool, element) != |tside|::TY_KIND_SLICE -> false,
                         _ ->
                             |tside|::type_data_a(@workspace.typed.pool, element) == |tside|::TYPE_U8 && literal_returns(

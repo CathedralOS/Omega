@@ -2665,7 +2665,7 @@ machine emit_place(
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 workspace.local_places[a - 1].resident_source != 0 && (workspace.local_places[a - 1].resident_source as u64) <= block -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && |joins|::exclusive_integer(typed, local.type_id) && (local.is_mutable || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
+                !local.is_param && |scalar_views|::readable_scalar_ref(typed, local.type_id) != 0 && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id)) || workspace.local_places[a - 1].seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && b > 0 && b <= slot && workspace.value_places[b - 1].seg_count == 1)) -> {
                     let home: |projection|::Place = workspace.local_places[a - 1];
                     transition {
                         inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
@@ -2677,13 +2677,12 @@ machine emit_place(
                         inst.op != |lowered_ir|::OP_STORE_LOCAL || b == 0 || b != slot || b <= block -> invalid,
                         _ -> {
                             let place: |projection|::Place = workspace.value_places[b - 1];
-                            let segment: u64 = place.first_seg as u64;
+                            let access: u8 = |projection|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id));
                             transition {
-                                place.id == 0 || place.access != |declaration|::ACCESS_MUTABLE_BORROW || program.insts[b - 1].type_id != local.type_id ->
-                                    invalid,
+                                place.id == 0 || place.access != access || program.insts[b - 1].type_id != local.type_id -> invalid,
                                 home.id != 0 && (!local.is_mutable || home.storage != place.storage || home.seg_count != 0) -> invalid,
                                 place.seg_count == 0 && (home.id != 0 || !local.is_mutable || program.insts[b - 1].op != |lowered_ir|::OP_BORROW) -> invalid,
-                                place.seg_count != 0 && (place.seg_count != 1 || state.pending_views == 0 || segment >= workspace.input.path_seg_count || segment >= workspace.input.path_segs.length || workspace.input.path_segs[segment].tag != |declaration|::SEG_REFERENT) ->
+                                place.seg_count != 0 && (state.pending_views == 0 || !|returned_borrow|::temporary(program.insts[b - 1].op, place, @workspace.input)) ->
                                     invalid,
                                 _ -> {
                                     workspace.local_places[a - 1] = place;
@@ -2833,7 +2832,7 @@ machine borrows_once(
     transition {
         |returned_borrow|::write_destination(typed, program, slot, remaining) -> true,
         next == 0 || next >= program.insts.length -> false,
-        program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL -> true,
+        program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL || program.insts[next].op == |lowered_ir|::OP_DEREF -> true,
         _ -> {
             let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
             let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
@@ -4205,49 +4204,43 @@ machine translate_program(
                         }
                     },
                     |scalar_views|::handles(typed, instruction) -> {
-                        let reading: bool = opcode == |lowered_ir|::OP_DEREF;
-                        let ops_before_view: u64 = workspace.input.op_count;
-                        let accepted: bool = match reading {
-                            true ->
-                                |scalar_views|::read(
+                        let next: MachineBlockState = match {
+                            opcode == |lowered_ir|::OP_DEREF -> {
+                                let read: |scalar_views|::ReadResult = |scalar_views|::read(
                                     typed,
                                     program,
                                     inst_slot,
                                     inst_base,
-                                    @workspace.value_places[..],
+                                    @mutable workspace.value_places[..],
                                     @workspace.val_remap[..],
                                     @workspace.val_types[..],
                                     state.next_op_id,
                                     state.next_value_id,
                                     @mutable workspace.input
-                                ),
-                            false -> |scalar_views|::retain(typed, program, inst_slot, inst_base, local_start, local_count, @mutable workspace.value_places[..])
-                        };
-                        transition accepted {
-                            false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                            true -> {
-                                let next: MachineBlockState = match reading {
-                                    true -> {
-                                        let direct_place: bool = workspace.input.op_count -| ops_before_view == 1u64;
-                                        workspace.val_remap[inst_slot] = match direct_place {
-                                            true -> state.next_value_id,
-                                            false -> state.next_value_id +| 1u64
-                                        };
+                                );
+                                match read.value == 0 || (read.released && state.pending_views == 0) {
+                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                                    false -> {
+                                        workspace.val_remap[inst_slot] = read.value;
                                         workspace.val_types[inst_slot] = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
-                                        match direct_place {
-                                            true ->
-                                                block_state_with_op_and_value(
-                                                    state,
-                                                    increment_u64_clamped(state.next_op_id),
-                                                    increment_u64_clamped(state.next_value_id)
-                                                ),
-                                            false -> block_state_with_op_and_value(state, state.next_op_id +| 5u64, state.next_value_id +| 2u64)
-                                        }
-                                    },
-                                    false -> state
-                                };
+                                        mutable updated: MachineBlockState = block_state_with_op_and_value(state, read.next_op, read.value +| 1);
+                                        match read.released {
+                                            true -> {
+                                                updated.pending_views = state.pending_views -| 1;
+                                            },
+                                            false -> {}
+                                        };
+                                        updated
+                                    }
+                                }
+                            },
+                            |scalar_views|::retain(typed, program, inst_slot, inst_base, local_start, local_count, @mutable workspace.value_places[..]) -> state,
+                            _ -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
+                        };
+                        transition next.error_code == CANONICAL_PUB_OK {
+                            false -> next,
+                            true ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
-                            }
                         }
                     },
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
