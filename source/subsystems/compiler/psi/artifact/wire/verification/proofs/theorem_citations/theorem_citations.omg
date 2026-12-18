@@ -155,22 +155,22 @@ machine find_machine_index_slice(
 ) -> u64
     ensures result <= machines.length
 {
-    scan(machines, machine_id, 0u64)
+    scan_machine_records(machines, machine_id, 0u64)
 
-    machine scan(
+    machine scan_machine_records(
         machines: @[MachineRecord],
         machine_id: u64,
-        i: u64
+        machine_index: u64
     ) -> u64
-        requires i <= machines.length
+        requires machine_index <= machines.length
         ensures result <= machines.length
-        terminates by machines.length - i
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machines[i].machine_id == machine_id {
-                    true -> i,
-                    _ -> scan(machines, machine_id, i + 1u64)
+                match machines[machine_index].machine_id == machine_id {
+                    true -> machine_index,
+                    _ -> scan_machine_records(machines, machine_id, machine_index + 1u64)
                 },
             _ -> machines.length
         }
@@ -182,20 +182,20 @@ machine carriers_are_sorted(
 ) -> bool {
     match carriers.length <= 8u64 {
         true -> false,
-        false -> walk(carriers, 1u64)
+        false -> check_carriers_ordered(carriers, 1u64)
     }
 
-    machine walk(
+    machine check_carriers_ordered(
         carriers: @[MathematicalCarrier],
-        i: u64
+        carrier_index: u64
     ) -> bool
-        requires i >= 1u64, i <= carriers.length
-        terminates by carriers.length - i
+        requires carrier_index >= 1u64, carrier_index <= carriers.length
+        terminates by carriers.length - carrier_index
     {
-        transition i < carriers.length {
+        transition carrier_index < carriers.length {
             true ->
-                match carriers[i - 1u64].type_identity <= carriers[i].type_identity {
-                    true -> walk(carriers, i + 1u64),
+                match carriers[carrier_index - 1u64].type_identity <= carriers[carrier_index].type_identity {
+                    true -> check_carriers_ordered(carriers, carrier_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -212,38 +212,38 @@ machine find_carrier_index_fast(
 {
     match sorted {
         true -> {
-            let pos: u64 = pp(carriers, 0u64, carriers.length, type_identity);
-            match pos < carriers.length && carriers[pos].type_identity == type_identity {
-                true -> pos,
+            let found_pos: u64 = partition_carriers(carriers, 0u64, carriers.length, type_identity);
+            match found_pos < carriers.length && carriers[found_pos].type_identity == type_identity {
+                true -> found_pos,
                 false -> carriers.length
             }
         },
         false -> find_carrier_index_slice(carriers, type_identity)
     }
 
-    machine pp(
+    machine partition_carriers(
         carriers: @[MathematicalCarrier],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= carriers.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= carriers.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true ->
-                        match carriers[mid].type_identity < target {
-                            true -> pp(carriers, mid + 1u64, hi, target),
-                            false -> pp(carriers, lo, mid, target)
+                        match carriers[mid_index].type_identity < target {
+                            true -> partition_carriers(carriers, mid_index + 1u64, high, target),
+                            false -> partition_carriers(carriers, low, mid_index, target)
                         },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 }
@@ -254,22 +254,22 @@ machine find_carrier_index_slice(
 ) -> u64
     ensures result <= carriers.length
 {
-    scan(carriers, type_identity, 0u64)
+    scan_carriers(carriers, type_identity, 0u64)
 
-    machine scan(
+    machine scan_carriers(
         carriers: @[MathematicalCarrier],
         type_identity: u64,
-        i: u64
+        carrier_index: u64
     ) -> u64
-        requires i <= carriers.length
+        requires carrier_index <= carriers.length
         ensures result <= carriers.length
-        terminates by carriers.length - i
+        terminates by carriers.length - carrier_index
     {
-        transition i < carriers.length {
+        transition carrier_index < carriers.length {
             true ->
-                match carriers[i].type_identity == type_identity {
-                    true -> i,
-                    _ -> scan(carriers, type_identity, i + 1u64)
+                match carriers[carrier_index].type_identity == type_identity {
+                    true -> carrier_index,
+                    _ -> scan_carriers(carriers, type_identity, carrier_index + 1u64)
                 },
             _ -> carriers.length
         }
@@ -281,36 +281,36 @@ machine has_parameter_slice(
     machine_id: u64,
     proof_position: u64
 ) -> bool {
-    let pos: u64 = pp(parameters, 0u64, parameters.length, machine_id, proof_position);
-    pos < parameters.length && parameters[pos].machine_id == machine_id && parameters[pos].proof_position == proof_position
+    let found_pos: u64 = partition_parameters(parameters, 0u64, parameters.length, machine_id, proof_position);
+    found_pos < parameters.length && parameters[found_pos].machine_id == machine_id && parameters[found_pos].proof_position == proof_position
 
-    machine pp(
+    machine partition_parameters(
         parameters: @[TheoremParameterRow],
-        lo: u64,
-        hi: u64,
-        mid_id: u64,
-        ppos: u64
+        low: u64,
+        high: u64,
+        target_machine_id: u64,
+        target_proof_pos: u64
     ) -> u64
-        requires hi <= parameters.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= parameters.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true -> {
-                        let row: TheoremParameterRow = parameters[mid];
-                        let lt: bool = row.machine_id < mid_id || (row.machine_id == mid_id && row.proof_position < ppos);
-                        match lt {
-                            true -> pp(parameters, mid + 1u64, hi, mid_id, ppos),
-                            _ -> pp(parameters, lo, mid, mid_id, ppos)
+                        let row: TheoremParameterRow = parameters[mid_index];
+                        let is_less: bool = row.machine_id < target_machine_id || (row.machine_id == target_machine_id && row.proof_position < target_proof_pos);
+                        match is_less {
+                            true -> partition_parameters(parameters, mid_index + 1u64, high, target_machine_id, target_proof_pos),
+                            _ -> partition_parameters(parameters, low, mid_index, target_machine_id, target_proof_pos)
                         }
                     },
-                    _ -> lo
+                    _ -> low
                 }
             },
-            _ -> lo
+            _ -> low
         }
     }
 }
@@ -331,32 +331,32 @@ machine citation_key_ge(
 }
 
 machine count_unique_op(
-    m: @MachineRecord,
+    record: @MachineRecord,
     op_id: u64
 ) -> u64 {
-    let oc: u64 = match m.op_count > MAX_OPERATIONS {
+    let op_count: u64 = match record.op_count > MAX_OPERATIONS {
         true -> MAX_OPERATIONS,
-        _ -> m.op_count
+        _ -> record.op_count
     };
-    scan(m, oc, op_id, 0u64, 0u64)
+    count_matching_ops(record, op_count, op_id, 0u64, 0u64)
 
-    machine scan(
-        m: @MachineRecord,
-        oc: u64,
+    machine count_matching_ops(
+        record: @MachineRecord,
+        op_count: u64,
         op_id: u64,
-        i: u64,
+        op_index: u64,
         hits: u64
     ) -> u64
-        requires oc <= MAX_OPERATIONS, i <= oc, hits <= i
-        terminates by oc - i
+        requires op_count <= MAX_OPERATIONS, op_index <= op_count, hits <= op_index
+        terminates by op_count - op_index
     {
-        transition i < oc {
+        transition op_index < op_count {
             true -> {
-                let next_hits: u64 = match m.ops[i].op_id == op_id {
+                let next_hits: u64 = match record.ops[op_index].op_id == op_id {
                     true -> hits + 1u64,
                     _ -> hits
                 };
-                scan(m, oc, op_id, i + 1u64, next_hits)
+                count_matching_ops(record, op_count, op_id, op_index + 1u64, next_hits)
             },
             _ -> hits
         }
@@ -364,32 +364,32 @@ machine count_unique_op(
 }
 
 machine find_op_index(
-    m: @MachineRecord,
+    record: @MachineRecord,
     op_id: u64
 ) -> u64
     ensures result <= MAX_OPERATIONS
 {
-    let oc: u64 = match m.op_count > MAX_OPERATIONS {
+    let op_count: u64 = match record.op_count > MAX_OPERATIONS {
         true -> MAX_OPERATIONS,
-        _ -> m.op_count
+        _ -> record.op_count
     };
-    scan(m, oc, op_id, 0u64)
+    scan_machine_ops(record, op_count, op_id, 0u64)
 
-    machine scan(
-        m: @MachineRecord,
-        oc: u64,
+    machine scan_machine_ops(
+        record: @MachineRecord,
+        op_count: u64,
         op_id: u64,
-        i: u64
+        op_index: u64
     ) -> u64
-        requires oc <= MAX_OPERATIONS, i <= oc
+        requires op_count <= MAX_OPERATIONS, op_index <= op_count
         ensures result <= MAX_OPERATIONS
-        terminates by oc - i
+        terminates by op_count - op_index
     {
-        transition i < oc {
+        transition op_index < op_count {
             true ->
-                match m.ops[i].op_id == op_id {
-                    true -> i,
-                    _ -> scan(m, oc, op_id, i + 1u64)
+                match record.ops[op_index].op_id == op_id {
+                    true -> op_index,
+                    _ -> scan_machine_ops(record, op_count, op_id, op_index + 1u64)
                 },
             _ -> MAX_OPERATIONS
         }
@@ -397,45 +397,45 @@ machine find_op_index(
 }
 
 machine machine_op_at(
-    m: @MachineRecord,
-    op_idx: u64
+    record: @MachineRecord,
+    op_index: u64
 ) -> CallOperation
-    requires op_idx < MAX_OPERATIONS
+    requires op_index < MAX_OPERATIONS
 {
-    m.ops[op_idx]
+    record.ops[op_index]
 }
 
 machine machine_formal_type_id(
-    m: @MachineRecord,
-    pos: u64
+    record: @MachineRecord,
+    formal_pos: u64
 ) -> u64
-    requires pos < MAX_PROOF_FORMALS
+    requires formal_pos < MAX_PROOF_FORMALS
 {
-    m.proof_formals[pos].type_identity
+    record.proof_formals[formal_pos].type_identity
 }
 
 machine machine_has_generic_formal(
-    m: @MachineRecord
+    record: @MachineRecord
 ) -> bool {
-    let fc: u64 = match m.proof_formal_count > MAX_PROOF_FORMALS {
+    let formal_count: u64 = match record.proof_formal_count > MAX_PROOF_FORMALS {
         true -> MAX_PROOF_FORMALS,
-        _ -> m.proof_formal_count
+        _ -> record.proof_formal_count
     };
-    scan(m, fc, 0u64)
+    scan_proof_formals(record, formal_count, 0u64)
 
-    machine scan(
-        m: @MachineRecord,
-        fc: u64,
-        i: u64
+    machine scan_proof_formals(
+        record: @MachineRecord,
+        formal_count: u64,
+        formal_index: u64
     ) -> bool
-        requires fc <= MAX_PROOF_FORMALS, i <= fc
-        terminates by fc - i
+        requires formal_count <= MAX_PROOF_FORMALS, formal_index <= formal_count
+        terminates by formal_count - formal_index
     {
-        transition i < fc {
+        transition formal_index < formal_count {
             true ->
-                match m.proof_formals[i].is_generic_parameter {
+                match record.proof_formals[formal_index].is_generic_parameter {
                     true -> true,
-                    _ -> scan(m, fc, i + 1u64)
+                    _ -> scan_proof_formals(record, formal_count, formal_index + 1u64)
                 },
             _ -> false
         }
@@ -453,23 +453,23 @@ public machine validate_theorem_supply_sites_slice(
     transition logical_callees.length < machines.length {
         true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let cap_err: u8 = check_machine_capacities_slice(machines, 0u64);
-            transition cap_err != STATUS_OK {
-                true -> cap_err,
+            let capacity_status: u8 = check_machine_capacities_slice(machines, 0u64);
+            transition capacity_status != STATUS_OK {
+                true -> capacity_status,
                 _ -> {
-                    let cit_status: u8 = check_citations_slice(machines, parameters, citations, 0u64);
-                    transition cit_status != STATUS_OK {
-                        true -> cit_status,
+                    let citation_status: u8 = check_citations_slice(machines, parameters, citations, 0u64);
+                    transition citation_status != STATUS_OK {
+                        true -> citation_status,
                         _ -> {
-                            let lc: u64 = collect_logical_callees_slice(machines, 0u64, 0u64, logical_callees);
-                            match lc == 0u64 {
+                            let callee_count: u64 = collect_logical_callees_slice(machines, 0u64, 0u64, logical_callees);
+                            match callee_count == 0u64 {
                                 true -> STATUS_OK,
                                 _ -> {
-                                    match lc > 1u64 && !callees_sorted_slice(machines, @logical_callees[..], lc) {
-                                        true -> heapsort_callees_slice(machines, logical_callees, lc),
+                                    match callee_count > 1u64 && !callees_sorted_slice(machines, @logical_callees[..], callee_count) {
+                                        true -> heapsort_callees_slice(machines, logical_callees, callee_count),
                                         _ -> {}
                                     };
-                                    check_all_owners_slice(machines, citations, @logical_callees[..], lc, 0u64)
+                                    check_all_owners_slice(machines, citations, @logical_callees[..], callee_count, 0u64)
                                 }
                             }
                         }
@@ -481,16 +481,16 @@ public machine validate_theorem_supply_sites_slice(
 
     machine check_machine_capacities_slice(
         machines: @[MachineRecord],
-        i: u64
+        machine_index: u64
     ) -> u8
-        requires i <= machines.length
-        terminates by machines.length - i
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machines[i].op_count > MAX_OPERATIONS || machines[i].proof_formal_count > MAX_PROOF_FORMALS {
+                match machines[machine_index].op_count > MAX_OPERATIONS || machines[machine_index].proof_formal_count > MAX_PROOF_FORMALS {
                     true -> STATUS_CAPACITY_EXCEEDED,
-                    _ -> check_machine_capacities_slice(machines, i + 1u64)
+                    _ -> check_machine_capacities_slice(machines, machine_index + 1u64)
                 },
             _ -> STATUS_OK
         }
@@ -500,17 +500,17 @@ public machine validate_theorem_supply_sites_slice(
         machines: @[MachineRecord],
         parameters: @[TheoremParameterRow],
         citations: @[TheoremCitationRow],
-        i: u64
+        citation_index: u64
     ) -> u8
-        requires i <= citations.length
-        terminates by citations.length - i
+        requires citation_index <= citations.length
+        terminates by citations.length - citation_index
     {
-        transition i < citations.length {
+        transition citation_index < citations.length {
             true -> {
-                let row: TheoremCitationRow = citations[i];
-                let unordered: bool = match i > 0u64 {
+                let row: TheoremCitationRow = citations[citation_index];
+                let unordered: bool = match citation_index > 0u64 {
                     true -> {
-                        let prev_row: TheoremCitationRow = citations[i - 1u64];
+                        let prev_row: TheoremCitationRow = citations[citation_index - 1u64];
                         citation_key_ge(prev_row, row)
                     },
                     false -> false
@@ -518,25 +518,25 @@ public machine validate_theorem_supply_sites_slice(
                 match unordered {
                     true -> STATUS_CITATIONS_UNORDERED,
                     _ -> {
-                        let owner_idx: u64 = find_machine_index_slice(machines, row.machine_id);
-                        match owner_idx >= machines.length {
+                        let owner_index: u64 = find_machine_index_slice(machines, row.machine_id);
+                        match owner_index >= machines.length {
                             true -> STATUS_MISSING_CALLER,
                             _ ->
                                 match !row.is_operation_site {
                                     true -> STATUS_NON_OPERATION_SITE,
                                     _ -> {
-                                        let hits: u64 = count_unique_op(@machines[owner_idx], row.site_op_id);
-                                        let op_idx: u64 = find_op_index(@machines[owner_idx], row.site_op_id);
-                                        match hits != 1u64 || op_idx >= MAX_OPERATIONS {
+                                        let hits: u64 = count_unique_op(@machines[owner_index], row.site_op_id);
+                                        let op_index: u64 = find_op_index(@machines[owner_index], row.site_op_id);
+                                        match hits != 1u64 || op_index >= MAX_OPERATIONS {
                                             true -> STATUS_MISSING_OR_AMBIGUOUS_OP,
                                             _ -> {
-                                                let op: CallOperation = machine_op_at(@machines[owner_idx], op_idx);
+                                                let op: CallOperation = machine_op_at(@machines[owner_index], op_index);
                                                 match {
                                                     op.has_required_contract -> STATUS_PUBLIC_CONTRACT_CALL,
                                                     !op.is_call -> STATUS_NOT_CALL_OP,
                                                     _ -> {
-                                                        let callee_idx: u64 = find_machine_index_slice(machines, op.callee_machine_id);
-                                                        match callee_idx >= machines.length {
+                                                        let callee_index: u64 = find_machine_index_slice(machines, op.callee_machine_id);
+                                                        match callee_index >= machines.length {
                                                             true -> STATUS_MISSING_CALLEE,
                                                             _ ->
                                                                 match !has_parameter_slice(parameters, op.callee_machine_id, row.proof_position) {
@@ -544,7 +544,7 @@ public machine validate_theorem_supply_sites_slice(
                                                                     _ ->
                                                                         match row.proof_position >= op.actual_count {
                                                                             true -> STATUS_MISSING_ACTUAL_ARG,
-                                                                            _ -> check_citations_slice(machines, parameters, citations, i + 1u64)
+                                                                            _ -> check_citations_slice(machines, parameters, citations, citation_index + 1u64)
                                                                         }
                                                                 }
                                                         }
@@ -564,22 +564,22 @@ public machine validate_theorem_supply_sites_slice(
 
     machine collect_logical_callees_slice(
         machines: @[MachineRecord],
-        i: u64,
+        machine_index: u64,
         out_count: u64,
         out: @mutable [u64]
     ) -> u64
-        requires machines.length <= out.length, i <= machines.length, out_count <= i
+        requires machines.length <= out.length, machine_index <= machines.length, out_count <= machine_index
         ensures result <= machines.length
-        terminates by machines.length - i
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machine_has_generic_formal(@machines[i]) {
+                match machine_has_generic_formal(@machines[machine_index]) {
                     true -> {
-                        out[out_count] = i;
-                        collect_logical_callees_slice(machines, i + 1u64, out_count + 1u64, out)
+                        out[out_count] = machine_index;
+                        collect_logical_callees_slice(machines, machine_index + 1u64, out_count + 1u64, out)
                     },
-                    _ -> collect_logical_callees_slice(machines, i + 1u64, out_count, out)
+                    _ -> collect_logical_callees_slice(machines, machine_index + 1u64, out_count, out)
                 },
             _ -> out_count
         }
@@ -588,30 +588,30 @@ public machine validate_theorem_supply_sites_slice(
     machine callees_sorted_slice(
         machines: @[MachineRecord],
         slots: @[u64],
-        lc: u64
+        callee_count: u64
     ) -> bool
-        requires lc <= slots.length
+        requires callee_count <= slots.length
     {
-        match lc <= 1u64 {
+        match callee_count <= 1u64 {
             true -> true,
-            _ -> walk(machines, slots, lc, 1u64)
+            _ -> check_callees_ordered(machines, slots, callee_count, 1u64)
         }
 
-        machine walk(
+        machine check_callees_ordered(
             machines: @[MachineRecord],
             slots: @[u64],
-            lc: u64,
-            i: u64
+            callee_count: u64,
+            slot_index: u64
         ) -> bool
-            requires lc <= slots.length, i >= 1u64, i <= lc
-            terminates by lc - i
+            requires callee_count <= slots.length, slot_index >= 1u64, slot_index <= callee_count
+            terminates by callee_count - slot_index
         {
-            transition i < lc {
+            transition slot_index < callee_count {
                 true -> {
-                    let p: u64 = slots[i - 1u64];
-                    let c: u64 = slots[i];
-                    match p < machines.length && c < machines.length && machines[p].machine_id <= machines[c].machine_id {
-                        true -> walk(machines, slots, lc, i + 1u64),
+                    let prev_slot: u64 = slots[slot_index - 1u64];
+                    let curr_slot: u64 = slots[slot_index];
+                    match prev_slot < machines.length && curr_slot < machines.length && machines[prev_slot].machine_id <= machines[curr_slot].machine_id {
+                        true -> check_callees_ordered(machines, slots, callee_count, slot_index + 1u64),
                         _ -> false
                     }
                 },
@@ -623,15 +623,15 @@ public machine validate_theorem_supply_sites_slice(
     machine heapsort_callees_slice(
         machines: @[MachineRecord],
         slots: @mutable [u64],
-        lc: u64
+        callee_count: u64
     )
-        requires lc <= slots.length
+        requires callee_count <= slots.length
     {
-        match lc <= 1u64 {
+        match callee_count <= 1u64 {
             true -> {},
             false -> {
-                build_heap(machines, slots, lc / 2u64, lc);
-                drain_heap(machines, slots, lc)
+                build_heap(machines, slots, callee_count / 2u64, callee_count);
+                drain_heap(machines, slots, callee_count)
             }
         }
 
@@ -647,19 +647,19 @@ public machine validate_theorem_supply_sites_slice(
             machines: @[MachineRecord],
             slots: @mutable [u64],
             root: u64,
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= slots.length && root < heap_n
-            terminates by heap_n - root
+            requires heap_len <= slots.length && root < heap_len
+            terminates by heap_len - root
         {
-            let tail_count: u64 = heap_n - root;
+            let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_n - rem_after_left;
+                    let left: u64 = heap_len - rem_after_left;
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
                             match slot_gt(machines, slots[right], slots[left]) {
                                 true -> right,
                                 false -> left
@@ -667,12 +667,12 @@ public machine validate_theorem_supply_sites_slice(
                         },
                         false -> left
                     };
-                    match best > root && heap_n - best < heap_n - root && slot_gt(machines, slots[best], slots[root]) {
+                    match best > root && heap_len - best < heap_len - root && slot_gt(machines, slots[best], slots[root]) {
                         true -> {
-                            let tmp: u64 = slots[root];
+                            let saved_item: u64 = slots[root];
                             slots[root] = slots[best];
-                            slots[best] = tmp;
-                            sift_down(machines, slots, best, heap_n)
+                            slots[best] = saved_item;
+                            sift_down(machines, slots, best, heap_len)
                         },
                         false -> {}
                     }
@@ -684,18 +684,18 @@ public machine validate_theorem_supply_sites_slice(
         machine build_heap(
             machines: @[MachineRecord],
             slots: @mutable [u64],
-            rem: u64,
-            n: u64
+            remaining: u64,
+            total_count: u64
         )
-            requires n <= slots.length && rem <= n
-            terminates by rem
+            requires total_count <= slots.length && remaining <= total_count
+            terminates by remaining
         {
-            match rem == 0u64 {
+            match remaining == 0u64 {
                 true -> {},
                 false -> {
-                    let root: u64 = rem - 1u64;
-                    sift_down(machines, slots, root, n);
-                    build_heap(machines, slots, root, n)
+                    let root: u64 = remaining - 1u64;
+                    sift_down(machines, slots, root, total_count);
+                    build_heap(machines, slots, root, total_count)
                 }
             }
         }
@@ -703,15 +703,15 @@ public machine validate_theorem_supply_sites_slice(
         machine drain_heap(
             machines: @[MachineRecord],
             slots: @mutable [u64],
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= slots.length
-            terminates by heap_n
+            requires heap_len <= slots.length
+            terminates by heap_len
         {
-            match heap_n <= 1u64 {
+            match heap_len <= 1u64 {
                 true -> {},
                 false -> {
-                    let last: u64 = heap_n - 1u64;
+                    let last: u64 = heap_len - 1u64;
                     let top: u64 = slots[0u64];
                     slots[0u64] = slots[last];
                     slots[last] = top;
@@ -725,16 +725,16 @@ public machine validate_theorem_supply_sites_slice(
     machine find_logical_callee_slice(
         machines: @[MachineRecord],
         slots: @[u64],
-        lc: u64,
+        callee_count: u64,
         callee_id: u64
     ) -> u64
-        requires lc <= slots.length
+        requires callee_count <= slots.length
         ensures result <= machines.length
     {
-        let pos: u64 = pp(machines, slots, 0u64, lc, callee_id);
-        match pos < lc {
+        let found_pos: u64 = partition_logical_callees(machines, slots, 0u64, callee_count, callee_id);
+        match found_pos < callee_count {
             true -> {
-                let slot: u64 = slots[pos];
+                let slot: u64 = slots[found_pos];
                 match slot < machines.length && machines[slot].machine_id == callee_id {
                     true -> slot,
                     _ -> machines.length
@@ -743,32 +743,32 @@ public machine validate_theorem_supply_sites_slice(
             _ -> machines.length
         }
 
-        machine pp(
+        machine partition_logical_callees(
             machines: @[MachineRecord],
             slots: @[u64],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= slots.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= slots.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let slot: u64 = slots[mid];
+                            let slot: u64 = slots[mid_index];
                             match slot < machines.length && machines[slot].machine_id < target {
-                                true -> pp(machines, slots, mid + 1u64, hi, target),
-                                _ -> pp(machines, slots, lo, mid, target)
+                                true -> partition_logical_callees(machines, slots, mid_index + 1u64, high, target),
+                                _ -> partition_logical_callees(machines, slots, low, mid_index, target)
                             }
                         },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
     }
@@ -780,35 +780,35 @@ public machine validate_theorem_supply_sites_slice(
     ) -> u64
         ensures result <= citations.length
     {
-        pp(citations, 0u64, citations.length, owner_id, op_id)
+        partition_citation_start(citations, 0u64, citations.length, owner_id, op_id)
 
-        machine pp(
+        machine partition_citation_start(
             citations: @[TheoremCitationRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             owner_id: u64,
             op_id: u64
         ) -> u64
-            requires hi <= citations.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= citations.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let row: TheoremCitationRow = citations[mid];
-                            let lt: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
-                            match lt {
-                                true -> pp(citations, mid + 1u64, hi, owner_id, op_id),
-                                _ -> pp(citations, lo, mid, owner_id, op_id)
+                            let row: TheoremCitationRow = citations[mid_index];
+                            let is_less: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
+                            match is_less {
+                                true -> partition_citation_start(citations, mid_index + 1u64, high, owner_id, op_id),
+                                _ -> partition_citation_start(citations, low, mid_index, owner_id, op_id)
                             }
                         },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
     }
@@ -822,34 +822,34 @@ public machine validate_theorem_supply_sites_slice(
         requires start <= citations.length
         ensures result >= start, result <= citations.length
     {
-        pp(citations, start, citations.length, owner_id, op_id)
+        partition_citation_end(citations, start, citations.length, owner_id, op_id)
 
-        machine pp(
+        machine partition_citation_end(
             citations: @[TheoremCitationRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             owner_id: u64,
             op_id: u64
         ) -> u64
-            requires hi <= citations.length, lo <= hi
-            ensures result >= lo, result <= hi
-            terminates by hi - lo
+            requires high <= citations.length, low <= high
+            ensures result >= low, result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let row: TheoremCitationRow = citations[mid];
+                            let row: TheoremCitationRow = citations[mid_index];
                             match row.machine_id == owner_id && row.site_op_id == op_id {
-                                true -> pp(citations, mid + 1u64, hi, owner_id, op_id),
-                                _ -> pp(citations, lo, mid, owner_id, op_id)
+                                true -> partition_citation_end(citations, mid_index + 1u64, high, owner_id, op_id),
+                                _ -> partition_citation_end(citations, low, mid_index, owner_id, op_id)
                             }
                         },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
     }
@@ -857,25 +857,25 @@ public machine validate_theorem_supply_sites_slice(
     machine match_logical_positions_slice(
         citations: @[TheoremCitationRow],
         callee: @MachineRecord,
-        fc: u64,
-        cit_idx: u64,
-        cit_end: u64,
-        f_idx: u64
+        formal_count: u64,
+        citation_index: u64,
+        citation_end: u64,
+        formal_index: u64
     ) -> bool
-        requires fc <= MAX_PROOF_FORMALS, cit_end <= citations.length, cit_idx <= cit_end, f_idx <= fc
-        terminates by fc - f_idx
+        requires formal_count <= MAX_PROOF_FORMALS, citation_end <= citations.length, citation_index <= citation_end, formal_index <= formal_count
+        terminates by formal_count - formal_index
     {
-        transition f_idx < fc {
+        transition formal_index < formal_count {
             true ->
-                match callee.proof_formals[f_idx].is_generic_parameter {
+                match callee.proof_formals[formal_index].is_generic_parameter {
                     true ->
-                        match cit_idx < cit_end && citations[cit_idx].proof_position == f_idx {
-                            true -> match_logical_positions_slice(citations, callee, fc, cit_idx + 1u64, cit_end, f_idx + 1u64),
+                        match citation_index < citation_end && citations[citation_index].proof_position == formal_index {
+                            true -> match_logical_positions_slice(citations, callee, formal_count, citation_index + 1u64, citation_end, formal_index + 1u64),
                             _ -> false
                         },
-                    _ -> match_logical_positions_slice(citations, callee, fc, cit_idx, cit_end, f_idx + 1u64)
+                    _ -> match_logical_positions_slice(citations, callee, formal_count, citation_index, citation_end, formal_index + 1u64)
                 },
-            _ -> (cit_idx == cit_end)
+            _ -> (citation_index == citation_end)
         }
     }
 
@@ -883,35 +883,35 @@ public machine validate_theorem_supply_sites_slice(
         machines: @[MachineRecord],
         citations: @[TheoremCitationRow],
         owner: @MachineRecord,
-        oc: u64,
+        op_count: u64,
         slots: @[u64],
-        lc: u64,
-        i: u64
+        callee_count: u64,
+        op_index: u64
     ) -> u8
-        requires oc <= MAX_OPERATIONS, lc <= slots.length, i <= oc
-        terminates by oc - i
+        requires op_count <= MAX_OPERATIONS, callee_count <= slots.length, op_index <= op_count
+        terminates by op_count - op_index
     {
-        transition i < oc {
+        transition op_index < op_count {
             true -> {
-                let op: CallOperation = owner.ops[i];
+                let op: CallOperation = owner.ops[op_index];
                 match !op.is_call {
-                    true -> check_owner_ops_slice(machines, citations, owner, oc, slots, lc, i + 1u64),
+                    true -> check_owner_ops_slice(machines, citations, owner, op_count, slots, callee_count, op_index + 1u64),
                     _ -> {
-                        let cslot: u64 = find_logical_callee_slice(machines, slots, lc, op.callee_machine_id);
-                        match cslot >= machines.length {
-                            true -> check_owner_ops_slice(machines, citations, owner, oc, slots, lc, i + 1u64),
+                        let callee_slot: u64 = find_logical_callee_slice(machines, slots, callee_count, op.callee_machine_id);
+                        match callee_slot >= machines.length {
+                            true -> check_owner_ops_slice(machines, citations, owner, op_count, slots, callee_count, op_index + 1u64),
                             _ ->
-                                match machines[cslot].proof_formal_count > MAX_PROOF_FORMALS {
+                                match machines[callee_slot].proof_formal_count > MAX_PROOF_FORMALS {
                                     true -> STATUS_CAPACITY_EXCEEDED,
                                     _ -> {
-                                        let fc: u64 = machines[cslot].proof_formal_count;
-                                        match op.actual_count != fc {
+                                        let formal_count: u64 = machines[callee_slot].proof_formal_count;
+                                        match op.actual_count != formal_count {
                                             true -> STATUS_TELESCOPE_MISMATCH,
                                             _ -> {
                                                 let start: u64 = citation_site_start_slice(citations, owner.machine_id, op.op_id);
                                                 let end: u64 = citation_site_end_slice(citations, start, owner.machine_id, op.op_id);
-                                                match match_logical_positions_slice(citations, @machines[cslot], fc, start, end, 0u64) {
-                                                    true -> check_owner_ops_slice(machines, citations, owner, oc, slots, lc, i + 1u64),
+                                                match match_logical_positions_slice(citations, @machines[callee_slot], formal_count, start, end, 0u64) {
+                                                    true -> check_owner_ops_slice(machines, citations, owner, op_count, slots, callee_count, op_index + 1u64),
                                                     _ -> STATUS_MISSING_PROOF_SOURCE
                                                 }
                                             }
@@ -930,21 +930,29 @@ public machine validate_theorem_supply_sites_slice(
         machines: @[MachineRecord],
         citations: @[TheoremCitationRow],
         slots: @[u64],
-        lc: u64,
-        i: u64
+        callee_count: u64,
+        machine_index: u64
     ) -> u8
-        requires lc <= slots.length, i <= machines.length
-        terminates by machines.length - i
+        requires callee_count <= slots.length, machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machines[i].op_count > MAX_OPERATIONS {
+                match machines[machine_index].op_count > MAX_OPERATIONS {
                     true -> STATUS_CAPACITY_EXCEEDED,
                     _ -> {
-                        let st: u8 = check_owner_ops_slice(machines, citations, @machines[i], machines[i].op_count, slots, lc, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            _ -> check_all_owners_slice(machines, citations, slots, lc, i + 1u64)
+                        let status: u8 = check_owner_ops_slice(
+                            machines,
+                            citations,
+                            @machines[machine_index],
+                            machines[machine_index].op_count,
+                            slots,
+                            callee_count,
+                            0u64
+                        );
+                        match status != STATUS_OK {
+                            true -> status,
+                            _ -> check_all_owners_slice(machines, citations, slots, callee_count, machine_index + 1u64)
                         }
                     }
                 },
@@ -983,13 +991,13 @@ public machine validate_parameters_roster_slice(
     transition !ordered_ok {
         true -> STATUS_PARAMS_UNORDERED,
         _ -> {
-            let p_status: u8 = check_param_rows_slice(machines, carriers, parameters, 0u64);
-            match p_status != STATUS_OK {
-                true -> p_status,
+            let param_status: u8 = check_param_rows_slice(machines, carriers, parameters, 0u64);
+            match param_status != STATUS_OK {
+                true -> param_status,
                 _ -> {
-                    let m_status: u8 = check_machine_headers_slice(machines, parameters, 0u64);
-                    match m_status != STATUS_OK {
-                        true -> m_status,
+                    let machine_status: u8 = check_machine_headers_slice(machines, parameters, 0u64);
+                    match machine_status != STATUS_OK {
+                        true -> machine_status,
                         _ ->
                             match applications.length <= 1u64 || apps_strictly_ordered_slice(applications, 1u64) {
                                 true -> STATUS_OK,
@@ -1003,18 +1011,18 @@ public machine validate_parameters_roster_slice(
 
     machine params_strictly_ordered_slice(
         parameters: @[TheoremParameterRow],
-        i: u64
+        param_index: u64
     ) -> bool
-        requires i >= 1u64, i <= parameters.length
-        terminates by parameters.length - i
+        requires param_index >= 1u64, param_index <= parameters.length
+        terminates by parameters.length - param_index
     {
-        transition i < parameters.length {
+        transition param_index < parameters.length {
             true -> {
-                let prev: TheoremParameterRow = parameters[i - 1u64];
-                let curr: TheoremParameterRow = parameters[i];
-                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
-                match lt {
-                    true -> params_strictly_ordered_slice(parameters, i + 1u64),
+                let prev: TheoremParameterRow = parameters[param_index - 1u64];
+                let curr: TheoremParameterRow = parameters[param_index];
+                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
+                match is_less {
+                    true -> params_strictly_ordered_slice(parameters, param_index + 1u64),
                     _ -> false
                 }
             },
@@ -1026,29 +1034,29 @@ public machine validate_parameters_roster_slice(
         machines: @[MachineRecord],
         carriers: @[MathematicalCarrier],
         parameters: @[TheoremParameterRow],
-        i: u64
+        param_index: u64
     ) -> u8
-        requires i <= parameters.length
-        terminates by parameters.length - i
+        requires param_index <= parameters.length
+        terminates by parameters.length - param_index
     {
-        transition i < parameters.length {
+        transition param_index < parameters.length {
             true -> {
-                let row: TheoremParameterRow = parameters[i];
-                let mslot: u64 = find_machine_index_slice(machines, row.machine_id);
-                match mslot >= machines.length {
+                let row: TheoremParameterRow = parameters[param_index];
+                let machine_slot: u64 = find_machine_index_slice(machines, row.machine_id);
+                match machine_slot >= machines.length {
                     true -> STATUS_MISSING_CALLER,
                     _ -> {
-                        let fc: u64 = machines[mslot].proof_formal_count;
-                        match fc > MAX_PROOF_FORMALS {
+                        let formal_count: u64 = machines[machine_slot].proof_formal_count;
+                        match formal_count > MAX_PROOF_FORMALS {
                             true -> STATUS_CAPACITY_EXCEEDED,
                             _ ->
-                                match row.proof_position >= fc || row.proof_position >= MAX_PROOF_FORMALS {
+                                match row.proof_position >= formal_count || row.proof_position >= MAX_PROOF_FORMALS {
                                     true -> STATUS_MISSING_PROOF_PARAM,
                                     _ -> {
-                                        let tid: u64 = machine_formal_type_id(@machines[mslot], row.proof_position);
-                                        let cidx: u64 = find_carrier_index_slice(carriers, tid);
-                                        match cidx < carriers.length && carriers[cidx].has_non_empty_text {
-                                            true -> check_param_rows_slice(machines, carriers, parameters, i + 1u64),
+                                        let type_identity: u64 = machine_formal_type_id(@machines[machine_slot], row.proof_position);
+                                        let carrier_index: u64 = find_carrier_index_slice(carriers, type_identity);
+                                        match carrier_index < carriers.length && carriers[carrier_index].has_non_empty_text {
+                                            true -> check_param_rows_slice(machines, carriers, parameters, param_index + 1u64),
                                             _ -> STATUS_MISSING_CARRIER
                                         }
                                     }
@@ -1068,95 +1076,104 @@ public machine validate_parameters_roster_slice(
         match parameters.length == 0u64 {
             true -> 0u64,
             _ -> {
-                let start: u64 = pp_start(parameters, 0u64, parameters.length, machine_id);
-                let end: u64 = pp_end(parameters, start, parameters.length, machine_id);
+                let start: u64 = partition_param_start(parameters, 0u64, parameters.length, machine_id);
+                let end: u64 = partition_param_end(parameters, start, parameters.length, machine_id);
                 end - start
             }
         }
 
-        machine pp_start(
+        machine partition_param_start(
             parameters: @[TheoremParameterRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= parameters.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= parameters.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true ->
-                            match parameters[mid].machine_id < target {
-                                true -> pp_start(parameters, mid + 1u64, hi, target),
-                                _ -> pp_start(parameters, lo, mid, target)
+                            match parameters[mid_index].machine_id < target {
+                                true -> partition_param_start(parameters, mid_index + 1u64, high, target),
+                                _ -> partition_param_start(parameters, low, mid_index, target)
                             },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
 
-        machine pp_end(
+        machine partition_param_end(
             parameters: @[TheoremParameterRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= parameters.length, lo <= hi
-            ensures result >= lo, result <= hi
-            terminates by hi - lo
+            requires high <= parameters.length, low <= high
+            ensures result >= low, result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true ->
-                            match parameters[mid].machine_id == target {
-                                true -> pp_end(parameters, mid + 1u64, hi, target),
-                                _ -> pp_end(parameters, lo, mid, target)
+                            match parameters[mid_index].machine_id == target {
+                                true -> partition_param_end(parameters, mid_index + 1u64, high, target),
+                                _ -> partition_param_end(parameters, low, mid_index, target)
                             },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
     }
 
     machine check_machine_header_slice(
         parameters: @[TheoremParameterRow],
-        m: @MachineRecord,
-        fc: u64,
-        i: u64,
+        record: @MachineRecord,
+        formal_count: u64,
+        formal_index: u64,
         has_prev: bool,
         prev_src: u64,
         logical_count: u64
     ) -> u8
-        requires fc <= MAX_PROOF_FORMALS, i <= fc, logical_count <= i
-        terminates by fc - i
+        requires formal_count <= MAX_PROOF_FORMALS, formal_index <= formal_count, logical_count <= formal_index
+        terminates by formal_count - formal_index
     {
-        transition i < fc {
+        transition formal_index < formal_count {
             true -> {
-                let formal: ErasedProofFormal = m.proof_formals[i];
+                let formal: ErasedProofFormal = record.proof_formals[formal_index];
                 match formal.is_generic_parameter {
                     true ->
                         match has_prev && prev_src >= formal.generic_source_pos {
                             true -> STATUS_HEADER_UNORDERED,
                             _ ->
-                                match !has_parameter_slice(parameters, m.machine_id, i) {
+                                match !has_parameter_slice(parameters, record.machine_id, formal_index) {
                                     true -> STATUS_MISSING_PROOF_PARAM,
-                                    _ -> check_machine_header_slice(parameters, m, fc, i + 1u64, true, formal.generic_source_pos, logical_count + 1u64)
+                                    _ ->
+                                        check_machine_header_slice(
+                                            parameters,
+                                            record,
+                                            formal_count,
+                                            formal_index + 1u64,
+                                            true,
+                                            formal.generic_source_pos,
+                                            logical_count + 1u64
+                                        )
                                 }
                         },
-                    _ -> check_machine_header_slice(parameters, m, fc, i + 1u64, has_prev, prev_src, logical_count)
+                    _ -> check_machine_header_slice(parameters, record, formal_count, formal_index + 1u64, has_prev, prev_src, logical_count)
                 }
             },
             _ ->
-                match count_params_for_machine_slice(parameters, m.machine_id) == logical_count {
+                match count_params_for_machine_slice(parameters, record.machine_id) == logical_count {
                     true -> STATUS_OK,
                     _ -> STATUS_HEADER_COUNT_MISMATCH
                 }
@@ -1166,20 +1183,28 @@ public machine validate_parameters_roster_slice(
     machine check_machine_headers_slice(
         machines: @[MachineRecord],
         parameters: @[TheoremParameterRow],
-        i: u64
+        machine_index: u64
     ) -> u8
-        requires i <= machines.length
-        terminates by machines.length - i
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machines[i].proof_formal_count > MAX_PROOF_FORMALS {
+                match machines[machine_index].proof_formal_count > MAX_PROOF_FORMALS {
                     true -> STATUS_CAPACITY_EXCEEDED,
                     _ -> {
-                        let st: u8 = check_machine_header_slice(parameters, @machines[i], machines[i].proof_formal_count, 0u64, false, 0u64, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            _ -> check_machine_headers_slice(machines, parameters, i + 1u64)
+                        let status: u8 = check_machine_header_slice(
+                            parameters,
+                            @machines[machine_index],
+                            machines[machine_index].proof_formal_count,
+                            0u64,
+                            false,
+                            0u64,
+                            0u64
+                        );
+                        match status != STATUS_OK {
+                            true -> status,
+                            _ -> check_machine_headers_slice(machines, parameters, machine_index + 1u64)
                         }
                     }
                 },
@@ -1189,18 +1214,18 @@ public machine validate_parameters_roster_slice(
 
     machine apps_strictly_ordered_slice(
         applications: @[TheoremApplicationRow],
-        i: u64
+        app_index: u64
     ) -> bool
-        requires i >= 1u64, i <= applications.length
-        terminates by applications.length - i
+        requires app_index >= 1u64, app_index <= applications.length
+        terminates by applications.length - app_index
     {
-        transition i < applications.length {
+        transition app_index < applications.length {
             true -> {
-                let prev: TheoremApplicationRow = applications[i - 1u64];
-                let curr: TheoremApplicationRow = applications[i];
-                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
-                match lt {
-                    true -> apps_strictly_ordered_slice(applications, i + 1u64),
+                let prev: TheoremApplicationRow = applications[app_index - 1u64];
+                let curr: TheoremApplicationRow = applications[app_index];
+                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
+                match is_less {
+                    true -> apps_strictly_ordered_slice(applications, app_index + 1u64),
                     _ -> false
                 }
             },
@@ -1254,18 +1279,18 @@ public machine validate_application_subjects_slice(
     }
 
     machine copy_decls(
-        src: @[ScalarDeclaration],
-        dst: @mutable [ScalarDeclaration],
-        n: u64,
-        i: u64
+        source_decls: @[ScalarDeclaration],
+        dest_decls: @mutable [ScalarDeclaration],
+        decl_count: u64,
+        decl_index: u64
     )
-        requires n <= src.length, n <= dst.length, i <= n
-        terminates by n - i
+        requires decl_count <= source_decls.length, decl_count <= dest_decls.length, decl_index <= decl_count
+        terminates by decl_count - decl_index
     {
-        transition i < n {
+        transition decl_index < decl_count {
             true -> {
-                dst[i] = src[i];
-                copy_decls(src, dst, n, i + 1u64)
+                dest_decls[decl_index] = source_decls[decl_index];
+                copy_decls(source_decls, dest_decls, decl_count, decl_index + 1u64)
             },
             _ -> {}
         }
@@ -1273,29 +1298,29 @@ public machine validate_application_subjects_slice(
 
     machine decls_sorted(
         decls: @[ScalarDeclaration],
-        n: u64
+        decl_count: u64
     ) -> bool
-        requires n <= decls.length
+        requires decl_count <= decls.length
     {
-        match n <= 1u64 {
+        match decl_count <= 1u64 {
             true -> true,
-            _ -> walk(decls, n, 1u64)
+            _ -> check_decls_ordered(decls, decl_count, 1u64)
         }
 
-        machine walk(
+        machine check_decls_ordered(
             decls: @[ScalarDeclaration],
-            n: u64,
-            i: u64
+            decl_count: u64,
+            decl_index: u64
         ) -> bool
-            requires n <= decls.length, i >= 1u64, i <= n
-            terminates by n - i
+            requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
+            terminates by decl_count - decl_index
         {
-            transition i < n {
+            transition decl_index < decl_count {
                 true -> {
-                    let prev_decl: ScalarDeclaration = decls[i - 1u64];
-                    let curr_decl: ScalarDeclaration = decls[i];
+                    let prev_decl: ScalarDeclaration = decls[decl_index - 1u64];
+                    let curr_decl: ScalarDeclaration = decls[decl_index];
                     match prev_decl.value_id <= curr_decl.value_id {
-                        true -> walk(decls, n, i + 1u64),
+                        true -> check_decls_ordered(decls, decl_count, decl_index + 1u64),
                         _ -> false
                     }
                 },
@@ -1306,34 +1331,34 @@ public machine validate_application_subjects_slice(
 
     machine heapsort_decls(
         decls: @mutable [ScalarDeclaration],
-        n: u64
+        decl_count: u64
     )
-        requires n <= decls.length
+        requires decl_count <= decls.length
     {
-        match n <= 1u64 {
+        match decl_count <= 1u64 {
             true -> {},
             false -> {
-                build_heap(decls, n / 2u64, n);
-                drain_heap(decls, n)
+                build_heap(decls, decl_count / 2u64, decl_count);
+                drain_heap(decls, decl_count)
             }
         }
 
         machine sift_down(
             decls: @mutable [ScalarDeclaration],
             root: u64,
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= decls.length && root < heap_n
-            terminates by heap_n - root
+            requires heap_len <= decls.length && root < heap_len
+            terminates by heap_len - root
         {
-            let tail_count: u64 = heap_n - root;
+            let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_n - rem_after_left;
+                    let left: u64 = heap_len - rem_after_left;
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
                             match decls[right].value_id > decls[left].value_id {
                                 true -> right,
                                 false -> left
@@ -1341,12 +1366,12 @@ public machine validate_application_subjects_slice(
                         },
                         false -> left
                     };
-                    match best > root && heap_n - best < heap_n - root && decls[best].value_id > decls[root].value_id {
+                    match best > root && heap_len - best < heap_len - root && decls[best].value_id > decls[root].value_id {
                         true -> {
-                            let tmp: ScalarDeclaration = decls[root];
+                            let saved_item: ScalarDeclaration = decls[root];
                             decls[root] = decls[best];
-                            decls[best] = tmp;
-                            sift_down(decls, best, heap_n)
+                            decls[best] = saved_item;
+                            sift_down(decls, best, heap_len)
                         },
                         false -> {}
                     }
@@ -1357,33 +1382,33 @@ public machine validate_application_subjects_slice(
 
         machine build_heap(
             decls: @mutable [ScalarDeclaration],
-            rem: u64,
-            n: u64
+            remaining: u64,
+            decl_count: u64
         )
-            requires n <= decls.length && rem <= n
-            terminates by rem
+            requires decl_count <= decls.length && remaining <= decl_count
+            terminates by remaining
         {
-            match rem == 0u64 {
+            match remaining == 0u64 {
                 true -> {},
                 false -> {
-                    let root: u64 = rem - 1u64;
-                    sift_down(decls, root, n);
-                    build_heap(decls, root, n)
+                    let root: u64 = remaining - 1u64;
+                    sift_down(decls, root, decl_count);
+                    build_heap(decls, root, decl_count)
                 }
             }
         }
 
         machine drain_heap(
             decls: @mutable [ScalarDeclaration],
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= decls.length
-            terminates by heap_n
+            requires heap_len <= decls.length
+            terminates by heap_len
         {
-            match heap_n <= 1u64 {
+            match heap_len <= 1u64 {
                 true -> {},
                 false -> {
-                    let last: u64 = heap_n - 1u64;
+                    let last: u64 = heap_len - 1u64;
                     let top: ScalarDeclaration = decls[0u64];
                     decls[0u64] = decls[last];
                     decls[last] = top;
@@ -1396,19 +1421,19 @@ public machine validate_application_subjects_slice(
 
     machine decls_have_dup(
         decls: @[ScalarDeclaration],
-        n: u64,
-        i: u64
+        decl_count: u64,
+        decl_index: u64
     ) -> bool
-        requires n <= decls.length, i >= 1u64, i <= n
-        terminates by n - i
+        requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
+        terminates by decl_count - decl_index
     {
-        transition i < n {
+        transition decl_index < decl_count {
             true -> {
-                let prev_decl: ScalarDeclaration = decls[i - 1u64];
-                let curr_decl: ScalarDeclaration = decls[i];
+                let prev_decl: ScalarDeclaration = decls[decl_index - 1u64];
+                let curr_decl: ScalarDeclaration = decls[decl_index];
                 match prev_decl.value_id == curr_decl.value_id {
                     true -> true,
-                    _ -> decls_have_dup(decls, n, i + 1u64)
+                    _ -> decls_have_dup(decls, decl_count, decl_index + 1u64)
                 }
             },
             _ -> false
@@ -1417,13 +1442,13 @@ public machine validate_application_subjects_slice(
 
     machine find_decl(
         decls: @[ScalarDeclaration],
-        n: u64,
+        decl_count: u64,
         value_id: u64
     ) -> u64
-        requires n <= decls.length
+        requires decl_count <= decls.length
         ensures result <= decls.length
     {
-        match n == 0u64 {
+        match decl_count == 0u64 {
             true -> decls.length,
             false -> {
                 let first_id: u64 = decls[0u64].value_id;
@@ -1434,28 +1459,28 @@ public machine validate_application_subjects_slice(
                             false -> decls.length
                         },
                     false -> {
-                        let last_idx: u64 = n - 1u64;
-                        let last_id: u64 = decls[last_idx].value_id;
+                        let last_index: u64 = decl_count - 1u64;
+                        let last_id: u64 = decls[last_index].value_id;
                         match value_id >= last_id {
                             true ->
                                 match value_id == last_id {
-                                    true -> last_idx,
+                                    true -> last_index,
                                     false -> decls.length
                                 },
                             false -> {
                                 let dense_slot: u64 = value_id - 1u64;
-                                match dense_slot < n && decls[dense_slot].value_id == value_id {
+                                match dense_slot < decl_count && decls[dense_slot].value_id == value_id {
                                     true -> dense_slot,
                                     false -> {
                                         let offset_slot: u64 = value_id - first_id;
-                                        match offset_slot < n && decls[offset_slot].value_id == value_id {
+                                        match offset_slot < decl_count && decls[offset_slot].value_id == value_id {
                                             true -> offset_slot,
                                             false ->
-                                                match 1u64 <= last_idx {
+                                                match 1u64 <= last_index {
                                                     true -> {
-                                                        let pos: u64 = pp(decls, 1u64, last_idx, value_id);
-                                                        match pos < n && decls[pos].value_id == value_id {
-                                                            true -> pos,
+                                                        let found_pos: u64 = partition_decls(decls, 1u64, last_index, value_id);
+                                                        match found_pos < decl_count && decls[found_pos].value_id == value_id {
+                                                            true -> found_pos,
                                                             false -> decls.length
                                                         }
                                                     },
@@ -1471,31 +1496,31 @@ public machine validate_application_subjects_slice(
             }
         }
 
-        machine pp(
+        machine partition_decls(
             decls: @[ScalarDeclaration],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= decls.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= decls.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let cand: ScalarDeclaration = decls[mid];
-                            match cand.value_id < target {
-                                true -> pp(decls, mid + 1u64, hi, target),
-                                _ -> pp(decls, lo, mid, target)
+                            let candidate: ScalarDeclaration = decls[mid_index];
+                            match candidate.value_id < target {
+                                true -> partition_decls(decls, mid_index + 1u64, high, target),
+                                _ -> partition_decls(decls, low, mid_index, target)
                             }
                         },
-                        _ -> lo
+                        _ -> low
                     }
                 },
-                _ -> lo
+                _ -> low
             }
         }
     }
@@ -1510,8 +1535,8 @@ public machine validate_application_subjects_slice(
     {
         match def_block < stride && use_block < stride {
             true -> {
-                let idx: u64 = def_block * stride + use_block;
-                idx < dom_matrix.length && dom_matrix[idx]
+                let matrix_index: u64 = def_block * stride + use_block;
+                matrix_index < dom_matrix.length && dom_matrix[matrix_index]
             },
             false -> false
         }
@@ -1519,27 +1544,27 @@ public machine validate_application_subjects_slice(
 
     machine check_args(
         decls: @[ScalarDeclaration],
-        dc: u64,
+        decl_count: u64,
         dom_matrix: @[bool],
         dom_stride: u64,
         app: @TheoremApplicationRow,
-        argc: u64,
-        j: u64
+        arg_count: u64,
+        arg_index: u64
     ) -> u8
-        requires dc <= decls.length, dom_stride <= 65536u64, argc <= MAX_ARGS, j <= argc
-        terminates by argc - j
+        requires decl_count <= decls.length, dom_stride <= 65536u64, arg_count <= MAX_ARGS, arg_index <= arg_count
+        terminates by arg_count - arg_index
     {
-        transition j < argc {
+        transition arg_index < arg_count {
             true -> {
-                let vid: u64 = app.arg_value_ids[j];
-                let dpos: u64 = find_decl(decls, dc, vid);
-                match dpos >= decls.length {
+                let value_id: u64 = app.arg_value_ids[arg_index];
+                let decl_pos: u64 = find_decl(decls, decl_count, value_id);
+                match decl_pos >= decls.length {
                     true -> STATUS_MISSING_SCALAR_DECL,
                     _ -> {
-                        let d: ScalarDeclaration = decls[dpos];
-                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, d.def_block, app.source_block);
-                        match d.scalar_type == app.arg_scalar_types[j] && dom_ok {
-                            true -> check_args(decls, dc, dom_matrix, dom_stride, app, argc, j + 1u64),
+                        let decl: ScalarDeclaration = decls[decl_pos];
+                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, decl.def_block, app.source_block);
+                        match decl.scalar_type == app.arg_scalar_types[arg_index] && dom_ok {
+                            true -> check_args(decls, decl_count, dom_matrix, dom_stride, app, arg_count, arg_index + 1u64),
                             _ -> STATUS_SCALAR_CARRIER_OR_DOM
                         }
                     }
@@ -1551,25 +1576,25 @@ public machine validate_application_subjects_slice(
 
     machine check_apps(
         decls: @[ScalarDeclaration],
-        dc: u64,
+        decl_count: u64,
         dom_matrix: @[bool],
         dom_stride: u64,
         apps: @[TheoremApplicationRow],
-        i: u64
+        app_index: u64
     ) -> u8
-        requires dc <= decls.length, dom_stride <= 65536u64, i <= apps.length
-        terminates by apps.length - i
+        requires decl_count <= decls.length, dom_stride <= 65536u64, app_index <= apps.length
+        terminates by apps.length - app_index
     {
-        transition i < apps.length {
+        transition app_index < apps.length {
             true -> {
-                let app: TheoremApplicationRow = apps[i];
+                let app: TheoremApplicationRow = apps[app_index];
                 match app.arg_count > MAX_ARGS {
                     true -> STATUS_CAPACITY_EXCEEDED,
                     _ -> {
-                        let st: u8 = check_args(decls, dc, dom_matrix, dom_stride, @app, app.arg_count, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            _ -> check_apps(decls, dc, dom_matrix, dom_stride, apps, i + 1u64)
+                        let status: u8 = check_args(decls, decl_count, dom_matrix, dom_stride, @app, app.arg_count, 0u64);
+                        match status != STATUS_OK {
+                            true -> status,
+                            _ -> check_apps(decls, decl_count, dom_matrix, dom_stride, apps, app_index + 1u64)
                         }
                     }
                 }
@@ -1607,19 +1632,19 @@ public machine validate_instantiation_supply_slice(
     instantiation_count: u64,
     derivation_count: u64
 ) -> u8 {
-    let cited_idx: u64 = find_machine_index_slice(machines, cited_machine_id);
-    match cited_idx >= machines.length {
+    let cited_index: u64 = find_machine_index_slice(machines, cited_machine_id);
+    match cited_index >= machines.length {
         true -> STATUS_MISSING_CALLEE,
         _ ->
-            match machines[cited_idx].proof_formal_count > MAX_PROOF_FORMALS {
+            match machines[cited_index].proof_formal_count > MAX_PROOF_FORMALS {
                 true -> STATUS_CAPACITY_EXCEEDED,
                 _ ->
-                    match cited_position >= MAX_PROOF_FORMALS || cited_position >= machines[cited_idx].proof_formal_count {
+                    match cited_position >= MAX_PROOF_FORMALS || cited_position >= machines[cited_index].proof_formal_count {
                         true -> STATUS_MISSING_CALLEE,
                         _ -> {
-                            let expected_tid: u64 = machine_formal_type_id(@machines[cited_idx], cited_position);
-                            let expected_cidx: u64 = find_carrier_index_slice(carriers, expected_tid);
-                            match expected_cidx >= carriers.length {
+                            let expected_type_id: u64 = machine_formal_type_id(@machines[cited_index], cited_position);
+                            let expected_carrier_index: u64 = find_carrier_index_slice(carriers, expected_type_id);
+                            match expected_carrier_index >= carriers.length {
                                 true -> STATUS_MISSING_CARRIER,
                                 _ ->
                                     match {
@@ -1628,24 +1653,30 @@ public machine validate_instantiation_supply_slice(
                                                 instantiation_count != 0u64 -> STATUS_FORWARDED_HAS_INSTANTIATION,
                                                 derivation_count != 0u64 -> STATUS_FORWARDED_HAS_DERIVATION,
                                                 _ -> {
-                                                    let owner_idx: u64 = find_machine_index_slice(machines, owner_machine_id);
-                                                    match owner_idx >= machines.length {
+                                                    let owner_index: u64 = find_machine_index_slice(machines, owner_machine_id);
+                                                    match owner_index >= machines.length {
                                                         true -> STATUS_MISSING_PROOF_PARAM,
                                                         _ ->
-                                                            match machines[owner_idx].proof_formal_count > MAX_PROOF_FORMALS {
+                                                            match machines[owner_index].proof_formal_count > MAX_PROOF_FORMALS {
                                                                 true -> STATUS_CAPACITY_EXCEEDED,
                                                                 _ ->
-                                                                    match source_id >= MAX_PROOF_FORMALS || source_id >= machines[owner_idx].proof_formal_count {
+                                                                    match source_id >= MAX_PROOF_FORMALS || source_id >= machines[owner_index].proof_formal_count {
                                                                         true -> STATUS_MISSING_PROOF_PARAM,
                                                                         _ ->
                                                                             match !has_parameter_slice(parameters, owner_machine_id, source_id) {
                                                                                 true -> STATUS_MISSING_PROOF_PARAM,
                                                                                 _ -> {
-                                                                                    let src_tid: u64 = machine_formal_type_id(@machines[owner_idx], source_id);
-                                                                                    let src_cidx: u64 = find_carrier_index_slice(carriers, src_tid);
+                                                                                    let source_type_id: u64 = machine_formal_type_id(
+                                                                                        @machines[owner_index],
+                                                                                        source_id
+                                                                                    );
+                                                                                    let source_carrier_index: u64 = find_carrier_index_slice(
+                                                                                        carriers,
+                                                                                        source_type_id
+                                                                                    );
                                                                                     match {
-                                                                                        src_cidx >= carriers.length -> STATUS_MISSING_CARRIER,
-                                                                                        carriers[src_cidx].carrier_key != carriers[expected_cidx].carrier_key ->
+                                                                                        source_carrier_index >= carriers.length -> STATUS_MISSING_CARRIER,
+                                                                                        carriers[source_carrier_index].carrier_key != carriers[expected_carrier_index].carrier_key ->
                                                                                             STATUS_CARRIER_KEY_MISMATCH,
                                                                                         _ -> STATUS_OK
                                                                                     }
@@ -1710,22 +1741,22 @@ public machine validate_recorded_roles(
 {
     transition derivation_count != 3 {
         true -> STATUS_RECORDED_ROLE_MISMATCH,
-        _ -> check(derivations, expected_goals, 0)
+        _ -> verify_derivation_role(derivations, expected_goals, 0)
     }
 
-    machine check(
+    machine verify_derivation_role(
         derivations: @[DerivationHeader],
         expected_goals: @[u64],
-        i: u64
+        role_index: u64
     ) -> u8
-        requires derivations.length >= 3, expected_goals.length >= 3, i <= 3
-        terminates by 3u64 - i
+        requires derivations.length >= 3, expected_goals.length >= 3, role_index <= 3
+        terminates by 3u64 - role_index
     {
-        transition i < 3 {
+        transition role_index < 3 {
             true -> {
-                let d: DerivationHeader = derivations[i];
-                match d.identity == i + 1 && d.proof_system_marker == PROOF_SYSTEM_CURRENT && d.conclusion_digest == expected_goals[i] {
-                    true -> check(derivations, expected_goals, i + 1),
+                let derivation: DerivationHeader = derivations[role_index];
+                match derivation.identity == role_index + 1 && derivation.proof_system_marker == PROOF_SYSTEM_CURRENT && derivation.conclusion_digest == expected_goals[role_index] {
+                    true -> verify_derivation_role(derivations, expected_goals, role_index + 1),
                     _ -> STATUS_RECORDED_ROLE_MISMATCH
                 }
             },
@@ -1745,22 +1776,22 @@ machine find_flat_machine_index(
 ) -> u64
     ensures result <= machines.length
 {
-    scan(machines, machine_id, 0u64)
+    scan_flat_machines(machines, machine_id, 0u64)
 
-    machine scan(
+    machine scan_flat_machines(
         machines: @[FlatMachineHeader],
         machine_id: u64,
-        i: u64
+        machine_index: u64
     ) -> u64
-        requires i <= machines.length
+        requires machine_index <= machines.length
         ensures result <= machines.length
-        terminates by machines.length - i
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true ->
-                match machines[i].machine_id == machine_id {
-                    true -> i,
-                    false -> scan(machines, machine_id, i + 1u64)
+                match machines[machine_index].machine_id == machine_id {
+                    true -> machine_index,
+                    false -> scan_flat_machines(machines, machine_id, machine_index + 1u64)
                 },
             false -> machines.length
         }
@@ -1772,9 +1803,9 @@ machine flat_range_valid(
     count: u32,
     total_len: u64
 ) -> bool {
-    let s: u64 = start as u64;
-    let c: u64 = count as u64;
-    s <= total_len && c <= total_len - s
+    let start_offset: u64 = start as u64;
+    let entry_count: u64 = count as u64;
+    start_offset <= total_len && entry_count <= total_len - start_offset
 }
 
 machine count_params_for_machine_flat(
@@ -1784,61 +1815,61 @@ machine count_params_for_machine_flat(
     match parameters.length == 0u64 {
         true -> 0u64,
         false -> {
-            let start: u64 = pp_start(parameters, 0u64, parameters.length, machine_id);
-            let end: u64 = pp_end(parameters, start, parameters.length, machine_id);
+            let start: u64 = partition_param_start(parameters, 0u64, parameters.length, machine_id);
+            let end: u64 = partition_param_end(parameters, start, parameters.length, machine_id);
             end - start
         }
     }
 
-    machine pp_start(
+    machine partition_param_start(
         parameters: @[TheoremParameterRow],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= parameters.length, lo <= hi
-        ensures result <= hi
-        terminates by hi - lo
+        requires high <= parameters.length, low <= high
+        ensures result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true ->
-                        match parameters[mid].machine_id < target {
-                            true -> pp_start(parameters, mid + 1u64, hi, target),
-                            false -> pp_start(parameters, lo, mid, target)
+                        match parameters[mid_index].machine_id < target {
+                            true -> partition_param_start(parameters, mid_index + 1u64, high, target),
+                            false -> partition_param_start(parameters, low, mid_index, target)
                         },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 
-    machine pp_end(
+    machine partition_param_end(
         parameters: @[TheoremParameterRow],
-        lo: u64,
-        hi: u64,
+        low: u64,
+        high: u64,
         target: u64
     ) -> u64
-        requires hi <= parameters.length, lo <= hi
-        ensures result >= lo, result <= hi
-        terminates by hi - lo
+        requires high <= parameters.length, low <= high
+        ensures result >= low, result <= high
+        terminates by high - low
     {
-        transition lo < hi {
+        transition low < high {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let mid_index: u64 = low + (high - low) / 2u64;
+                match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                     true ->
-                        match parameters[mid].machine_id == target {
-                            true -> pp_end(parameters, mid + 1u64, hi, target),
-                            false -> pp_end(parameters, lo, mid, target)
+                        match parameters[mid_index].machine_id == target {
+                            true -> partition_param_end(parameters, mid_index + 1u64, high, target),
+                            false -> partition_param_end(parameters, low, mid_index, target)
                         },
-                    false -> lo
+                    false -> low
                 }
             },
-            false -> lo
+            false -> low
         }
     }
 }
@@ -1855,13 +1886,13 @@ public machine validate_parameters_roster_flat(
         true -> STATUS_PARAMS_UNORDERED,
         false -> {
             let carriers_sorted: bool = carriers_are_sorted(carriers);
-            let p_status: u8 = check_param_rows(machines, formals, carriers, carriers_sorted, parameters, 0u64);
-            match p_status != STATUS_OK {
-                true -> p_status,
+            let param_status: u8 = check_param_rows(machines, formals, carriers, carriers_sorted, parameters, 0u64);
+            match param_status != STATUS_OK {
+                true -> param_status,
                 false -> {
-                    let m_status: u8 = check_machine_headers(machines, formals, parameters, 0u64);
-                    match m_status != STATUS_OK {
-                        true -> m_status,
+                    let machine_status: u8 = check_machine_headers(machines, formals, parameters, 0u64);
+                    match machine_status != STATUS_OK {
+                        true -> machine_status,
                         false ->
                             match applications.length <= 1u64 || apps_ordered(applications, 1u64) {
                                 true -> STATUS_OK,
@@ -1875,18 +1906,18 @@ public machine validate_parameters_roster_flat(
 
     machine params_ordered(
         parameters: @[TheoremParameterRow],
-        i: u64
+        param_index: u64
     ) -> bool
-        requires i >= 1u64, i <= parameters.length
-        terminates by parameters.length - i
+        requires param_index >= 1u64, param_index <= parameters.length
+        terminates by parameters.length - param_index
     {
-        transition i < parameters.length {
+        transition param_index < parameters.length {
             true -> {
-                let prev: TheoremParameterRow = parameters[i - 1u64];
-                let curr: TheoremParameterRow = parameters[i];
-                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
-                match lt {
-                    true -> params_ordered(parameters, i + 1u64),
+                let prev: TheoremParameterRow = parameters[param_index - 1u64];
+                let curr: TheoremParameterRow = parameters[param_index];
+                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.proof_position < curr.proof_position);
+                match is_less {
+                    true -> params_ordered(parameters, param_index + 1u64),
                     false -> false
                 }
             },
@@ -1900,34 +1931,34 @@ public machine validate_parameters_roster_flat(
         carriers: @[MathematicalCarrier],
         carriers_sorted: bool,
         parameters: @[TheoremParameterRow],
-        i: u64
+        param_index: u64
     ) -> u8
-        requires i <= parameters.length
-        terminates by parameters.length - i
+        requires param_index <= parameters.length
+        terminates by parameters.length - param_index
     {
-        transition i < parameters.length {
+        transition param_index < parameters.length {
             true -> {
-                let row: TheoremParameterRow = parameters[i];
-                let mslot: u64 = find_flat_machine_index(machines, row.machine_id);
-                match mslot >= machines.length {
+                let row: TheoremParameterRow = parameters[param_index];
+                let machine_slot: u64 = find_flat_machine_index(machines, row.machine_id);
+                match machine_slot >= machines.length {
                     true -> STATUS_MISSING_CALLER,
                     false -> {
-                        let m: FlatMachineHeader = machines[mslot];
-                        let fbase: u64 = m.formal_start as u64;
-                        let fc: u64 = m.formal_count as u64;
-                        match fbase <= formals.length && fc <= formals.length - fbase {
+                        let machine_header: FlatMachineHeader = machines[machine_slot];
+                        let formal_base: u64 = machine_header.formal_start as u64;
+                        let formal_count: u64 = machine_header.formal_count as u64;
+                        match formal_base <= formals.length && formal_count <= formals.length - formal_base {
                             false -> STATUS_CAPACITY_EXCEEDED,
                             true ->
-                                match row.proof_position >= fc {
+                                match row.proof_position >= formal_count {
                                     true -> STATUS_MISSING_PROOF_PARAM,
                                     false -> {
-                                        let fidx: u64 = fbase + row.proof_position;
-                                        match fidx < formals.length {
+                                        let formal_index: u64 = formal_base + row.proof_position;
+                                        match formal_index < formals.length {
                                             false -> STATUS_CAPACITY_EXCEEDED,
                                             true -> {
-                                                let cidx: u64 = find_carrier_index_fast(carriers, carriers_sorted, formals[fidx].type_identity);
-                                                match cidx < carriers.length && carriers[cidx].has_non_empty_text {
-                                                    true -> check_param_rows(machines, formals, carriers, carriers_sorted, parameters, i + 1u64),
+                                                let carrier_index: u64 = find_carrier_index_fast(carriers, carriers_sorted, formals[formal_index].type_identity);
+                                                match carrier_index < carriers.length && carriers[carrier_index].has_non_empty_text {
+                                                    true -> check_param_rows(machines, formals, carriers, carriers_sorted, parameters, param_index + 1u64),
                                                     false -> STATUS_MISSING_CARRIER
                                                 }
                                             }
@@ -1947,24 +1978,24 @@ public machine validate_parameters_roster_flat(
         machine_id: u64,
         formals: @[ErasedProofFormal],
         base: u64,
-        fc: u64,
-        i: u64,
+        formal_count: u64,
+        formal_index: u64,
         has_prev: bool,
         prev_src: u64,
         logical_count: u64
     ) -> u8
-        requires base <= formals.length && fc <= formals.length - base && i <= fc && logical_count <= i
-        terminates by fc - i
+        requires base <= formals.length && formal_count <= formals.length - base && formal_index <= formal_count && logical_count <= formal_index
+        terminates by formal_count - formal_index
     {
-        transition i < fc {
+        transition formal_index < formal_count {
             true -> {
-                let formal: ErasedProofFormal = formals[base + i];
+                let formal: ErasedProofFormal = formals[base + formal_index];
                 match formal.is_generic_parameter {
                     true ->
                         match has_prev && prev_src >= formal.generic_source_pos {
                             true -> STATUS_HEADER_UNORDERED,
                             false ->
-                                match !has_parameter_slice(parameters, machine_id, i) {
+                                match !has_parameter_slice(parameters, machine_id, formal_index) {
                                     true -> STATUS_MISSING_PROOF_PARAM,
                                     false ->
                                         check_header_formals(
@@ -1972,15 +2003,15 @@ public machine validate_parameters_roster_flat(
                                             machine_id,
                                             formals,
                                             base,
-                                            fc,
-                                            i + 1u64,
+                                            formal_count,
+                                            formal_index + 1u64,
                                             true,
                                             formal.generic_source_pos,
                                             logical_count + 1u64
                                         )
                                 }
                         },
-                    false -> check_header_formals(parameters, machine_id, formals, base, fc, i + 1u64, has_prev, prev_src, logical_count)
+                    false -> check_header_formals(parameters, machine_id, formals, base, formal_count, formal_index + 1u64, has_prev, prev_src, logical_count)
                 }
             },
             false ->
@@ -1995,23 +2026,33 @@ public machine validate_parameters_roster_flat(
         machines: @[FlatMachineHeader],
         formals: @[ErasedProofFormal],
         parameters: @[TheoremParameterRow],
-        i: u64
+        machine_index: u64
     ) -> u8
-        requires i <= machines.length
-        terminates by machines.length - i
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                let m: FlatMachineHeader = machines[i];
-                let fbase: u64 = m.formal_start as u64;
-                let fc: u64 = m.formal_count as u64;
-                match fbase <= formals.length && fc <= formals.length - fbase {
+                let machine_header: FlatMachineHeader = machines[machine_index];
+                let formal_base: u64 = machine_header.formal_start as u64;
+                let formal_count: u64 = machine_header.formal_count as u64;
+                match formal_base <= formals.length && formal_count <= formals.length - formal_base {
                     false -> STATUS_CAPACITY_EXCEEDED,
                     true -> {
-                        let st: u8 = check_header_formals(parameters, m.machine_id, formals, fbase, fc, 0u64, false, 0u64, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            false -> check_machine_headers(machines, formals, parameters, i + 1u64)
+                        let status: u8 = check_header_formals(
+                            parameters,
+                            machine_header.machine_id,
+                            formals,
+                            formal_base,
+                            formal_count,
+                            0u64,
+                            false,
+                            0u64,
+                            0u64
+                        );
+                        match status != STATUS_OK {
+                            true -> status,
+                            false -> check_machine_headers(machines, formals, parameters, machine_index + 1u64)
                         }
                     }
                 }
@@ -2022,18 +2063,18 @@ public machine validate_parameters_roster_flat(
 
     machine apps_ordered(
         applications: @[FlatApplicationHeader],
-        i: u64
+        app_index: u64
     ) -> bool
-        requires i >= 1u64, i <= applications.length
-        terminates by applications.length - i
+        requires app_index >= 1u64, app_index <= applications.length
+        terminates by applications.length - app_index
     {
-        transition i < applications.length {
+        transition app_index < applications.length {
             true -> {
-                let prev: FlatApplicationHeader = applications[i - 1u64];
-                let curr: FlatApplicationHeader = applications[i];
-                let lt: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
-                match lt {
-                    true -> apps_ordered(applications, i + 1u64),
+                let prev: FlatApplicationHeader = applications[app_index - 1u64];
+                let curr: FlatApplicationHeader = applications[app_index];
+                let is_less: bool = prev.machine_id < curr.machine_id || (prev.machine_id == curr.machine_id && prev.edge_id < curr.edge_id);
+                match is_less {
+                    true -> apps_ordered(applications, app_index + 1u64),
                     false -> false
                 }
             },
@@ -2053,23 +2094,23 @@ public machine validate_theorem_supply_sites_flat(
     transition logical_callees.length < machines.length {
         true -> STATUS_CAPACITY_EXCEEDED,
         false -> {
-            let cap_err: u8 = check_ranges(machines, formals.length, ops.length, 0u64);
-            transition cap_err != STATUS_OK {
-                true -> cap_err,
+            let capacity_status: u8 = check_ranges(machines, formals.length, ops.length, 0u64);
+            transition capacity_status != STATUS_OK {
+                true -> capacity_status,
                 false -> {
-                    let cit_status: u8 = check_citations(machines, ops, parameters, citations, 0u64);
-                    transition cit_status != STATUS_OK {
-                        true -> cit_status,
+                    let citation_status: u8 = check_citations(machines, ops, parameters, citations, 0u64);
+                    transition citation_status != STATUS_OK {
+                        true -> citation_status,
                         false -> {
-                            let lc: u64 = collect_callees(machines, formals, 0u64, 0u64, logical_callees);
-                            match lc == 0u64 {
+                            let callee_count: u64 = collect_callees(machines, formals, 0u64, 0u64, logical_callees);
+                            match callee_count == 0u64 {
                                 true -> STATUS_OK,
                                 false -> {
-                                    match lc > 1u64 && !callees_sorted(machines, @logical_callees[..], lc) {
-                                        true -> heapsort_callees(machines, logical_callees, lc),
+                                    match callee_count > 1u64 && !callees_sorted(machines, @logical_callees[..], callee_count) {
+                                        true -> heapsort_callees(machines, logical_callees, callee_count),
                                         false -> {}
                                     };
-                                    check_all_owners(machines, formals, ops, citations, @logical_callees[..], lc, 0u64)
+                                    check_all_owners(machines, formals, ops, citations, @logical_callees[..], callee_count, 0u64)
                                 }
                             }
                         }
@@ -2083,17 +2124,21 @@ public machine validate_theorem_supply_sites_flat(
         machines: @[FlatMachineHeader],
         formals_len: u64,
         ops_len: u64,
-        i: u64
+        machine_index: u64
     ) -> u8
-        requires i <= machines.length
-        terminates by machines.length - i
+        requires machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                let m: FlatMachineHeader = machines[i];
-                match !flat_range_valid(m.formal_start, m.formal_count, formals_len) || !flat_range_valid(m.op_start, m.op_count, ops_len) {
+                let machine_header: FlatMachineHeader = machines[machine_index];
+                match !flat_range_valid(machine_header.formal_start, machine_header.formal_count, formals_len) || !flat_range_valid(
+                        machine_header.op_start,
+                        machine_header.op_count,
+                        ops_len
+                    ) {
                     true -> STATUS_CAPACITY_EXCEEDED,
-                    false -> check_ranges(machines, formals_len, ops_len, i + 1u64)
+                    false -> check_ranges(machines, formals_len, ops_len, machine_index + 1u64)
                 }
             },
             false -> STATUS_OK
@@ -2103,29 +2148,29 @@ public machine validate_theorem_supply_sites_flat(
     machine find_unique_op(
         ops: @[CallOperation],
         base: u64,
-        oc: u64,
+        op_count: u64,
         op_id: u64,
-        i: u64,
+        op_offset: u64,
         hits: u64,
-        found_idx: u64
+        found_index: u64
     ) -> u64
-        requires base <= ops.length && oc <= ops.length - base && i <= oc && hits <= i && found_idx <= ops.length
+        requires base <= ops.length && op_count <= ops.length - base && op_offset <= op_count && hits <= op_offset && found_index <= ops.length
         ensures result <= ops.length
-        terminates by oc - i
+        terminates by op_count - op_offset
     {
-        transition i < oc {
+        transition op_offset < op_count {
             true ->
-                match ops[base + i].op_id == op_id {
+                match ops[base + op_offset].op_id == op_id {
                     true ->
                         match hits == 0u64 {
-                            true -> find_unique_op(ops, base, oc, op_id, i + 1u64, 1u64, base + i),
+                            true -> find_unique_op(ops, base, op_count, op_id, op_offset + 1u64, 1u64, base + op_offset),
                             false -> ops.length
                         },
-                    false -> find_unique_op(ops, base, oc, op_id, i + 1u64, hits, found_idx)
+                    false -> find_unique_op(ops, base, op_count, op_id, op_offset + 1u64, hits, found_index)
                 },
             false ->
                 match hits == 1u64 {
-                    true -> found_idx,
+                    true -> found_index,
                     false -> ops.length
                 }
         }
@@ -2136,45 +2181,45 @@ public machine validate_theorem_supply_sites_flat(
         ops: @[CallOperation],
         parameters: @[TheoremParameterRow],
         citations: @[TheoremCitationRow],
-        i: u64
+        citation_index: u64
     ) -> u8
-        requires i <= citations.length
-        terminates by citations.length - i
+        requires citation_index <= citations.length
+        terminates by citations.length - citation_index
     {
-        transition i < citations.length {
+        transition citation_index < citations.length {
             true -> {
-                let row: TheoremCitationRow = citations[i];
-                let unordered: bool = match i > 0u64 {
-                    true -> citation_key_ge(citations[i - 1u64], row),
+                let row: TheoremCitationRow = citations[citation_index];
+                let unordered: bool = match citation_index > 0u64 {
+                    true -> citation_key_ge(citations[citation_index - 1u64], row),
                     false -> false
                 };
                 match unordered {
                     true -> STATUS_CITATIONS_UNORDERED,
                     false -> {
-                        let owner_idx: u64 = find_flat_machine_index(machines, row.machine_id);
-                        match owner_idx >= machines.length {
+                        let owner_index: u64 = find_flat_machine_index(machines, row.machine_id);
+                        match owner_index >= machines.length {
                             true -> STATUS_MISSING_CALLER,
                             false ->
                                 match !row.is_operation_site {
                                     true -> STATUS_NON_OPERATION_SITE,
                                     false -> {
-                                        let om: FlatMachineHeader = machines[owner_idx];
-                                        let op_base: u64 = om.op_start as u64;
-                                        let oc: u64 = om.op_count as u64;
-                                        match op_base <= ops.length && oc <= ops.length - op_base {
+                                        let owner_header: FlatMachineHeader = machines[owner_index];
+                                        let op_base: u64 = owner_header.op_start as u64;
+                                        let op_count: u64 = owner_header.op_count as u64;
+                                        match op_base <= ops.length && op_count <= ops.length - op_base {
                                             false -> STATUS_CAPACITY_EXCEEDED,
                                             true -> {
-                                                let op_idx: u64 = find_unique_op(ops, op_base, oc, row.site_op_id, 0u64, 0u64, ops.length);
-                                                match op_idx >= ops.length {
+                                                let op_index: u64 = find_unique_op(ops, op_base, op_count, row.site_op_id, 0u64, 0u64, ops.length);
+                                                match op_index >= ops.length {
                                                     true -> STATUS_MISSING_OR_AMBIGUOUS_OP,
                                                     false -> {
-                                                        let op: CallOperation = ops[op_idx];
+                                                        let op: CallOperation = ops[op_index];
                                                         match {
                                                             op.has_required_contract -> STATUS_PUBLIC_CONTRACT_CALL,
                                                             !op.is_call -> STATUS_NOT_CALL_OP,
                                                             _ -> {
-                                                                let callee_idx: u64 = find_flat_machine_index(machines, op.callee_machine_id);
-                                                                match callee_idx >= machines.length {
+                                                                let callee_index: u64 = find_flat_machine_index(machines, op.callee_machine_id);
+                                                                match callee_index >= machines.length {
                                                                     true -> STATUS_MISSING_CALLEE,
                                                                     false ->
                                                                         match !has_parameter_slice(parameters, op.callee_machine_id, row.proof_position) {
@@ -2182,7 +2227,14 @@ public machine validate_theorem_supply_sites_flat(
                                                                             false ->
                                                                                 match row.proof_position >= op.actual_count {
                                                                                     true -> STATUS_MISSING_ACTUAL_ARG,
-                                                                                    false -> check_citations(machines, ops, parameters, citations, i + 1u64)
+                                                                                    false ->
+                                                                                        check_citations(
+                                                                                            machines,
+                                                                                            ops,
+                                                                                            parameters,
+                                                                                            citations,
+                                                                                            citation_index + 1u64
+                                                                                        )
                                                                                 }
                                                                         }
                                                                 }
@@ -2205,17 +2257,17 @@ public machine validate_theorem_supply_sites_flat(
     machine has_generic_formal(
         formals: @[ErasedProofFormal],
         base: u64,
-        fc: u64,
-        i: u64
+        formal_count: u64,
+        formal_index: u64
     ) -> bool
-        requires base <= formals.length && fc <= formals.length - base && i <= fc
-        terminates by fc - i
+        requires base <= formals.length && formal_count <= formals.length - base && formal_index <= formal_count
+        terminates by formal_count - formal_index
     {
-        transition i < fc {
+        transition formal_index < formal_count {
             true ->
-                match formals[base + i].is_generic_parameter {
+                match formals[base + formal_index].is_generic_parameter {
                     true -> true,
-                    false -> has_generic_formal(formals, base, fc, i + 1u64)
+                    false -> has_generic_formal(formals, base, formal_count, formal_index + 1u64)
                 },
             false -> false
         }
@@ -2224,29 +2276,29 @@ public machine validate_theorem_supply_sites_flat(
     machine collect_callees(
         machines: @[FlatMachineHeader],
         formals: @[ErasedProofFormal],
-        i: u64,
+        machine_index: u64,
         out_count: u64,
         out: @mutable [u64]
     ) -> u64
-        requires machines.length <= out.length, i <= machines.length, out_count <= i
+        requires machines.length <= out.length, machine_index <= machines.length, out_count <= machine_index
         ensures result <= machines.length
-        terminates by machines.length - i
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                let m: FlatMachineHeader = machines[i];
-                let fbase: u64 = m.formal_start as u64;
-                let fc: u64 = m.formal_count as u64;
-                let has_gen: bool = match fbase <= formals.length && fc <= formals.length - fbase {
-                    true -> has_generic_formal(formals, fbase, fc, 0u64),
+                let machine_header: FlatMachineHeader = machines[machine_index];
+                let formal_base: u64 = machine_header.formal_start as u64;
+                let formal_count: u64 = machine_header.formal_count as u64;
+                let has_generic: bool = match formal_base <= formals.length && formal_count <= formals.length - formal_base {
+                    true -> has_generic_formal(formals, formal_base, formal_count, 0u64),
                     false -> false
                 };
-                match has_gen {
+                match has_generic {
                     true -> {
-                        out[out_count] = i;
-                        collect_callees(machines, formals, i + 1u64, out_count + 1u64, out)
+                        out[out_count] = machine_index;
+                        collect_callees(machines, formals, machine_index + 1u64, out_count + 1u64, out)
                     },
-                    false -> collect_callees(machines, formals, i + 1u64, out_count, out)
+                    false -> collect_callees(machines, formals, machine_index + 1u64, out_count, out)
                 }
             },
             false -> out_count
@@ -2256,30 +2308,30 @@ public machine validate_theorem_supply_sites_flat(
     machine callees_sorted(
         machines: @[FlatMachineHeader],
         slots: @[u64],
-        lc: u64
+        callee_count: u64
     ) -> bool
-        requires lc <= slots.length
+        requires callee_count <= slots.length
     {
-        match lc <= 1u64 {
+        match callee_count <= 1u64 {
             true -> true,
-            false -> walk(machines, slots, lc, 1u64)
+            false -> check_callees_ordered(machines, slots, callee_count, 1u64)
         }
 
-        machine walk(
+        machine check_callees_ordered(
             machines: @[FlatMachineHeader],
             slots: @[u64],
-            lc: u64,
-            i: u64
+            callee_count: u64,
+            slot_index: u64
         ) -> bool
-            requires lc <= slots.length, i >= 1u64, i <= lc
-            terminates by lc - i
+            requires callee_count <= slots.length, slot_index >= 1u64, slot_index <= callee_count
+            terminates by callee_count - slot_index
         {
-            transition i < lc {
+            transition slot_index < callee_count {
                 true -> {
-                    let p: u64 = slots[i - 1u64];
-                    let c: u64 = slots[i];
-                    match p < machines.length && c < machines.length && machines[p].machine_id <= machines[c].machine_id {
-                        true -> walk(machines, slots, lc, i + 1u64),
+                    let prev_slot: u64 = slots[slot_index - 1u64];
+                    let curr_slot: u64 = slots[slot_index];
+                    match prev_slot < machines.length && curr_slot < machines.length && machines[prev_slot].machine_id <= machines[curr_slot].machine_id {
+                        true -> check_callees_ordered(machines, slots, callee_count, slot_index + 1u64),
                         false -> false
                     }
                 },
@@ -2291,15 +2343,15 @@ public machine validate_theorem_supply_sites_flat(
     machine heapsort_callees(
         machines: @[FlatMachineHeader],
         slots: @mutable [u64],
-        lc: u64
+        callee_count: u64
     )
-        requires lc <= slots.length
+        requires callee_count <= slots.length
     {
-        match lc <= 1u64 {
+        match callee_count <= 1u64 {
             true -> {},
             false -> {
-                build_heap(machines, slots, lc / 2u64, lc);
-                drain_heap(machines, slots, lc)
+                build_heap(machines, slots, callee_count / 2u64, callee_count);
+                drain_heap(machines, slots, callee_count)
             }
         }
 
@@ -2315,19 +2367,19 @@ public machine validate_theorem_supply_sites_flat(
             machines: @[FlatMachineHeader],
             slots: @mutable [u64],
             root: u64,
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= slots.length && root < heap_n
-            terminates by heap_n - root
+            requires heap_len <= slots.length && root < heap_len
+            terminates by heap_len - root
         {
-            let tail_count: u64 = heap_n - root;
+            let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_n - rem_after_left;
+                    let left: u64 = heap_len - rem_after_left;
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
                             match slot_gt(machines, slots[right], slots[left]) {
                                 true -> right,
                                 false -> left
@@ -2335,12 +2387,12 @@ public machine validate_theorem_supply_sites_flat(
                         },
                         false -> left
                     };
-                    match best > root && heap_n - best < heap_n - root && slot_gt(machines, slots[best], slots[root]) {
+                    match best > root && heap_len - best < heap_len - root && slot_gt(machines, slots[best], slots[root]) {
                         true -> {
-                            let tmp: u64 = slots[root];
+                            let saved_item: u64 = slots[root];
                             slots[root] = slots[best];
-                            slots[best] = tmp;
-                            sift_down(machines, slots, best, heap_n)
+                            slots[best] = saved_item;
+                            sift_down(machines, slots, best, heap_len)
                         },
                         false -> {}
                     }
@@ -2352,18 +2404,18 @@ public machine validate_theorem_supply_sites_flat(
         machine build_heap(
             machines: @[FlatMachineHeader],
             slots: @mutable [u64],
-            rem: u64,
-            n: u64
+            remaining: u64,
+            total_count: u64
         )
-            requires n <= slots.length && rem <= n
-            terminates by rem
+            requires total_count <= slots.length && remaining <= total_count
+            terminates by remaining
         {
-            match rem == 0u64 {
+            match remaining == 0u64 {
                 true -> {},
                 false -> {
-                    let root: u64 = rem - 1u64;
-                    sift_down(machines, slots, root, n);
-                    build_heap(machines, slots, root, n)
+                    let root: u64 = remaining - 1u64;
+                    sift_down(machines, slots, root, total_count);
+                    build_heap(machines, slots, root, total_count)
                 }
             }
         }
@@ -2371,15 +2423,15 @@ public machine validate_theorem_supply_sites_flat(
         machine drain_heap(
             machines: @[FlatMachineHeader],
             slots: @mutable [u64],
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= slots.length
-            terminates by heap_n
+            requires heap_len <= slots.length
+            terminates by heap_len
         {
-            match heap_n <= 1u64 {
+            match heap_len <= 1u64 {
                 true -> {},
                 false -> {
-                    let last: u64 = heap_n - 1u64;
+                    let last: u64 = heap_len - 1u64;
                     let top: u64 = slots[0u64];
                     slots[0u64] = slots[last];
                     slots[last] = top;
@@ -2393,16 +2445,16 @@ public machine validate_theorem_supply_sites_flat(
     machine find_callee(
         machines: @[FlatMachineHeader],
         slots: @[u64],
-        lc: u64,
+        callee_count: u64,
         callee_id: u64
     ) -> u64
-        requires lc <= slots.length
+        requires callee_count <= slots.length
         ensures result <= machines.length
     {
-        let pos: u64 = pp(machines, slots, 0u64, lc, callee_id);
-        match pos < lc {
+        let found_pos: u64 = partition_callees(machines, slots, 0u64, callee_count, callee_id);
+        match found_pos < callee_count {
             true -> {
-                let slot: u64 = slots[pos];
+                let slot: u64 = slots[found_pos];
                 match slot < machines.length && machines[slot].machine_id == callee_id {
                     true -> slot,
                     false -> machines.length
@@ -2411,32 +2463,32 @@ public machine validate_theorem_supply_sites_flat(
             false -> machines.length
         }
 
-        machine pp(
+        machine partition_callees(
             machines: @[FlatMachineHeader],
             slots: @[u64],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= slots.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= slots.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let slot: u64 = slots[mid];
+                            let slot: u64 = slots[mid_index];
                             match slot < machines.length && machines[slot].machine_id < target {
-                                true -> pp(machines, slots, mid + 1u64, hi, target),
-                                false -> pp(machines, slots, lo, mid, target)
+                                true -> partition_callees(machines, slots, mid_index + 1u64, high, target),
+                                false -> partition_callees(machines, slots, low, mid_index, target)
                             }
                         },
-                        false -> lo
+                        false -> low
                     }
                 },
-                false -> lo
+                false -> low
             }
         }
     }
@@ -2448,35 +2500,35 @@ public machine validate_theorem_supply_sites_flat(
     ) -> u64
         ensures result <= citations.length
     {
-        pp(citations, 0u64, citations.length, owner_id, op_id)
+        partition_citation_start(citations, 0u64, citations.length, owner_id, op_id)
 
-        machine pp(
+        machine partition_citation_start(
             citations: @[TheoremCitationRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             owner_id: u64,
             op_id: u64
         ) -> u64
-            requires hi <= citations.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= citations.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let row: TheoremCitationRow = citations[mid];
-                            let lt: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
-                            match lt {
-                                true -> pp(citations, mid + 1u64, hi, owner_id, op_id),
-                                false -> pp(citations, lo, mid, owner_id, op_id)
+                            let row: TheoremCitationRow = citations[mid_index];
+                            let is_less: bool = row.machine_id < owner_id || (row.machine_id == owner_id && row.site_op_id < op_id);
+                            match is_less {
+                                true -> partition_citation_start(citations, mid_index + 1u64, high, owner_id, op_id),
+                                false -> partition_citation_start(citations, low, mid_index, owner_id, op_id)
                             }
                         },
-                        false -> lo
+                        false -> low
                     }
                 },
-                false -> lo
+                false -> low
             }
         }
     }
@@ -2490,34 +2542,34 @@ public machine validate_theorem_supply_sites_flat(
         requires start <= citations.length
         ensures result >= start, result <= citations.length
     {
-        pp(citations, start, citations.length, owner_id, op_id)
+        partition_citation_end(citations, start, citations.length, owner_id, op_id)
 
-        machine pp(
+        machine partition_citation_end(
             citations: @[TheoremCitationRow],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             owner_id: u64,
             op_id: u64
         ) -> u64
-            requires hi <= citations.length, lo <= hi
-            ensures result >= lo, result <= hi
-            terminates by hi - lo
+            requires high <= citations.length, low <= high
+            ensures result >= low, result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true -> {
-                            let row: TheoremCitationRow = citations[mid];
+                            let row: TheoremCitationRow = citations[mid_index];
                             match row.machine_id == owner_id && row.site_op_id == op_id {
-                                true -> pp(citations, mid + 1u64, hi, owner_id, op_id),
-                                false -> pp(citations, lo, mid, owner_id, op_id)
+                                true -> partition_citation_end(citations, mid_index + 1u64, high, owner_id, op_id),
+                                false -> partition_citation_end(citations, low, mid_index, owner_id, op_id)
                             }
                         },
-                        false -> lo
+                        false -> low
                     }
                 },
-                false -> lo
+                false -> low
             }
         }
     }
@@ -2525,33 +2577,38 @@ public machine validate_theorem_supply_sites_flat(
     machine match_positions(
         citations: @[TheoremCitationRow],
         formals: @[ErasedProofFormal],
-        f_base: u64,
-        fc: u64,
-        cit_idx: u64,
-        cit_end: u64,
-        f_idx: u64
+        formal_base: u64,
+        formal_count: u64,
+        citation_index: u64,
+        citation_end: u64,
+        formal_index: u64
     ) -> bool
-        requires f_base <= formals.length && fc <= formals.length - f_base && cit_end <= citations.length && cit_idx <= cit_end && f_idx <= fc
-        terminates by fc - f_idx
+        requires formal_base <= formals.length
+            && formal_count <= formals.length - formal_base
+            && citation_end <= citations.length
+            && citation_index <= citation_end
+            && formal_index <= formal_count
+        terminates by formal_count - formal_index
     {
-        transition f_idx < fc {
+        transition formal_index < formal_count {
             true ->
-                match formals[f_base + f_idx].is_generic_parameter {
+                match formals[formal_base + formal_index].is_generic_parameter {
                     true -> {
-                        match cit_idx < cit_end {
+                        match citation_index < citation_end {
                             false -> false,
                             true -> {
-                                let row: TheoremCitationRow = citations[cit_idx];
-                                match row.proof_position == f_idx && row.is_operation_site {
-                                    true -> match_positions(citations, formals, f_base, fc, cit_idx + 1u64, cit_end, f_idx + 1u64),
+                                let row: TheoremCitationRow = citations[citation_index];
+                                match row.proof_position == formal_index && row.is_operation_site {
+                                    true ->
+                                        match_positions(citations, formals, formal_base, formal_count, citation_index + 1u64, citation_end, formal_index + 1u64),
                                     false -> false
                                 }
                             }
                         }
                     },
-                    false -> match_positions(citations, formals, f_base, fc, cit_idx, cit_end, f_idx + 1u64)
+                    false -> match_positions(citations, formals, formal_base, formal_count, citation_index, citation_end, formal_index + 1u64)
                 },
-            false -> (cit_idx == cit_end)
+            false -> (citation_index == citation_end)
         }
     }
 
@@ -2562,37 +2619,49 @@ public machine validate_theorem_supply_sites_flat(
         citations: @[TheoremCitationRow],
         owner_id: u64,
         op_base: u64,
-        oc: u64,
+        op_count: u64,
         slots: @[u64],
-        lc: u64,
-        i: u64
+        callee_count: u64,
+        op_offset: u64
     ) -> u8
-        requires op_base <= ops.length && oc <= ops.length - op_base && lc <= slots.length && i <= oc
-        terminates by oc - i
+        requires op_base <= ops.length && op_count <= ops.length - op_base && callee_count <= slots.length && op_offset <= op_count
+        terminates by op_count - op_offset
     {
-        transition i < oc {
+        transition op_offset < op_count {
             true -> {
-                let op: CallOperation = ops[op_base + i];
+                let op: CallOperation = ops[op_base + op_offset];
                 match !op.is_call {
-                    true -> check_owner_ops(machines, formals, ops, citations, owner_id, op_base, oc, slots, lc, i + 1u64),
+                    true -> check_owner_ops(machines, formals, ops, citations, owner_id, op_base, op_count, slots, callee_count, op_offset + 1u64),
                     false -> {
-                        let cslot: u64 = find_callee(machines, slots, lc, op.callee_machine_id);
-                        match cslot >= machines.length {
-                            true -> check_owner_ops(machines, formals, ops, citations, owner_id, op_base, oc, slots, lc, i + 1u64),
+                        let callee_slot: u64 = find_callee(machines, slots, callee_count, op.callee_machine_id);
+                        match callee_slot >= machines.length {
+                            true -> check_owner_ops(machines, formals, ops, citations, owner_id, op_base, op_count, slots, callee_count, op_offset + 1u64),
                             false -> {
-                                let cm: FlatMachineHeader = machines[cslot];
-                                let fbase: u64 = cm.formal_start as u64;
-                                let fc: u64 = cm.formal_count as u64;
-                                match fbase <= formals.length && fc <= formals.length - fbase {
+                                let callee_header: FlatMachineHeader = machines[callee_slot];
+                                let formal_base: u64 = callee_header.formal_start as u64;
+                                let formal_count: u64 = callee_header.formal_count as u64;
+                                match formal_base <= formals.length && formal_count <= formals.length - formal_base {
                                     false -> STATUS_CAPACITY_EXCEEDED,
                                     true ->
-                                        match op.actual_count != fc {
+                                        match op.actual_count != formal_count {
                                             true -> STATUS_TELESCOPE_MISMATCH,
                                             false -> {
                                                 let start: u64 = cite_start(citations, owner_id, op.op_id);
                                                 let end: u64 = cite_end(citations, start, owner_id, op.op_id);
-                                                match match_positions(citations, formals, fbase, fc, start, end, 0u64) {
-                                                    true -> check_owner_ops(machines, formals, ops, citations, owner_id, op_base, oc, slots, lc, i + 1u64),
+                                                match match_positions(citations, formals, formal_base, formal_count, start, end, 0u64) {
+                                                    true ->
+                                                        check_owner_ops(
+                                                            machines,
+                                                            formals,
+                                                            ops,
+                                                            citations,
+                                                            owner_id,
+                                                            op_base,
+                                                            op_count,
+                                                            slots,
+                                                            callee_count,
+                                                            op_offset + 1u64
+                                                        ),
                                                     false -> STATUS_MISSING_PROOF_SOURCE
                                                 }
                                             }
@@ -2613,24 +2682,35 @@ public machine validate_theorem_supply_sites_flat(
         ops: @[CallOperation],
         citations: @[TheoremCitationRow],
         slots: @[u64],
-        lc: u64,
-        i: u64
+        callee_count: u64,
+        machine_index: u64
     ) -> u8
-        requires lc <= slots.length, i <= machines.length
-        terminates by machines.length - i
+        requires callee_count <= slots.length, machine_index <= machines.length
+        terminates by machines.length - machine_index
     {
-        transition i < machines.length {
+        transition machine_index < machines.length {
             true -> {
-                let m: FlatMachineHeader = machines[i];
-                let op_base: u64 = m.op_start as u64;
-                let oc: u64 = m.op_count as u64;
-                match op_base <= ops.length && oc <= ops.length - op_base {
+                let machine_header: FlatMachineHeader = machines[machine_index];
+                let op_base: u64 = machine_header.op_start as u64;
+                let op_count: u64 = machine_header.op_count as u64;
+                match op_base <= ops.length && op_count <= ops.length - op_base {
                     false -> STATUS_CAPACITY_EXCEEDED,
                     true -> {
-                        let st: u8 = check_owner_ops(machines, formals, ops, citations, m.machine_id, op_base, oc, slots, lc, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            false -> check_all_owners(machines, formals, ops, citations, slots, lc, i + 1u64)
+                        let status: u8 = check_owner_ops(
+                            machines,
+                            formals,
+                            ops,
+                            citations,
+                            machine_header.machine_id,
+                            op_base,
+                            op_count,
+                            slots,
+                            callee_count,
+                            0u64
+                        );
+                        match status != STATUS_OK {
+                            true -> status,
+                            false -> check_all_owners(machines, formals, ops, citations, slots, callee_count, machine_index + 1u64)
                         }
                     }
                 }
@@ -2667,18 +2747,18 @@ public machine validate_application_subjects_flat(
     }
 
     machine copy_decls(
-        src: @[ScalarDeclaration],
-        dst: @mutable [ScalarDeclaration],
-        n: u64,
-        i: u64
+        source_decls: @[ScalarDeclaration],
+        dest_decls: @mutable [ScalarDeclaration],
+        decl_count: u64,
+        decl_index: u64
     )
-        requires n <= src.length, n <= dst.length, i <= n
-        terminates by n - i
+        requires decl_count <= source_decls.length, decl_count <= dest_decls.length, decl_index <= decl_count
+        terminates by decl_count - decl_index
     {
-        transition i < n {
+        transition decl_index < decl_count {
             true -> {
-                dst[i] = src[i];
-                copy_decls(src, dst, n, i + 1u64)
+                dest_decls[decl_index] = source_decls[decl_index];
+                copy_decls(source_decls, dest_decls, decl_count, decl_index + 1u64)
             },
             false -> {}
         }
@@ -2686,27 +2766,27 @@ public machine validate_application_subjects_flat(
 
     machine decls_sorted(
         decls: @[ScalarDeclaration],
-        n: u64
+        decl_count: u64
     ) -> bool
-        requires n <= decls.length
+        requires decl_count <= decls.length
     {
-        match n <= 1u64 {
+        match decl_count <= 1u64 {
             true -> true,
-            false -> walk(decls, n, 1u64)
+            false -> check_decls_ordered(decls, decl_count, 1u64)
         }
 
-        machine walk(
+        machine check_decls_ordered(
             decls: @[ScalarDeclaration],
-            n: u64,
-            i: u64
+            decl_count: u64,
+            decl_index: u64
         ) -> bool
-            requires n <= decls.length, i >= 1u64, i <= n
-            terminates by n - i
+            requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
+            terminates by decl_count - decl_index
         {
-            transition i < n {
+            transition decl_index < decl_count {
                 true ->
-                    match decls[i - 1u64].value_id <= decls[i].value_id {
-                        true -> walk(decls, n, i + 1u64),
+                    match decls[decl_index - 1u64].value_id <= decls[decl_index].value_id {
+                        true -> check_decls_ordered(decls, decl_count, decl_index + 1u64),
                         false -> false
                     },
                 false -> true
@@ -2716,34 +2796,34 @@ public machine validate_application_subjects_flat(
 
     machine heapsort_decls(
         decls: @mutable [ScalarDeclaration],
-        n: u64
+        decl_count: u64
     )
-        requires n <= decls.length
+        requires decl_count <= decls.length
     {
-        match n <= 1u64 {
+        match decl_count <= 1u64 {
             true -> {},
             false -> {
-                build_heap(decls, n / 2u64, n);
-                drain_heap(decls, n)
+                build_heap(decls, decl_count / 2u64, decl_count);
+                drain_heap(decls, decl_count)
             }
         }
 
         machine sift_down(
             decls: @mutable [ScalarDeclaration],
             root: u64,
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= decls.length && root < heap_n
-            terminates by heap_n - root
+            requires heap_len <= decls.length && root < heap_len
+            terminates by heap_len - root
         {
-            let tail_count: u64 = heap_n - root;
+            let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_n - rem_after_left;
+                    let left: u64 = heap_len - rem_after_left;
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_n - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
                             match decls[right].value_id > decls[left].value_id {
                                 true -> right,
                                 false -> left
@@ -2751,12 +2831,12 @@ public machine validate_application_subjects_flat(
                         },
                         false -> left
                     };
-                    match best > root && heap_n - best < heap_n - root && decls[best].value_id > decls[root].value_id {
+                    match best > root && heap_len - best < heap_len - root && decls[best].value_id > decls[root].value_id {
                         true -> {
-                            let tmp: ScalarDeclaration = decls[root];
+                            let saved_item: ScalarDeclaration = decls[root];
                             decls[root] = decls[best];
-                            decls[best] = tmp;
-                            sift_down(decls, best, heap_n)
+                            decls[best] = saved_item;
+                            sift_down(decls, best, heap_len)
                         },
                         false -> {}
                     }
@@ -2767,33 +2847,33 @@ public machine validate_application_subjects_flat(
 
         machine build_heap(
             decls: @mutable [ScalarDeclaration],
-            rem: u64,
-            n: u64
+            remaining: u64,
+            decl_count: u64
         )
-            requires n <= decls.length && rem <= n
-            terminates by rem
+            requires decl_count <= decls.length && remaining <= decl_count
+            terminates by remaining
         {
-            match rem == 0u64 {
+            match remaining == 0u64 {
                 true -> {},
                 false -> {
-                    let root: u64 = rem - 1u64;
-                    sift_down(decls, root, n);
-                    build_heap(decls, root, n)
+                    let root: u64 = remaining - 1u64;
+                    sift_down(decls, root, decl_count);
+                    build_heap(decls, root, decl_count)
                 }
             }
         }
 
         machine drain_heap(
             decls: @mutable [ScalarDeclaration],
-            heap_n: u64
+            heap_len: u64
         )
-            requires heap_n <= decls.length
-            terminates by heap_n
+            requires heap_len <= decls.length
+            terminates by heap_len
         {
-            match heap_n <= 1u64 {
+            match heap_len <= 1u64 {
                 true -> {},
                 false -> {
-                    let last: u64 = heap_n - 1u64;
+                    let last: u64 = heap_len - 1u64;
                     let top: ScalarDeclaration = decls[0u64];
                     decls[0u64] = decls[last];
                     decls[last] = top;
@@ -2806,17 +2886,17 @@ public machine validate_application_subjects_flat(
 
     machine decls_have_dup(
         decls: @[ScalarDeclaration],
-        n: u64,
-        i: u64
+        decl_count: u64,
+        decl_index: u64
     ) -> bool
-        requires n <= decls.length, i >= 1u64, i <= n
-        terminates by n - i
+        requires decl_count <= decls.length, decl_index >= 1u64, decl_index <= decl_count
+        terminates by decl_count - decl_index
     {
-        transition i < n {
+        transition decl_index < decl_count {
             true ->
-                match decls[i - 1u64].value_id == decls[i].value_id {
+                match decls[decl_index - 1u64].value_id == decls[decl_index].value_id {
                     true -> true,
-                    false -> decls_have_dup(decls, n, i + 1u64)
+                    false -> decls_have_dup(decls, decl_count, decl_index + 1u64)
                 },
             false -> false
         }
@@ -2824,13 +2904,13 @@ public machine validate_application_subjects_flat(
 
     machine find_decl(
         decls: @[ScalarDeclaration],
-        n: u64,
+        decl_count: u64,
         value_id: u64
     ) -> u64
-        requires n <= decls.length
+        requires decl_count <= decls.length
         ensures result <= decls.length
     {
-        match n == 0u64 {
+        match decl_count == 0u64 {
             true -> decls.length,
             false -> {
                 let first_id: u64 = decls[0u64].value_id;
@@ -2841,28 +2921,28 @@ public machine validate_application_subjects_flat(
                             false -> decls.length
                         },
                     false -> {
-                        let last_idx: u64 = n - 1u64;
-                        let last_id: u64 = decls[last_idx].value_id;
+                        let last_index: u64 = decl_count - 1u64;
+                        let last_id: u64 = decls[last_index].value_id;
                         match value_id >= last_id {
                             true ->
                                 match value_id == last_id {
-                                    true -> last_idx,
+                                    true -> last_index,
                                     false -> decls.length
                                 },
                             false -> {
                                 let dense_slot: u64 = value_id - 1u64;
-                                match dense_slot < n && decls[dense_slot].value_id == value_id {
+                                match dense_slot < decl_count && decls[dense_slot].value_id == value_id {
                                     true -> dense_slot,
                                     false -> {
                                         let offset_slot: u64 = value_id - first_id;
-                                        match offset_slot < n && decls[offset_slot].value_id == value_id {
+                                        match offset_slot < decl_count && decls[offset_slot].value_id == value_id {
                                             true -> offset_slot,
                                             false ->
-                                                match 1u64 <= last_idx {
+                                                match 1u64 <= last_index {
                                                     true -> {
-                                                        let pos: u64 = pp(decls, 1u64, last_idx, value_id);
-                                                        match pos < n && decls[pos].value_id == value_id {
-                                                            true -> pos,
+                                                        let found_pos: u64 = partition_decls(decls, 1u64, last_index, value_id);
+                                                        match found_pos < decl_count && decls[found_pos].value_id == value_id {
+                                                            true -> found_pos,
                                                             false -> decls.length
                                                         }
                                                     },
@@ -2878,29 +2958,29 @@ public machine validate_application_subjects_flat(
             }
         }
 
-        machine pp(
+        machine partition_decls(
             decls: @[ScalarDeclaration],
-            lo: u64,
-            hi: u64,
+            low: u64,
+            high: u64,
             target: u64
         ) -> u64
-            requires hi <= decls.length, lo <= hi
-            ensures result <= hi
-            terminates by hi - lo
+            requires high <= decls.length, low <= high
+            ensures result <= high
+            terminates by high - low
         {
-            transition lo < hi {
+            transition low < high {
                 true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                    let mid_index: u64 = low + (high - low) / 2u64;
+                    match mid_index >= low && mid_index < high && high - (mid_index + 1u64) < high - low && mid_index - low < high - low {
                         true ->
-                            match decls[mid].value_id < target {
-                                true -> pp(decls, mid + 1u64, hi, target),
-                                false -> pp(decls, lo, mid, target)
+                            match decls[mid_index].value_id < target {
+                                true -> partition_decls(decls, mid_index + 1u64, high, target),
+                                false -> partition_decls(decls, low, mid_index, target)
                             },
-                        false -> lo
+                        false -> low
                     }
                 },
-                false -> lo
+                false -> low
             }
         }
     }
@@ -2915,8 +2995,8 @@ public machine validate_application_subjects_flat(
     {
         match def_block < stride && use_block < stride {
             true -> {
-                let idx: u64 = def_block * stride + use_block;
-                idx < dom_matrix.length && dom_matrix[idx]
+                let matrix_index: u64 = def_block * stride + use_block;
+                matrix_index < dom_matrix.length && dom_matrix[matrix_index]
             },
             false -> false
         }
@@ -2924,29 +3004,33 @@ public machine validate_application_subjects_flat(
 
     machine check_args(
         decls: @[ScalarDeclaration],
-        dc: u64,
+        decl_count: u64,
         dom_matrix: @[bool],
         dom_stride: u64,
         source_block: u64,
         args: @[ApplicationArg],
         arg_base: u64,
-        argc: u64,
-        j: u64
+        arg_count: u64,
+        arg_offset: u64
     ) -> u8
-        requires dc <= decls.length && dom_stride <= 65536u64 && arg_base <= args.length && argc <= args.length - arg_base && j <= argc
-        terminates by argc - j
+        requires decl_count <= decls.length
+            && dom_stride <= 65536u64
+            && arg_base <= args.length
+            && arg_count <= args.length - arg_base
+            && arg_offset <= arg_count
+        terminates by arg_count - arg_offset
     {
-        transition j < argc {
+        transition arg_offset < arg_count {
             true -> {
-                let arg: ApplicationArg = args[arg_base + j];
-                let dpos: u64 = find_decl(decls, dc, arg.value_id);
-                match dpos >= decls.length {
+                let arg: ApplicationArg = args[arg_base + arg_offset];
+                let decl_pos: u64 = find_decl(decls, decl_count, arg.value_id);
+                match decl_pos >= decls.length {
                     true -> STATUS_MISSING_SCALAR_DECL,
                     false -> {
-                        let d: ScalarDeclaration = decls[dpos];
-                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, d.def_block, source_block);
-                        match d.scalar_type == arg.scalar_type && dom_ok {
-                            true -> check_args(decls, dc, dom_matrix, dom_stride, source_block, args, arg_base, argc, j + 1u64),
+                        let decl: ScalarDeclaration = decls[decl_pos];
+                        let dom_ok: bool = dom_holds(dom_matrix, dom_stride, decl.def_block, source_block);
+                        match decl.scalar_type == arg.scalar_type && dom_ok {
+                            true -> check_args(decls, decl_count, dom_matrix, dom_stride, source_block, args, arg_base, arg_count, arg_offset + 1u64),
                             false -> STATUS_SCALAR_CARRIER_OR_DOM
                         }
                     }
@@ -2958,28 +3042,28 @@ public machine validate_application_subjects_flat(
 
     machine check_apps(
         decls: @[ScalarDeclaration],
-        dc: u64,
+        decl_count: u64,
         dom_matrix: @[bool],
         dom_stride: u64,
         apps: @[FlatApplicationHeader],
         args: @[ApplicationArg],
-        i: u64
+        app_index: u64
     ) -> u8
-        requires dc <= decls.length, dom_stride <= 65536u64, i <= apps.length
-        terminates by apps.length - i
+        requires decl_count <= decls.length, dom_stride <= 65536u64, app_index <= apps.length
+        terminates by apps.length - app_index
     {
-        transition i < apps.length {
+        transition app_index < apps.length {
             true -> {
-                let app: FlatApplicationHeader = apps[i];
+                let app: FlatApplicationHeader = apps[app_index];
                 let arg_base: u64 = app.arg_start as u64;
-                let argc: u64 = app.arg_count as u64;
-                match arg_base <= args.length && argc <= args.length - arg_base {
+                let arg_count: u64 = app.arg_count as u64;
+                match arg_base <= args.length && arg_count <= args.length - arg_base {
                     false -> STATUS_CAPACITY_EXCEEDED,
                     true -> {
-                        let st: u8 = check_args(decls, dc, dom_matrix, dom_stride, app.source_block, args, arg_base, argc, 0u64);
-                        match st != STATUS_OK {
-                            true -> st,
-                            false -> check_apps(decls, dc, dom_matrix, dom_stride, apps, args, i + 1u64)
+                        let status: u8 = check_args(decls, decl_count, dom_matrix, dom_stride, app.source_block, args, arg_base, arg_count, 0u64);
+                        match status != STATUS_OK {
+                            true -> status,
+                            false -> check_apps(decls, decl_count, dom_matrix, dom_stride, apps, args, app_index + 1u64)
                         }
                     }
                 }
@@ -3002,27 +3086,27 @@ public machine validate_instantiation_supply_flat(
     instantiation_count: u64,
     derivation_count: u64
 ) -> u8 {
-    let cited_idx: u64 = find_flat_machine_index(machines, cited_machine_id);
-    match cited_idx >= machines.length {
+    let cited_index: u64 = find_flat_machine_index(machines, cited_machine_id);
+    match cited_index >= machines.length {
         true -> STATUS_MISSING_CALLEE,
         false -> {
-            let cm: FlatMachineHeader = machines[cited_idx];
-            let cf_base: u64 = cm.formal_start as u64;
-            let cf_count: u64 = cm.formal_count as u64;
-            match cf_base <= formals.length && cf_count <= formals.length - cf_base {
+            let cited_header: FlatMachineHeader = machines[cited_index];
+            let cited_formal_base: u64 = cited_header.formal_start as u64;
+            let cited_formal_count: u64 = cited_header.formal_count as u64;
+            match cited_formal_base <= formals.length && cited_formal_count <= formals.length - cited_formal_base {
                 false -> STATUS_CAPACITY_EXCEEDED,
                 true ->
-                    match cited_position >= cf_count {
+                    match cited_position >= cited_formal_count {
                         true -> STATUS_MISSING_CALLEE,
                         false -> {
-                            let cf_idx: u64 = cf_base + cited_position;
-                            match cf_idx < formals.length {
+                            let cited_formal_index: u64 = cited_formal_base + cited_position;
+                            match cited_formal_index < formals.length {
                                 false -> STATUS_CAPACITY_EXCEEDED,
                                 true -> {
                                     let carriers_sorted: bool = carriers_are_sorted(carriers);
-                                    let expected_tid: u64 = formals[cf_idx].type_identity;
-                                    let expected_cidx: u64 = find_carrier_index_fast(carriers, carriers_sorted, expected_tid);
-                                    match expected_cidx >= carriers.length {
+                                    let expected_type_id: u64 = formals[cited_formal_index].type_identity;
+                                    let expected_carrier_index: u64 = find_carrier_index_fast(carriers, carriers_sorted, expected_type_id);
+                                    match expected_carrier_index >= carriers.length {
                                         true -> STATUS_MISSING_CARRIER,
                                         false ->
                                             match {
@@ -3031,35 +3115,36 @@ public machine validate_instantiation_supply_flat(
                                                         instantiation_count != 0u64 -> STATUS_FORWARDED_HAS_INSTANTIATION,
                                                         derivation_count != 0u64 -> STATUS_FORWARDED_HAS_DERIVATION,
                                                         _ -> {
-                                                            let owner_idx: u64 = find_flat_machine_index(machines, owner_machine_id);
-                                                            match owner_idx >= machines.length {
+                                                            let owner_index: u64 = find_flat_machine_index(machines, owner_machine_id);
+                                                            match owner_index >= machines.length {
                                                                 true -> STATUS_MISSING_PROOF_PARAM,
                                                                 false -> {
-                                                                    let om: FlatMachineHeader = machines[owner_idx];
-                                                                    let of_base: u64 = om.formal_start as u64;
-                                                                    let of_count: u64 = om.formal_count as u64;
-                                                                    match of_base <= formals.length && of_count <= formals.length - of_base {
+                                                                    let owner_header: FlatMachineHeader = machines[owner_index];
+                                                                    let owner_formal_base: u64 = owner_header.formal_start as u64;
+                                                                    let owner_formal_count: u64 = owner_header.formal_count as u64;
+                                                                    match owner_formal_base <= formals.length && owner_formal_count <= formals.length - owner_formal_base {
                                                                         false -> STATUS_CAPACITY_EXCEEDED,
                                                                         true ->
-                                                                            match source_id >= of_count {
+                                                                            match source_id >= owner_formal_count {
                                                                                 true -> STATUS_MISSING_PROOF_PARAM,
                                                                                 false ->
                                                                                     match !has_parameter_slice(parameters, owner_machine_id, source_id) {
                                                                                         true -> STATUS_MISSING_PROOF_PARAM,
                                                                                         false -> {
-                                                                                            let of_idx: u64 = of_base + source_id;
-                                                                                            match of_idx < formals.length {
+                                                                                            let owner_formal_index: u64 = owner_formal_base + source_id;
+                                                                                            match owner_formal_index < formals.length {
                                                                                                 false -> STATUS_CAPACITY_EXCEEDED,
                                                                                                 true -> {
-                                                                                                    let src_tid: u64 = formals[of_idx].type_identity;
-                                                                                                    let src_cidx: u64 = find_carrier_index_fast(
+                                                                                                    let source_type_id: u64 = formals[owner_formal_index].type_identity;
+                                                                                                    let source_carrier_index: u64 = find_carrier_index_fast(
                                                                                                         carriers,
                                                                                                         carriers_sorted,
-                                                                                                        src_tid
+                                                                                                        source_type_id
                                                                                                     );
                                                                                                     match {
-                                                                                                        src_cidx >= carriers.length -> STATUS_MISSING_CARRIER,
-                                                                                                        carriers[src_cidx].carrier_key != carriers[expected_cidx].carrier_key ->
+                                                                                                        source_carrier_index >= carriers.length ->
+                                                                                                            STATUS_MISSING_CARRIER,
+                                                                                                        carriers[source_carrier_index].carrier_key != carriers[expected_carrier_index].carrier_key ->
                                                                                                             STATUS_CARRIER_KEY_MISMATCH,
                                                                                                         _ -> STATUS_OK
                                                                                                     }
