@@ -40,6 +40,16 @@ public machine al_is_hoistable_loop_length_read(
     |al_loop|::is_hoistable_loop_length_read(parameter_is_shared_borrow, source_access_is_shared_borrow, all_path_segments_are_fields)
 }
 
+public machine al_find_loop_preheader_slot_into(
+    blocks: @[|al_loop|::LoopBlockSummary],
+    entry_block_id: u64,
+    header_block_id: u64,
+    pending_scratch: @mutable [u64],
+    visited_scratch: @mutable [bool]
+) -> u64 {
+    |al_loop|::find_loop_preheader_slot_into(blocks, entry_block_id, header_block_id, pending_scratch, visited_scratch)
+}
+
 public machine al_access_admits_referent(
     required_access: u8,
     actual_access: u8
