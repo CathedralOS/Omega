@@ -936,11 +936,38 @@ fn fixed_layout_recasts_require_writable_backing_and_exact_size() {
 }
 
 #[test]
-fn fixed_layout_windows_preserve_payload_and_field_obligations() {
+fn fixed_layout_window_requires_the_payload_guard_before_lending() {
+    let source = r#"
+        data Packet [copy] requires self.count >= 42u32 { count: u32; }
+        machine consume(packet: @Packet) -> u32 { packet.count }
+        machine read_count(words: @mutable [u32; 3]) -> u32 {
+            let view: @mutable Packet = @mutable words[1..2] as @mutable Packet;
+            transition view.count >= 42u32 {
+                true -> consume(@$view),
+                false -> 0u32
+            }
+        }
+    "#;
+    check_additive_pipeline(source).expect("guard establishes the borrowed packet");
+    for guard in ["true", "view.count >= 41u32"] {
+        let unchecked = source.replace("view.count >= 42u32", guard);
+        let Err(errors) = check_additive_pipeline(&unchecked) else {
+            panic!("packet escaped with guard {guard}");
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("unestablished recast target")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_layout_field_casts_report_the_declared_predicate() {
     let root = repo_root();
     let library = root.join("source/library");
     for (family, obligation) in [
-        ("fixed_layout_byte_roundtrip", "unestablished recast target"),
         (
             "fixed_layout_storage",
             "domain `u64::Delivered` requires `self >= 42 && self <= 42`",

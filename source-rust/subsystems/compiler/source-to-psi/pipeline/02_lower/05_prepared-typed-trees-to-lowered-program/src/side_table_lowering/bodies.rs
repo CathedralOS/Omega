@@ -5422,7 +5422,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .last()
                                 .map(|ident| ident.as_str(self.context.syntax))
                                 .unwrap_or_default();
-                            let domain_name = operand
+                            let definition = operand
                                 .result
                                 .and_then(|carrier| {
                                     super::access::carrier_domain(
@@ -5431,10 +5431,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         domain_name,
                                     )
                                 })
-                                .or_else(|| self.context.domain_definition_by_name(domain_name))
-                                .map_or(domain_name, |definition| {
-                                    definition.name.as_str(self.context.syntax)
-                                });
+                                .or_else(|| self.context.domain_definition_by_name(domain_name));
                             let effective = if let Some(application) =
                                 self.cast_application(&cast, scalar_type)
                             {
@@ -5463,7 +5460,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     clauses,
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        domain_statement(self.context.syntax, self.context.domain_definition_by_name(&domain_name), &domain_name),
+                                        domain_statement(self.context.syntax, definition, domain_name),
                                     ),
                                 },
                                 result: effective,
