@@ -629,3 +629,60 @@ public machine test_wired_canonical_packages_and_views_entrypoints()
     });
     assert_true(view_ok.view_id == 55u64 && view_ok.status != view_bad.status);
 }
+
+public machine test_associated_clauses_into_beyond_8_and_fail_closed()
+    satisfies Stage05CanonicalPackagesAndViewsTests::run
+    crashes? Trap
+{
+    let z: |can|::AssociatedClause = |can|::empty_clause();
+    let input: [|can|::AssociatedClause; 12] = [
+        |can|::AssociatedClause { order_key: 60u64, prop_id: 1u64, associated: 101u64, encodable: true },
+        |can|::AssociatedClause { order_key: 20u64, prop_id: 2u64, associated: 102u64, encodable: true },
+        |can|::AssociatedClause { order_key: 90u64, prop_id: 3u64, associated: 103u64, encodable: true },
+        |can|::AssociatedClause { order_key: 40u64, prop_id: 4u64, associated: 104u64, encodable: true },
+        |can|::AssociatedClause { order_key: 20u64, prop_id: 5u64, associated: 202u64, encodable: true },
+        |can|::AssociatedClause { order_key: 10u64, prop_id: 6u64, associated: 106u64, encodable: true },
+        |can|::AssociatedClause { order_key: 80u64, prop_id: 7u64, associated: 107u64, encodable: true },
+        |can|::AssociatedClause { order_key: 60u64, prop_id: 8u64, associated: 201u64, encodable: true },
+        |can|::AssociatedClause { order_key: 50u64, prop_id: 9u64, associated: 109u64, encodable: true },
+        |can|::AssociatedClause { order_key: 30u64, prop_id: 10u64, associated: 110u64, encodable: true },
+        |can|::AssociatedClause { order_key: 70u64, prop_id: 11u64, associated: 111u64, encodable: true },
+        |can|::AssociatedClause { order_key: 10u64, prop_id: 12u64, associated: 206u64, encodable: true }
+    ];
+    mutable out: [|can|::AssociatedClause; 12] = [z, z, z, z, z, z, z, z, z, z, z, z];
+    mutable scratch: [|can|::AssociatedClause; 12] = [z, z, z, z, z, z, z, z, z, z, z, z];
+    mutable small: [|can|::AssociatedClause; 8] = [z, z, z, z, z, z, z, z];
+
+    // Negative twins: undersized out or scratch fails closed with status = 8.
+    let bad_out: |can|::ClausesSliceResult = |can|::associated_clauses_into(@input[..], @mutable small[..], @mutable scratch[..], 0u64);
+    assert_true(bad_out.status == 8u64 && bad_out.len == 0u64);
+    let bad_scratch: |can|::ClausesSliceResult = |can|::associated_clauses_into(@input[..], @mutable out[..], @mutable small[..], 0u64);
+    assert_true(bad_scratch.status == 8u64 && bad_scratch.len == 0u64);
+
+    // Positive: 12 clauses (> 8 legacy cap) sorted stably in O(N log N), keeping first associated payload.
+    let ok: |can|::ClausesSliceResult = |can|::associated_clauses_into(@input[..], @mutable out[..], @mutable scratch[..], 0u64);
+    assert_true(ok.status == 0u64 && ok.len == 9u64 && ok.did_sort);
+    assert_true(out[0u64].order_key == 10u64 && out[0u64].associated == 106u64);
+    assert_true(out[1u64].order_key == 20u64 && out[1u64].associated == 102u64);
+    assert_true(out[5u64].order_key == 60u64 && out[5u64].associated == 101u64);
+    assert_true(out[8u64].order_key == 90u64 && out[8u64].associated == 103u64);
+
+    // Refuse mode rejects duplicate keys on 12-item input.
+    let refused: |can|::ClausesSliceResult = |can|::associated_clauses_into(@input[..], @mutable out[..], @mutable scratch[..], 1u64);
+    assert_true(refused.status == 2u64 && refused.len == 0u64);
+
+    // Already-sorted 9-item input skips sorting (did_sort == false) even with 8-item scratch.
+    let sorted_in: [|can|::AssociatedClause; 9] = [
+        |can|::AssociatedClause { order_key: 1u64, prop_id: 1u64, associated: 11u64, encodable: true },
+        |can|::AssociatedClause { order_key: 2u64, prop_id: 2u64, associated: 12u64, encodable: true },
+        |can|::AssociatedClause { order_key: 3u64, prop_id: 3u64, associated: 13u64, encodable: true },
+        |can|::AssociatedClause { order_key: 4u64, prop_id: 4u64, associated: 14u64, encodable: true },
+        |can|::AssociatedClause { order_key: 5u64, prop_id: 5u64, associated: 15u64, encodable: true },
+        |can|::AssociatedClause { order_key: 6u64, prop_id: 6u64, associated: 16u64, encodable: true },
+        |can|::AssociatedClause { order_key: 7u64, prop_id: 7u64, associated: 17u64, encodable: true },
+        |can|::AssociatedClause { order_key: 8u64, prop_id: 8u64, associated: 18u64, encodable: true },
+        |can|::AssociatedClause { order_key: 9u64, prop_id: 9u64, associated: 19u64, encodable: true }
+    ];
+    let presorted: |can|::ClausesSliceResult = |can|::associated_clauses_into(@sorted_in[..], @mutable out[..], @mutable small[..], 1u64);
+    assert_true(presorted.status == 0u64 && presorted.len == 9u64 && !presorted.did_sort);
+}

@@ -262,35 +262,124 @@ machine fail_construction(
     }
 }
 
-machine insert_field_sorted_loop(
-    rows: @mutable [PackageFieldEntry],
-    pos: u64,
-    item: PackageFieldEntry
-) -> bool
-    requires rows.length > 0u64
-    terminates by pos
+machine copy_fields_loop(
+    src: @[PackageFieldEntry],
+    dst: @mutable [PackageFieldEntry],
+    idx: u64,
+    limit: u64
+)
+    requires limit <= src.length && limit <= dst.length && idx <= limit
+    terminates by limit - idx
 {
-    match pos == 0u64 {
+    transition idx < limit {
+        false -> {},
         true -> {
-            rows[0u64] = item;
-            true
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < rows.length && pos < rows.length {
-                true ->
-                    match sym_key_lt(item.symbol, rows[prev].symbol) {
-                        true -> {
-                            rows[pos] = rows[prev];
-                            insert_field_sorted_loop(rows, prev, item)
-                        },
-                        false -> {
-                            rows[pos] = item;
-                            true
-                        }
-                    },
-                false -> true
+            dst[idx] = src[idx];
+            copy_fields_loop(src, dst, idx + 1u64, limit)
+        }
+    }
+}
+
+machine fields_sorted_loop(
+    rows: @[PackageFieldEntry],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= rows.length && pos <= count
+    terminates by count - pos
+{
+    transition pos < count {
+        false -> true,
+        true ->
+            match pos == 0u64 {
+                true -> fields_sorted_loop(rows, count, 1u64),
+                false ->
+                    match sym_key_lt(rows[pos].symbol, rows[pos - 1u64].symbol) {
+                        true -> false,
+                        false -> fields_sorted_loop(rows, count, pos + 1u64)
+                    }
             }
+    }
+}
+
+machine field_sift_down(
+    rows: @mutable [PackageFieldEntry],
+    root: u64,
+    end: u64,
+    steps_remaining: u64
+)
+    requires end <= rows.length && root < end
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end {
+                false -> {},
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best_left: u64 = match sym_key_lt(rows[root].symbol, rows[left].symbol) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true ->
+                            match sym_key_lt(rows[best_left].symbol, rows[right].symbol) {
+                                true -> right,
+                                false -> best_left
+                            },
+                        false -> best_left
+                    };
+                    match best != root {
+                        false -> {},
+                        true -> {
+                            let tmp: PackageFieldEntry = rows[root];
+                            rows[root] = rows[best];
+                            rows[best] = tmp;
+                            field_sift_down(rows, best, end, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_heapify_loop(
+    rows: @mutable [PackageFieldEntry],
+    rem: u64,
+    count: u64
+)
+    requires count <= rows.length && rem <= count
+    terminates by rem
+{
+    transition rem > 0u64 {
+        false -> {},
+        true -> {
+            let idx: u64 = rem - 1u64;
+            field_sift_down(rows, idx, count, 64u64);
+            field_heapify_loop(rows, idx, count)
+        }
+    }
+}
+
+machine field_extract_loop(
+    rows: @mutable [PackageFieldEntry],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: PackageFieldEntry = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            field_sift_down(rows, 0u64, last, 64u64);
+            field_extract_loop(rows, last)
         }
     }
 }
@@ -303,12 +392,21 @@ machine sort_fields_loop(
 ) -> bool
     requires dst.length > 0u64
     requires idx <= src.length
-    terminates by src.length - idx
 {
-    match idx < count && idx < src.length {
+    let n_src: u64 = match count <= src.length {
+        true -> count,
+        false -> src.length
+    };
+    let n: u64 = match n_src <= dst.length {
+        true -> n_src,
+        false -> dst.length
+    };
+    copy_fields_loop(src, dst, 0u64, n);
+    match n > 1u64 && !fields_sorted_loop(@dst[..], n, 1u64) {
         true -> {
-            _ = insert_field_sorted_loop(dst, idx, src[idx]);
-            sort_fields_loop(src, dst, idx + 1u64, count)
+            field_heapify_loop(dst, n / 2u64, n);
+            field_extract_loop(dst, n);
+            true
         },
         false -> true
     }
