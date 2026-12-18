@@ -17,6 +17,13 @@ target rows. The cost model counts two transfers per pair and charges for
 live registers above the target budget. Repeated smaller groups compete
 with each wider group over the same amount of work.
 
+Byte loops already count in bytes. They use `end - 15` as the first
+invalid vector start and pass the counter directly to scalar cleanup.
+Halfword loops use `(end - 7) * 2` and recover the element index on exit.
+The [M4 measurements](../../../../../../../../../../wiki/benchmarks/simd_narrow_integer_m4.md)
+show the selected groups and the build options for recursive array loops,
+including `InvariantBlockParameterElimination` to keep the bases in registers.
+
 For four-lane words, the first invalid one-vector start is
 `(end - 3) * 4` bytes. A four-vector group needs another 48 bytes.
 The entry guard checks the remaining distance before using a reduced
