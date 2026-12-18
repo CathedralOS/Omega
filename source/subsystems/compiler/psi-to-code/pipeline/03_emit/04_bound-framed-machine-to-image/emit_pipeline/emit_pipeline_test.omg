@@ -1152,6 +1152,26 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
+    // The helper has no saved registers. Its adjustment comprises
+    // two pages and 16 bytes, in both directions.
+    bufs.bound.functions[1].frame_size_bytes = 8208;
+    bufs.bound.functions[1].spill_slot_count = 1026;
+    let wide: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let start: u64 = bufs.workspace.function_offsets[1];
+    require_ok(wide.admitted && start <= bufs.workspace.text_bytes.length && bufs.workspace.text_bytes.length - start >= 8);
+    let bytes: @[u8] = @bufs.workspace.text_bytes[start..start + 8];
+    require_ok(bytes[0] == 0xff && bytes[1] == 0x0b && bytes[2] == 0x40 && bytes[3] == 0xd1);
+    require_ok(bytes[4] == 0xff && bytes[5] == 0x43 && bytes[6] == 0 && bytes[7] == 0xd1);
+    bufs.bound.functions[1].frame_size_bytes = |bound_ir|::MAX_FRAME_BYTES + 16;
+    require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_LINUX_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+    bufs.bound.functions[1].frame_size_bytes = 0;
+    bufs.bound.functions[1].spill_slot_count = 0;
+
     // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
     bufs.bound.instructions[0].call_target_id = 99u64;
     let bad_call: |emitter|::EmittedNativeImage = emit_image(

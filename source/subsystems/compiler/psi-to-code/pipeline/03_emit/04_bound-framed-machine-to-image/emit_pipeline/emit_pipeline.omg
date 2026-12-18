@@ -793,7 +793,7 @@ machine arm64_stack_parameter(
     };
     let carrier: |arithmetic|::ClosedIntegerDesc = param.carrier;
     transition {
-        reg > 30 || frame_bytes > 4095 || carrier.bits >(param.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
+        reg > 30 || frame_bytes > |bound_ir|::MAX_FRAME_BYTES || carrier.bits >(param.stack_bytes as u16) * 8 || carrier.carrier != |arithmetic|::CARRIER_FIXED || carrier.sign > |arithmetic|::SIGN_UNSIGNED ->
             INVALID_OFFSET,
         spilled && (param.spill_slot as u64) > frame.spill_slot_count -> INVALID_OFFSET,
         !spilled && (param.spill_slot != |bound_ir|::SPILL_SLOT_NONE || (frame.callee_saved_mask & (1u32 << (reg as u32))) == 0) -> INVALID_OFFSET,
@@ -866,7 +866,7 @@ machine emit_parameter_moves(
                         program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= bank.register_count -> {
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
-                            match frame_bytes <= 4080 && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE {
+                            match frame_bytes <= |bound_ir|::MAX_FRAME_BYTES && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE {
                                 false -> INVALID_OFFSET,
                                 true -> {
                                     let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - bank.register_count)) as u16;
@@ -1034,7 +1034,7 @@ machine emit_function_prologue(
     match frame_bytes == 0u64 || text_len > REL32_SPAN {
         true -> text_len,
         false ->
-            match frame_bytes > 4080u64 || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
                 true -> INVALID_OFFSET,
                 false -> {
                     let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -1147,8 +1147,7 @@ machine emit_function_prologue(
                                     },
                                 false -> {
                                     // SUB SP, SP, #frame_bytes (LR x30 is paired with the first callee-saved register below).
-                                    let sub_word: u32 = ARM64_OPC_SUB_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
-                                    append_u32_le_text(sub_word, text_len, text_store)
+                                    arm64_adjust_sp(text_store, false, frame_bytes as u16, text_len)
                                 }
                             };
                             match (callee_saved_mask == 0u32 && !include_lr) || after_sub_and_lr > REL32_SPAN {
@@ -1194,7 +1193,7 @@ machine emit_function_epilogue(
     match frame_bytes == 0u64 || text_len > REL32_SPAN {
         true -> text_len,
         false ->
-            match frame_bytes > 4080u64 || (frame_bytes & 7u64) != 0u64 {
+            match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
                 true -> INVALID_OFFSET,
                 false -> {
                     let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
@@ -1337,8 +1336,7 @@ machine emit_function_epilogue(
                                             },
                                         false -> {
                                             // ADD SP, SP, #frame_bytes (LR x30 was already restored above with callee-saved slots).
-                                            let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
-                                            append_u32_le_text(add_word, after_restore, text_store)
+                                            arm64_adjust_sp(text_store, true, frame_bytes as u16, after_restore)
                                         }
                                     }
                             }
@@ -1357,7 +1355,7 @@ machine emit_spill_load(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64 {
-    transition text_len > REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || spill_slot > 4096u16 {
+    transition text_len > REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
         true -> INVALID_OFFSET,
         false -> {
             let slot_index: u32 = (spill_slot - 1u16) as u32;
@@ -1402,7 +1400,7 @@ machine emit_spill_store(
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64 {
-    transition text_len > REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || spill_slot > 4096u16 {
+    transition text_len > REL32_SPAN || spill_slot == |bound_ir|::SPILL_SLOT_NONE || (spill_slot as u64) > |bound_ir|::MAX_FRAME_SLOTS {
         true -> INVALID_OFFSET,
         false -> {
             let slot_index: u32 = (spill_slot - 1u16) as u32;
@@ -1614,6 +1612,31 @@ machine arm64_load_call_args_loop(
     }
 }
 
+// ADD/SUB immediate takes either bytes or pages. Keep SP aligned
+// between the two instructions and never truncate the page count.
+machine arm64_stack_immediate(
+    text: @mutable [u8],
+    opcode: u32,
+    dst: u8,
+    bytes: u64,
+    pos: u64
+) -> u64 {
+    let low: u32 = (bytes & 4095) as u32;
+    let high: u32 = ((bytes >> 12) & 4095) as u32;
+    let base: u32 = opcode | (31u32 << 5) | (dst as u32);
+    transition {
+        pos > REL32_SPAN || bytes > |bound_ir|::MAX_FRAME_BYTES || dst > 31 -> INVALID_OFFSET,
+        high == 0 -> append_u32_le_text(base | (low << 10), pos, text),
+        _ -> {
+            let next: u64 = append_u32_le_text(base | ARM64_IMM12_SHIFT_12 | (high << 10), pos, text);
+            transition low == 0 || next > REL32_SPAN {
+                true -> next,
+                false -> append_u32_le_text(opcode | (low << 10) | ((dst as u32) << 5) | (dst as u32), next, text)
+            }
+        }
+    }
+}
+
 machine arm64_adjust_sp(
     text: @mutable [u8],
     restore: bool,
@@ -1625,9 +1648,9 @@ machine arm64_adjust_sp(
         false -> ARM64_OPC_SUB_X_IMM
     };
     transition {
-        bytes > 4095 || (bytes & 15) != 0 || pos > REL32_SPAN -> INVALID_OFFSET,
+        (bytes & 15) != 0 || pos > REL32_SPAN -> INVALID_OFFSET,
         bytes == 0 -> pos,
-        _ -> append_u32_le_text(opcode | ((bytes as u32) << 10) | 1023, pos, text)
+        _ -> arm64_stack_immediate(text, opcode, 31, bytes as u64, pos)
     }
 }
 
@@ -1642,10 +1665,10 @@ machine frame_address(
     ws: @mutable EmitScratch
 ) -> u64 {
     transition {
-        pos > REL32_SPAN || offset > 4095 -> INVALID_OFFSET,
+        pos > REL32_SPAN || offset > |bound_ir|::MAX_FRAME_BYTES -> INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && dst < 16 -> append_x86_lea_disp(text, dst, 4, offset, false, pos, ws),
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && dst < 31 ->
-            append_u32_le_text(ARM64_OPC_ADD_X_IMM | ((offset as u32) << 10) | (31u32 << 5) | (dst as u32), pos, text),
+            arm64_stack_immediate(text, ARM64_OPC_ADD_X_IMM, dst, offset, pos),
         _ -> INVALID_OFFSET
     }
 }
@@ -7594,7 +7617,7 @@ machine emit_hosted_image(
                         ws.dense_prefix = true;
                         let is_entry_fn: bool = func.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = func.spill_slot_count;
-                        transition spill_slots > 510u64 {
+                        transition spill_slots > |bound_ir|::MAX_FRAME_SLOTS {
                             true -> EncodeCursor {
                                     status: EMIT_REFUSAL_CODE_ENCODING,
                                     site: fn_index,
@@ -7620,16 +7643,20 @@ machine emit_hosted_image(
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
-                                let saved_entry: u64 = emit_function_prologue(
-                                    text_store,
-                                    prog.target_arch,
-                                    frame_bytes,
-                                    spill_slots,
-                                    func.has_calls,
-                                    func.callee_saved_mask,
-                                    cursor.text_len,
-                                    ws
-                                );
+                                // Keep PE frames within a page until stack probing is available.
+                                let saved_entry: u64 = match |target_profile_mod|::profile_imports_through_pe(profile) && frame_bytes > 4080 {
+                                    true -> INVALID_OFFSET,
+                                    false -> emit_function_prologue(
+                                        text_store,
+                                        prog.target_arch,
+                                        frame_bytes,
+                                        spill_slots,
+                                        func.has_calls,
+                                        func.callee_saved_mask,
+                                        cursor.text_len,
+                                        ws
+                                    )
+                                };
                                 let after_parameters: u64 = emit_parameter_moves(
                                     text_store,
                                     prog,
