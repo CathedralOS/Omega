@@ -745,11 +745,22 @@ public machine check_bridge_hoist_operands_ok(
     }
 }
 
-data LiveForwardEntry [copy] {
-    active: bool;
+public data LiveForwardEntry [copy] {
     root_place: u64;
     written_value: u64;
     scalar_type_tag: u64;
+    active: bool;
+}
+
+public data SsaForwardingSummary [copy] {
+    forwarded_count: u64;
+    skipped_count: u64;
+    valid: bool;
+}
+
+data CollectWritesResult [copy] {
+    count: u64;
+    ok: bool;
 }
 
 machine find_live_forward_loop(
@@ -778,10 +789,9 @@ machine collect_b1_writes_loop(
     op_index: u64,
     entries: @mutable [LiveForwardEntry],
     entry_count: u64
-) -> u64
-    requires op_index <= b1_count && b1_count <= b1_ops.length && b1_count <= entries.length
-    requires entry_count <= op_index
-    ensures result <= entries.length
+) -> CollectWritesResult
+    requires op_index <= b1_count && b1_count <= b1_ops.length && entry_count <= entries.length
+    ensures result.count <= entries.length
     terminates by b1_count - op_index
 {
     transition op_index < b1_count {
@@ -797,15 +807,19 @@ machine collect_b1_writes_loop(
                             entries[existing].scalar_type_tag = row.scalar_type_tag;
                             collect_b1_writes_loop(b1_ops, b1_count, op_index + 1u64, entries, entry_count)
                         },
-                        _ -> {
-                            entries[entry_count] = LiveForwardEntry {
-                                active: row.has_scalar_write_value,
-                                root_place: row.root_place,
-                                written_value: row.written_value,
-                                scalar_type_tag: row.scalar_type_tag
-                            };
-                            collect_b1_writes_loop(b1_ops, b1_count, op_index + 1u64, entries, entry_count + 1u64)
-                        }
+                        _ ->
+                            match entry_count < entries.length {
+                                false -> CollectWritesResult { count: entry_count, ok: false },
+                                true -> {
+                                    entries[entry_count] = LiveForwardEntry {
+                                        root_place: row.root_place,
+                                        written_value: row.written_value,
+                                        scalar_type_tag: row.scalar_type_tag,
+                                        active: row.has_scalar_write_value
+                                    };
+                                    collect_b1_writes_loop(b1_ops, b1_count, op_index + 1u64, entries, entry_count + 1u64)
+                                }
+                            }
                     }
                 },
                 _ ->
@@ -824,7 +838,7 @@ machine collect_b1_writes_loop(
                     }
             }
         },
-        _ -> entry_count
+        _ -> CollectWritesResult { count: entry_count, ok: true }
     }
 }
 
@@ -837,50 +851,70 @@ machine scan_b2_forwarding_loop(
     live_count: u64,
     fwd_count: u64,
     skip_count: u64,
-    plan: @mutable SsaForwardingPlan
-)
-    requires op_index <= b2_count && b2_count <= b2_ops.length && b2_count <= MAX_LOOP_OPS
+    out_forwarded: @mutable [ForwardedPair],
+    out_skipped_indices: @mutable [u64]
+) -> SsaForwardingSummary
+    requires op_index <= b2_count && b2_count <= b2_ops.length
     requires live_count <= live_entries.length
-    requires fwd_count <= op_index && skip_count <= op_index
+    requires fwd_count <= out_forwarded.length && skip_count <= out_skipped_indices.length
+    ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length
     terminates by b2_count - op_index
 {
     transition op_index < b2_count {
         true -> {
             let row: BodyOpForwardingRow = b2_ops[op_index];
             match row.defined_value == l2_iv_next {
-                true -> {
-                    plan.skipped_indices[skip_count] = op_index;
-                    scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, op_index + 1u64, live_entries, live_count, fwd_count, skip_count + 1u64, plan)
-                },
+                true ->
+                    match skip_count < out_skipped_indices.length {
+                        false -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
+                        true -> {
+                            out_skipped_indices[skip_count] = op_index;
+                            scan_b2_forwarding_loop(
+                                b2_ops,
+                                b2_count,
+                                l2_iv_next,
+                                op_index + 1u64,
+                                live_entries,
+                                live_count,
+                                fwd_count,
+                                skip_count + 1u64,
+                                out_forwarded,
+                                out_skipped_indices
+                            )
+                        }
+                    },
                 _ ->
                     match row.uses_iv2_next {
-                        true -> {
-                            plan.valid = false;
-                        },
+                        true -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
                         _ ->
                             match row.op_kind == BODY_OP_READ_IV {
                                 true -> {
                                     let idx: u64 = find_live_forward_loop(@live_entries[..], live_count, row.root_place, 0u64);
                                     match idx < live_count && live_entries[idx].active && live_entries[idx].scalar_type_tag == row.scalar_type_tag {
-                                        true -> {
-                                            plan.forwarded[fwd_count] = ForwardedPair {
-                                                read_value: row.defined_value,
-                                                forwarded_value: live_entries[idx].written_value,
-                                                op_index: op_index
-                                            };
-                                            plan.skipped_indices[skip_count] = op_index;
-                                            scan_b2_forwarding_loop(
-                                                b2_ops,
-                                                b2_count,
-                                                l2_iv_next,
-                                                op_index + 1u64,
-                                                live_entries,
-                                                live_count,
-                                                fwd_count + 1u64,
-                                                skip_count + 1u64,
-                                                plan
-                                            )
-                                        },
+                                        true ->
+                                            match fwd_count < out_forwarded.length && skip_count < out_skipped_indices.length {
+                                                false -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
+                                                true -> {
+                                                    out_forwarded[fwd_count] = ForwardedPair {
+                                                        read_value: row.defined_value,
+                                                        forwarded_value: live_entries[idx].written_value,
+                                                        op_index: op_index
+                                                    };
+                                                    out_skipped_indices[skip_count] = op_index;
+                                                    scan_b2_forwarding_loop(
+                                                        b2_ops,
+                                                        b2_count,
+                                                        l2_iv_next,
+                                                        op_index + 1u64,
+                                                        live_entries,
+                                                        live_count,
+                                                        fwd_count + 1u64,
+                                                        skip_count + 1u64,
+                                                        out_forwarded,
+                                                        out_skipped_indices
+                                                    )
+                                                }
+                                            },
                                         _ ->
                                             scan_b2_forwarding_loop(
                                                 b2_ops,
@@ -891,7 +925,8 @@ machine scan_b2_forwarding_loop(
                                                 live_count,
                                                 fwd_count,
                                                 skip_count,
-                                                plan
+                                                out_forwarded,
+                                                out_skipped_indices
                                             )
                                     }
                                 },
@@ -917,17 +952,19 @@ machine scan_b2_forwarding_loop(
                                         live_count,
                                         fwd_count,
                                         skip_count,
-                                        plan
+                                        out_forwarded,
+                                        out_skipped_indices
                                     )
                                 }
                             }
                     }
             }
         },
-        _ -> {
-            plan.forwarded_count = fwd_count;
-            plan.skipped_count = skip_count;
-        }
+        _ -> SsaForwardingSummary {
+                forwarded_count: fwd_count,
+                skipped_count: skip_count,
+                valid: true
+            }
     }
 }
 
@@ -950,8 +987,47 @@ machine body_ops_valid(
     }
 }
 
-// Mirrors same-index SSA producer-consumer forwarding across fused B1 + B2,
-// invalidating forwarded entries after writes and rejecting non-skipped uses of `iv2_next`.
+// Mirrors same-index SSA producer-consumer forwarding across fused B1 + B2
+// over caller-owned scratch and output slices (lifting fixed 16-entry caps),
+// invalidating forwarded entries after writes and failing closed on unknown
+// op kinds, capacity overflow, or non-skipped uses of `iv2_next`.
+public machine plan_body2_ssa_forwarding_into(
+    b1_ops: @[BodyOpForwardingRow],
+    b1_count: u64,
+    b2_ops: @[BodyOpForwardingRow],
+    b2_count: u64,
+    l2_iv_next: u64,
+    live_entries_scratch: @mutable [LiveForwardEntry],
+    out_forwarded: @mutable [ForwardedPair],
+    out_skipped_indices: @mutable [u64]
+) -> SsaForwardingSummary
+    ensures result.forwarded_count <= out_forwarded.length && result.skipped_count <= out_skipped_indices.length
+{
+    transition b1_count > b1_ops.length || b2_count > b2_ops.length || !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
+        true -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
+        _ -> {
+            let collected: CollectWritesResult = collect_b1_writes_loop(b1_ops, b1_count, 0u64, live_entries_scratch, 0u64);
+            match !collected.ok {
+                true -> SsaForwardingSummary { forwarded_count: 0u64, skipped_count: 0u64, valid: false },
+                false ->
+                    scan_b2_forwarding_loop(
+                        b2_ops,
+                        b2_count,
+                        l2_iv_next,
+                        0u64,
+                        live_entries_scratch,
+                        collected.count,
+                        0u64,
+                        0u64,
+                        out_forwarded,
+                        out_skipped_indices
+                    )
+            }
+        }
+    }
+}
+
+// Legacy fixed-capacity facade delegating to `plan_body2_ssa_forwarding_into`.
 public machine plan_body2_ssa_forwarding(
     b1_ops: @[BodyOpForwardingRow],
     b1_count: u64,
@@ -963,19 +1039,21 @@ public machine plan_body2_ssa_forwarding(
     requires b2_count <= MAX_LOOP_OPS
 {
     mutable plan: SsaForwardingPlan;
-    transition b1_count > b1_ops.length || b2_count > b2_ops.length || !body_ops_valid(b1_ops, b1_count, 0u64) || !body_ops_valid(b2_ops, b2_count, 0u64) {
-        true -> {
-            plan.valid = false;
-            plan
-        },
-        _ -> {
-            plan.valid = true;
-            mutable live_entries: [LiveForwardEntry; 16];
-            let live_count: u64 = collect_b1_writes_loop(b1_ops, b1_count, 0u64, @mutable live_entries[..], 0u64);
-            scan_b2_forwarding_loop(b2_ops, b2_count, l2_iv_next, 0u64, @mutable live_entries[..], live_count, 0u64, 0u64, @mutable plan);
-            plan
-        }
-    }
+    mutable live_entries: [LiveForwardEntry; 16];
+    let summary: SsaForwardingSummary = plan_body2_ssa_forwarding_into(
+        b1_ops,
+        b1_count,
+        b2_ops,
+        b2_count,
+        l2_iv_next,
+        @mutable live_entries[..],
+        @mutable plan.forwarded[..],
+        @mutable plan.skipped_indices[..]
+    );
+    plan.valid = summary.valid;
+    plan.forwarded_count = summary.forwarded_count;
+    plan.skipped_count = summary.skipped_count;
+    plan
 }
 
 public const LOOP_ACCESS_FLAG_WRITE: u64 = 1u64;
