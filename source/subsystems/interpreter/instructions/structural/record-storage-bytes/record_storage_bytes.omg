@@ -1,6 +1,9 @@
-// Unified package entrypoint for `interpreter/instructions/structural/record-storage-bytes`:
-// wires byte-carrier layout/membership presentation, constructor byte-field checks,
-// and constructor storage placement/relocation behind one surface.
+// Package entry point for `interpreter_record_storage_bytes`.
+//
+// Directory map:
+// - `byte_carrier_and_membership_presentation.omg`: byte-carrier layouts and membership presentation.
+// - `byte_fields.omg`: constructor byte-field access and validation.
+// - `constructor_storage.omg`: constructor storage placement and relocation.
 
 use byte_carrier_and_membership_presentation.omg as bcmp;
 use byte_fields.omg as bf;

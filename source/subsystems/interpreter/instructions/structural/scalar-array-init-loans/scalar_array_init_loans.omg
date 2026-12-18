@@ -1,6 +1,10 @@
-// Unified package entrypoint for `interpreter/instructions/structural/scalar-array-init-loans`:
-// wires array initialization, borrowed array loans, IEEE binary16 helpers,
-// and scalar-array snapshot/packed-route checks behind one surface.
+// Package entry point for `interpreter_scalar_array_init_loans`.
+//
+// Directory map:
+// - `array_initialization.omg`: scalar array initialization and retirement vacancy.
+// - `array_loans.omg`: borrowed scalar array loans and access checks.
+// - `ieee_binary16.omg`: IEEE 754 binary16 encoding/decoding helpers.
+// - `scalar_array_snapshots.omg`: scalar-array snapshots and packed routes.
 
 use array_initialization.omg as ai;
 use array_loans.omg as al;

@@ -1,6 +1,9 @@
-// Unified package entrypoint for `interpreter/instructions/structural/record-constructors`:
-// wires owned-value move staging, record establishment, and structural-array
-// establishment behind one surface.
+// Package entry point for `interpreter_record_constructors`.
+//
+// Directory map:
+// - `owned_value_staging.omg`: owned-value range-scoped move staging.
+// - `record_establish.omg`: record establishment with erased fields and package owners.
+// - `structural_array_establish.omg`: structural-array establishment and case checks.
 
 use owned_value_staging.omg as ov;
 use record_establish.omg as rec;

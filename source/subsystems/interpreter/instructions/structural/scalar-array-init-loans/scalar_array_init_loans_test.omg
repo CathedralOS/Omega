@@ -1,7 +1,7 @@
 use array_initialization.omg as ai;
 use array_loans.omg as al;
 use ieee_binary16.omg as f16;
-use scalar_array_init_loans_entrypoints.omg as entry;
+use scalar_array_init_loans.omg as entry;
 use scalar_array_snapshots.omg as snapshots;
 
 public trait ScalarArrayInitLoansTests {

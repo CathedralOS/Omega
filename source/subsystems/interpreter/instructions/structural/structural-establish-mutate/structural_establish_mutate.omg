@@ -1,6 +1,10 @@
-// Unified package entrypoint for `interpreter/instructions/structural/structural-establish-mutate`:
-// wires establishment contracts, field mutations, store validation, and
-// structural local/literal establishment behind one surface.
+// Package entry point for `interpreter_structural_establish_mutate`.
+//
+// Directory map:
+// - `establishment_contracts.omg`: vacant structural local and contract checks.
+// - `field_mutations.omg`: field mutation and enclosing-membership repair.
+// - `store_validation.omg`: structural store validation and move guards.
+// - `structural_establishment.omg`: structural local and literal establishment.
 
 use establishment_contracts.omg as ec;
 use field_mutations.omg as fm;

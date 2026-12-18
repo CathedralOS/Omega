@@ -3,7 +3,7 @@
 
 use constructor_claims.omg as cc;
 use operand_frontier.omg as ofr;
-use record_operands_entrypoints.omg as entry;
+use record_operands.omg as entry;
 
 public trait RecordOperandsTests {
     machine run()

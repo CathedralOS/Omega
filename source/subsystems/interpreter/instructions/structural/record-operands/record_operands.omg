@@ -1,6 +1,8 @@
-// Unified package entrypoint for `interpreter/instructions/structural/record-operands`:
-// wires constructor claim binding and range-scoped operand frontier staging
-// behind one surface.
+// Package entry point for `interpreter_record_operands`.
+//
+// Directory map:
+// - `constructor_claims.omg`: constructor claim binding and ownership checks.
+// - `operand_frontier.omg`: range-scoped operand frontier staging.
 
 use constructor_claims.omg as cc;
 use operand_frontier.omg as ofr;
