@@ -5883,3 +5883,127 @@ public machine main() -> bool reaches Identity<Word>, Identity<Other>, Forwardin
         "mismatched domain index in synthetic conformance body must fail closed"
     );
 }
+
+#[test]
+fn scalar_diagnostic_and_lowering_regressions() {
+    // 1. Unbounded unsigned subtraction without proof is lowered and refused for overflow,
+    //    while the guarded version passes.
+    let unbounded_invalid = r#"
+machine diff_u(left: u, right: u) -> u { left - right }
+public machine main() { _ = diff_u(5u, 10u); }
+"#;
+    let err = check_additive_pipeline(unbounded_invalid)
+        .err()
+        .expect("unbounded subtraction must fail");
+    assert!(
+        err.iter().any(|diag| diag.message.contains("may overflow")),
+        "expected overflow diagnostic for unbounded u subtraction, got: {err:?}"
+    );
+
+    let unbounded_valid = r#"
+machine diff_u(left: u, right: u) -> u
+requires right <= left
+{ left - right }
+public machine main() -> bool { diff_u(10u, 5u) == 5u }
+"#;
+    check_additive_pipeline(unbounded_valid)
+        .unwrap_or_else(|err| panic!("guarded unbounded u subtraction must pass: {err:?}"));
+
+    // 2. Runtime value-generic call arguments (local and field) are substituted into requires
+    //    diagnostics and counterexamples.
+    let runtime_local_invalid = r#"
+machine read_at<Index: u32>(items: @[u8]) -> u8
+requires Index < items.length
+{
+    items[Index]
+}
+public machine indexed(items: @[u8]) -> u8
+requires items.length == 4
+{
+    let count: u32 = 4;
+    read_at::<count>(items)
+}
+"#;
+    let err = check_additive_pipeline(runtime_local_invalid)
+        .err()
+        .expect("out-of-bounds local index must fail");
+    assert!(
+        err.iter().any(|diag| {
+            diag.message
+                .contains("cannot prove requires contract for call read_at from indexed: count < items.length")
+                && diag.message.contains("counterexample: items.length = 4")
+        }),
+        "expected substituted local runtime generic diagnostic, got: {err:?}"
+    );
+
+    let runtime_field_invalid = r#"
+data Held { count: u32; }
+machine read_at<Index: u32>(items: @[u8]) -> u8
+requires Index < items.length
+{
+    items[Index]
+}
+public machine indexed(items: @[u8]) -> u8
+requires items.length == 4
+{
+    let held: Held = Held { count: 4 };
+    read_at::<held.count>(items)
+}
+"#;
+    let err = check_additive_pipeline(runtime_field_invalid)
+        .err()
+        .expect("out-of-bounds field index must fail");
+    assert!(
+        err.iter().any(|diag| {
+            diag.message
+                .contains("cannot prove requires contract for call read_at from indexed: held.count < items.length")
+                && diag
+                    .message
+                    .contains("counterexample: held.count = 4, items.length = 4")
+        }),
+        "expected substituted field runtime generic diagnostic, got: {err:?}"
+    );
+
+    // 3. Array element carrier mismatch names the receiving element and both array carriers.
+    let array_row_invalid = r#"
+public machine pair(a: [u64; 2]) -> [[u64; 2]; 2] {
+    let first: [u64; 2] = a;
+    let wrong: [u32; 2] = [7, 11];
+    [first, wrong]
+}
+"#;
+    let err = check_additive_pipeline(array_row_invalid)
+        .err()
+        .expect("mismatched array row carrier must fail");
+    assert!(
+        err.iter().any(|diag| {
+            diag.message.contains(
+                "the array element it initializes requires the array carrier `[u64; 2]` but the supplied array has carrier `[u32; 2]`",
+            )
+        }),
+        "expected array element carrier mismatch diagnostic, got: {err:?}"
+    );
+
+    // 4. Domain entry cast failure reports the authored domain requires predicate.
+    let domain_cast_invalid = r#"
+domain i64::Nonnegative requires self >= 0;
+public machine issue(value: i64) -> i64 in Nonnegative
+requires value >= -1
+{
+    value as +Nonnegative
+}
+"#;
+    let err = check_additive_pipeline(domain_cast_invalid)
+        .err()
+        .expect("unproved domain cast must fail");
+    assert!(
+        err.iter().any(|diag| {
+            diag.message
+                .contains("cannot prove the value of this cast is in the domain it adds")
+                && diag
+                    .message
+                    .contains("domain `i64::Nonnegative` requires `self >= 0`")
+        }),
+        "expected domain requires predicate in cast diagnostic, got: {err:?}"
+    );
+}

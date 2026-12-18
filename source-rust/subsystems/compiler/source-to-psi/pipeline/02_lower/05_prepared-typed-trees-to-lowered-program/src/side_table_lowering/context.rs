@@ -4596,6 +4596,14 @@ impl<'a> SideTableContext<'a> {
         match type_id {
             TypeId::ADDRESS => Some(self.target.address_type),
             TypeId::ISIZE => IntegerType::new(IntegerSign::Signed, 64).ok(),
+            _ if row.data_second == 0 && row.data_third == 1 => {
+                let sign = if row.data_first != 0 {
+                    IntegerSign::Signed
+                } else {
+                    IntegerSign::Unsigned
+                };
+                Some(IntegerType::unbounded(sign))
+            }
             _ => {
                 let sign = if row.data_first != 0 {
                     IntegerSign::Signed

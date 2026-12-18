@@ -1226,7 +1226,7 @@ impl DeclarationIndex {
     ) -> Option<(MachineTemplateRecord, ItemHandle)> {
         if let Some(descriptor) =
             TypeId::new(raw_tag).and_then(|argument| typed.type_pool.row(argument))
-            && descriptor.kind == TypeKind::Data
+            && matches!(descriptor.kind, TypeKind::Data | TypeKind::GenericInstance)
         {
             let member = self.conformance_methods.iter().find(|record| {
                 record.conformance_symbol_id == descriptor.data_first
@@ -1362,6 +1362,61 @@ fn record_provider_bindings(
             binding_slot: next_binding_slot,
         }) {
             next_binding_slot = next_binding_slot.saturating_add(1);
+        }
+        // When a boundary trait is bound to a conformance, also bind each boundary trait
+        // member symbol to the matching conformance member symbol so generic provider calls
+        // close their provider specialization on the worklist.
+        let trait_item = syntax.roots.items.iter().copied().find(|&item_handle| {
+            resolved
+                .item_symbol(dense_index, item_handle)
+                .is_some_and(|sym| sym.raw() == binding.requirement_symbol_id)
+        });
+        let conf_item = syntax.roots.items.iter().copied().find(|&item_handle| {
+            resolved
+                .item_symbol(dense_index, item_handle)
+                .is_some_and(|sym| sym.raw() == binding.provider_symbol_id)
+        });
+        if let (Some(trait_handle), Some(conf_handle)) = (trait_item, conf_item)
+            && let Item::Trait(trait_def) = syntax.items.item(trait_handle)
+            && let Item::Conformance(conformance) = syntax.items.item(conf_handle)
+        {
+            let conf_members = syntax.items.conformance_members(conformance.members);
+            for &sig_handle in syntax.items.state_signatures(trait_def.machines) {
+                let Some(req_member_sym) = resolved.boundary_member(sig_handle) else {
+                    continue;
+                };
+                let method_name = syntax.items.state_signature(sig_handle).name.as_str(syntax);
+                let Some(member_index) = conf_members.iter().position(|member| match member {
+                    ConformanceMember::Machine(machine)
+                    | ConformanceMember::TraitDefault { machine, .. }
+                    | ConformanceMember::Synthesized(machine) => {
+                        machine.name.as_str(syntax) == method_name
+                    }
+                    ConformanceMember::Selection { .. } => false,
+                }) else {
+                    continue;
+                };
+                let provider_member_sym = resolved
+                    .conformance_member_symbol(binding.provider_symbol_id, member_index)
+                    .map_or_else(
+                        || {
+                            synthesized_conformance_method_symbol(
+                                binding.provider_symbol_id,
+                                member_index,
+                            )
+                        },
+                        |member| member.raw(),
+                    );
+                if prepared.record_provider_binding(ProviderBindingEntry {
+                    requirement_symbol_id: req_member_sym.raw(),
+                    specialization: None,
+                    provider_symbol_id: provider_member_sym,
+                    kind: binding.kind,
+                    binding_slot: next_binding_slot,
+                }) {
+                    next_binding_slot = next_binding_slot.saturating_add(1);
+                }
+            }
         }
     }
 
@@ -4825,6 +4880,21 @@ fn close_specializations(
                                                         })?;
                                                         let cid = prepared.push_const_value(const_val);
                                                         Some(prepared_source::side_table::encode_spec_const_value(cid))
+                                                    })
+                                                    .or_else(|| {
+                                                        dense_index
+                                                            .type_reference_slot(p_arg)
+                                                            .and_then(|slot| {
+                                                                typed.type_reference_type(slot)
+                                                            })
+                                                            .map(|raw_ty| {
+                                                                substitute_type_id(
+                                                                    raw_ty,
+                                                                    typed,
+                                                                    &active_spec_args,
+                                                                )
+                                                            })
+                                                            .filter(|&ty| ty != NONE_SENTINEL)
                                                     })
                                             });
                                         if let Some(arg_val) = matched_arg {

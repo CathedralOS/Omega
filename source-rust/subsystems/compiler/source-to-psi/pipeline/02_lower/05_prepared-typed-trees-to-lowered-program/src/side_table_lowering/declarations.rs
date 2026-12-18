@@ -1009,6 +1009,41 @@ fn plan_specialized_provider_conformance_members(
                 }
                 (mapped_types, mapped_consts)
             };
+            let matching_spec_id = (0..context.prepared.specialization_count()).find_map(|index| {
+                let spec_id = SpecId::from_zero_based(index);
+                let header = context.prepared.specialization(spec_id)?;
+                let matches_member = header.declaration_symbol_id == member_symbol
+                    || context.machine_source_for_symbol(header.declaration_symbol_id)
+                        == Some(member_source);
+                if !matches_member {
+                    return None;
+                }
+                let spec_args = context.prepared.specialization_type_args(spec_id);
+                if spec_args.len() != mapped_type_args.len() {
+                    return None;
+                }
+                let compatible = mapped_type_args
+                    .iter()
+                    .zip(spec_args.iter())
+                    .all(|(&mapped, &actual)| {
+                        mapped == 0
+                            || mapped == actual
+                            || prepared_source::side_table::decode_spec_symbol(mapped).is_some_and(
+                                |symbol| {
+                                    TypeId::new(actual)
+                                        .and_then(|ty| context.typed.type_pool.row(ty))
+                                        .is_some_and(|row| {
+                                            matches!(
+                                                row.kind,
+                                                typed_trees::side_table::TypeKind::Data
+                                                    | typed_trees::side_table::TypeKind::GenericInstance
+                                            ) && row.data_first == symbol
+                                        })
+                                },
+                            )
+                    });
+                compatible.then_some(spec_id)
+            });
             let synth_idx = context.synthetic_conformance_specs.len();
             context
                 .synthetic_conformance_specs
@@ -1017,19 +1052,28 @@ fn plan_specialized_provider_conformance_members(
                     const_overrides: mapped_const_overrides.clone(),
                     boundary_id: boundary_spec.boundary_id,
                 });
-            let prev_overrides =
-                std::mem::replace(&mut context.active_const_overrides, mapped_const_overrides);
-            let plan_result = plan_machine_states(
-                context,
-                signatures,
-                member_source,
-                None,
-                Some(synth_idx),
-                member_symbol,
-                false,
-            );
-            context.active_const_overrides = prev_overrides;
-            plan_result?;
+            if let Some(existing_plan) = matching_spec_id.and_then(|spec_id| {
+                context
+                    .machine_plans
+                    .iter_mut()
+                    .find(|plan| plan.source == member_source && plan.spec_id == Some(spec_id))
+            }) {
+                existing_plan.synthetic_spec = Some(synth_idx);
+            } else {
+                let prev_overrides =
+                    std::mem::replace(&mut context.active_const_overrides, mapped_const_overrides);
+                let plan_result = plan_machine_states(
+                    context,
+                    signatures,
+                    member_source,
+                    matching_spec_id,
+                    Some(synth_idx),
+                    member_symbol,
+                    false,
+                );
+                context.active_const_overrides = prev_overrides;
+                plan_result?;
+            }
         }
     }
     Ok(())
@@ -3459,6 +3503,25 @@ pub(super) fn register_boundary_trait_method(
         }
         parameters.push(value_type);
     }
+    for type_param in context
+        .syntax
+        .items
+        .type_parameters(state_sig.type_parameters)
+        .to_vec()
+    {
+        let syntax_trees::item::TypeParameterKind::Value { type_reference } = type_param.kind
+        else {
+            continue;
+        };
+        let raw_ty = context.type_reference_type(type_reference)?;
+        if let Some(value_type) = context
+            .lower_type_for_reference(bootstrap_machine, type_reference, raw_ty, type_args)
+            .ok()
+            .flatten()
+        {
+            parameters.push(value_type);
+        }
+    }
     let result = if ret_ref.is_valid() {
         let result_type = context.type_reference_type(ret_ref)?;
         lower_signature_result(context, bootstrap_machine, ret_ref, result_type, type_args).ok()?
@@ -4084,7 +4147,7 @@ fn register_specialized_generic_boundary_methods(
                 }
             };
 
-            let method_type_params: Vec<bool> = context
+            let method_type_params: Vec<(bool, bool)> = context
                 .syntax
                 .items
                 .type_parameters(
@@ -4096,13 +4159,20 @@ fn register_specialized_generic_boundary_methods(
                 )
                 .iter()
                 .map(|tp| {
-                    matches!(
-                        tp.kind,
-                        syntax_trees::item::TypeParameterKind::Const { .. }
-                            | syntax_trees::item::TypeParameterKind::Value { .. }
+                    (
+                        matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }),
+                        matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }),
                     )
                 })
                 .collect();
+
+            // Runtime value parameters travel as trailing call arguments, not static type args.
+            for (method_index, &(_, is_value_param)) in method_type_params.iter().enumerate() {
+                let idx = receiver_args.len() + method_index;
+                if idx < total_params && is_value_param {
+                    satisfied_erased_const[idx] = true;
+                }
+            }
 
             // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,
             // `BoundedValue::bound::<Maximum>`, `CallbackApply::apply::<identity>`).
@@ -4111,10 +4181,23 @@ fn register_specialized_generic_boundary_methods(
                 if idx >= total_params {
                     break;
                 }
-                let is_const_param = method_type_params
+                let (is_const_param, is_value_param) = method_type_params
                     .get(method_index)
                     .copied()
-                    .unwrap_or(false);
+                    .unwrap_or((false, false));
+                if is_value_param {
+                    satisfied_erased_const[idx] = true;
+                    continue;
+                }
+                if is_const_param
+                    && let Some(application) = context
+                        .typed
+                        .applied_call_argument(call_slot, method_index as u32)
+                {
+                    type_args[idx] = application.raw();
+                    satisfied_erased_const[idx] = true;
+                    continue;
+                }
                 if let Some(lit) = &static_arg.const_literal
                     && let Some(val) = lit.value_u64()
                 {
