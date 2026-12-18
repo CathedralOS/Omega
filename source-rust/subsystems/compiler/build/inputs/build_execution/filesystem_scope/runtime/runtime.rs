@@ -103,6 +103,8 @@ impl BuildMachineFilesystemScope {
         if !self.has_private_staging() {
             return Err("Build output is not owned by its private staging area".into());
         }
+        self.ensure_write_roots()
+            .map_err(|diagnostics| diagnostics::join_messages(&diagnostics))?;
         let staging = super::bound_directory::BoundDirectory::bind(&self.build_dir)
             .map_err(|e| e.to_string())?;
         Ok(self.runtime_at(staging, account))

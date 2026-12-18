@@ -497,29 +497,39 @@ fn authored_build_returns_its_application_and_target_bindings() {
         panic!("the selected Linux entry must be the only published physical entry");
     };
     assert_eq!(entry.target, "linux_x86_64");
+    // The declaration roster covers all targets. Only the selected syscall needs a calling ABI.
     let mut boundary_requirements: Vec<_> = module
         .interfaces
         .boundary_machines
         .iter()
         .map(|boundary| {
-            module
-                .calling_abi_identity(boundary.id)
-                .unwrap()
-                .requirement_identity
+            let declaration = &boundary.declaration.as_ref().unwrap().source;
+            assert_eq!(
+                module.identities.text(declaration.machine.identity()),
+                module.identities.text(boundary.identity)
+            );
+            module.identities.text(boundary.identity).unwrap()
         })
         .collect();
+    let [signature] = module.interfaces.calling_signatures.as_slice() else {
+        panic!("expected one selected syscall ABI")
+    };
+    assert_eq!(
+        module
+            .calling_abi_identity(signature.boundary)
+            .unwrap()
+            .requirement_identity,
+        "LinuxX86HostProcessId::get"
+    );
     boundary_requirements.sort_unstable();
-    assert_eq!(boundary_requirements.len(), 3, "{boundary_requirements:?}");
-    for expected in [
-        "main.omg::HostProcessId::get",
-        "main.omg::LinuxArm64HostProcessId::get",
-        "main.omg::LinuxX86HostProcessId::get",
-    ] {
-        assert!(
-            boundary_requirements.iter().any(|id| id.contains(expected)),
-            "missing `{expected}` in {boundary_requirements:?}"
-        );
-    }
+    assert_eq!(
+        boundary_requirements,
+        [
+            "HostProcessId::get",
+            "LinuxArm64HostProcessId::get",
+            "LinuxX86HostProcessId::get"
+        ]
+    );
     // A saved program enters with the receiving host's installation. The
     // source Build's syscall choice cannot authorize an otherwise empty host.
     let reopened = std::sync::Arc::new(
@@ -805,11 +815,15 @@ machine build(builder: @mutable BuildPlan) {
         diagnostics.iter().any(|diagnostic| {
             diagnostic
                 .message
-                .contains("private machine of another package")
+                .contains("side-table resolution refused (UndeclaredIdentifier)")
                 && diagnostic
                     .resolved_location
                     .as_ref()
-                    .is_some_and(|location| location.path == canonical_entry && location.line == 5)
+                    .is_some_and(|location| {
+                        location.path == canonical_entry
+                            && location.line == 5
+                            && location.column == 23
+                    })
         }),
         "{diagnostics:?}"
     );
@@ -912,6 +926,58 @@ fn authored_queries_describe_the_deferred_product_before_build_returns() {
             TerminalBuildQueryOperation::Provider
         ]
     );
+}
+
+#[test]
+fn provider_queries_reject_data_machines_and_the_satisfied_trait_name() {
+    configure_library();
+    let fixture =
+        fixture_repository::root().join("tests/fixtures/build/pass/product_description_paths_exit");
+    let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
+    for name in ["Packet", "ordinary", "Reader"] {
+        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "provider-role",
+            false,
+        )
+        .unwrap();
+        let root = directory.path();
+        std::fs::create_dir(root.join("payload")).unwrap();
+        std::fs::copy(fixture.join("main.omg"), root.join("main.omg")).unwrap();
+        let payload = std::fs::read_to_string(fixture.join("payload/payload.omg")).unwrap();
+        std::fs::write(
+            root.join("payload/payload.omg"),
+            format!("{payload}\npublic machine ordinary() {{}}\n"),
+        )
+        .unwrap();
+        let path = format!("|payload|::{name}");
+        let entry = root.join("build.omg");
+        std::fs::write(&entry, build.replace("|payload|::Provider", &path)).unwrap();
+        let acquired = begin_local_project_preparation(&entry, &[TargetProfile::LinuxX64], true)
+            .unwrap()
+            .acquire_root()
+            .unwrap();
+        let stage = prepare(
+            PlanningRequest {
+                root: &acquired.entry_path(),
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: Default::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let Err(failure) = interpret(stage, &mut ProductQueries { root: &acquired }) else {
+            panic!("accepted {path} as a provider");
+        };
+        let messages = diagnostics::join_messages(&failure.into_diagnostics());
+        assert!(
+            messages.contains(&format!(
+                "Provider query `{path}` did not match a visible declaration"
+            )),
+            "{messages}"
+        );
+    }
 }
 
 #[test]
@@ -1573,12 +1639,12 @@ fn cpu_feature_queries_fold_for_each_deployment() {
         .unwrap();
     for profile in profiles {
         checked.for_target(profile).unwrap();
-        let compiler::Program::CheckedSource { publication, .. } =
+        let compiler::Program::SideTableCheckedSource { compiled, .. } =
             published.program(profile, Vec::new()).unwrap()
         else {
             panic!("expected checked source");
         };
-        let artifact = publication.into_parts().0;
+        let artifact = &compiled.psi;
         let mut constants = Vec::new();
         let module = artifact.semantic_module();
         for machine in &module.machines {

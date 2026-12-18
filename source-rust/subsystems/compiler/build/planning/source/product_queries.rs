@@ -88,6 +88,17 @@ impl PlanningSource {
             self.query_authors.as_ref().cloned().ok_or_else(|| {
                 refusal("Product query lost its authored source occurrence".into())
             })?;
+        let occurrence = if query.selection.is_none()
+            && authors.file_at(query.occurrence).is_some_and(|file| {
+                file.origin.is_toolchain()
+                    && source_admission::source_identity::is_build_prelude_path(&file.path)
+            }) {
+            activation
+                .query_caller()
+                .ok_or_else(|| refusal("Product query lost its wrapper caller".into()))?
+        } else {
+            query.occurrence
+        };
         let mut inputs = match query.operation {
             TerminalBuildQueryOperation::Parameter
             | TerminalBuildQueryOperation::Field
@@ -95,10 +106,10 @@ impl PlanningSource {
             | TerminalBuildQueryOperation::Entry
             | TerminalBuildQueryOperation::Schema
             | TerminalBuildQueryOperation::Provider => {
-                let author = authors.file_at(query.occurrence).ok_or_else(|| {
+                let author = authors.file_at(occurrence).ok_or_else(|| {
                     refusal("Product query lost its authored source occurrence".into())
                 })?;
-                inputs.with_declaration_path(author, query.occurrence.span, &query.path)
+                inputs.with_declaration_path(author, occurrence.span, &query.path)
             }
             TerminalBuildQueryOperation::SchemaPath | TerminalBuildQueryOperation::ProviderPath => {
                 inputs
@@ -147,6 +158,7 @@ impl PlanningSource {
                 files,
                 &request.resolution.top_level_bindings,
                 &authors,
+                occurrence,
                 query,
             )
             .map_err(refusal)?
@@ -159,34 +171,23 @@ impl PlanningSource {
 }
 
 fn resolve_target_source(
-    files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
-    authors: &SourceMap,
-    occurrence: source_text::SourceSpan,
+    occurrence: SourceSpan,
     qualifier: Option<&str>,
 ) -> Result<Option<SourceId>, String> {
     let Some(alias) = qualifier else {
         return Ok(None);
     };
-    let author = authors
-        .file_at(occurrence)
-        .ok_or_else(|| "Product query lost its authored source occurrence".to_owned())?;
-    let rejoined_owner = files.rejoined_source_id(author).ok_or_else(|| {
-        format!("Product query file qualifier `|{alias}|` lost its importing file")
-    })?;
-    let matched: Vec<SourceId> = bindings
-        .iter()
-        .filter_map(|binding| {
-            if binding.reference_source() != rejoined_owner {
-                return None;
-            }
-            let (bound_alias, target_source) = binding.file_alias_target()?;
-            (bound_alias == alias).then_some(target_source)
-        })
-        .collect();
-    match matched.as_slice() {
-        [target] => Ok(Some(*target)),
-        [] => Err(format!(
+    let mut matched = bindings.iter().filter_map(|binding| {
+        if binding.reference_source() != occurrence.source_id {
+            return None;
+        }
+        let (bound_alias, target_source) = binding.file_alias_target()?;
+        (bound_alias == alias).then_some(target_source)
+    });
+    match (matched.next(), matched.next()) {
+        (Some(target), None) => Ok(Some(target)),
+        (None, _) => Err(format!(
             "Product query file qualifier `|{alias}|` is not bound in scope"
         )),
         _ => Err(format!(
@@ -270,171 +271,102 @@ fn describe_from_syntax(
     files: &SourceMap,
     bindings: &[SourceScopedTopLevelBinding],
     authors: &SourceMap,
+    occurrence: SourceSpan,
     query: &BuildProductQuery,
 ) -> Result<BuildProductDescription, String> {
     let path_str = std::str::from_utf8(&query.path)
         .map_err(|_| "Product query path is not valid UTF-8".to_owned())?;
     let path = semantic_vocabulary::SourceLocator::parse(path_str)
         .ok_or_else(|| format!("invalid Product query path `{path_str}`"))?;
-    let target_source =
-        resolve_target_source(files, bindings, authors, query.occurrence, path.alias)?;
+    let author = authors
+        .file_at(occurrence)
+        .ok_or("Product query lost its author")?;
+    let selected = files
+        .rejoined_source_id(author)
+        .ok_or("Product query lost its importing file")?;
+    let occurrence = SourceSpan::new(selected, occurrence.span);
+    let target_source = resolve_target_source(bindings, occurrence, path.alias)?;
+    let supplier = files.product_owner_at(occurrence);
+    use TerminalBuildQueryOperation::{Entry, Provider, Schema};
+    let mut matches = syntax.root_item_handles().iter().filter_map(|&handle| {
+        let (identifier, public, kind) = match (query.operation, syntax.root_item(handle)) {
+            (Entry, Item::Machine(machine)) => {
+                (&machine.name, machine.is_public, SymbolKind::Machine)
+            }
+            (Schema, Item::Data(data)) => (&data.name, data.is_public, SymbolKind::Data),
+            (Schema, Item::TypeAlias(alias)) => (&alias.name, alias.is_public, SymbolKind::Data),
+            (Provider, Item::Conformance(provider)) => (
+                provider.alias.as_ref()?,
+                provider.is_public,
+                SymbolKind::Conformance,
+            ),
+            _ => return None,
+        };
+        let span = identifier.source_span();
+        if identifier.as_str(syntax) != path.declaration
+            || target_source.is_some_and(|source| source != span.source_id)
+        {
+            return None;
+        }
+        let file = files.get(span.source_id)?;
+        let visible = match supplier {
+            Some(owner) => files.product_description_visible(owner, file, public),
+            None => {
+                files.source_is_selected(span.source_id)
+                    && file.dependency_scope == source_provenance::DependencyScope::Product
+                    && files.same_package(occurrence, span)
+            }
+        };
+        (visible && files.reference_can_see_stratum(occurrence, span)).then_some((file, span, kind))
+    });
     match query.operation {
-        TerminalBuildQueryOperation::Entry => {
-            let slot_bytes = query
-                .slot
-                .as_deref()
-                .ok_or_else(|| "Product entry query has no slot".to_owned())?;
-            let slot = std::str::from_utf8(slot_bytes)
-                .map_err(|_| "Product entry query slot is not valid UTF-8".to_owned())?;
-            let mut matches = Vec::new();
-            for &handle in syntax.root_item_handles() {
-                let Item::Machine(machine) = syntax.root_item(handle) else {
-                    continue;
-                };
-                if machine.name.as_str(syntax) != path.declaration {
-                    continue;
-                }
-                let span = machine.name.source_span();
-                if let Some(required_source) = target_source
-                    && span.source_id != required_source
-                {
-                    continue;
-                }
-                let Some(file) = files.get(span.source_id) else {
-                    continue;
-                };
-                if !files.source_is_selected(span.source_id)
-                    || file.dependency_scope != source_provenance::DependencyScope::Product
-                {
-                    continue;
-                }
-                matches.push((
-                    file.clone(),
-                    span.span,
-                    machine.name.as_str(syntax).to_owned(),
+        Entry | Schema | Provider => {
+            let (file, span, kind) = matches.next().ok_or_else(|| {
+                format!(
+                    "Product {:?} query `{path_str}` did not match a visible declaration",
+                    query.operation
+                )
+            })?;
+            if matches.next().is_some() {
+                return Err(format!(
+                    "Product query `{path_str}` is ambiguous in selected Product sources"
                 ));
             }
-            match matches.as_slice() {
-                [(file, span, machine_name)] => {
-                    Ok(BuildProductDescription::Entry(DescribedProductEntry {
-                        declaration: RetainedDeclaration::from_source_occurrence(
-                            file.clone(),
-                            *span,
-                            SymbolKind::Machine,
-                        ),
-                        machine_name: machine_name.clone(),
-                        slot: slot.to_owned(),
-                    }))
-                }
-                [] => Err(format!(
-                    "Product entry query `{path_str}` did not match any selected Product machine"
-                )),
-                _ => Err(format!(
-                    "Product entry query `{path_str}` is ambiguous in selected Product sources"
-                )),
+            let declaration =
+                RetainedDeclaration::from_source_occurrence(file.clone(), span.span, kind);
+            if query.operation == Entry {
+                let slot = query
+                    .slot
+                    .as_deref()
+                    .ok_or("Product entry query has no slot")?;
+                return Ok(BuildProductDescription::Entry(DescribedProductEntry {
+                    declaration,
+                    machine_name: path.declaration.to_owned(),
+                    slot: std::str::from_utf8(slot)
+                        .map_err(|_| "Product entry query slot is not valid UTF-8")?
+                        .to_owned(),
+                }));
             }
-        }
-        TerminalBuildQueryOperation::Schema => {
-            let mut matches = Vec::new();
-            for &handle in syntax.root_item_handles() {
-                let (name, span) = match syntax.root_item(handle) {
-                    Item::Data(data) => (data.name.as_str(syntax), data.name.source_span()),
-                    Item::TypeAlias(alias) => (alias.name.as_str(syntax), alias.name.source_span()),
-                    _ => continue,
-                };
-                if name != path.declaration {
-                    continue;
+            // Directory namespaces come from the admitted package, independent of import aliases.
+            let filename = file.logical_filename()?;
+            let canonical_path = match filename.rsplit_once('/') {
+                Some((directory, _)) => {
+                    format!("{}::{}", directory.replace('/', "::"), path.declaration)
                 }
-                if let Some(required_source) = target_source
-                    && span.source_id != required_source
-                {
-                    continue;
-                }
-                let Some(file) = files.get(span.source_id) else {
-                    continue;
-                };
-                if !files.source_is_selected(span.source_id)
-                    || file.dependency_scope != source_provenance::DependencyScope::Product
-                {
-                    continue;
-                }
-                matches.push((file.clone(), span.span, name.to_owned()));
-            }
-            match matches.as_slice() {
-                [(file, span, canonical_path)] => {
-                    Ok(BuildProductDescription::Schema(DescribedProductSchema {
-                        declaration: RetainedDeclaration::from_source_occurrence(
-                            file.clone(),
-                            *span,
-                            SymbolKind::Data,
-                        ),
-                        canonical_path: canonical_path.clone(),
-                    }))
-                }
-                [] => Err(format!(
-                    "Product schema query `{path_str}` did not match any selected Product schema"
-                )),
-                _ => Err(format!(
-                    "Product schema query `{path_str}` is ambiguous in selected Product sources"
-                )),
-            }
-        }
-        TerminalBuildQueryOperation::Provider => {
-            let mut matches = Vec::new();
-            for &handle in syntax.root_item_handles() {
-                let (name, span, kind) = match syntax.root_item(handle) {
-                    Item::Conformance(conformance) => (
-                        conformance.trait_name.as_str(syntax),
-                        conformance.trait_name.source_span(),
-                        SymbolKind::Conformance,
-                    ),
-                    Item::Data(data) => (
-                        data.name.as_str(syntax),
-                        data.name.source_span(),
-                        SymbolKind::Data,
-                    ),
-                    Item::Machine(machine) => (
-                        machine.name.as_str(syntax),
-                        machine.name.source_span(),
-                        SymbolKind::Machine,
-                    ),
-                    _ => continue,
-                };
-                if name != path.declaration {
-                    continue;
-                }
-                if let Some(required_source) = target_source
-                    && span.source_id != required_source
-                {
-                    continue;
-                }
-                let Some(file) = files.get(span.source_id) else {
-                    continue;
-                };
-                if !files.source_is_selected(span.source_id)
-                    || file.dependency_scope != source_provenance::DependencyScope::Product
-                {
-                    continue;
-                }
-                matches.push((file.clone(), span.span, kind, name.to_owned()));
-            }
-            match matches.as_slice() {
-                [(file, span, kind, canonical_path)] => Ok(BuildProductDescription::Provider(
+                None => path.declaration.to_owned(),
+            };
+            if query.operation == Schema {
+                Ok(BuildProductDescription::Schema(DescribedProductSchema {
+                    declaration,
+                    canonical_path,
+                }))
+            } else {
+                Ok(BuildProductDescription::Provider(
                     DescribedProductProvider {
-                        declaration: RetainedDeclaration::from_source_occurrence(
-                            file.clone(),
-                            *span,
-                            *kind,
-                        ),
-                        canonical_path: canonical_path.clone(),
+                        declaration,
+                        canonical_path,
                     },
-                )),
-                [] => Err(format!(
-                    "Product provider query `{path_str}` did not match any selected Product provider"
-                )),
-                _ => Err(format!(
-                    "Product provider query `{path_str}` is ambiguous in selected Product sources"
-                )),
+                ))
             }
         }
         TerminalBuildQueryOperation::Parameter | TerminalBuildQueryOperation::Field => {
