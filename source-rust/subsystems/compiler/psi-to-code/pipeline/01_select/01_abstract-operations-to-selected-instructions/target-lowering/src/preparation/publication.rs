@@ -698,7 +698,6 @@ fn encode_constant_scalar_array(
     Some((place, alignment, bytes))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn encode_constant_record<'a>(
     plan: &AbstractOperationPlan,
     layouts: &StructuralLayouts<'_>,

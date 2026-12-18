@@ -1406,7 +1406,6 @@ fn resident_initialization_geometry_handles_high_addresses_and_nonzero_residue()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn decide_constants(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,

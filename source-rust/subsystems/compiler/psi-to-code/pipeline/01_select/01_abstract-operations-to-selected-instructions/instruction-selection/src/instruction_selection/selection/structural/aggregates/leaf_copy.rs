@@ -859,7 +859,6 @@ pub(crate) fn reseat(
 
 pub(crate) use super::super::byte_copy::CopyEnd;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_operand(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -1005,7 +1004,6 @@ fn copy_bytes(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn copy_from_fragments(
     _source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,

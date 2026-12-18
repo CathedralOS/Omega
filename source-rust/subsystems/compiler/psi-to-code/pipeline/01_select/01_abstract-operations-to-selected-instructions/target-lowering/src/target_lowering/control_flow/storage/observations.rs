@@ -18,7 +18,6 @@ use target_operations::{
     TargetUnitOperation, TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,

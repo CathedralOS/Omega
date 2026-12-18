@@ -1378,7 +1378,6 @@ impl RpoPassWorklist {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn update_outgoing_edges(
     outgoing: &[OutgoingEdge],
     edge_bindings: &[(ValueId, ValueId)],
@@ -1528,7 +1527,6 @@ fn compute_cfg_order(
     (postorder, reachable, is_loop_header)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn join_block_entry(
     _b_idx: usize,
     block: &legalized_operations::LegalizedScalarBlock,

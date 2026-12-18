@@ -226,7 +226,6 @@ pub(crate) fn build_with_environment(
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,

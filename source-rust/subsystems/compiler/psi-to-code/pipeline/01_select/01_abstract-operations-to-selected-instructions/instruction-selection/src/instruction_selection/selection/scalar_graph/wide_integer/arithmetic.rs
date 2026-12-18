@@ -222,7 +222,6 @@ pub(crate) fn emit_negate_in_place(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_add_sub(
     row: &LegalizedScalarInstruction,
     left: ValueId,
@@ -438,7 +437,6 @@ fn mul64_wide(
     Ok((lo, hi))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_multiply(
     row: &LegalizedScalarInstruction,
     left: ValueId,
@@ -848,7 +846,6 @@ pub(crate) fn emit_multiply(
 }
 
 /// Unsigned restoring binary long division over `W` bits with `rem_carry` bit.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_div_rem(
     row: &LegalizedScalarInstruction,
     left: ValueId,

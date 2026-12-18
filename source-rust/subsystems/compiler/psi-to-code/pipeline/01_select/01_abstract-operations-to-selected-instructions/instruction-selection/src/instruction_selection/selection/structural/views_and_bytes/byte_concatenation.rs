@@ -191,7 +191,6 @@ pub(crate) fn operand_span(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn copy(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,

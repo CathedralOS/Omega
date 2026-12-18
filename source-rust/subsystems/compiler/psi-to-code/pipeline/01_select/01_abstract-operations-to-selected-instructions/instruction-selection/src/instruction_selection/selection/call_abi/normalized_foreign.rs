@@ -131,7 +131,6 @@ pub(crate) fn call_constraint(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,

@@ -149,7 +149,6 @@ pub(crate) fn transport(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_extent(
     psi_operation: OperationId,
     result: &StructuralOperationResult,

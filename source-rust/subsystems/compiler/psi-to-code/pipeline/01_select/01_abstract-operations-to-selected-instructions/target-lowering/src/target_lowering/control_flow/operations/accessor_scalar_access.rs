@@ -172,7 +172,6 @@ pub(crate) fn lower(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn transfer_descriptor_origins(
     function: &abstract_operations::AbstractFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,

@@ -219,7 +219,6 @@ pub(crate) fn is_element_view_parameter(
         && terminal_semantics::view_descriptor_parameter(parameter, structural_types.declarations())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_element_observation_with_lengths(
     operation: &AbstractOperation,
     function: &AbstractFunction,

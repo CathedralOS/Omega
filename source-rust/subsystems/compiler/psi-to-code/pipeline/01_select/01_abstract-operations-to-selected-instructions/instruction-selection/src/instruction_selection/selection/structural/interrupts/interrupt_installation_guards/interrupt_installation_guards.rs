@@ -60,7 +60,6 @@ fn failure(reason: &'static str) -> SelectedInstructionError {
     SelectedInstructionError::custody_because(reason)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn with_validated(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,

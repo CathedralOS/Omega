@@ -106,7 +106,6 @@ pub(crate) fn is_owned_byte_parameter(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_byte_observation_with_lengths(
     operation: &AbstractOperation,
     function: &AbstractFunction,
@@ -343,7 +342,6 @@ pub(crate) fn lower_byte_observation_with_lengths(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_byte_view(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
@@ -733,7 +731,6 @@ pub(crate) fn descriptor_result<'function>(
         .then_some((producer, result))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_whole_operand(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,

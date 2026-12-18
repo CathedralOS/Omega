@@ -278,7 +278,6 @@ fn is_shared_arrival_frame_reference(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn load(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
@@ -308,7 +307,6 @@ fn load(
     Ok(value)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn store(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,

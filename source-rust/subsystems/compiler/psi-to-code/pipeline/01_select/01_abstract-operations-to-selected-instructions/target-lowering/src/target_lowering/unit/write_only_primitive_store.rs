@@ -14,7 +14,6 @@ use target_operations::{
 };
 use terminal_psi::StructuralAccess;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_write_only_primitive_store(
     operation: &AbstractOperation,
     function: &AbstractFunction,

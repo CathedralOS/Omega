@@ -226,7 +226,6 @@ impl<'a> ImmediateConstants<'a> {
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn analyze_with_aliases(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,
@@ -254,7 +253,6 @@ impl<'a> ImmediateConstants<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn analyze_with_scoped_ranges(
         source: &'a legalized_operations::LegalizedScalarFunction,
         capabilities: ImmediateCapabilities,
@@ -848,7 +846,6 @@ fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8>
     (u16::from(shift) < value_bits && shift <= 63).then_some(shift)
 }
 
-#[allow(clippy::type_complexity)]
 fn match_power_of_two_multiply_or_divide<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     constants: &'b ConstantTable<'a>,
@@ -907,7 +904,6 @@ fn match_power_of_two_multiply_or_divide<'b, 'a>(
     None
 }
 
-#[allow(clippy::type_complexity)]
 fn match_power_of_two_remainder<'b, 'a>(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     constants: &'b ConstantTable<'a>,
@@ -960,7 +956,6 @@ fn match_static_compare<'b, 'a>(
     Some((decided, folded_entry))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn selected_constant_for(
     instruction: &legalized_operations::LegalizedScalarInstruction,
     constants: &ConstantTable<'_>,
@@ -2216,7 +2211,6 @@ pub(crate) fn emit(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_folded_power_of_two_remainder(
     function: usize,
     builder: &mut Builder<'_>,
@@ -2394,7 +2388,6 @@ fn carries_trapping(
     expected == carrier
 }
 
-#[allow(clippy::too_many_arguments)]
 fn select_partial_trapping_binary(
     builder: &mut Builder<'_>,
     keys: &SelectedConstraintKeys,

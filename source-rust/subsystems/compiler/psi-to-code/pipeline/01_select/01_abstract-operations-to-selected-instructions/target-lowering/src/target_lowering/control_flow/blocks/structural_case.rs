@@ -139,7 +139,6 @@ fn case_source(
     })
 }
 
-#[allow(clippy::type_complexity)]
 fn case_projection(
     identity: StructuralTypeId,
     formal: Option<&terminal_psi::StructuralParameterDeclaration>,

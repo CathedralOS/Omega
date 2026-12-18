@@ -214,7 +214,6 @@ pub(crate) fn transport_register(
 /// Unit stride returns `index_register` directly; power-of-two strides `2^k`
 /// (`1 <= k <= 63`) select `ShiftLeftI64Immediate { shift: k }` instead of
 /// materializing the stride and multiplying.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn scale_by_stride_lazy(
     builder: &mut Builder<'_>,
     place: PlaceId,
@@ -264,7 +263,6 @@ pub(crate) fn scale_by_stride_lazy(
 /// Compute `base + index_register * stride`, folding power-of-two shifts
 /// directly into a single `AddShiftedLeftI64` instruction when supported by
 /// the target ISA.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn add_scaled_stride_lazy(
     builder: &mut Builder<'_>,
     place: PlaceId,
@@ -649,7 +647,6 @@ pub(crate) fn obligation_provenance(
     )
 }
 /// Store the scalar's exact byte extent, including unrounded three- through seven-byte words.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::instruction_selection::selection::structural) fn store_scalar_to_place(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,

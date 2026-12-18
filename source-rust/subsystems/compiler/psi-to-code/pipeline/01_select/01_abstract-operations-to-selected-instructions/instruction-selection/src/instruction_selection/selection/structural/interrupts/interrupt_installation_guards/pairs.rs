@@ -19,7 +19,6 @@ fn counterpart<'a, 'b>(
     Ok(first)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate(
     builder: &mut Builder<'_>,
     checks: &Checks<'_>,

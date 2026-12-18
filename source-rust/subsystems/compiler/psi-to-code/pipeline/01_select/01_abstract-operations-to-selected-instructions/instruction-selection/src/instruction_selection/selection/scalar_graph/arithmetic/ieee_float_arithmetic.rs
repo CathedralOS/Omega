@@ -942,7 +942,6 @@ enum Float64Origin {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
 fn analyze_float64_values(
     source: &LegalizedScalarFunction,
     target: target::NativeTarget,

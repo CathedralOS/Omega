@@ -56,7 +56,6 @@ pub(crate) fn validate_arrivals(
     checks.equal_constant(builder, matches, 1)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_stacks(
     builder: &mut Builder<'_>,
     checks: &Checks<'_>,

@@ -1379,7 +1379,6 @@ fn hoist_entry_parameter_descriptor_loads(
     hoisted_vregs
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reuse_in_dom_tree(
     block_idx: usize,
     function: &SelectedFunction,
@@ -1469,7 +1468,6 @@ fn reuse_in_dom_tree(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn reuse_in_block(
     block_idx: usize,
     function: &SelectedFunction,

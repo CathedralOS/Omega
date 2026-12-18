@@ -22,7 +22,6 @@ pub(crate) struct PlacementDecision {
     pub(crate) copy_length: VirtualRegisterId,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn decide(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
