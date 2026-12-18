@@ -185,6 +185,34 @@ public machine ab_known_bits_equal(
     |kb|::known_bits_equal(left, right)
 }
 
+public machine ab_collect_known_bits_slice(
+    classes: @[|kb|::KnownBitsClassInfo],
+    nodes: @[|kb|::KnownBitsNode],
+    canonical_class: @[u32],
+    facts: @mutable [|kb|::KnownBits],
+    topo_state: @mutable [u8],
+    topo_stack_class: @mutable [u32],
+    topo_stack_node_cursor: @mutable [u32],
+    topo_stack_child_slot: @mutable [u8],
+    topo_order: @mutable [u32],
+    equivs: @mutable [|kb|::KnownBitsEquiv],
+    unions: @mutable [|kb|::KnownBitsUnion]
+) -> |kb|::KnownBitsSliceResult {
+    |kb|::collect_known_bits_slice(
+        classes,
+        nodes,
+        canonical_class,
+        facts,
+        topo_state,
+        topo_stack_class,
+        topo_stack_node_cursor,
+        topo_stack_child_slot,
+        topo_order,
+        equivs,
+        unions
+    )
+}
+
 public machine ab_row_safe_for_live_units(
     row_clobber_mask: u64,
     live_unit_mask: u64
