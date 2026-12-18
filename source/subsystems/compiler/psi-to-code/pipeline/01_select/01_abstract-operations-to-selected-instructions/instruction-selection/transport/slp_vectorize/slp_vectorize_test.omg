@@ -465,3 +465,85 @@ public machine test_slp_match_and_trace_with_scratch()
     );
     require_true(!traced_overlap.ok);
 }
+
+machine insert_reverse_overflow_units(
+    header: @mutable |slp|::SlpImplicitUnitSetHeader,
+    overflow_units: @mutable [u32],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= 1000u64 && header.overflow_count <= overflow_units.length
+    ensures header.overflow_count <= overflow_units.length
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            let unit_id: u32 = (200u64 + (count - 1u64 - i) * 3u64) as u32;
+            require_true(|slp|::slp_implicit_unit_set_insert_slice(header, overflow_units, unit_id));
+            insert_reverse_overflow_units(header, overflow_units, i + 1u64, count)
+        }
+    }
+}
+
+machine verify_overflow_units(
+    header: @|slp|::SlpImplicitUnitSetHeader,
+    overflow_units: @[u32],
+    i: u64,
+    count: u64
+)
+    requires i <= count && count <= overflow_units.length && count <= 1000u64
+    crashes? Trap
+    terminates by count - i
+{
+    transition i < count {
+        false -> {},
+        true -> {
+            let expected: u32 = (200u64 + i * 3u64) as u32;
+            require_true(overflow_units[i] == expected);
+            require_true(|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected));
+            require_true(!|slp|::slp_implicit_unit_set_contains_slice(header, overflow_units, expected + 1u32));
+            verify_overflow_units(header, overflow_units, i + 1u64, count)
+        }
+    }
+}
+
+public machine test_slp_implicit_unit_set_slices_beyond_legacy_cap()
+    satisfies SlpVectorizeTests::run
+    crashes? Trap
+{
+    mutable header: |slp|::SlpImplicitUnitSetHeader = |slp|::slp_implicit_unit_set_header_empty();
+    mutable overflow_units: [u32; 40];
+
+    // Inline units (< 128) stay O(1) in low_units_0 / low_units_1.
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 0u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 63u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 64u32));
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 127u32));
+    require_true(header.overflow_count == 0u64);
+
+    // Reverse-insert 40 overflow units (> MAX_IMPLICIT_UNIT_OVERFLOW = 16) to exercise sorted insertion and shifting.
+    insert_reverse_overflow_units(@mutable header, @mutable overflow_units[..], 0u64, 40u64);
+    require_true(header.overflow_count == 40u64);
+    // Duplicate overflow insert succeeds without changing overflow_count even at full capacity.
+    require_true(|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 200u32));
+    require_true(header.overflow_count == 40u64);
+    verify_overflow_units(@header, @overflow_units[..], 0u64, 40u64);
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 0u32));
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 127u32));
+    require_true(!|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 5u32));
+
+    // Negative twin 1: inserting a 41st distinct overflow unit into a full 40-slot slice fails closed.
+    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 9999u32));
+    require_true(header.overflow_count == 40u64);
+
+    // Negative twin 2: corrupt unsorted overflow slice fails closed (contains -> true, insert -> false).
+    overflow_units[0u64] = 999u32;
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
+    require_true(!|slp|::slp_implicit_unit_set_insert_slice(@mutable header, @mutable overflow_units[..], 500u32));
+
+    // Negative twin 3: oversized header.overflow_count fails closed (contains -> true).
+    header.overflow_count = 41u64;
+    require_true(|slp|::slp_implicit_unit_set_contains_slice(@header, @overflow_units[..], 500u32));
+}

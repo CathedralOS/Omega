@@ -56,6 +56,13 @@ public const MAX_SLP_DEPTH: u64 = 8u64;
 public const MAX_WINDOW_LEN: u64 = 128u64;
 public const MAX_IMPLICIT_UNIT_OVERFLOW: u64 = 16u64;
 
+// Header for caller-owned unbounded overflow storage mirroring `ImplicitUnitSet`.
+public data SlpImplicitUnitSetHeader [copy] {
+    low_units_0: u64;
+    low_units_1: u64;
+    overflow_count: u64;
+}
+
 // Mirrors `slp_vectorize::ImplicitUnitSet`: O(1) bitmask for register units `< 128`
 // plus sorted overflow storage with O(log K) binary search.
 public data SlpImplicitUnitSet [copy] {
@@ -1521,26 +1528,35 @@ machine slp_u32_non_decreasing(
     }
 }
 
-// Mirrors `ImplicitUnitSet::contains` (fails closed to true on corrupt overflow state).
-public machine slp_implicit_unit_set_contains(
-    unit_set: @SlpImplicitUnitSet,
+public machine slp_implicit_unit_set_header_empty(
+) -> SlpImplicitUnitSetHeader
+    ensures result.overflow_count == 0u64
+{
+    SlpImplicitUnitSetHeader { low_units_0: 0u64, low_units_1: 0u64, overflow_count: 0u64 }
+}
+
+// Mirrors `ImplicitUnitSet::contains` over a caller-owned overflow slice
+// (fails closed to true on corrupt overflow state).
+public machine slp_implicit_unit_set_contains_slice(
+    header: @SlpImplicitUnitSetHeader,
+    overflow_units: @[u32],
     register_unit: u32
 ) -> bool {
     transition register_unit < 64u32 {
-        true -> (unit_set.low_units_0 & (1u64 << (register_unit as u64))) != 0u64,
+        true -> (header.low_units_0 & (1u64 << (register_unit as u64))) != 0u64,
         false -> {
             transition register_unit < 128u32 {
-                true -> (unit_set.low_units_1 & (1u64 << ((register_unit - 64u32) as u64))) != 0u64,
+                true -> (header.low_units_1 & (1u64 << ((register_unit - 64u32) as u64))) != 0u64,
                 false -> {
-                    transition unit_set.overflow_count > MAX_IMPLICIT_UNIT_OVERFLOW {
+                    transition header.overflow_count > overflow_units.length {
                         true -> true,
                         false -> {
-                            let overflow_len: u64 = unit_set.overflow_count;
-                            transition !slp_u32_strictly_ascending(@unit_set.overflow_units[..overflow_len], 0u64) {
+                            let overflow_len: u64 = header.overflow_count;
+                            transition !slp_u32_strictly_ascending(@overflow_units[..overflow_len], 0u64) {
                                 true -> true,
                                 false -> {
-                                    let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                                    position < overflow_len && unit_set.overflow_units[position] == register_unit
+                                    let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                                    position < overflow_len && overflow_units[position] == register_unit
                                 }
                             }
                         }
@@ -1551,40 +1567,54 @@ public machine slp_implicit_unit_set_contains(
     }
 }
 
-// Mirrors `ImplicitUnitSet::insert`.
-public machine slp_implicit_unit_set_insert(
-    unit_set: @mutable SlpImplicitUnitSet,
+// Mirrors `ImplicitUnitSet::contains` (fails closed to true on corrupt overflow state).
+public machine slp_implicit_unit_set_contains(
+    unit_set: @SlpImplicitUnitSet,
+    register_unit: u32
+) -> bool {
+    let header: SlpImplicitUnitSetHeader = SlpImplicitUnitSetHeader {
+        low_units_0: unit_set.low_units_0,
+        low_units_1: unit_set.low_units_1,
+        overflow_count: unit_set.overflow_count
+    };
+    slp_implicit_unit_set_contains_slice(@header, @unit_set.overflow_units[..], register_unit)
+}
+
+// Mirrors `ImplicitUnitSet::insert` over a caller-owned overflow slice.
+public machine slp_implicit_unit_set_insert_slice(
+    header: @mutable SlpImplicitUnitSetHeader,
+    overflow_units: @mutable [u32],
     register_unit: u32
 ) -> bool
-    requires unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
-    ensures unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+    requires header.overflow_count <= overflow_units.length
+    ensures header.overflow_count <= overflow_units.length
 {
     transition register_unit < 64u32 {
         true -> {
-            unit_set.low_units_0 = unit_set.low_units_0 | (1u64 << (register_unit as u64));
+            header.low_units_0 = header.low_units_0 | (1u64 << (register_unit as u64));
             true
         },
         false -> {
             transition register_unit < 128u32 {
                 true -> {
-                    unit_set.low_units_1 = unit_set.low_units_1 | (1u64 << ((register_unit - 64u32) as u64));
+                    header.low_units_1 = header.low_units_1 | (1u64 << ((register_unit - 64u32) as u64));
                     true
                 },
                 false -> {
-                    let overflow_len: u64 = unit_set.overflow_count;
-                    transition !slp_u32_strictly_ascending(@unit_set.overflow_units[..overflow_len], 0u64) {
+                    let overflow_len: u64 = header.overflow_count;
+                    transition !slp_u32_strictly_ascending(@overflow_units[..overflow_len], 0u64) {
                         true -> false,
                         false -> {
-                            let position: u64 = slp_sorted_u32_lower_bound(@unit_set.overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
-                            transition position < overflow_len && unit_set.overflow_units[position] == register_unit {
+                            let position: u64 = slp_sorted_u32_lower_bound(@overflow_units[..overflow_len], 0u64, overflow_len, register_unit);
+                            transition position < overflow_len && overflow_units[position] == register_unit {
                                 true -> true,
                                 false -> {
-                                    transition overflow_len < MAX_IMPLICIT_UNIT_OVERFLOW && position <= overflow_len {
+                                    transition overflow_len < overflow_units.length && position <= overflow_len {
                                         false -> false,
                                         true -> {
-                                            shift_overflow_right(@mutable unit_set.overflow_units[..], position, overflow_len);
-                                            unit_set.overflow_units[position] = register_unit;
-                                            unit_set.overflow_count = overflow_len + 1u64;
+                                            shift_overflow_right(overflow_units, position, overflow_len);
+                                            overflow_units[position] = register_unit;
+                                            header.overflow_count = overflow_len + 1u64;
                                             true
                                         }
                                     }
@@ -1614,6 +1644,26 @@ public machine slp_implicit_unit_set_insert(
             }
         }
     }
+}
+
+// Mirrors `ImplicitUnitSet::insert`.
+public machine slp_implicit_unit_set_insert(
+    unit_set: @mutable SlpImplicitUnitSet,
+    register_unit: u32
+) -> bool
+    requires unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+    ensures unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
+{
+    mutable header: SlpImplicitUnitSetHeader = SlpImplicitUnitSetHeader {
+        low_units_0: unit_set.low_units_0,
+        low_units_1: unit_set.low_units_1,
+        overflow_count: unit_set.overflow_count
+    };
+    let ok: bool = slp_implicit_unit_set_insert_slice(@mutable header, @mutable unit_set.overflow_units[..], register_unit);
+    unit_set.low_units_0 = header.low_units_0;
+    unit_set.low_units_1 = header.low_units_1;
+    unit_set.overflow_count = header.overflow_count;
+    ok
 }
 
 // Mirrors sorted `settlement_blocks.binary_search(&block.id).is_ok()` in `slp_vectorize::vectorize`.
