@@ -278,3 +278,77 @@ public machine test_utf8_validation_and_write_escaped_bytes(
     let lit_ovf: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@payload[..], @mutable guard_buf[..]);
     require_true(!lit_ovf.ok && lit_ovf.out_len == 0u64 && guard_buf[0u64] == 0xAAu8 && guard_buf[1u64] == 0xBBu8);
 }
+
+machine verify_cursor_matches_every_offset(
+    sample: @[u8]
+)
+    crashes? Trap
+{
+    mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
+    let max_offset: u64 = match sample.length <= 18446744073709551613u64 {
+        true -> sample.length + 2u64,
+        _ -> sample.length
+    };
+    walk_offsets(@mutable cursor, sample, 0u64, max_offset);
+    let at_max: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 18446744073709551615u64);
+    let exp_max: |st|::SourcePosition = |st|::source_position_of(sample, 18446744073709551615u64);
+    require_true(at_max.line == exp_max.line && at_max.column == exp_max.column);
+    let at_one_a: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    let exp_one: |st|::SourcePosition = |st|::source_position_of(sample, 1u64);
+    require_true(at_one_a.line == exp_one.line && at_one_a.column == exp_one.column);
+    let at_one_b: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 1u64);
+    require_true(at_one_b.line == exp_one.line && at_one_b.column == exp_one.column);
+    let at_zero: |st|::SourcePosition = |st|::line_cursor_advance_to(@mutable cursor, sample, 0u64);
+    require_true(at_zero.line == 1u64 && at_zero.column == 1u64);
+
+    machine walk_offsets(
+        cursor: @mutable |st|::LineCursor,
+        source: @[u8],
+        offset: u64,
+        limit: u64
+    )
+        requires offset <= limit
+        terminates by limit - offset
+        crashes? Trap
+    {
+        let actual: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
+        let expected: |st|::SourcePosition = |st|::source_position_of(source, offset);
+        require_true(actual.line == expected.line && actual.column == expected.column);
+        transition offset < limit {
+            true -> walk_offsets(cursor, source, offset + 1u64, limit),
+            _ -> {}
+        }
+    }
+}
+
+public machine test_line_cursor_matches_source_position_across_utf8_and_rewinds(
+    bufs: @mutable SourceTextTestBufs
+)
+    satisfies SourceTextTests::run
+    crashes? Trap
+{
+    verify_cursor_matches_every_offset("");
+    verify_cursor_matches_every_offset("abc");
+    let accented: [u8; 4] = [0xC3u8, 0xA9u8, 10u8, 120u8]; // "é\nx"
+    verify_cursor_matches_every_offset(@accented[..]);
+    let mixed_utf8: [u8; 16] = [
+        97u8,
+        13u8,
+        10u8, // "a\r\n"
+        0xE2u8,
+        0x82u8,
+        0xACu8, // "€"
+        0xF0u8,
+        0x9Fu8,
+        0x98u8,
+        0x80u8, // "😀"
+        122u8,
+        10u8,
+        10u8, // "z\n\n"
+        101u8,
+        110u8,
+        100u8 // "end"
+    ];
+    verify_cursor_matches_every_offset(@mixed_utf8[..]);
+    bufs.out[0u64] = 0u8;
+}

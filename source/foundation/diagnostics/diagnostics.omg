@@ -39,6 +39,47 @@ public machine line_cursor_advance_to(
     |lc|::line_cursor_advance_to(cursor, source, byte_offset)
 }
 
+public machine diagnostic_line_cursor_new(
+) -> |lc|::DiagnosticLineCursor {
+    |lc|::diagnostic_line_cursor_new()
+}
+
+public machine diagnostic_line_cursor_resolve(
+    cursor: @mutable |lc|::DiagnosticLineCursor,
+    source_id: |st|::SourceId,
+    source: @[u8],
+    span: |st|::Span
+) -> |st|::SourcePosition {
+    |lc|::diagnostic_line_cursor_resolve(cursor, source_id, source, span)
+}
+
+public machine byte_line_cursor_new(
+) -> |lc|::ByteLineCursor {
+    |lc|::byte_line_cursor_new()
+}
+
+public machine byte_line_cursor_advance_to(
+    cursor: @mutable |lc|::ByteLineCursor,
+    source: @[u8],
+    byte_offset: u64
+) -> |lc|::LineColumn {
+    |lc|::byte_line_cursor_advance_to(cursor, source, byte_offset)
+}
+
+public machine byte_line_cursor_current_line_span(
+    cursor: @|lc|::ByteLineCursor,
+    source: @[u8]
+) -> |st|::Span {
+    |lc|::byte_line_cursor_current_line_span(cursor, source)
+}
+
+public machine resolve_line_column(
+    source: @[u8],
+    byte_offset: u64
+) -> |lc|::LineColumn {
+    |lc|::resolve_line_column(source, byte_offset)
+}
+
 public machine coverage_form_from_resource(
     resource: @[u8]
 ) -> u8 {
