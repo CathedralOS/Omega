@@ -1068,63 +1068,93 @@ pub struct IndexedHelper {
 
 fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
     let mut helpers = Vec::new();
-    if context.sources.is_none() || context.indexed.records.is_empty() {
+    if context.sources.is_none() {
         return helpers;
     }
     let syntax = context.syntax;
     for &handle in syntax.root_item_handles() {
-        let syntax_trees::item::Item::Machine(machine) = syntax.root_item(handle) else {
-            continue;
-        };
-        if machine.is_public
-            || machine.boundary
-            || machine.bodyless
-            || !machine.satisfies.is_empty()
-            || !machine.conformance_bounds.is_empty()
-            || !machine.service_reaches.is_empty()
-            || !machine.invokes.is_empty()
-            || machine.service_reach_is_installation_bound
-            || machine.suspends
-            || machine.blocks
-        {
-            continue;
+        match syntax.root_item(handle) {
+            syntax_trees::item::Item::Machine(machine) => {
+                if machine.is_public
+                    || machine.boundary
+                    || machine.bodyless
+                    || !machine.satisfies.is_empty()
+                    || !machine.service_reaches.is_empty()
+                    || !machine.invokes.is_empty()
+                    || machine.service_reach_is_installation_bound
+                    || machine.suspends
+                    || machine.blocks
+                {
+                    continue;
+                }
+                let has_erased_indexed_parameter = !context.indexed.records.is_empty()
+                    && matches!(
+                        syntax.items.state_handles(machine.states),
+                        [state] if syntax
+                            .items
+                            .state_parameters(syntax.items.state(*state).parameters)
+                            .iter()
+                            .any(|&parameter| {
+                                let formal = syntax.items.state_parameter(parameter);
+                                formal.relevance == language_core::BindingRelevance::Erased
+                                    && indexed::family(context, formal.type_reference).is_some()
+                            })
+                    );
+                if machine.type_parameters.is_empty() && !has_erased_indexed_parameter {
+                    continue;
+                }
+                let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
+                    continue;
+                };
+                let instances: Vec<_> = context
+                    .machine_plans
+                    .iter()
+                    .filter(|plan| plan.source == context::MachineSource::Item(handle))
+                    .map(|plan| plan.machine_id)
+                    .collect();
+                // Stage 04 can register an open declaration with no arguments.
+                // Only a closed use or a monomorphic declaration requires a body.
+                if instances.is_empty()
+                    && (machine.type_parameters.is_empty()
+                        || context.prepared.specs.iter().any(|spec| {
+                            spec.declaration_symbol_id == symbol.raw() && !spec.type_args.is_empty()
+                        }))
+                {
+                    continue;
+                }
+                helpers.push(IndexedHelper {
+                    symbol: symbol.raw(),
+                    instances,
+                });
+            }
+            syntax_trees::item::Item::Conformance(witness) if !witness.is_public => {
+                let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
+                    continue;
+                };
+                let instances: Vec<_> = context
+                    .machine_plans
+                    .iter()
+                    .filter(|plan| {
+                        matches!(
+                            plan.source,
+                            context::MachineSource::ConformanceMember {
+                                conformance_item,
+                                ..
+                            } | context::MachineSource::TraitDefault {
+                                conformance_item,
+                                ..
+                            } if conformance_item == handle
+                        )
+                    })
+                    .map(|plan| plan.machine_id)
+                    .collect();
+                helpers.push(IndexedHelper {
+                    symbol: symbol.raw(),
+                    instances,
+                });
+            }
+            _ => {}
         }
-        let [state] = syntax.items.state_handles(machine.states) else {
-            continue;
-        };
-        let parameters = syntax
-            .items
-            .state_parameters(syntax.items.state(*state).parameters);
-        if !parameters.iter().any(|&parameter| {
-            let formal = syntax.items.state_parameter(parameter);
-            formal.relevance == language_core::BindingRelevance::Erased
-                && indexed::family(context, formal.type_reference).is_some()
-        }) {
-            continue;
-        }
-        let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
-            continue;
-        };
-        let instances: Vec<_> = context
-            .machine_plans
-            .iter()
-            .filter(|plan| plan.source == context::MachineSource::Item(handle))
-            .map(|plan| plan.machine_id)
-            .collect();
-        // Stage 04 can register an open declaration with no arguments.
-        // Only a closed use or a monomorphic declaration requires a body.
-        if instances.is_empty()
-            && (machine.type_parameters.is_empty()
-                || context.prepared.specs.iter().any(|spec| {
-                    spec.declaration_symbol_id == symbol.raw() && !spec.type_args.is_empty()
-                }))
-        {
-            continue;
-        }
-        helpers.push(IndexedHelper {
-            symbol: symbol.raw(),
-            instances,
-        });
     }
     helpers
 }

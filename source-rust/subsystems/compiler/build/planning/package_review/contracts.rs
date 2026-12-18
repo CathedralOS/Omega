@@ -25,7 +25,12 @@ enum Scope<'a> {
         syntax_trees::item::ItemHandle,
         &'a SourceMap,
     ),
-    Callable(&'a State, PackageReviewContractKind, &'a SourceMap),
+    Callable(
+        &'a State,
+        PackageReviewContractKind,
+        &'a SourceMap,
+        Option<&'a str>,
+    ),
 }
 
 pub(super) fn invariants(
@@ -86,7 +91,14 @@ pub(super) fn clauses(
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
-        let scope = Scope::Callable(state, kind, files);
+        let scope = Scope::Callable(
+            state,
+            kind,
+            files,
+            machine
+                .is_public
+                .then_some(machine.name.as_str(&declarations.syntax.ast)),
+        );
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,
@@ -117,18 +129,103 @@ impl Scope<'_> {
         declarations: &PackageDeclarations,
         fact: &ProofFact,
     ) -> Result<Fact, Vec<Diagnostic>> {
-        let ProofFact::Expression(handle) = fact else {
-            return Err(unavailable("the exact predicate membership"));
-        };
         let syntax = &declarations.syntax;
         let ast = &syntax.ast;
-        if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
-            (self, ast.expressions.expression(*handle))
-        {
-            return self.predicate_call(declarations, files, *handle, call);
+        match fact {
+            ProofFact::Membership(membership) => {
+                let Scope::Callable(state, kind, files, public_owner) = self else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                if !membership.domain_arguments.is_empty() {
+                    return Err(unavailable("the exact predicate membership"));
+                }
+                let ExpressionNode::Name {
+                    members,
+                    application: None,
+                } = ast.expressions.expression(membership.value)
+                else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                let [subject] = ast.expressions.identifier_path_members(*members) else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                let (value, reference) =
+                    comparison_binding(declarations, state, *kind, subject.as_str(ast))?;
+                let domain_idents = ast.items.identifier_path_members(membership.domain);
+                let last_span = domain_idents
+                    .last()
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?
+                    .source_span();
+                let mut matches = syntax
+                    .resolved
+                    .proof_memberships
+                    .iter()
+                    .filter_map(|&(span, symbol)| (span == last_span).then_some(symbol));
+                let (Some(symbol), None) = (matches.next(), matches.next()) else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                let mut owners = ast.root_item_handles().iter().copied().filter(|&handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
+                });
+                let (Some(owner), None) = (owners.next(), owners.next()) else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                let syntax_trees::item::Item::Domain(domain) = ast.root_item(owner) else {
+                    return Err(unavailable("the exact predicate membership"));
+                };
+                if !domain.type_parameters.is_empty()
+                    || !domain.index_arguments.is_empty()
+                    || domain.alias.is_some()
+                {
+                    return Err(unavailable("the exact predicate membership"));
+                }
+                let file = files
+                    .file_at(domain.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                if public_owner.is_some() && !domain.is_public && !file.origin.is_toolchain() {
+                    return Err(unavailable("the exact predicate membership"));
+                }
+                let subject_base = match ast.type_references.type_reference(reference) {
+                    TypeReferenceNode::Reference { referee, .. } => *referee,
+                    _ => reference,
+                };
+                let target_type = syntax
+                    .type_reference_type(domain.target_type)
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                let subject_type = syntax
+                    .type_reference_type(subject_base)
+                    .ok_or_else(|| unavailable("the exact predicate membership"))?;
+                if target_type != subject_type {
+                    return Err(unavailable("the exact predicate membership"));
+                }
+                let path = format!(
+                    "{}::{}",
+                    file.logical_filename().map_err(unavailable)?,
+                    domain.name.as_str(ast)
+                );
+                let domain_identity = super::declarations::nominal_identity_from_parts(
+                    file,
+                    &path,
+                    files.toolchain_source_identities().map_err(unavailable)?,
+                )?;
+                let application = domain_identity.path.clone();
+                Ok(Fact::Membership {
+                    value,
+                    domain: domain_identity,
+                    application,
+                })
+            }
+            ProofFact::Expression(handle) => {
+                if let (Scope::Data(_, _, _, files), ExpressionNode::Call(call)) =
+                    (self, ast.expressions.expression(*handle))
+                {
+                    return self.predicate_call(declarations, files, *handle, call);
+                }
+                self.predicate(declarations, *handle, 0)
+                    .map(Fact::Expression)
+            }
         }
-        self.predicate(declarations, *handle, 0)
-            .map(Fact::Expression)
     }
 
     fn predicate(
@@ -182,6 +279,14 @@ impl Scope<'_> {
             return Ok(Expression::CaseMembership {
                 subject: Box::new(Expression::DomainSubject),
                 case,
+            });
+        }
+        if let ExpressionNode::Unary(unary) = syntax.ast.expressions.expression(handle)
+            && unary.operator == UnaryOperator::LogicalNot
+        {
+            return Ok(Expression::Unary {
+                operator: PackageReviewContractUnaryOperator::LogicalNot,
+                operand: Box::new(self.predicate(declarations, unary.operand, depth + 1)?),
             });
         }
         let ExpressionNode::Binary(binary) = syntax.ast.expressions.expression(handle) else {
@@ -434,10 +539,17 @@ impl Scope<'_> {
                 {
                     return Err(unavailable("the checked arithmetic operator"));
                 }
-                let operator = match binary.operator {
-                    BinaryOperator::Add => Comparison::Add,
-                    BinaryOperator::Subtract => Comparison::Subtract,
-                    BinaryOperator::Multiply => Comparison::Multiply,
+                let (operator, bitwise_only) = match binary.operator {
+                    BinaryOperator::Add => (Comparison::Add, false),
+                    BinaryOperator::Subtract => (Comparison::Subtract, false),
+                    BinaryOperator::Multiply => (Comparison::Multiply, false),
+                    BinaryOperator::Divide => (Comparison::Divide, false),
+                    BinaryOperator::Modulo => (Comparison::Modulo, false),
+                    BinaryOperator::BitwiseAnd => (Comparison::BitwiseAnd, true),
+                    BinaryOperator::BitwiseOr => (Comparison::BitwiseOr, true),
+                    BinaryOperator::BitwiseXor => (Comparison::BitwiseXor, true),
+                    BinaryOperator::ShiftLeft => (Comparison::ShiftLeft, true),
+                    BinaryOperator::ShiftRight => (Comparison::ShiftRight, true),
                     _ => return Err(unavailable("a checked predicate operand")),
                 };
                 let (left, left_type) =
@@ -446,6 +558,7 @@ impl Scope<'_> {
                     self.arithmetic_operand(declarations, binary.right, depth + 1)?;
                 let carrier = left_type
                     .arithmetic_result(right_type)
+                    .filter(|carrier| !bitwise_only || matches!(carrier, OperandType::Integer(_)))
                     .ok_or_else(|| unavailable("the checked arithmetic carrier"))?;
                 Ok((
                     Expression::Binary {
@@ -453,6 +566,20 @@ impl Scope<'_> {
                         operator,
                         left: Box::new(left),
                         right: Box::new(right),
+                    },
+                    carrier,
+                ))
+            }
+            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                let (value, carrier) =
+                    self.arithmetic_operand(declarations, unary.operand, depth + 1)?;
+                if !matches!(carrier, OperandType::Integer(_)) {
+                    return Err(unavailable("the checked bitwise operand"));
+                }
+                Ok((
+                    Expression::Unary {
+                        operator: PackageReviewContractUnaryOperator::BitwiseNot,
+                        operand: Box::new(value),
                     },
                     carrier,
                 ))
@@ -481,7 +608,7 @@ impl Scope<'_> {
             }
         };
         if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle)
-            && let Scope::Callable(state, kind, files) = self
+            && let Scope::Callable(state, kind, files, _) = self
             && let Some(subject) = name(cast.value)
         {
             let (value, reference) = comparison_binding(declarations, state, *kind, subject)?;
@@ -578,7 +705,7 @@ impl Scope<'_> {
                     comparison_scalar(declarations, field.type_reference)?,
                 ))
             }
-            Scope::Callable(state, kind, files) => {
+            Scope::Callable(state, kind, files, _) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
                 while let ExpressionNode::Member(field) = ast.expressions.expression(root) {

@@ -245,3 +245,44 @@ fn review_checks_the_effects_of_private_indexed_instances() {
         }
     }
 }
+
+#[test]
+fn review_retains_bitwise_predicates_and_rejects_private_domain_in_public_signature() {
+    review_signature(
+        "public machine masked(value: u64)
+         requires (value & 255u64) == 85u64
+         { }",
+        true,
+    );
+    review_signature(
+        "domain u64::Secret requires self <= 10;
+         public machine leak(value: u64 in Secret) { }",
+        false,
+    );
+}
+
+#[test]
+fn review_retains_private_domain_membership_and_private_conformance() {
+    review_signature(
+        "data Cell { value: u32; }
+         domain Cell::Ready requires self.value == 0;
+         trait Transform { machine step(input: u32) -> u32; }
+         Double satisfies Transform {
+             machine step(input: u32) -> u32 { input }
+         }
+         machine apply<const Impl: Transform>(input: u32) -> u32 { Impl::step(input) }
+         machine use_ready(cell: @write Cell) requires cell in Ready {
+             cell.value = apply::<Double>(7u32);
+         }",
+        true,
+    );
+    review_signature(
+        "trait Transform { machine step(input: u32) -> u32 crashes? Trap; }
+         Crashing satisfies Transform {
+             machine step(input: u32) -> u32 crashes? Trap { crash Trap; }
+         }
+         machine apply<const Impl: Transform>(input: u32) -> u32 crashes? Trap { Impl::step(input) }
+         machine main() crashes? Trap { let _ = apply::<Crashing>(1u32); }",
+        false,
+    );
+}
