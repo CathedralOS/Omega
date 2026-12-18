@@ -1289,3 +1289,141 @@ public machine test_wired_stage00_direct_modules()
     require_ok(|ae|::stage00_scope_target_admitted(0u8, 0u8));
     require_ok(!|ae|::stage00_scope_target_admitted(99u8, 0u8));
 }
+
+machine fill_unbounded_b1_b2_ops(
+    b1_ops: @mutable [|lf|::BodyOpForwardingRow],
+    b2_ops: @mutable [|lf|::BodyOpForwardingRow],
+    index: u64
+)
+    requires b1_ops.length == 24u64 && b2_ops.length == 26u64 && index <= 24u64
+    terminates by 24u64 - index
+{
+    transition index < 24u64 {
+        false -> {},
+        true -> {
+            b1_ops[index] = |lf|::BodyOpForwardingRow {
+                op_kind: |lf|::BODY_OP_WRITE_IV,
+                defined_value: 0u64,
+                root_place: 100u64 + index,
+                scalar_type_tag: 1u64,
+                written_value: 1000u64 + index,
+                has_scalar_write_value: true,
+                uses_iv2_next: false
+            };
+            b2_ops[index] = |lf|::BodyOpForwardingRow {
+                op_kind: |lf|::BODY_OP_READ_IV,
+                defined_value: 2000u64 + index,
+                root_place: 100u64 + index,
+                scalar_type_tag: 1u64,
+                written_value: 0u64,
+                has_scalar_write_value: false,
+                uses_iv2_next: false
+            };
+            fill_unbounded_b1_b2_ops(b1_ops, b2_ops, index + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_body2_ssa_forwarding_into()
+    satisfies AdmitLoweringTests::run
+    crashes? Trap
+{
+    // 24 distinct root places exceed both MAX_LOOP_OPS (16) and MAX_LIVE_FORWARDS (16).
+    mutable b1_ops: [|lf|::BodyOpForwardingRow; 24];
+    mutable b2_ops: [|lf|::BodyOpForwardingRow; 26];
+    fill_unbounded_b1_b2_ops(@mutable b1_ops[..], @mutable b2_ops[..], 0u64);
+    // Append an iv2_next definition (skipped, not forwarded) and a write that invalidates place 100.
+    b2_ops[24u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_OTHER,
+        defined_value: 9999u64,
+        root_place: 0u64,
+        scalar_type_tag: 0u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+    b2_ops[25u64] = |lf|::BodyOpForwardingRow {
+        op_kind: |lf|::BODY_OP_WRITE_OTHER,
+        defined_value: 0u64,
+        root_place: 100u64,
+        scalar_type_tag: 0u64,
+        written_value: 0u64,
+        has_scalar_write_value: false,
+        uses_iv2_next: false
+    };
+
+    mutable live_scratch: [|lf|::LiveForwardEntry; 24];
+    mutable out_fwd: [|lf|::ForwardedPair; 24];
+    mutable out_skip: [u64; 25];
+
+    // Positive twin: all 24 reads forward and 25 ops (24 reads + iv2_next) are skipped.
+    let ok: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+        @b1_ops[..],
+        24u64,
+        @b2_ops[..],
+        26u64,
+        9999u64,
+        @mutable live_scratch[..],
+        @mutable out_fwd[..],
+        @mutable out_skip[..]
+    );
+    require_ok(ok.valid);
+    require_ok(ok.forwarded_count == 24u64);
+    require_ok(ok.skipped_count == 25u64);
+    require_ok(out_fwd[23u64].read_value == 2023u64 && out_fwd[23u64].forwarded_value == 1023u64 && out_fwd[23u64].op_index == 23u64);
+    require_ok(out_skip[24u64] == 24u64);
+    require_ok(!live_scratch[0u64].active);
+
+    // Negative twin 1: undersized live_entries_scratch fails closed.
+    let short_live: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+        @b1_ops[..],
+        24u64,
+        @b2_ops[..],
+        26u64,
+        9999u64,
+        @mutable live_scratch[0u64..23u64],
+        @mutable out_fwd[..],
+        @mutable out_skip[..]
+    );
+    require_ok(!short_live.valid);
+
+    // Negative twin 2: undersized out_forwarded fails closed.
+    let short_fwd: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+        @b1_ops[..],
+        24u64,
+        @b2_ops[..],
+        26u64,
+        9999u64,
+        @mutable live_scratch[..],
+        @mutable out_fwd[0u64..23u64],
+        @mutable out_skip[..]
+    );
+    require_ok(!short_fwd.valid);
+
+    // Negative twin 3: undersized out_skipped_indices fails closed.
+    let short_skip: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+        @b1_ops[..],
+        24u64,
+        @b2_ops[..],
+        26u64,
+        9999u64,
+        @mutable live_scratch[..],
+        @mutable out_fwd[..],
+        @mutable out_skip[0u64..24u64]
+    );
+    require_ok(!short_skip.valid);
+
+    // Negative twin 4: non-skipped use of iv2_next fails closed.
+    b2_ops[25u64].uses_iv2_next = true;
+    let bad_iv2: |lf|::SsaForwardingSummary = |ae|::stage00_plan_body2_ssa_forwarding_into(
+        @b1_ops[..],
+        24u64,
+        @b2_ops[..],
+        26u64,
+        9999u64,
+        @mutable live_scratch[..],
+        @mutable out_fwd[..],
+        @mutable out_skip[..]
+    );
+    require_ok(!bad_iv2.valid);
+}
