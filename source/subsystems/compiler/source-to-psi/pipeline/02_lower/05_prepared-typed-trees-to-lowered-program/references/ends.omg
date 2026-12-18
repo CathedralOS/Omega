@@ -824,63 +824,103 @@ machine is_relocated_sorted_step(
     }
 }
 
-machine shift_relocated_step(
+machine relocated_sift_down(
     relocated: @mutable [RelocationPair],
-    pos: u64,
-    key: RelocationPair
-) -> u64
-    terminates by pos
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= relocated.length && root < heap_len
+    terminates by steps_remaining
 {
-    match pos == 0u64 {
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            match 0u64 < relocated.length {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match point_lt(relocated[root].before, relocated[left].before) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match point_lt(relocated[best_left].before, relocated[right].before) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
                 true -> {
-                    relocated[0u64] = key;
+                    let tmp: RelocationPair = relocated[root];
+                    relocated[root] = relocated[best];
+                    relocated[best] = tmp;
+                    relocated_sift_down(relocated, best, heap_len, steps_remaining - 1u64)
                 },
                 false -> {}
-            };
-            0u64
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < relocated.length && pos < relocated.length {
-                true ->
-                    match point_lt(key.before, relocated[prev].before) {
-                        true -> {
-                            relocated[pos] = relocated[prev];
-                            shift_relocated_step(relocated, prev, key)
-                        },
-                        false -> {
-                            relocated[pos] = key;
-                            pos
-                        }
-                    },
-                false -> pos
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine relocated_heapify_loop(
+    relocated: @mutable [RelocationPair],
+    idx: u64,
+    len: u64
+)
+    requires len <= relocated.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            relocated_sift_down(relocated, parent, len, 64u64);
+            relocated_heapify_loop(relocated, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine relocated_extract_loop(
+    relocated: @mutable [RelocationPair],
+    end: u64
+)
+    requires end <= relocated.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: RelocationPair = relocated[0u64];
+            relocated[0u64] = relocated[last];
+            relocated[last] = tmp;
+            relocated_sift_down(relocated, 0u64, last, 64u64);
+            relocated_extract_loop(relocated, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_relocated_step(
     relocated: @mutable [RelocationPair],
     count: u64,
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires _idx <= count
 {
-    match idx == count {
+    let len: u64 = match count <= relocated.length {
         true -> count,
-        false -> {
-            match idx < relocated.length {
-                true -> {
-                    let key: RelocationPair = relocated[idx];
-                    _ = shift_relocated_step(relocated, idx, key);
-                },
-                false -> {}
-            };
-            sort_relocated_step(relocated, count, idx + 1u64)
-        }
+        false -> relocated.length
+    };
+    match len > 1u64 {
+        true -> {
+            relocated_heapify_loop(relocated, len / 2u64, len);
+            relocated_extract_loop(relocated, len);
+            count
+        },
+        false -> count
     }
 }
 
@@ -1309,51 +1349,100 @@ public machine record_operation_position(
     }
 }
 
-machine insert_sparse_position_shift_step(
+machine sparse_positions_sift_down(
     sparse_positions: @mutable [SparseOperationPosition],
-    entry: SparseOperationPosition,
-    slot_index: u64
-) -> u64
-    requires slot_index < sparse_positions.length
-    terminates by slot_index
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= sparse_positions.length && root < heap_len
+    terminates by steps_remaining
 {
-    transition slot_index == 0u64 {
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            sparse_positions[0u64] = entry;
-            0u64
-        },
-        false -> {
-            let prev: SparseOperationPosition = sparse_positions[slot_index - 1u64];
-            match entry.operation_id < prev.operation_id {
-                true -> {
-                    sparse_positions[slot_index] = prev;
-                    insert_sparse_position_shift_step(sparse_positions, entry, slot_index - 1u64)
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match sparse_positions[root].operation_id < sparse_positions[left].operation_id {
+                    true -> left,
+                    false -> root
                 },
-                false -> {
-                    sparse_positions[slot_index] = entry;
-                    slot_index
-                }
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match sparse_positions[best_left].operation_id < sparse_positions[right].operation_id {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: SparseOperationPosition = sparse_positions[root];
+                    sparse_positions[root] = sparse_positions[best];
+                    sparse_positions[best] = tmp;
+                    sparse_positions_sift_down(sparse_positions, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine sparse_positions_heapify_loop(
+    sparse_positions: @mutable [SparseOperationPosition],
+    idx: u64,
+    sparse_count: u64
+)
+    requires sparse_count <= sparse_positions.length && idx <= sparse_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            sparse_positions_sift_down(sparse_positions, parent, sparse_count, 64u64);
+            sparse_positions_heapify_loop(sparse_positions, parent, sparse_count)
+        },
+        false -> {}
+    }
+}
+
+machine sparse_positions_extract_loop(
+    sparse_positions: @mutable [SparseOperationPosition],
+    end: u64
+)
+    requires end <= sparse_positions.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: SparseOperationPosition = sparse_positions[0u64];
+            sparse_positions[0u64] = sparse_positions[last];
+            sparse_positions[last] = tmp;
+            sparse_positions_sift_down(sparse_positions, 0u64, last, 64u64);
+            sparse_positions_extract_loop(sparse_positions, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_sparse_positions_step(
     sparse_positions: @mutable [SparseOperationPosition],
     sparse_count: u64,
-    cursor_index: u64
+    _cursor_index: u64
 ) -> u64
     requires sparse_count <= sparse_positions.length
-    requires cursor_index <= sparse_count
-    terminates by sparse_count - cursor_index
+    requires _cursor_index <= sparse_count
 {
-    transition cursor_index == sparse_count {
-        true -> sparse_count,
-        false -> {
-            let entry: SparseOperationPosition = sparse_positions[cursor_index];
-            _ = insert_sparse_position_shift_step(sparse_positions, entry, cursor_index);
-            sort_sparse_positions_step(sparse_positions, sparse_count, cursor_index + 1u64)
-        }
+    match sparse_count > 1u64 {
+        true -> {
+            sparse_positions_heapify_loop(sparse_positions, sparse_count / 2u64, sparse_count);
+            sparse_positions_extract_loop(sparse_positions, sparse_count);
+            sparse_count
+        },
+        false -> sparse_count
     }
 }
 
