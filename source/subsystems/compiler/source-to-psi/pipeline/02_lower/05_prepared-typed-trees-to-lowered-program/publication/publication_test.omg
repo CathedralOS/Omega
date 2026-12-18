@@ -1946,3 +1946,66 @@ public machine test_wired_publication_sibling_modules()
     let count_after_dup: u64 = |pub_ep|::publication_sorted_insert_one_u64(@mutable sorted_buf[..], count_after_insert, 5u64);
     fail_if(count_after_insert != 3u64 || count_after_dup != 3u64 || sorted_buf[1u64] != 5u64);
 }
+
+public machine test_closed_call_csr_and_policy_sig_buckets()
+    satisfies Stage05PublicationTests::run
+    crashes? Trap
+{
+    // 1. ClosedCallEdges 2-pass flat u32 CSR builder: positive & fail-closed twins.
+    let pairs: [|rch|::ClosedCallEdgePair; 3] = [
+        |rch|::ClosedCallEdgePair { caller_spec: 0u32, callee_spec: 1u32 },
+        |rch|::ClosedCallEdgePair { caller_spec: 0u32, callee_spec: 2u32 },
+        |rch|::ClosedCallEdgePair { caller_spec: 2u32, callee_spec: 3u32 }
+    ];
+    mutable offsets: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable targets: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable write_sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable inactive: [bool; 4] = [false, false, false, false];
+    let csr_ok: |rch|::ClosedCallCsrOutcome = |rch|::build_closed_call_csr(
+        4u64,
+        @pairs[..],
+        3u64,
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable write_sc[..],
+        @mutable inactive[..]
+    );
+    fail_if(!csr_ok.ok || csr_ok.total_edges != 3u64);
+    fail_if(inactive[0u64] || !inactive[1u64] || !inactive[2u64] || !inactive[3u64]);
+    fail_if(offsets[0u64] != 0u32 || offsets[1u64] != 2u32 || offsets[2u64] != 2u32 || offsets[3u64] != 3u32 || offsets[4u64] != 3u32);
+    fail_if(targets[0u64] != 1u32 || targets[1u64] != 2u32 || targets[2u64] != 3u32);
+
+    // Negative twin: out-of-range callee fails closed.
+    let bad_pairs: [|rch|::ClosedCallEdgePair; 1] = [|rch|::ClosedCallEdgePair { caller_spec: 0u32, callee_spec: 9u32 }];
+    let csr_bad: |rch|::ClosedCallCsrOutcome = |rch|::build_closed_call_csr(
+        4u64,
+        @bad_pairs[..],
+        1u64,
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable write_sc[..],
+        @mutable inactive[..]
+    );
+    fail_if(csr_bad.ok);
+
+    // 2. PolicySignatureBuckets intrusive u32 chain: sorted/deduped per surface & capacity fail-closed.
+    mutable heads: [u32; 3] = [
+        |rch|::POLICY_SIG_BUCKET_EMPTY,
+        |rch|::POLICY_SIG_BUCKET_EMPTY,
+        |rch|::POLICY_SIG_BUCKET_EMPTY
+    ];
+    mutable nodes: [|rch|::PolicySigNode; 4] = zero_value::<[|rch|::PolicySigNode; 4]>();
+    let p0: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], 0u64, 1u64, 5u64);
+    let p1: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p0.next_len, 1u64, 1u64);
+    let p2: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p1.next_len, 1u64, 5u64);
+    let p3: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p2.next_len, 2u64, 3u64);
+    let p_full: |rch|::PolicySigPushOut = |rch|::policy_sig_bucket_push(@mutable heads[..], @mutable nodes[..], p3.next_len, 0u64, 9u64);
+    fail_if(!p0.ok || !p1.ok || !p2.ok || !p3.ok || p_full.ok);
+
+    mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let n0: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @nodes[..], p3.next_len, 0u64, @mutable out[..]);
+    let n1: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @nodes[..], p3.next_len, 1u64, @mutable out[..]);
+    fail_if(n0 != 0u64 || n1 != 2u64 || out[0u64] != 1u64 || out[1u64] != 5u64);
+    let n2: u64 = |rch|::policy_sig_bucket_collect_sorted_dedup(@heads[..], @nodes[..], p3.next_len, 2u64, @mutable out[..]);
+    fail_if(n2 != 1u64 || out[0u64] != 3u64);
+}

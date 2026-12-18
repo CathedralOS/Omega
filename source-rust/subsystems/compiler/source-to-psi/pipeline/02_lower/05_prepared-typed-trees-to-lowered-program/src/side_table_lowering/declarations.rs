@@ -2245,18 +2245,22 @@ fn collect_reachable_machine_sources(
     };
     let mut visited = vec![false; count];
     let mut inactive_specs = vec![false; count];
-    let mut edges = vec![Vec::new(); count];
-    if count > 0 {
-        for call in &context.prepared.closed_calls {
-            if let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } =
-                call.target
-            {
-                let next = spec_id.zero_based_index();
-                edges[call.caller_spec.zero_based_index()].push(next);
-                inactive_specs[next] = true;
-            }
-        }
-    }
+    let edges = ClosedCallEdges::from_edges(
+        count,
+        context.prepared.closed_calls.iter().filter_map(|call| {
+            let prepared_source::side_table::PreparedCallTarget::Machine { spec_id } = call.target
+            else {
+                return None;
+            };
+            Some((
+                call.caller_spec.zero_based_index(),
+                spec_id.zero_based_index(),
+            ))
+        }),
+        &mut inactive_specs,
+    );
+    let mut pending: Vec<usize> = Vec::new();
+    let mut referenced_symbols: Vec<u32> = Vec::new();
     while let Some(source) = worklist.pop() {
         let Some(machine_decl) = context.machine_decl(source) else {
             continue;
@@ -2264,7 +2268,7 @@ fn collect_reachable_machine_sources(
         // Only follow concrete dispatch edges from a live application. In
         // particular, a shared generic helper may have other specializations
         // for defaults selected by entirely different target packages.
-        let mut pending = Vec::new();
+        pending.clear();
         if !inactive_specs.is_empty() {
             for (slot, spec) in context.prepared.specs.iter().enumerate() {
                 // Only a default-provider roster splits one source across
@@ -2344,7 +2348,7 @@ fn collect_reachable_machine_sources(
                 );
             }
         }
-        let mut referenced_symbols: Vec<u32> = Vec::new();
+        referenced_symbols.clear();
 
         for state in (0..).map_while(|index| context.machine_state(source, index)) {
             for &stmt_handle in context.syntax.items.statements(state.statements) {
@@ -2391,7 +2395,8 @@ fn collect_reachable_machine_sources(
                 continue;
             }
             inactive_specs[slot] = false;
-            for &next in &edges[slot] {
+            for &next_raw in edges.targets_for(slot) {
+                let next = next_raw as usize;
                 pending.push(next);
                 let symbol = context.prepared.specs[next].declaration_symbol_id;
                 if let Some(target) = context.machine_source_for_symbol(symbol) {
@@ -2405,6 +2410,60 @@ fn collect_reachable_machine_sources(
         inactive_specs,
         sources: reachable,
         symbols: all_symbols,
+    }
+}
+
+struct ClosedCallEdges {
+    offsets: Vec<u32>,
+    targets: Vec<u32>,
+}
+
+impl ClosedCallEdges {
+    fn from_edges<I>(spec_count: usize, edges: I, inactive_specs: &mut [bool]) -> Self
+    where
+        I: Iterator<Item = (usize, usize)> + Clone,
+    {
+        if spec_count == 0 {
+            return Self {
+                offsets: Vec::new(),
+                targets: Vec::new(),
+            };
+        }
+        let mut offsets = vec![0u32; spec_count + 1];
+        for (caller, next) in edges.clone() {
+            if caller < spec_count {
+                offsets[caller + 1] += 1;
+            }
+            if let Some(slot) = inactive_specs.get_mut(next) {
+                *slot = true;
+            }
+        }
+        let mut total = 0u32;
+        for count in &mut offsets[1..] {
+            total += *count;
+            *count = total;
+        }
+        let mut targets = vec![0u32; total as usize];
+        for (caller, next) in edges {
+            if caller < spec_count {
+                let pos = offsets[caller] as usize;
+                targets[pos] = next as u32;
+                offsets[caller] = (pos + 1) as u32;
+            }
+        }
+        offsets.copy_within(0..spec_count, 1);
+        offsets[0] = 0;
+        Self { offsets, targets }
+    }
+
+    fn targets_for(&self, slot: usize) -> &[u32] {
+        let Some(&start) = self.offsets.get(slot) else {
+            return &[];
+        };
+        let Some(&end) = self.offsets.get(slot + 1) else {
+            return &[];
+        };
+        &self.targets[start as usize..end as usize]
     }
 }
 
@@ -4911,5 +4970,23 @@ mod decl_tests {
             context.machine_for_symbol(sym_imported.raw()).is_none(),
             "unreferenced imported `entry` machine must not hijack entry selection"
         );
+    }
+
+    #[test]
+    fn closed_call_edges_csr_preserves_sparse_fanout_and_inactive_marks() {
+        let raw_edges = [(0usize, 2usize), (2, 1), (0, 3), (2, 3)];
+        let mut inactive = vec![false; 4];
+        let csr = ClosedCallEdges::from_edges(4, raw_edges.into_iter(), &mut inactive);
+
+        assert_eq!(inactive, vec![false, true, true, true]);
+        assert_eq!(csr.targets_for(0), &[2, 3]);
+        assert_eq!(csr.targets_for(1), &[]);
+        assert_eq!(csr.targets_for(2), &[1, 3]);
+        assert_eq!(csr.targets_for(3), &[]);
+        assert_eq!(csr.targets_for(4), &[]);
+
+        let mut empty_inactive = Vec::new();
+        let empty = ClosedCallEdges::from_edges(0, std::iter::empty(), &mut empty_inactive);
+        assert_eq!(empty.targets_for(0), &[]);
     }
 }
