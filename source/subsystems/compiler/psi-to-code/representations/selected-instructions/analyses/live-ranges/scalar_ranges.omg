@@ -85,32 +85,38 @@ public machine find_block_by_source(
     blocks.length
     ensures result <= block_count
 {
-    bsearch_loop(blocks, block_count, target_source, 0u64, block_count, block_count)
+    bsearch_loop(blocks, block_count, target_source, 0u64, block_count)
 
     machine bsearch_loop(
         rows: @[ScalarBlockSpan],
         limit: u64,
         target: u64,
         lo: u64,
-        hi: u64,
-        steps: u64
+        span: u64
     ) -> u64
-        requires limit <= rows.length && lo <= hi && hi <= limit
+        requires limit <= rows.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by steps
+        terminates by span
     {
-        transition steps > 0u64 && lo < hi {
+        transition span > 0u64 {
             false -> limit,
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let src: u64 = rows[mid].source_block;
-                transition src == target {
-                    true -> mid,
-                    false ->
-                        match src < target {
-                            true -> bsearch_loop(rows, limit, target, mid + 1u64, hi, steps - 1u64),
-                            false -> bsearch_loop(rows, limit, target, lo, mid, steps - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < limit - lo {
+                    false -> limit,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let src: u64 = rows[mid].source_block;
+                        transition src == target {
+                            true -> mid,
+                            false ->
+                                match src < target {
+                                    true -> bsearch_loop(rows, limit, target, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_loop(rows, limit, target, lo, half)
+                                }
                         }
+                    }
                 }
             }
         }
@@ -127,7 +133,7 @@ public machine block_has_call_in_fragment(
 ) -> bool
     requires call_start <= call_end && call_end <= call_points.length
 {
-    let idx: u64 = upper_bound_loop(call_points, frag_start, call_start, call_end, call_end - call_start);
+    let idx: u64 = upper_bound_loop(call_points, frag_start, call_start, call_end - call_start);
     match idx < call_end {
         true -> call_points[idx] < frag_end,
         false -> false
@@ -137,20 +143,26 @@ public machine block_has_call_in_fragment(
         points: @[u32],
         start_pt: u32,
         lo: u64,
-        hi: u64,
-        steps: u64
+        span: u64
     ) -> u64
-        requires lo <= hi && hi <= points.length
-        ensures result <= hi
-        terminates by steps
+        requires lo <= points.length && span <= points.length - lo
+        ensures result <= points.length
+        terminates by span
     {
-        transition steps > 0u64 && lo < hi {
+        transition span > 0u64 {
             false -> lo,
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match points[mid] <= start_pt {
-                    true -> upper_bound_loop(points, start_pt, mid + 1u64, hi, steps - 1u64),
-                    false -> upper_bound_loop(points, start_pt, lo, mid, steps - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < points.length - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match points[mid] <= start_pt {
+                            true -> upper_bound_loop(points, start_pt, mid + 1u64, span_m1 - half),
+                            false -> upper_bound_loop(points, start_pt, lo, half)
+                        }
+                    }
                 }
             }
         }
@@ -168,7 +180,7 @@ machine sort_scalar_events(
     events: @mutable [ScalarEvent],
     count: u64
 )
-    requires count <= events.length && count < 4294967295u64
+    requires count <= events.length
 {
     transition count <= 1u64 {
         true -> {},
@@ -181,32 +193,34 @@ machine sort_scalar_events(
     machine sift_down(
         arr: @mutable [ScalarEvent],
         heap_len: u64,
-        root: u64,
-        steps: u64
+        root: u64
     )
-        requires heap_len <= arr.length && heap_len < 4294967295u64 && root < heap_len
-        terminates by steps
+        requires heap_len <= arr.length && root < heap_len
+        terminates by heap_len - root
     {
-        let left: u64 = root + root + 1u64;
-        transition steps > 0u64 && left < heap_len {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let right: u64 = left + 1u64;
-                let largest_child: u64 = match right < heap_len {
-                    true ->
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
                         match event_less(arr[left], arr[right]) {
                             true -> right,
                             false -> left
-                        },
+                        }
+                    },
                     false -> left
                 };
-                transition event_less(arr[root], arr[largest_child]) {
+                transition largest_child > root && heap_len - largest_child < heap_len - root && event_less(arr[root], arr[largest_child]) {
                     false -> {},
                     true -> {
                         let tmp: ScalarEvent = arr[root];
                         arr[root] = arr[largest_child];
                         arr[largest_child] = tmp;
-                        sift_down(arr, heap_len, largest_child, steps - 1u64)
+                        sift_down(arr, heap_len, largest_child)
                     }
                 }
             }
@@ -218,14 +232,14 @@ machine sort_scalar_events(
         len: u64,
         remaining: u64
     )
-        requires len <= arr.length && len < 4294967295u64 && remaining <= len
+        requires len <= arr.length && remaining <= len
         terminates by remaining
     {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down(arr, len, idx, len);
+                sift_down(arr, len, idx);
                 build_heap(arr, len, idx)
             }
         }
@@ -235,7 +249,7 @@ machine sort_scalar_events(
         arr: @mutable [ScalarEvent],
         heap_len: u64
     )
-        requires heap_len <= arr.length && heap_len < 4294967295u64
+        requires heap_len <= arr.length
         terminates by heap_len
     {
         transition heap_len > 1u64 {
@@ -245,7 +259,7 @@ machine sort_scalar_events(
                 let tmp: ScalarEvent = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, last, 0u64, last);
+                sift_down(arr, last, 0u64);
                 drain_heap(arr, last)
             }
         }
@@ -256,7 +270,7 @@ machine sort_u32_slice(
     items: @mutable [u32],
     count: u64
 )
-    requires count <= items.length && count < 4294967295u64
+    requires count <= items.length
 {
     transition count <= 1u64 {
         true -> {},
@@ -269,32 +283,34 @@ machine sort_u32_slice(
     machine sift_down(
         arr: @mutable [u32],
         heap_len: u64,
-        root: u64,
-        steps: u64
+        root: u64
     )
-        requires heap_len <= arr.length && heap_len < 4294967295u64 && root < heap_len
-        terminates by steps
+        requires heap_len <= arr.length && root < heap_len
+        terminates by heap_len - root
     {
-        let left: u64 = root + root + 1u64;
-        transition steps > 0u64 && left < heap_len {
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             false -> {},
             true -> {
-                let right: u64 = left + 1u64;
-                let largest_child: u64 = match right < heap_len {
-                    true ->
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let largest_child: u64 = match rem_after_left > 1u64 {
+                    true -> {
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
                         match arr[left] < arr[right] {
                             true -> right,
                             false -> left
-                        },
+                        }
+                    },
                     false -> left
                 };
-                transition arr[root] < arr[largest_child] {
+                transition largest_child > root && heap_len - largest_child < heap_len - root && arr[root] < arr[largest_child] {
                     false -> {},
                     true -> {
                         let tmp: u32 = arr[root];
                         arr[root] = arr[largest_child];
                         arr[largest_child] = tmp;
-                        sift_down(arr, heap_len, largest_child, steps - 1u64)
+                        sift_down(arr, heap_len, largest_child)
                     }
                 }
             }
@@ -306,14 +322,14 @@ machine sort_u32_slice(
         len: u64,
         remaining: u64
     )
-        requires len <= arr.length && len < 4294967295u64 && remaining <= len
+        requires len <= arr.length && remaining <= len
         terminates by remaining
     {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let idx: u64 = remaining - 1u64;
-                sift_down(arr, len, idx, len);
+                sift_down(arr, len, idx);
                 build_heap(arr, len, idx)
             }
         }
@@ -323,7 +339,7 @@ machine sort_u32_slice(
         arr: @mutable [u32],
         heap_len: u64
     )
-        requires heap_len <= arr.length && heap_len < 4294967295u64
+        requires heap_len <= arr.length
         terminates by heap_len
     {
         transition heap_len > 1u64 {
@@ -333,7 +349,7 @@ machine sort_u32_slice(
                 let tmp: u32 = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down(arr, last, 0u64, last);
+                sift_down(arr, last, 0u64);
                 drain_heap(arr, last)
             }
         }
@@ -439,8 +455,8 @@ public machine compute_scalar_ranges(
                         error_value: built.error_value
                     },
                 false -> {
-                    transition built.def_count <= definitions.length && built.def_count < 4294967295u64 && built.read_count <= reads.length && built.read_count < 4294967295u64
-                            && built.def_count <= out_vregs.length && built.pred_count <= pred_nodes.length && built.call_count <= call_points.length {
+                    transition built.def_count <= definitions.length && built.read_count <= reads.length && built.def_count <= out_vregs.length
+                            && built.pred_count <= pred_nodes.length && built.call_count <= call_points.length {
                         false ->
                             ScalarRangesOutcome {
                                 status: SCALAR_ERR_CAPACITY,
