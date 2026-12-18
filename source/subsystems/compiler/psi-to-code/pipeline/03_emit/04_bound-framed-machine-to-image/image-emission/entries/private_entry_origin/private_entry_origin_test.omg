@@ -5,6 +5,14 @@ public trait PrivateEntryOriginTests {
         crashes? Trap;
 }
 
+public data PrivateEntryOriginTestFn = machine() crashes? Trap;
+
+public machine run_private_entry_origin_test<const Test: PrivateEntryOriginTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
@@ -321,4 +329,34 @@ public machine test_fail_closed_private_entry_origin()
         bridge_plan_payload: 0u64
     };
     assert_true(|peo|::verify_private_entry_origin(@bad_plan_arr[..], 1u64, bad_plan_cand) == |peo|::ERR_MISMATCH);
+}
+
+public machine test_unique_scope_lookup_soa()
+    satisfies PrivateEntryOriginTests::run
+    crashes? Trap
+{
+    let s_machines: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 7u64];
+    let s_ops: [u64; 5] = [10u64, 20u64, 20u64, 5u64, 9u64];
+    let sorted: bool = |peo|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
+    assert_true(sorted);
+
+    let r1: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 1u64, 10u64, sorted);
+    let r_dup: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 2u64, 20u64, sorted);
+    let r4: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 5u64, sorted);
+    let r_miss: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 6u64, sorted);
+    assert_true(r1.status == |peo|::SCOPE_LOOKUP_UNIQUE && r1.index == 0u64);
+    assert_true(r_dup.status == |peo|::SCOPE_LOOKUP_DUPLICATE);
+    assert_true(r4.status == |peo|::SCOPE_LOOKUP_UNIQUE && r4.index == 3u64);
+    assert_true(r_miss.status == |peo|::SCOPE_LOOKUP_MISSING);
+
+    let u_machines: [u64; 4] = [4u64, 1u64, 4u64, 2u64];
+    let u_ops: [u64; 4] = [5u64, 10u64, 5u64, 20u64];
+    let unsorted: bool = |peo|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
+    assert_true(!unsorted);
+    let u2: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 2u64, 20u64, unsorted);
+    let u_dup: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 4u64, 5u64, unsorted);
+    let u_miss: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 9u64, 9u64, unsorted);
+    assert_true(u2.status == |peo|::SCOPE_LOOKUP_UNIQUE && u2.index == 3u64);
+    assert_true(u_dup.status == |peo|::SCOPE_LOOKUP_DUPLICATE);
+    assert_true(u_miss.status == |peo|::SCOPE_LOOKUP_MISSING);
 }

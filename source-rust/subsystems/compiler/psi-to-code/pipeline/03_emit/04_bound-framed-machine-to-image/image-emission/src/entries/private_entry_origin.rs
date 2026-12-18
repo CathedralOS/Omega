@@ -144,6 +144,87 @@ fn cohort_entry_count(body: &ObjectArtifact) -> usize {
     facts.native_callbacks().callbacks().len() + facts.installed_interrupts().entries().len()
 }
 
+const SMALL_SCOPE_LINEAR_LIMIT: usize = 8;
+
+type ScopeKey = (
+    semantic_vocabulary::MachineId,
+    semantic_vocabulary::OperationId,
+);
+
+enum ScopeLookup<'a, T> {
+    SmallLinear(&'a [T]),
+    DirectSorted(&'a [T]),
+    SortedIndex {
+        rows: &'a [T],
+        order: Vec<(ScopeKey, usize)>,
+    },
+}
+
+impl<'a, T> ScopeLookup<'a, T> {
+    fn new(rows: &'a [T], query_count: usize, key: fn(&T) -> ScopeKey) -> Self {
+        if rows.len() <= SMALL_SCOPE_LINEAR_LIMIT || query_count <= 1 {
+            Self::SmallLinear(rows)
+        } else if rows.is_sorted_by_key(key) {
+            Self::DirectSorted(rows)
+        } else {
+            let mut order: Vec<(ScopeKey, usize)> = rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (key(row), index))
+                .collect();
+            order.sort_unstable_by_key(|&(row_key, _)| row_key);
+            Self::SortedIndex { rows, order }
+        }
+    }
+
+    fn unique(&self, target: ScopeKey, key: fn(&T) -> ScopeKey) -> Result<Option<&'a T>, Error> {
+        let duplicate = || Error::Mismatch("private entry has duplicate installation scopes");
+        match self {
+            Self::SmallLinear(rows) => {
+                let mut matching = rows.iter().filter(|row| key(row) == target);
+                let first = matching.next();
+                if matching.next().is_some() {
+                    return Err(duplicate());
+                }
+                Ok(first)
+            }
+            Self::DirectSorted(rows) => {
+                let start = rows.partition_point(|row| key(row) < target);
+                let Some(first) = rows.get(start) else {
+                    return Ok(None);
+                };
+                if key(first) != target {
+                    return Ok(None);
+                }
+                if rows.get(start + 1).is_some_and(|next| key(next) == target) {
+                    return Err(duplicate());
+                }
+                Ok(Some(first))
+            }
+            Self::SortedIndex { rows, order } => {
+                let start = order.partition_point(|&(row_key, _)| row_key < target);
+                let Some(&(found_key, row_index)) = order.get(start) else {
+                    return Ok(None);
+                };
+                if found_key != target {
+                    return Ok(None);
+                }
+                if order
+                    .get(start + 1)
+                    .is_some_and(|&(next_key, _)| next_key == target)
+                {
+                    return Err(duplicate());
+                }
+                Ok(Some(&rows[row_index]))
+            }
+        }
+    }
+}
+
+fn scope_key(scope: &provider_cohorts::AdmittedInstalledInterruptScope) -> ScopeKey {
+    (scope.machine(), scope.operation())
+}
+
 fn collect<'a>(body: &'a ObjectArtifact, entries: &mut Vec<EntryOrigin<'a>>) -> Result<(), Error> {
     let facts = body.emission_input.installation_authority();
     let ordinary = facts.native_callbacks();
@@ -169,17 +250,9 @@ fn collect<'a>(body: &'a ObjectArtifact, entries: &mut Vec<EntryOrigin<'a>>) -> 
             },
         ));
     }
+    let scope_lookup = ScopeLookup::new(installed.scopes(), installed.entries().len(), scope_key);
     for row in installed.entries() {
-        let mut scopes = installed
-            .scopes()
-            .iter()
-            .filter(|scope| scope.machine() == row.machine && scope.operation() == row.operation);
-        let scope = scopes.next();
-        if scopes.next().is_some() {
-            return Err(Error::Mismatch(
-                "private entry has duplicate installation scopes",
-            ));
-        }
+        let scope = scope_lookup.unique((row.machine, row.operation), scope_key)?;
         let scope = if let Some(execution) = body.installed_entry_execution()
             && execution.entry().callback_function == row.callback_function
         {
@@ -359,4 +432,66 @@ fn conflicting_recipes(left: &EntryOrigin<'_>, right: &EntryOrigin<'_>) -> Strin
         owner(right.6.entry),
         differences.join("; "),
     )
+}
+
+#[cfg(test)]
+mod scope_lookup_tests {
+    use super::*;
+    use semantic_vocabulary::{MachineId, OperationId};
+
+    fn key(machine: u64, op: u64) -> ScopeKey {
+        (
+            MachineId::new(machine).expect("nonzero machine"),
+            OperationId::new(op).expect("nonzero op"),
+        )
+    }
+
+    fn row_key(row: &(ScopeKey, u32)) -> ScopeKey {
+        row.0
+    }
+
+    #[test]
+    fn scope_lookup_modes_resolve_unique_missing_and_reject_duplicates() {
+        let small = vec![(key(2, 10), 1), (key(1, 5), 2), (key(2, 10), 3)];
+        let small_lookup = ScopeLookup::new(&small, 4, row_key);
+        assert!(matches!(small_lookup, ScopeLookup::SmallLinear(_)));
+        assert_eq!(
+            small_lookup.unique(key(1, 5), row_key).unwrap(),
+            Some(&small[1])
+        );
+        assert_eq!(small_lookup.unique(key(9, 9), row_key).unwrap(), None);
+        assert!(small_lookup.unique(key(2, 10), row_key).is_err());
+
+        let mut sorted: Vec<(ScopeKey, u32)> = (1u64..=10)
+            .map(|id| (key(id, id * 10), id as u32))
+            .collect();
+        sorted.insert(4, (key(4, 40), 99));
+        let direct = ScopeLookup::new(&sorted, 5, row_key);
+        assert!(matches!(direct, ScopeLookup::DirectSorted(_)));
+        assert_eq!(
+            direct.unique(key(1, 10), row_key).unwrap(),
+            Some(&sorted[0])
+        );
+        assert_eq!(
+            direct.unique(key(10, 100), row_key).unwrap(),
+            Some(&sorted[10])
+        );
+        assert_eq!(direct.unique(key(5, 99), row_key).unwrap(), None);
+        assert!(direct.unique(key(4, 40), row_key).is_err());
+
+        let mut unsorted = sorted.clone();
+        unsorted.reverse();
+        let indexed = ScopeLookup::new(&unsorted, 5, row_key);
+        assert!(matches!(indexed, ScopeLookup::SortedIndex { .. }));
+        assert_eq!(
+            indexed.unique(key(1, 10), row_key).unwrap(),
+            Some(&sorted[0])
+        );
+        assert_eq!(
+            indexed.unique(key(10, 100), row_key).unwrap(),
+            Some(&sorted[10])
+        );
+        assert_eq!(indexed.unique(key(5, 99), row_key).unwrap(), None);
+        assert!(indexed.unique(key(4, 40), row_key).is_err());
+    }
 }
