@@ -215,3 +215,190 @@ public machine test_guard_locks_prevalidation_and_held_value_derivation()
     let cas_bad: |pcg|::HeldValueResult = |pcg|::derive_guard_held_value(|pcg|::UPDATE_CAS, 2u64, 1u64, true, 0u64, true);
     assert_true(!cas_bad.valid);
 }
+
+public machine test_effect_scheduling_and_branch_join_unbounded_slices()
+    satisfies PrivateCellEffectCallsAndGuardsTests::run
+    crashes? Trap
+{
+    // 1. 24-node deep call chain (> 4-node, > 16-stack, > 32-step, > 20-bit program_size caps).
+    //    Each node has op_count = 100000 => total 2400000 (> 1048575).
+    mutable nodes: [|pcg|::MachineCallNode; 24] = zero_value::<[|pcg|::MachineCallNode; 24]>();
+    init_chain_nodes(@mutable nodes[..], 0u64, 24u64);
+
+    // Dirty visited buffer pre-filled with true.
+    mutable visited: [bool; 24] = zero_value::<[bool; 24]>();
+    fill_bools(@mutable visited[..], 0u64, true);
+    mutable out_order: [u64; 24] = zero_value::<[u64; 24]>();
+    mutable pending_id: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable pending_exp: [bool; 64] = zero_value::<[bool; 64]>();
+
+    let res: |pcg|::CallScheduleSliceResult = |pcg|::schedule_normal_effects_slice(
+        @nodes[..],
+        0u64,
+        @mutable visited[..],
+        @mutable out_order[..],
+        @mutable pending_id[..],
+        @mutable pending_exp[..]
+    );
+    assert_true(res.status == |pcg|::SCHED_OK);
+    assert_true(!res.used_leaf_fast_path && !res.used_returned_guard_fast_path);
+    assert_true(res.order_len == 24u64);
+    assert_true(res.program_size == 2400000u64);
+    assert_true(res.dfs_allocs == 1u64);
+    assert_reverse_postorder(@out_order[..], 0u64, 24u64);
+
+    // Fail-closed: undersized pending stack (16 < 25 needed for depth-24 chain).
+    let res_stack: |pcg|::CallScheduleSliceResult = |pcg|::schedule_normal_effects_slice(
+        @nodes[..],
+        0u64,
+        @mutable visited[..],
+        @mutable out_order[..],
+        @mutable pending_id[..16u64],
+        @mutable pending_exp[..16u64]
+    );
+    assert_true(res_stack.status == |pcg|::SCHED_ERR_CAPACITY);
+
+    // Fail-closed: undersized visited/order slices and out-of-range entry.
+    let res_vis: |pcg|::CallScheduleSliceResult = |pcg|::schedule_normal_effects_slice(
+        @nodes[..],
+        0u64,
+        @mutable visited[..23u64],
+        @mutable out_order[..],
+        @mutable pending_id[..],
+        @mutable pending_exp[..]
+    );
+    assert_true(res_vis.status == |pcg|::SCHED_ERR_CAPACITY);
+
+    let res_ent: |pcg|::CallScheduleSliceResult = |pcg|::schedule_normal_effects_slice(
+        @nodes[..],
+        24u64,
+        @mutable visited[..],
+        @mutable out_order[..],
+        @mutable pending_id[..],
+        @mutable pending_exp[..]
+    );
+    assert_true(res_ent.status == |pcg|::SCHED_ERR_INVALID_ENTRY);
+
+    // Fail-closed: program_size u64 overflow.
+    mutable ov_nodes: [|pcg|::MachineCallNode; 2] = zero_value::<[|pcg|::MachineCallNode; 2]>();
+    ov_nodes[0u64] = |pcg|::MachineCallNode {
+        op_count: 18446744073709551615u64,
+        callee0: 1u64,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    ov_nodes[1u64] = |pcg|::MachineCallNode {
+        op_count: 1u64,
+        callee0: |pcg|::CALL_NONE,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    let res_ov: |pcg|::CallScheduleSliceResult = |pcg|::schedule_normal_effects_slice(
+        @ov_nodes[..],
+        0u64,
+        @mutable visited[..2u64],
+        @mutable out_order[..2u64],
+        @mutable pending_id[..8u64],
+        @mutable pending_exp[..8u64]
+    );
+    assert_true(res_ov.status == |pcg|::SCHED_ERR_OVERFLOW);
+
+    // 2. Branch join with 25 feasible branches (> 16): exact feasible_count without 4-bit wraparound.
+    mutable branches25: [|pcg|::BranchOutcome; 25] = zero_value::<[|pcg|::BranchOutcome; 25]>();
+    init_ok_branches(@mutable branches25[..], 0u64, 77u64);
+    let joined25: |pcg|::JoinReplayResult = |pcg|::apply_normal_effects_join(@branches25[..], 25u64);
+    assert_true(joined25.status == |pcg|::BRANCH_OK);
+    assert_true(joined25.skipped_common_conditions);
+    assert_true(joined25.has_scalar && joined25.scalar_value == 77u64);
+    assert_true(joined25.feasible_count == 25u64);
+
+    machine init_chain_nodes(
+        nodes: @mutable [|pcg|::MachineCallNode],
+        idx: u64,
+        total: u64
+    )
+        requires total <= nodes.length && idx <= total && total <= 1000u64
+        terminates by total - idx
+    {
+        match idx >= total {
+            true -> {},
+            false -> {
+                let next_callee: u64 = match idx + 1u64 < total {
+                    true -> idx + 1u64,
+                    false -> |pcg|::CALL_NONE
+                };
+                nodes[idx] = |pcg|::MachineCallNode {
+                    op_count: 100000u64,
+                    callee0: next_callee,
+                    callee0_is_guard: false,
+                    callee1: |pcg|::CALL_NONE,
+                    callee1_is_guard: false,
+                    returns_guard: false
+                };
+                init_chain_nodes(nodes, idx + 1u64, total)
+            }
+        }
+    }
+
+    machine fill_bools(
+        buf: @mutable [bool],
+        idx: u64,
+        val: bool
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = val;
+                fill_bools(buf, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine assert_reverse_postorder(
+        order: @[u64],
+        idx: u64,
+        total: u64
+    )
+        crashes? Trap
+        requires total <= order.length && idx <= total && total <= 1000u64
+        terminates by total - idx
+    {
+        match idx >= total {
+            true -> {},
+            false -> {
+                assert_true(order[idx] == total - 1u64 - idx);
+                assert_reverse_postorder(order, idx + 1u64, total)
+            }
+        }
+    }
+
+    machine init_ok_branches(
+        branches: @mutable [|pcg|::BranchOutcome],
+        idx: u64,
+        scalar: u64
+    )
+        requires idx <= branches.length
+        terminates by branches.length - idx
+    {
+        match idx >= branches.length {
+            true -> {},
+            false -> {
+                branches[idx] = |pcg|::BranchOutcome {
+                    when_count: 0u64,
+                    feasible: true,
+                    status: |pcg|::BRANCH_OK,
+                    has_scalar: true,
+                    scalar_value: scalar
+                };
+                init_ok_branches(branches, idx + 1u64, scalar)
+            }
+        }
+    }
+}
