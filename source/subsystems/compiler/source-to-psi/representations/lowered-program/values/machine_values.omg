@@ -178,8 +178,7 @@ machine copy_section_rows(
             pool.sections[dst_id].rows[i] = r;
             copy_section_rows(pool, src_id, dst_id, i + 1u64, n)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -420,4 +419,526 @@ public machine mv_share(
 ) {
     mv.produced_section = share_one_section(pool, mv.produced_section);
     mv.observation_tail_section = share_one_section(pool, mv.observation_tail_section);
+}
+
+// Unbounded flat-slab caller-owned slice representation lifting both
+// `MV_MAX_SECTION_ROWS` (16) and `MV_MAX_POOL_SECTIONS` (16):
+// - `sections`: dense `ValueSectionHeader` descriptors referencing contiguous spans in `rows`
+// - `rows`: flat slab of `ValueRow` values with O(1) frontier append and CoW cloning
+// - `intern_slots`: arbitrary/prime 100%-load-safe open-addressed section interning table.
+public data ValueSectionHeader [copy] {
+    start: u64;
+    len: u64;
+    ref_count: u32;
+}
+
+public data ValuePoolSliceMeta [copy] {
+    section_count: u64;
+    row_len: u64;
+    interned_count: u64;
+}
+
+machine mv_clear_u64_slots(
+    slots: @mutable [u64],
+    idx: u64
+)
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    match idx < slots.length {
+        false -> {},
+        true -> {
+            slots[idx] = 0u64;
+            mv_clear_u64_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+public machine mv_pool_slices_init(
+    meta: @mutable ValuePoolSliceMeta,
+    sections: @mutable [ValueSectionHeader],
+    intern_slots: @mutable [u64]
+) -> bool {
+    match sections.length == 0u64 {
+        true -> false,
+        false -> {
+            sections[0u64] = ValueSectionHeader { start: 0u64, len: 0u64, ref_count: 1000000u32 };
+            meta.section_count = 1u64;
+            meta.row_len = 0u64;
+            meta.interned_count = 0u64;
+            mv_clear_u64_slots(intern_slots, 0u64);
+            true
+        }
+    }
+}
+
+public machine mv_len_slices(
+    meta: @ValuePoolSliceMeta,
+    sections: @[ValueSectionHeader],
+    mv: MachineValues
+) -> u64 {
+    match meta.section_count <= sections.length && mv.produced_section < meta.section_count && mv.observation_tail_section < meta.section_count {
+        false -> 0u64,
+        true -> {
+            let p_sec: ValueSectionHeader = sections[mv.produced_section];
+            let o_sec: ValueSectionHeader = sections[mv.observation_tail_section];
+            match p_sec.start <= meta.row_len && p_sec.len <= meta.row_len - p_sec.start && o_sec.start <= meta.row_len && o_sec.len <= meta.row_len - o_sec.start
+                    && p_sec.len <= 18446744073709551615u64 - o_sec.len {
+                true -> p_sec.len + o_sec.len,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+public machine mv_is_empty_slices(
+    meta: @ValuePoolSliceMeta,
+    sections: @[ValueSectionHeader],
+    mv: MachineValues
+) -> bool {
+    mv_len_slices(meta, sections, mv) == 0u64
+}
+
+public machine mv_identity_at_slices(
+    meta: @ValuePoolSliceMeta,
+    sections: @[ValueSectionHeader],
+    mv: MachineValues,
+    index: u64
+) -> u64 {
+    let total: u64 = mv_len_slices(meta, sections, mv);
+    match index < total {
+        true -> index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine mv_read_section_row(
+    rows: @[ValueRow],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> ValueRow
+    requires start <= rows.length && len <= rows.length - start && idx < len
+{
+    let slice: @[ValueRow] = @rows[start..start + len];
+    slice[idx]
+}
+
+public machine mv_get_slices(
+    meta: @ValuePoolSliceMeta,
+    sections: @[ValueSectionHeader],
+    rows: @[ValueRow],
+    mv: MachineValues,
+    value_id: u64
+) -> ValueLookupResult {
+    let empty: ValueRow = ValueRow {
+        scalar_type_tag: 0u16,
+        origin_kind: 0u8,
+        origin_payload: 0u32
+    };
+    match value_id == 0u64 || meta.section_count > sections.length || meta.row_len > rows.length || mv.produced_section >= meta.section_count
+            || mv.observation_tail_section >= meta.section_count {
+        true -> ValueLookupResult { found: false, row: empty },
+        false -> {
+            let p_sec: ValueSectionHeader = sections[mv.produced_section];
+            let o_sec: ValueSectionHeader = sections[mv.observation_tail_section];
+            let p_start: u64 = p_sec.start;
+            let p_len: u64 = p_sec.len;
+            let o_start: u64 = o_sec.start;
+            let o_len: u64 = o_sec.len;
+            match p_start <= rows.length && p_len <= rows.length - p_start && o_start <= rows.length && o_len <= rows.length - o_start {
+                false -> ValueLookupResult { found: false, row: empty },
+                true -> {
+                    let offset: u64 = value_id - 1u64;
+                    match offset < p_len {
+                        true -> ValueLookupResult {
+                                found: true,
+                                row: mv_read_section_row(rows, p_start, p_len, offset)
+                            },
+                        false -> {
+                            let tail_idx: u64 = offset - p_len;
+                            match tail_idx < o_len {
+                                true -> ValueLookupResult {
+                                        found: true,
+                                        row: mv_read_section_row(rows, o_start, o_len, tail_idx)
+                                    },
+                                false -> ValueLookupResult { found: false, row: empty }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_slab_rows(
+    rows: @mutable [ValueRow],
+    src_start: u64,
+    dst_start: u64,
+    count: u64,
+    idx: u64
+)
+    requires src_start <= rows.length && count <= rows.length - src_start && dst_start <= rows.length && count <= rows.length - dst_start && idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {},
+        true -> {
+            let v: ValueRow = rows[src_start + idx];
+            rows[dst_start + idx] = v;
+            copy_slab_rows(rows, src_start, dst_start, count, idx + 1u64)
+        }
+    }
+}
+
+public machine mv_push_slices(
+    meta: @mutable ValuePoolSliceMeta,
+    sections: @mutable [ValueSectionHeader],
+    rows: @mutable [ValueRow],
+    mv: @mutable MachineValues,
+    row: ValueRow
+) -> u64 {
+    match meta.section_count == 0u64 || meta.section_count > sections.length || meta.row_len > rows.length || mv.produced_section >= meta.section_count
+            || mv.observation_tail_section >= meta.section_count {
+        true -> 0u64,
+        false -> {
+            let p_sec: ValueSectionHeader = sections[mv.produced_section];
+            let o_sec: ValueSectionHeader = sections[mv.observation_tail_section];
+            match o_sec.len <= 18446744073709551614u64 && p_sec.len <= 18446744073709551614u64 - o_sec.len {
+                false -> 0u64,
+                true -> {
+                    let cur_len: u64 = p_sec.len + o_sec.len;
+                    let use_produced: bool = o_sec.len == 0u64 && !value_row_is_storage_observation(row);
+                    let target_sec_id: u64 = match use_produced {
+                        true -> mv.produced_section,
+                        false -> mv.observation_tail_section
+                    };
+                    let target_sec: ValueSectionHeader = sections[target_sec_id];
+                    let t_start: u64 = target_sec.start;
+                    let t_len: u64 = target_sec.len;
+                    let cur_row_len: u64 = meta.row_len;
+                    match t_start <= cur_row_len && t_len <= cur_row_len - t_start && t_start <= rows.length && t_len <= rows.length - t_start {
+                        false -> 0u64,
+                        true -> {
+                            let unique_owned: bool = target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32;
+                            let at_frontier: bool = t_start + t_len == cur_row_len;
+                            match unique_owned && at_frontier {
+                                true ->
+                                    match cur_row_len < rows.length {
+                                        false -> 0u64,
+                                        true -> {
+                                            rows[cur_row_len] = row;
+                                            sections[target_sec_id].len = t_len + 1u64;
+                                            meta.row_len = cur_row_len + 1u64;
+                                            cur_len + 1u64
+                                        }
+                                    },
+                                false -> {
+                                    let avail: u64 = rows.length - cur_row_len;
+                                    match avail > 0u64 && t_len < avail {
+                                        false -> 0u64,
+                                        true -> {
+                                            let new_end: u64 = cur_row_len + t_len;
+                                            match unique_owned {
+                                                true -> {
+                                                    copy_slab_rows(rows, t_start, cur_row_len, t_len, 0u64);
+                                                    rows[new_end] = row;
+                                                    sections[target_sec_id].start = cur_row_len;
+                                                    sections[target_sec_id].len = t_len + 1u64;
+                                                    meta.row_len = new_end + 1u64;
+                                                    cur_len + 1u64
+                                                },
+                                                false ->
+                                                    match meta.section_count < sections.length {
+                                                        false -> 0u64,
+                                                        true -> {
+                                                            let next_sec_id: u64 = meta.section_count;
+                                                            copy_slab_rows(rows, t_start, cur_row_len, t_len, 0u64);
+                                                            rows[new_end] = row;
+                                                            sections[next_sec_id] = ValueSectionHeader {
+                                                                start: cur_row_len,
+                                                                len: t_len + 1u64,
+                                                                ref_count: 1u32
+                                                            };
+                                                            meta.section_count = next_sec_id + 1u64;
+                                                            meta.row_len = new_end + 1u64;
+                                                            match use_produced {
+                                                                true -> {
+                                                                    mv.produced_section = next_sec_id;
+                                                                },
+                                                                false -> {
+                                                                    mv.observation_tail_section = next_sec_id;
+                                                                }
+                                                            };
+                                                            cur_len + 1u64
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine mv_set_slices(
+    meta: @mutable ValuePoolSliceMeta,
+    sections: @mutable [ValueSectionHeader],
+    rows: @mutable [ValueRow],
+    mv: @mutable MachineValues,
+    value_id: u64,
+    row: ValueRow
+) -> bool {
+    match value_id == 0u64 || meta.section_count == 0u64 || meta.section_count > sections.length || meta.row_len > rows.length || mv.produced_section >= meta.section_count
+            || mv.observation_tail_section >= meta.section_count {
+        true -> false,
+        false -> {
+            let p_sec: ValueSectionHeader = sections[mv.produced_section];
+            let o_sec: ValueSectionHeader = sections[mv.observation_tail_section];
+            let offset: u64 = value_id - 1u64;
+            let in_produced: bool = offset < p_sec.len;
+            let in_tail: bool = !in_produced && (offset - p_sec.len) < o_sec.len;
+            match in_produced || in_tail {
+                false -> false,
+                true -> {
+                    let target_sec_id: u64 = match in_produced {
+                        true -> mv.produced_section,
+                        false -> mv.observation_tail_section
+                    };
+                    let local_idx: u64 = match in_produced {
+                        true -> offset,
+                        false -> offset - p_sec.len
+                    };
+                    let target_sec: ValueSectionHeader = sections[target_sec_id];
+                    match target_sec.start <= rows.length && target_sec.len <= rows.length - target_sec.start && local_idx < target_sec.len {
+                        false -> false,
+                        true ->
+                            match target_sec_id != MV_EMPTY_SECTION_ID && target_sec.ref_count <= 1u32 {
+                                true -> {
+                                    rows[target_sec.start + local_idx] = row;
+                                    true
+                                },
+                                false ->
+                                    match meta.section_count < sections.length && target_sec.len <= rows.length - meta.row_len {
+                                        false -> false,
+                                        true -> {
+                                            let next_sec_id: u64 = meta.section_count;
+                                            let new_start: u64 = meta.row_len;
+                                            copy_slab_rows(rows, target_sec.start, new_start, target_sec.len, 0u64);
+                                            rows[new_start + local_idx] = row;
+                                            sections[next_sec_id] = ValueSectionHeader { start: new_start, len: target_sec.len, ref_count: 1u32 };
+                                            meta.section_count = next_sec_id + 1u64;
+                                            meta.row_len = new_start + target_sec.len;
+                                            match in_produced {
+                                                true -> {
+                                                    mv.produced_section = next_sec_id;
+                                                },
+                                                false -> {
+                                                    mv.observation_tail_section = next_sec_id;
+                                                }
+                                            };
+                                            true
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_section_rows_slice(
+    rows: @[ValueRow],
+    start: u64,
+    len: u64,
+    slot_count: u64
+) -> u64
+    requires start <= rows.length && len <= rows.length - start && slot_count > 0u64
+    ensures result < slot_count
+{
+    let h: u64 = hash_loop(rows, start, len, 0u64, len *% 0x9E37_79B9_7F4A_7C15u64);
+    let folded: u64 = h ^ (h >> 29u64) ^ (h >> 17u64);
+    folded % slot_count
+
+    machine hash_loop(
+        rows: @[ValueRow],
+        start: u64,
+        len: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires start <= rows.length && len <= rows.length - start && idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> acc,
+            true -> {
+                let r: ValueRow = rows[start + idx];
+                let packed: u64 = ((r.scalar_type_tag as u64) << 40u64) | ((r.origin_kind as u64) << 32u64) | (r.origin_payload as u64);
+                let next_acc: u64 = (acc ^ (packed *% 0xBF58_476D_1CE4_E5B9u64)) *% 0x94D0_49BB_1331_11EBu64;
+                hash_loop(rows, start, len, idx + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+machine mv_next_slot(
+    slot_index: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_index < slot_count
+    ensures result < slot_count
+{
+    match slot_index + 1u64 < slot_count {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine sections_equal_slices(
+    rows: @[ValueRow],
+    a: ValueSectionHeader,
+    b: ValueSectionHeader
+) -> bool {
+    match a.len == b.len && a.start <= rows.length && a.len <= rows.length - a.start && b.start <= rows.length && b.len <= rows.length - b.start {
+        false -> false,
+        true -> cmp_loop(rows, a.start, b.start, a.len, 0u64)
+    }
+
+    machine cmp_loop(
+        rows: @[ValueRow],
+        a_start: u64,
+        b_start: u64,
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires a_start <= rows.length && len <= rows.length - a_start && b_start <= rows.length && len <= rows.length - b_start && idx <= len
+        terminates by len - idx
+    {
+        match idx < len {
+            false -> true,
+            true ->
+                match value_row_equals(rows[a_start + idx], rows[b_start + idx]) {
+                    false -> false,
+                    true -> cmp_loop(rows, a_start, b_start, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine probe_intern_section_slot(
+    meta: @ValuePoolSliceMeta,
+    sections: @[ValueSectionHeader],
+    rows: @[ValueRow],
+    intern_slots: @[u64],
+    target_sec: ValueSectionHeader,
+    slot_index: u64,
+    steps_remaining: u64
+) -> u64
+    requires meta.section_count <= sections.length && meta.row_len <= rows.length && intern_slots.length > 0u64 && slot_index < intern_slots.length
+    ensures result <= intern_slots.length
+    terminates by steps_remaining
+{
+    match steps_remaining == 0u64 {
+        true -> intern_slots.length,
+        false -> {
+            let cand: u64 = intern_slots[slot_index];
+            match cand == 0u64 {
+                true -> slot_index,
+                false -> {
+                    let is_match: bool = match cand < meta.section_count {
+                        true -> sections_equal_slices(rows, sections[cand], target_sec),
+                        false -> false
+                    };
+                    match is_match {
+                        true -> slot_index,
+                        false ->
+                            probe_intern_section_slot(
+                                meta,
+                                sections,
+                                rows,
+                                intern_slots,
+                                target_sec,
+                                mv_next_slot(slot_index, intern_slots.length),
+                                steps_remaining - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine share_one_section_slices(
+    meta: @mutable ValuePoolSliceMeta,
+    sections: @mutable [ValueSectionHeader],
+    rows: @[ValueRow],
+    intern_slots: @mutable [u64],
+    sec_id: u64
+) -> u64 {
+    match meta.section_count > sections.length || meta.row_len > rows.length || sec_id >= meta.section_count {
+        true -> MV_EMPTY_SECTION_ID,
+        false -> {
+            let target_sec: ValueSectionHeader = sections[sec_id];
+            match target_sec.len > 0u64 && target_sec.start <= rows.length && target_sec.len <= rows.length - target_sec.start {
+                false -> MV_EMPTY_SECTION_ID,
+                true ->
+                    match intern_slots.length == 0u64 {
+                        true -> sec_id,
+                        false -> {
+                            let start_slot: u64 = hash_section_rows_slice(rows, target_sec.start, target_sec.len, intern_slots.length);
+                            let slot_idx: u64 = probe_intern_section_slot(
+                                meta,
+                                @sections[..],
+                                rows,
+                                @intern_slots[..],
+                                target_sec,
+                                start_slot,
+                                intern_slots.length
+                            );
+                            match slot_idx < intern_slots.length {
+                                false -> sec_id,
+                                true -> {
+                                    let existing: u64 = intern_slots[slot_idx];
+                                    match existing > 0u64 && existing < meta.section_count {
+                                        true -> {
+                                            sections[existing].ref_count = sections[existing].ref_count +% 1u32;
+                                            existing
+                                        },
+                                        false ->
+                                            match existing == 0u64 {
+                                                true -> {
+                                                    intern_slots[slot_idx] = sec_id;
+                                                    meta.interned_count = meta.interned_count +% 1u64;
+                                                    sections[sec_id].ref_count = sections[sec_id].ref_count +% 1u32;
+                                                    sec_id
+                                                },
+                                                false -> sec_id
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine mv_share_slices(
+    meta: @mutable ValuePoolSliceMeta,
+    sections: @mutable [ValueSectionHeader],
+    rows: @[ValueRow],
+    intern_slots: @mutable [u64],
+    mv: @mutable MachineValues
+) {
+    mv.produced_section = share_one_section_slices(meta, sections, rows, intern_slots, mv.produced_section);
+    mv.observation_tail_section = share_one_section_slices(meta, sections, rows, intern_slots, mv.observation_tail_section);
 }
