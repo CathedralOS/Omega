@@ -214,46 +214,94 @@ impl<V: Copy> TrackedVregMap<V> {
     }
 }
 
-/// Compact sorted deduplicated set of `VirtualRegisterId`s (deterministic order, zero tree nodes).
+const SMALL_VREG_INLINE_CAP: usize = 8;
+
+/// Compact sorted deduplicated set of `VirtualRegisterId`s with inline storage
+/// for up to 8 elements (zero heap allocations for all normal if-convert arms).
 struct SmallVregSet {
-    items: Vec<VirtualRegisterId>,
+    inline: [VirtualRegisterId; SMALL_VREG_INLINE_CAP],
+    inline_len: u8,
+    overflow: Vec<VirtualRegisterId>,
 }
 
 impl SmallVregSet {
     #[inline]
     fn new() -> Self {
-        Self { items: Vec::new() }
+        Self {
+            inline: [VirtualRegisterId(0); SMALL_VREG_INLINE_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[VirtualRegisterId] {
+        if !self.overflow.is_empty() {
+            &self.overflow
+        } else {
+            &self.inline[..self.inline_len as usize]
+        }
     }
 
     #[inline]
     fn len(&self) -> usize {
-        self.items.len()
+        self.as_slice().len()
     }
 
     #[inline]
     fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.overflow.is_empty() && self.inline_len == 0
     }
 
     #[inline]
     fn insert(&mut self, v: VirtualRegisterId) {
-        if self.items.last().is_none_or(|last| *last < v) {
-            self.items.push(v);
+        if !self.overflow.is_empty() {
+            if self.overflow.last().is_none_or(|last| *last < v) {
+                self.overflow.push(v);
+                return;
+            }
+            if let Err(pos) = self.overflow.binary_search(&v) {
+                self.overflow.insert(pos, v);
+            }
             return;
         }
-        if let Err(pos) = self.items.binary_search(&v) {
-            self.items.insert(pos, v);
+        let len = self.inline_len as usize;
+        if len == 0 || self.inline[len - 1] < v {
+            if len < SMALL_VREG_INLINE_CAP {
+                self.inline[len] = v;
+                self.inline_len = (len + 1) as u8;
+            } else {
+                self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
+                self.overflow.extend_from_slice(&self.inline);
+                self.overflow.push(v);
+                self.inline_len = 0;
+            }
+            return;
+        }
+        let Err(pos) = self.inline[..len].binary_search(&v) else {
+            return;
+        };
+        if len < SMALL_VREG_INLINE_CAP {
+            self.inline.copy_within(pos..len, pos + 1);
+            self.inline[pos] = v;
+            self.inline_len = (len + 1) as u8;
+        } else {
+            self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
+            self.overflow.extend_from_slice(&self.inline[..pos]);
+            self.overflow.push(v);
+            self.overflow.extend_from_slice(&self.inline[pos..]);
+            self.inline_len = 0;
         }
     }
 
     #[inline]
     fn contains(&self, v: &VirtualRegisterId) -> bool {
-        self.items.binary_search(v).is_ok()
+        self.as_slice().binary_search(v).is_ok()
     }
 
     #[inline]
     fn iter(&self) -> std::slice::Iter<'_, VirtualRegisterId> {
-        self.items.iter()
+        self.as_slice().iter()
     }
 
     fn extend(&mut self, iter: impl IntoIterator<Item = VirtualRegisterId>) {
@@ -262,17 +310,28 @@ impl SmallVregSet {
         }
     }
 
-    fn symmetric_difference(&self, other: &Self) -> Vec<VirtualRegisterId> {
-        let mut out = Vec::new();
+    /// Returns true if every register in the symmetric difference of `self` and `other`
+    /// satisfies `predicate` (zero allocations).
+    fn all_symmetric_difference(
+        &self,
+        other: &Self,
+        mut predicate: impl FnMut(VirtualRegisterId) -> bool,
+    ) -> bool {
+        let a = self.as_slice();
+        let b = other.as_slice();
         let (mut i, mut j) = (0, 0);
-        while i < self.items.len() && j < other.items.len() {
-            match self.items[i].cmp(&other.items[j]) {
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
                 std::cmp::Ordering::Less => {
-                    out.push(self.items[i]);
+                    if !predicate(a[i]) {
+                        return false;
+                    }
                     i += 1;
                 }
                 std::cmp::Ordering::Greater => {
-                    out.push(other.items[j]);
+                    if !predicate(b[j]) {
+                        return false;
+                    }
                     j += 1;
                 }
                 std::cmp::Ordering::Equal => {
@@ -281,18 +340,13 @@ impl SmallVregSet {
                 }
             }
         }
-        out.extend_from_slice(&self.items[i..]);
-        out.extend_from_slice(&other.items[j..]);
-        out
+        a[i..].iter().chain(&b[j..]).all(|&v| predicate(v))
     }
-}
 
-impl IntoIterator for SmallVregSet {
-    type Item = VirtualRegisterId;
-    type IntoIter = std::vec::IntoIter<VirtualRegisterId>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.items.into_iter()
+    /// Returns true when the symmetric difference of `self` and `other` is non-empty.
+    #[inline]
+    fn has_symmetric_difference(&self, other: &Self) -> bool {
+        self.as_slice() != other.as_slice()
     }
 }
 
@@ -301,7 +355,62 @@ impl<'a> IntoIterator for &'a SmallVregSet {
     type IntoIter = std::slice::Iter<'a, VirtualRegisterId>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.items.iter()
+        self.iter()
+    }
+}
+
+/// Compact inline map for arm-local shared multi-def register remaps.
+/// Avoids allocating an `O(max_vreg_id)` stamp table for `<= MAX_SELECTS_PER_DIAMOND` entries.
+struct SmallVregRemap {
+    inline: [(VirtualRegisterId, VirtualRegisterId); SMALL_VREG_INLINE_CAP],
+    inline_len: u8,
+    overflow: Vec<(VirtualRegisterId, VirtualRegisterId)>,
+}
+
+impl SmallVregRemap {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [(VirtualRegisterId(0), VirtualRegisterId(0)); SMALL_VREG_INLINE_CAP],
+            inline_len: 0,
+            overflow: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, key: VirtualRegisterId) -> Option<VirtualRegisterId> {
+        let entries = if !self.overflow.is_empty() {
+            &self.overflow[..]
+        } else {
+            &self.inline[..self.inline_len as usize]
+        };
+        entries.iter().find_map(|&(k, v)| (k == key).then_some(v))
+    }
+
+    #[inline]
+    fn insert(&mut self, key: VirtualRegisterId, value: VirtualRegisterId) {
+        if !self.overflow.is_empty() {
+            if let Some((_, existing)) = self.overflow.iter_mut().find(|(k, _)| *k == key) {
+                *existing = value;
+            } else {
+                self.overflow.push((key, value));
+            }
+            return;
+        }
+        let len = self.inline_len as usize;
+        if let Some((_, existing)) = self.inline[..len].iter_mut().find(|(k, _)| *k == key) {
+            *existing = value;
+            return;
+        }
+        if len < SMALL_VREG_INLINE_CAP {
+            self.inline[len] = (key, value);
+            self.inline_len = (len + 1) as u8;
+        } else {
+            self.overflow.reserve(SMALL_VREG_INLINE_CAP * 2);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push((key, value));
+            self.inline_len = 0;
+        }
     }
 }
 
@@ -762,11 +871,11 @@ fn arm_instructions_are_safe(
     )
 }
 
-fn collect_arm_mdefs(
+fn collect_arm_mdefs_into(
     insts: &[SelectedInstruction],
     multi_def_vregs: &DenseIdSet<VirtualRegisterId>,
-) -> SmallVregSet {
-    let mut out = SmallVregSet::new();
+    out: &mut SmallVregSet,
+) {
     for inst in insts {
         for op in &inst.operands {
             if op.access == RegisterOperandAccess::Def
@@ -776,7 +885,18 @@ fn collect_arm_mdefs(
             }
         }
     }
-    out
+}
+
+fn arm_has_mdef(
+    insts: &[SelectedInstruction],
+    multi_def_vregs: &DenseIdSet<VirtualRegisterId>,
+) -> bool {
+    insts.iter().any(|inst| {
+        inst.operands.iter().any(|op| {
+            op.access == RegisterOperandAccess::Def
+                && multi_def_vregs.contains(&op.virtual_register)
+        })
+    })
 }
 
 pub(super) fn origin_instruction(origin: VirtualRegisterOrigin) -> Option<SelectedInstructionId> {
@@ -905,18 +1025,18 @@ fn lower_arm_shared_defs(
     new_vregs: &mut Vec<VirtualRegister>,
     elided_inst_ids: &mut Vec<SelectedInstructionId>,
     merged_prov: &mut SelectedInstructionProvenance,
-) -> (
-    Vec<SelectedInstruction>,
-    DenseIdMap<VirtualRegisterId, VirtualRegisterId>,
-) {
-    let mut remap = DenseIdMap::new();
+) -> (Vec<SelectedInstruction>, SmallVregRemap) {
+    let mut remap = SmallVregRemap::new();
+    if shared_mdefs.is_empty() {
+        return (insts, remap);
+    }
     let mut out = Vec::with_capacity(insts.len());
 
     for mut inst in insts {
         // Rewrite Uses through the arm's current local remap.
         for op in &mut inst.operands {
             if op.access == RegisterOperandAccess::Use
-                && let Some(&mapped) = remap.get(&op.virtual_register)
+                && let Some(mapped) = remap.get(op.virtual_register)
             {
                 op.virtual_register = mapped;
             }
@@ -1847,9 +1967,10 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
             // Require single-def SSA inside return arms so no live multi-def
             // register or VirtualRegisterOrigin can be disturbed.
-            let any_mdef = full_then.iter().chain(full_else.iter()).any(|&idx| {
-                !collect_arm_mdefs(&function.blocks[idx].instructions, &multi_def_vregs).is_empty()
-            });
+            let any_mdef = full_then
+                .iter()
+                .chain(full_else.iter())
+                .any(|&idx| arm_has_mdef(&function.blocks[idx].instructions, &multi_def_vregs));
             if any_mdef {
                 continue;
             }
@@ -2311,17 +2432,16 @@ pub(super) fn if_convert_diamonds_with_ranges(
         // Check shared multi-def destinations across the two arms.
         let mut then_mdefs = SmallVregSet::new();
         for &idx in &then_blocks {
-            then_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
+            collect_arm_mdefs_into(arm_slice(idx), &multi_def_vregs, &mut then_mdefs);
         }
         let mut else_mdefs = SmallVregSet::new();
         for &idx in &else_blocks {
-            else_mdefs.extend(collect_arm_mdefs(arm_slice(idx), &multi_def_vregs));
+            collect_arm_mdefs_into(arm_slice(idx), &multi_def_vregs, &mut else_mdefs);
         }
         let mut shared_mdefs = SmallVregSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
         shared_mdefs.extend(else_mdefs.iter().copied());
-        let asymmetric_mdefs = then_mdefs.symmetric_difference(&else_mdefs);
-        if !asymmetric_mdefs.is_empty() {
+        if then_mdefs.has_symmetric_difference(&else_mdefs) {
             // Any multi-def written by only one arm must already be live before
             // the branch at `header_idx` so its pre-branch value is guaranteed
             // defined for the other path.
@@ -2347,9 +2467,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
                     }
                 }
             }
-            if !asymmetric_mdefs
-                .iter()
-                .all(|v| live_before_branch.contains(v))
+            if !then_mdefs
+                .all_symmetric_difference(&else_mdefs, |v| live_before_branch.contains(&v))
             {
                 continue;
             }
@@ -2419,29 +2538,44 @@ pub(super) fn if_convert_diamonds_with_ranges(
         // Preserve logical work settlements soundly: both paths must settle the
         // exact same total work units, and we carry one path's settlements onto
         // the replacement `Jump` to `Join`.
-        let collect_path_work = |branch_edge: &selected_instructions::SelectedSuccessor,
-                                 arm_blocks: &[usize]| {
-            let mut work = branch_edge.work.clone();
+        let path_work_summary = |branch_edge: &selected_instructions::SelectedSuccessor,
+                                 arm_blocks: &[usize]|
+         -> (u64, bool) {
+            let mut units = work_units(&branch_edge.work);
+            let mut has_any = !branch_edge.work.is_empty();
             for &idx in arm_blocks {
+                if let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
+                {
+                    units += work_units(&successor.work);
+                    has_any |= !successor.work.is_empty();
+                }
+            }
+            (units, has_any)
+        };
+        let (then_work_units, then_has_work) = path_work_summary(taken, &then_blocks);
+        let (else_work_units, _) = path_work_summary(fallthrough, &else_blocks);
+        if then_work_units != else_work_units
+            || (matches!(
+                join_role,
+                SelectedSuccessorRole::OperationContinuation { .. }
+            ) && then_has_work)
+        {
+            continue;
+        }
+
+        // All checks passed! Perform the rewrite.
+        let then_path_work = if then_has_work {
+            let mut work = taken.work.clone();
+            for &idx in &then_blocks {
                 if let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
                 {
                     work.extend(successor.work.iter().cloned());
                 }
             }
             work
+        } else {
+            Vec::new()
         };
-        let then_path_work = collect_path_work(taken, &then_blocks);
-        let else_path_work = collect_path_work(fallthrough, &else_blocks);
-        if work_units(&then_path_work) != work_units(&else_path_work)
-            || (matches!(
-                join_role,
-                SelectedSuccessorRole::OperationContinuation { .. }
-            ) && !then_path_work.is_empty())
-        {
-            continue;
-        }
-
-        // All checks passed! Perform the rewrite.
         // The header had a `ConditionalBranch`, so its origin is `Source`, `CaseDispatch`, or
         // `Operation` (never `EdgeTransfer`). `join_role` is `Semantic` for `Source`/`EdgeTransfer`
         // joins and `OperationContinuation { operation }` for `Operation` joins, matching
@@ -2507,8 +2641,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
         // 1. Emit `SelectI64` for shared multi-def destinations (writing directly to `dst`).
         for &dst in &shared_mdefs {
-            let true_arg = then_remap.get(&dst).copied().unwrap_or(dst);
-            let false_arg = else_remap.get(&dst).copied().unwrap_or(dst);
+            let true_arg = then_remap.get(dst).unwrap_or(dst);
+            let false_arg = else_remap.get(dst).unwrap_or(dst);
             if true_arg == false_arg {
                 // Both arms produce the identical value; if it's already in `dst`, nothing to do.
                 if true_arg != dst {
@@ -2592,14 +2726,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
         // 2. Emit `SelectI64` for join-edge `BlockParameter` bindings.
         for (bi, param, raw_true_arg, raw_false_arg, scalar_type) in binding_selects {
-            let true_arg = then_remap
-                .get(&raw_true_arg)
-                .copied()
-                .unwrap_or(raw_true_arg);
-            let false_arg = else_remap
-                .get(&raw_false_arg)
-                .copied()
-                .unwrap_or(raw_false_arg);
+            let true_arg = then_remap.get(raw_true_arg).unwrap_or(raw_true_arg);
+            let false_arg = else_remap.get(raw_false_arg).unwrap_or(raw_false_arg);
             if true_arg == false_arg {
                 let existing_sv = function
                     .virtual_registers
@@ -2757,8 +2885,8 @@ pub(super) fn if_convert_diamonds_with_ranges(
         {
             let raw_t = then_store.operands[0].virtual_register;
             let raw_e = else_store.operands[0].virtual_register;
-            let true_arg = then_remap.get(&raw_t).copied().unwrap_or(raw_t);
-            let false_arg = else_remap.get(&raw_e).copied().unwrap_or(raw_e);
+            let true_arg = then_remap.get(raw_t).unwrap_or(raw_t);
+            let false_arg = else_remap.get(raw_e).unwrap_or(raw_e);
             let const_slices = [
                 moved_then.as_slice(),
                 moved_else.as_slice(),
@@ -3282,5 +3410,88 @@ mod subst_target_set_tests {
             u32::MAX - 2,
             4,
         ));
+    }
+
+    #[test]
+    fn small_vreg_set_inline_overflow_and_symmetric_difference() {
+        let mut a = SmallVregSet::new();
+        let mut b = SmallVregSet::new();
+        for id in [7u32, 2, 5, 2, 9] {
+            a.insert(VirtualRegisterId(id));
+        }
+        assert!(a.overflow.is_empty());
+        assert_eq!(
+            a.as_slice(),
+            &[
+                VirtualRegisterId(2),
+                VirtualRegisterId(5),
+                VirtualRegisterId(7),
+                VirtualRegisterId(9),
+            ]
+        );
+        for id in [9u32, 5, 2, 7] {
+            b.insert(VirtualRegisterId(id));
+        }
+        assert!(!a.has_symmetric_difference(&b));
+        assert!(a.all_symmetric_difference(&b, |_| false));
+
+        // Spill past SMALL_VREG_INLINE_CAP (8) while inserting out of order and with duplicates.
+        for id in [100u32, 50, 1, 80, 60, 40, 30, 50, 20] {
+            a.insert(VirtualRegisterId(id));
+        }
+        assert!(!a.overflow.is_empty());
+        assert_eq!(a.len(), 12);
+        assert!(a.as_slice().windows(2).all(|w| w[0] < w[1]));
+        assert!(a.contains(&VirtualRegisterId(1)));
+        assert!(a.contains(&VirtualRegisterId(100)));
+        assert!(!a.contains(&VirtualRegisterId(99)));
+
+        // Symmetric difference against b = {2, 5, 7, 9} is {1, 20, 30, 40, 50, 60, 80, 100}.
+        assert!(a.has_symmetric_difference(&b));
+        let mut seen = Vec::new();
+        assert!(a.all_symmetric_difference(&b, |v| {
+            seen.push(v.0);
+            true
+        }));
+        assert_eq!(seen, vec![1, 20, 30, 40, 50, 60, 80, 100]);
+        assert!(!a.all_symmetric_difference(&b, |v| v.0 != 60));
+    }
+
+    #[test]
+    fn small_vreg_remap_inline_overwrite_and_overflow() {
+        let mut remap = SmallVregRemap::new();
+        remap.insert(VirtualRegisterId(1000), VirtualRegisterId(2000));
+        remap.insert(VirtualRegisterId(1001), VirtualRegisterId(2001));
+        remap.insert(VirtualRegisterId(1000), VirtualRegisterId(3000));
+        assert!(remap.overflow.is_empty());
+        assert_eq!(
+            remap.get(VirtualRegisterId(1000)),
+            Some(VirtualRegisterId(3000))
+        );
+        assert_eq!(
+            remap.get(VirtualRegisterId(1001)),
+            Some(VirtualRegisterId(2001))
+        );
+        assert_eq!(remap.get(VirtualRegisterId(999)), None);
+
+        // Spill past inline capacity (8) and verify lookup + overwrite in overflow mode.
+        for i in 2u32..12u32 {
+            remap.insert(VirtualRegisterId(1000 + i), VirtualRegisterId(2000 + i));
+        }
+        assert!(!remap.overflow.is_empty());
+        remap.insert(VirtualRegisterId(1011), VirtualRegisterId(9999));
+        assert_eq!(
+            remap.get(VirtualRegisterId(1000)),
+            Some(VirtualRegisterId(3000))
+        );
+        assert_eq!(
+            remap.get(VirtualRegisterId(1010)),
+            Some(VirtualRegisterId(2010))
+        );
+        assert_eq!(
+            remap.get(VirtualRegisterId(1011)),
+            Some(VirtualRegisterId(9999))
+        );
+        assert_eq!(remap.get(VirtualRegisterId(5555)), None);
     }
 }
