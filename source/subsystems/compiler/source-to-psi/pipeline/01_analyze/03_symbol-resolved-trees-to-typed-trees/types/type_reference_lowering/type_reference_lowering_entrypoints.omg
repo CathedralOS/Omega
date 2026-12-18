@@ -39,10 +39,37 @@ public machine trl_resolve_arithmetic_result_carrier_into(
 public machine trl_plan_domain_index_normalization(
     indices: @[|can|::IndexSlot],
     has_carrier_binding: bool
-) -> |can|::DomainNormalizationPlan
-    requires indices.length <= 4096u64
-{
+) -> |can|::DomainNormalizationPlan {
     |can|::plan_domain_index_normalization(indices, has_carrier_binding)
+}
+
+public machine trl_plan_arity_mismatch_demand(
+    arguments: @[|can|::IndexSlot],
+    frontier: u32
+) -> |can|::ArityMismatchDemandPlan {
+    |can|::plan_arity_mismatch_demand(arguments, frontier)
+}
+
+public machine trl_dedup_deferred_holders(
+    raw_holders: @[u32],
+    unique_out: @mutable [u32]
+) -> |can|::HolderDedupSummary
+    requires raw_holders.length <= unique_out.length
+{
+    |can|::dedup_deferred_holders(raw_holders, unique_out)
+}
+
+public machine trl_classify_application_arg_storage(
+    source_kind: u8
+) -> u8 {
+    |can|::classify_application_arg_storage(source_kind)
+}
+
+public machine trl_should_enter_const_arg_normalization_loop(
+    param_is_const_or_value: @[bool],
+    arg_count: u64
+) -> bool {
+    |can|::should_enter_const_arg_normalization_loop(param_is_const_or_value, arg_count)
 }
 
 // 4. const_arguments.omg

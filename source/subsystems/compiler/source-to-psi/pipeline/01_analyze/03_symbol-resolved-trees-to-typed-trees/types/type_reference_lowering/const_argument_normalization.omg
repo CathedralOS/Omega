@@ -41,14 +41,13 @@ machine count_needing_admission(
     cursor: u64,
     acc: u64
 ) -> u64
-    requires indices.length <= 4096u64
     requires cursor <= indices.length
     requires acc <= cursor
     terminates by indices.length - cursor
 {
-    transition cursor == indices.length {
-        true -> acc,
-        false -> {
+    transition cursor < indices.length {
+        false -> acc,
+        true -> {
             let next_acc: u64 = match indices[cursor].needs_admission {
                 true -> acc + 1u64,
                 false -> acc
@@ -67,9 +66,7 @@ machine count_needing_admission(
 public machine plan_domain_index_normalization(
     indices: @[IndexSlot],
     has_carrier_binding: bool
-) -> DomainNormalizationPlan
-    requires indices.length <= 4096u64
-{
+) -> DomainNormalizationPlan {
     transition indices.length == 0u64 {
         true -> DomainNormalizationPlan {
                 strategy: DOMAIN_NORM_EMPTY_FAST_PATH,
@@ -116,14 +113,13 @@ machine count_frontier_demanded(
     cursor: u64,
     acc: u64
 ) -> u64
-    requires arguments.length <= 4096u64
     requires cursor <= arguments.length
     requires acc <= cursor
     terminates by arguments.length - cursor
 {
-    transition cursor == arguments.length {
-        true -> acc,
-        false -> {
+    transition cursor < arguments.length {
+        false -> acc,
+        true -> {
             let slot: IndexSlot = arguments[cursor];
             let demanded: bool = slot.arena_index > frontier && slot.needs_admission;
             let next_acc: u64 = match demanded {
@@ -140,9 +136,7 @@ machine count_frontier_demanded(
 public machine plan_arity_mismatch_demand(
     arguments: @[IndexSlot],
     frontier: u32
-) -> ArityMismatchDemandPlan
-    requires arguments.length <= 4096u64
-{
+) -> ArityMismatchDemandPlan {
     let count: u64 = count_frontier_demanded(arguments, frontier, 0u64, 0u64);
     ArityMismatchDemandPlan {
         action: match count > 0u64 {
@@ -159,7 +153,6 @@ machine check_sorted_valid_loop(
     has_prev: bool,
     prev: u32
 ) -> bool
-    requires raw_holders.length <= 4096u64
     requires cursor <= raw_holders.length
     terminates by raw_holders.length - cursor
 {
@@ -186,17 +179,15 @@ machine collect_valid_holders_loop(
     out: @mutable [u32],
     written_count: u64
 ) -> u64
-    requires raw_holders.length <= 4096u64
-    requires out.length <= 4096u64
     requires raw_holders.length <= out.length
     requires cursor <= raw_holders.length
     requires written_count <= cursor
     terminates by raw_holders.length - cursor
     ensures result <= out.length
 {
-    transition cursor == raw_holders.length {
-        true -> written_count,
-        false -> {
+    transition cursor < raw_holders.length {
+        false -> written_count,
+        true -> {
             let holder: u32 = raw_holders[cursor];
             transition holder == 0u32 {
                 true -> collect_valid_holders_loop(raw_holders, cursor + 1u64, out, written_count),
@@ -212,42 +203,39 @@ machine collect_valid_holders_loop(
 machine sift_down_holders(
     out: @mutable [u32],
     heap_length: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_length <= out.length
     requires root_index < heap_length
-    terminates by steps_remaining
+    terminates by heap_length - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_length && left_child < out.length {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - rem_after_left;
+            let largest_with_left: u64 = match out[root_index] < out[left_child] {
+                true -> left_child,
+                false -> root_index
+            };
+            let largest_index: u64 = match left_child + 1u64 < heap_length {
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_with_left: u64 = match out[root_index] < out[left_child] {
-                        true -> left_child,
-                        false -> root_index
-                    };
-                    let largest_index: u64 = match right_child < heap_length && right_child < out.length {
-                        true ->
-                            match out[largest_with_left] < out[right_child] {
-                                true -> right_child,
-                                false -> largest_with_left
-                            },
+                    match out[largest_with_left] < out[right_child] {
+                        true -> right_child,
                         false -> largest_with_left
-                    };
-                    match largest_index == root_index {
-                        true -> {},
-                        false -> {
-                            let saved_root: u32 = out[root_index];
-                            out[root_index] = out[largest_index];
-                            out[largest_index] = saved_root;
-                            sift_down_holders(out, heap_length, largest_index, steps_remaining - 1u64)
-                        }
                     }
+                },
+                false -> largest_with_left
+            };
+            transition largest_index > root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
+                false -> {},
+                true -> {
+                    let saved_root: u32 = out[root_index];
+                    out[root_index] = out[largest_index];
+                    out[largest_index] = saved_root;
+                    sift_down_holders(out, heap_length, largest_index)
                 }
             }
         }
@@ -267,7 +255,7 @@ machine build_holders_heap(
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_holders(out, heap_length, root_index, 64u64);
+            sift_down_holders(out, heap_length, root_index);
             build_holders_heap(out, heap_length, root_index)
         }
     }
@@ -287,7 +275,7 @@ machine extract_holders_heap(
             let top_holder: u32 = out[0u64];
             out[0u64] = out[last_index];
             out[last_index] = top_holder;
-            sift_down_holders(out, last_index, 0u64, 64u64);
+            sift_down_holders(out, last_index, 0u64);
             extract_holders_heap(out, last_index)
         }
     }
@@ -320,9 +308,9 @@ machine dedup_sorted_holders_loop(
     ensures result <= holder_count
     terminates by holder_count - read_index
 {
-    transition read_index >= holder_count {
-        true -> write_index,
-        false -> {
+    transition read_index < holder_count {
+        false -> write_index,
+        true -> {
             let candidate: u32 = out[read_index];
             let keep: bool = match write_index == 0u64 {
                 true -> true,
@@ -346,8 +334,6 @@ public machine dedup_deferred_holders(
     raw_holders: @[u32],
     unique_out: @mutable [u32]
 ) -> HolderDedupSummary
-    requires raw_holders.length <= 4096u64
-    requires unique_out.length <= 4096u64
     requires raw_holders.length <= unique_out.length
 {
     let already_sorted: bool = check_sorted_valid_loop(raw_holders, 0u64, false, 0u32);
