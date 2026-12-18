@@ -61,3 +61,29 @@ public machine boundary_custody_lower_abstract_operation_into(
 {
     |odl|::lower_abstract_operation_into(counts, homes, views, scalars, ops, spec, array_elem_resolved, array_elem_scalars)
 }
+
+public machine boundary_custody_paths_may_overlap_slices(
+    a: @[u64],
+    b: @[u64]
+) -> bool {
+    |bcw|::paths_may_overlap_slices(a, b)
+}
+
+public machine boundary_custody_row_site_establish_home_into(
+    counts: @mutable |odl|::RowSiteCounts,
+    homes: @mutable [|odl|::RowHomeEntry],
+    op_id: u64,
+    place: u64,
+    structural_type: u64
+) -> bool {
+    |odl|::row_site_establish_home_into(counts, homes, op_id, place, structural_type)
+}
+
+public machine boundary_custody_lower_packed_simd_operation_into(
+    counts: @mutable |odl|::RowSiteCounts,
+    homes: @mutable [|odl|::RowHomeEntry],
+    ops: @mutable [|odl|::EmittedTargetOp],
+    spec: @|odl|::PackedOpSpec
+) -> u8 {
+    |odl|::lower_packed_simd_operation_into(counts, homes, ops, spec)
+}
