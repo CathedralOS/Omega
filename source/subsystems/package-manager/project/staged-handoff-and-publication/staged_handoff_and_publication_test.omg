@@ -529,3 +529,125 @@ public machine test_checked_publication_and_workspace_check(
     let s4: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id(@mutable bufs.sorted_ids, 3u64, 20u64);
     require_true(s4.err == |hp|::ERR_DUPLICATE_WORKSPACE_ITEM && s4.new_len == 3u64);
 }
+
+machine insert_settled32(
+    settled: @mutable [|hp|::SettledSourceEntry],
+    cur_len: u64,
+    idx: u64
+) -> |hp|::RememberSettledResult
+    requires settled.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    ensures result.new_len <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            let entry: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
+                source_id: 100u64 + idx,
+                capture_digest: 5000u64 + idx,
+                source_inputs_hash: 6000u64 + idx,
+                product_and_obs_hash: 7000u64 + idx,
+                registration_count: 1u64,
+                handoff_mask: 1u64,
+                has_graph: false,
+                has_live_source: false
+            };
+            let res: |hp|::RememberSettledResult = |hp|::remember_settled_slice(settled, cur_len, entry);
+            match res.err == |hp|::STATUS_OK {
+                true -> insert_settled32(settled, res.new_len, idx + 1u64),
+                _ -> res
+            }
+        },
+        _ -> |hp|::RememberSettledResult { err: |hp|::STATUS_OK, index: 0u64, new_len: cur_len }
+    }
+}
+
+machine insert_ids32(
+    buf: @mutable [u64],
+    cur_len: u64,
+    idx: u64
+) -> |hp|::SortedInsertResult
+    requires buf.length == 32u64 && cur_len <= 32u64 && idx <= 32u64
+    ensures result.new_len <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            // First 16 ascending evens (0, 2, ..., 30) hit O(1) append; next 16 descending odds (31, 29, ..., 1) exercise binary search + shift.
+            let key: u64 = match idx < 16u64 {
+                true -> idx * 2u64,
+                _ -> (31u64 - (idx - 16u64) * 2u64)
+            };
+            let res: |hp|::SortedInsertResult = |hp|::insert_sorted_unique_id_slice(buf, cur_len, key);
+            match res.err == |hp|::STATUS_OK {
+                true -> insert_ids32(buf, res.new_len, idx + 1u64),
+                _ -> res
+            }
+        },
+        _ -> |hp|::SortedInsertResult { err: |hp|::STATUS_OK, new_len: cur_len }
+    }
+}
+
+machine verify_seq32(
+    buf: @[u64],
+    idx: u64
+) -> bool
+    requires buf.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true ->
+            match buf[idx] == idx {
+                true -> verify_seq32(buf, idx + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+public machine test_unbounded_settled_sources_and_sorted_unique_ids(
+    _bufs: @mutable HandoffTestBufs
+)
+    satisfies StagedHandoffAndPublicationTests::run
+    crashes? Trap
+{
+    // 1. 32 settled sources (> MAX_SETTLED = 16): insert, merge at index 31, and fail-closed negative twins.
+    mutable settled32: [|hp|::SettledSourceEntry; 32];
+    let fill_res: |hp|::RememberSettledResult = insert_settled32(@mutable settled32[..], 0u64, 0u64);
+    require_true(fill_res.err == |hp|::STATUS_OK && fill_res.new_len == 32u64);
+
+    // Compatible merge on full 32-slot table at index 31 succeeds without growing length.
+    let merge31: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
+        source_id: 131u64,
+        capture_digest: 5031u64,
+        source_inputs_hash: 6031u64,
+        product_and_obs_hash: 7031u64,
+        registration_count: 2u64,
+        handoff_mask: 4u64,
+        has_graph: true,
+        has_live_source: true
+    };
+    let m_ok: |hp|::RememberSettledResult = |hp|::remember_settled_slice(@mutable settled32[..], 32u64, merge31);
+    require_true(m_ok.err == |hp|::STATUS_OK && m_ok.index == 31u64 && m_ok.new_len == 32u64);
+    require_true(settled32[31u64].registration_count == 3u64 && settled32[31u64].handoff_mask == 5u64 && settled32[31u64].has_graph);
+
+    // Negative twin 1: mismatched capture digest at index 31 fails closed.
+    mutable bad_cap: |hp|::SettledSourceEntry = merge31;
+    bad_cap.capture_digest = 99999u64;
+    require_true(|hp|::remember_settled_slice(@mutable settled32[..], 32u64, bad_cap).err == |hp|::ERR_REUSED_CAPTURE_MISMATCH);
+
+    // Negative twin 2: 33rd distinct source on full 32-slot table fails closed with ERR_CAPACITY.
+    mutable extra_src: |hp|::SettledSourceEntry = merge31;
+    extra_src.source_id = 999u64;
+    require_true(|hp|::remember_settled_slice(@mutable settled32[..], 32u64, extra_src).err == |hp|::ERR_CAPACITY);
+
+    // 2. 32 sorted unique workspace IDs (> MAX_PREPARED = 16): ascending fast path + binary search + dedup/capacity twins.
+    mutable ids32: [u64; 32];
+    let id_res: |hp|::SortedInsertResult = insert_ids32(@mutable ids32[..], 0u64, 0u64);
+    require_true(id_res.err == |hp|::STATUS_OK && id_res.new_len == 32u64 && verify_seq32(@ids32[..], 0u64));
+
+    // Negative twin 1: duplicate interior key (17) fails closed with ERR_DUPLICATE_WORKSPACE_ITEM.
+    require_true(|hp|::insert_sorted_unique_id_slice(@mutable ids32[..], 32u64, 17u64).err == |hp|::ERR_DUPLICATE_WORKSPACE_ITEM);
+
+    // Negative twin 2: new key (99) past full 32-slot capacity fails closed with ERR_CAPACITY.
+    require_true(|hp|::insert_sorted_unique_id_slice(@mutable ids32[..], 32u64, 99u64).err == |hp|::ERR_CAPACITY);
+}
