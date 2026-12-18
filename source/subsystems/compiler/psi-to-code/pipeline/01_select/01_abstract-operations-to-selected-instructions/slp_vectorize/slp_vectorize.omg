@@ -7,6 +7,12 @@ public const XOR: u8 = 5u8;
 public const FLOAT_ADD: u8 = 6u8;
 public const FLOAT_SUB: u8 = 7u8;
 public const FLOAT_MUL: u8 = 8u8;
+public const STORE: u8 = 9u8;
+public const FLOAT_BITS_BRIDGE: u8 = 10u8;
+public const AND: u8 = 11u8;
+public const OR: u8 = 12u8;
+public const BYTE_EXTEND_BRIDGE: u8 = 13u8;
+public const HALF_EXTEND_BRIDGE: u8 = 14u8;
 
 public data TreeNode [copy] {
     op: u8;
@@ -27,7 +33,52 @@ public machine encodable_offset(
 machine commutative(
     op: u8
 ) -> bool {
-    op == ADD || op == MUL || op == XOR
+    op == ADD || op == MUL || op == XOR || op == AND || op == OR
+}
+
+machine is_binary_op(
+    op: u8
+) -> bool {
+    (op >= ADD && op <= FLOAT_MUL) || op == AND || op == OR
+}
+
+machine is_bridge_op(
+    op: u8
+) -> bool {
+    op == FLOAT_BITS_BRIDGE || op == BYTE_EXTEND_BRIDGE || op == HALF_EXTEND_BRIDGE
+}
+
+machine bridge_matches_width(
+    op: u8,
+    width: u32
+) -> bool {
+    (op == BYTE_EXTEND_BRIDGE && width == 1u32) || (op == HALF_EXTEND_BRIDGE && width == 2u32) || (op == FLOAT_BITS_BRIDGE && width == 4u32)
+}
+
+const MATCH_ENTER: u8 = 0u8;
+const MATCH_WAIT_DIRECT_LEFT: u8 = 1u8;
+const MATCH_WAIT_DIRECT_RIGHT: u8 = 2u8;
+const MATCH_WAIT_SWAP_LEFT: u8 = 3u8;
+const MATCH_WAIT_SWAP_RIGHT: u8 = 4u8;
+
+data MatchFrame [copy] {
+    first: u64;
+    lane: u64;
+    state: u8;
+}
+
+machine strip_bridges(
+    nodes: @[TreeNode],
+    id: u64
+) -> u64
+    requires id < nodes.length
+    terminates by id
+{
+    let node: TreeNode = nodes[id];
+    transition is_bridge_op(node.op) && node.left < id {
+        true -> strip_bridges(nodes, node.left),
+        _ -> id
+    }
 }
 
 // Trees are postorder tables. Requiring children to precede parents rejects cycles.
@@ -37,106 +88,113 @@ public machine matches_lane(
     lane: u64,
     displacement: u32
 ) -> bool {
-    transition first >= nodes.length || lane >= nodes.length || nodes.length > 128u64 {
+    transition first >= nodes.length || lane >= nodes.length {
         true -> false,
         _ -> {
-            mutable table: [bool; 16384];
-            fill_matches(nodes, first, lane, displacement, @mutable table[..], 0u64)
+            mutable stack: [MatchFrame; 24];
+            stack[0u64] = MatchFrame { first: first, lane: lane, state: MATCH_ENTER };
+            match_stack(nodes, displacement, @mutable stack[..], 1u64, false, false, 4096u64)
         }
     }
 }
 
-machine pair_index(
-    a: u64,
-    b: u64
-) -> u64 {
-    (a *% 128u64) +% b
-}
-
-machine read_match(
-    table: @[bool],
-    a: u64,
-    b: u64
-) -> bool {
-    let index: u64 = pair_index(a, b);
-    match index < table.length {
-        true -> table[index],
-        _ -> false
-    }
-}
-
-machine match_pair(
+machine match_stack(
     nodes: @[TreeNode],
-    table: @[bool],
-    first: u64,
-    lane: u64,
-    displacement: u32
-) -> bool
-    requires first < nodes.length, lane < nodes.length
-{
-    let a: TreeNode = nodes[first];
-    let b: TreeNode = nodes[lane];
-    transition {
-        a.op == FLOAT_BITS_BRIDGE && a.left < first -> read_match(table, a.left, lane),
-        b.op == FLOAT_BITS_BRIDGE && b.left < lane -> read_match(table, first, b.left),
-        a.op != b.op -> false,
-        a.op == LOAD -> (a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64)),
-        a.op < ADD || a.op > FLOAT_MUL || a.left >= first || a.right >= first || b.left >= lane || b.right >= lane -> false,
-        _ ->
-            ((read_match(table, a.left, b.left) && read_match(table, a.right, b.right)) || (commutative(a.op) && read_match(table, a.left, b.right)
-                && read_match(table, a.right, b.left)))
-    }
-}
-
-data MatchRowResult [copy] {
-    ok: bool;
-    last: bool;
-}
-
-machine fill_matches_row(
-    nodes: @[TreeNode],
-    lane: u64,
     displacement: u32,
-    table: @mutable [bool],
-    i: u64,
-    j: u64
-) -> MatchRowResult
-    requires i < nodes.length, j <= nodes.length
-    terminates by nodes.length - j
+    stack: @mutable [MatchFrame],
+    size: u64,
+    returning: bool,
+    last_result: bool,
+    steps: u64
+) -> bool
+    terminates by steps
 {
-    let index: u64 = pair_index(i, j);
     transition {
-        j >= nodes.length || index >= table.length -> MatchRowResult { ok: false, last: false },
-        _ -> {
-            let matched: bool = match_pair(nodes, table, i, j, displacement);
-            table[index] = matched;
-            transition j == lane {
-                true -> MatchRowResult { ok: true, last: matched },
-                _ -> fill_matches_row(nodes, lane, displacement, table, i, j + 1u64)
+        returning && size == 0u64 -> last_result,
+        steps == 0u64 || size == 0u64 || size > stack.length -> false,
+        returning -> {
+            let at: u64 = size - 1u64;
+            let frame: MatchFrame = stack[at];
+            let f: u64 = frame.first;
+            let l: u64 = frame.lane;
+            transition f < nodes.length && l < nodes.length {
+                false -> false,
+                true -> {
+                    let a: TreeNode = nodes[f];
+                    let b: TreeNode = nodes[l];
+                    transition {
+                        frame.state == MATCH_WAIT_DIRECT_LEFT -> {
+                            transition {
+                                last_result && size < stack.length -> {
+                                    stack[at].state = MATCH_WAIT_DIRECT_RIGHT;
+                                    stack[size] = MatchFrame { first: a.right, lane: b.right, state: MATCH_ENTER };
+                                    match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
+                                },
+                                !last_result && commutative(a.op) && size < stack.length -> {
+                                    stack[at].state = MATCH_WAIT_SWAP_LEFT;
+                                    stack[size] = MatchFrame { first: a.left, lane: b.right, state: MATCH_ENTER };
+                                    match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
+                                },
+                                _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
+                            }
+                        },
+                        frame.state == MATCH_WAIT_DIRECT_RIGHT -> {
+                            transition {
+                                last_result -> match_stack(nodes, displacement, stack, at, true, true, steps - 1u64),
+                                commutative(a.op) && size < stack.length -> {
+                                    stack[at].state = MATCH_WAIT_SWAP_LEFT;
+                                    stack[size] = MatchFrame { first: a.left, lane: b.right, state: MATCH_ENTER };
+                                    match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
+                                },
+                                _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
+                            }
+                        },
+                        frame.state == MATCH_WAIT_SWAP_LEFT -> {
+                            transition last_result && size < stack.length {
+                                true -> {
+                                    stack[at].state = MATCH_WAIT_SWAP_RIGHT;
+                                    stack[size] = MatchFrame { first: a.right, lane: b.left, state: MATCH_ENTER };
+                                    match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
+                                },
+                                _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
+                            }
+                        },
+                        _ -> match_stack(nodes, displacement, stack, at, true, last_result, steps - 1u64)
+                    }
+                }
             }
-        }
-    }
-}
-
-machine fill_matches(
-    nodes: @[TreeNode],
-    first: u64,
-    lane: u64,
-    displacement: u32,
-    table: @mutable [bool],
-    i: u64
-) -> bool
-    requires i <= nodes.length
-    terminates by nodes.length - i
-{
-    transition i >= nodes.length {
-        true -> false,
+        },
         _ -> {
-            let row: MatchRowResult = fill_matches_row(nodes, lane, displacement, table, i, 0u64);
-            transition {
-                !row.ok -> false,
-                i == first -> row.last,
-                _ -> fill_matches(nodes, first, lane, displacement, table, i + 1u64)
+            let at: u64 = size - 1u64;
+            let frame: MatchFrame = stack[at];
+            let f: u64 = frame.first;
+            let l: u64 = frame.lane;
+            transition f < nodes.length && l < nodes.length {
+                false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
+                true -> {
+                    let a_id: u64 = strip_bridges(nodes, f);
+                    let b_id: u64 = strip_bridges(nodes, l);
+                    transition a_id < nodes.length && b_id < nodes.length {
+                        false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
+                        true -> {
+                            let a: TreeNode = nodes[a_id];
+                            let b: TreeNode = nodes[b_id];
+                            transition {
+                                a.op != b.op -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
+                                a.op == LOAD -> {
+                                    let load_ok: bool = a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64);
+                                    match_stack(nodes, displacement, stack, at, true, load_ok, steps - 1u64)
+                                },
+                                is_binary_op(a.op) && a.left < a_id && a.right < a_id && b.left < b_id && b.right < b_id && size < stack.length -> {
+                                    stack[at] = MatchFrame { first: a_id, lane: b_id, state: MATCH_WAIT_DIRECT_LEFT };
+                                    stack[size] = MatchFrame { first: a.left, lane: b.left, state: MATCH_ENTER };
+                                    match_stack(nodes, displacement, stack, size + 1u64, false, false, steps - 1u64)
+                                },
+                                _ -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -174,9 +232,6 @@ public data PackedRow [copy] {
     offset: u32;
 }
 
-public const STORE: u8 = 9u8;
-public const FLOAT_BITS_BRIDGE: u8 = 10u8;
-
 // A window begins at its first scalar producer and ends with consecutive stores.
 // Node facts are whole-function occurrence counts and selected-row contracts.
 public machine pack_window(
@@ -188,15 +243,15 @@ public machine pack_window(
     used: @mutable [bool],
     packed: @mutable [PackedRow]
 ) -> u64 {
-    transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 128u64 || nodes.length != facts.length || nodes.length != used.length
-            || stores.length == 0u64 {
+    transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 18446744073709551599u64 || nodes.length != facts.length
+            || nodes.length != used.length || stores.length == 0u64 {
         true -> 0u64,
         _ -> {
             let first: Store = stores[0u64];
             let width: u32 = first.width;
             transition {
-                width != 2u32 && width != 4u32 && width != 8u32 -> 0u64,
-                stores.length > 8u64 || stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
+                width != 1u32 && width != 2u32 && width != 4u32 && width != 8u32 -> 0u64,
+                stores.length > 16u64 || stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
                 _ -> {
                     clear_used(used, 0u64);
                     let plan: u64 = check_lanes(nodes, facts, stores, first, used, packed, 0u64, 0u64);
@@ -278,11 +333,11 @@ machine check_lanes(
 {
     transition {
         lane >= stores.length -> count,
-        lane >= 8u64 || first.width > 8u32 -> 0u64,
+        lane >= 16u64 || first.width > 8u32 -> 0u64,
         _ -> {
             let row: Store = stores[lane];
             let displacement: u32 = (lane as u32) * first.width;
-            let binary: bool = binary_root(nodes, row.root, 0u64);
+            let binary: bool = binary_root(nodes, row.root, first.width, 0u64);
             let same: bool = match lane == 0u64 {
                 true -> true,
                 _ -> matches_lane(nodes, first.root, row.root, displacement)
@@ -306,6 +361,7 @@ machine check_lanes(
 machine binary_root(
     nodes: @[TreeNode],
     id: u64,
+    width: u32,
     depth: u64
 ) -> bool
     terminates by id
@@ -315,8 +371,8 @@ machine binary_root(
         _ -> {
             let node: TreeNode = nodes[id];
             transition {
-                node.op == FLOAT_BITS_BRIDGE && node.left < id -> binary_root(nodes, node.left, depth + 1u64),
-                _ -> (node.op >= ADD && node.op <= FLOAT_MUL)
+                bridge_matches_width(node.op, width) && node.left < id -> binary_root(nodes, node.left, width, depth + 1u64),
+                _ -> is_binary_op(node.op)
             }
         }
     }
@@ -371,7 +427,7 @@ machine trace_stack(
                 _ -> {
                     let node: TreeNode = nodes[id];
                     let row: NodeFacts = facts[id];
-                    let bridge: bool = node.op == FLOAT_BITS_BRIDGE;
+                    let bridge: bool = is_bridge_op(node.op);
                     transition {
                         frame.expanded -> {
                             let next: u64 = emit_row(node, store, packed, id, emit, count);
@@ -394,7 +450,7 @@ machine trace_stack(
                                 _ -> invalid
                             }
                         },
-                        (bridge && store.width != 4u32) || (!bridge && (node.op < ADD || node.op > FLOAT_MUL)) || (node.op == MUL && store.width == 8u32) || (!bridge && node.op >= FLOAT_ADD && store.width != 4u32) || node.left >= id || (!bridge && node.right >= id) ->
+                        (bridge && !bridge_matches_width(node.op, store.width)) || (!bridge && !is_binary_op(node.op)) || (node.op == MUL && (store.width == 1u32 || store.width == 8u32)) || (!bridge && node.op >= FLOAT_ADD && node.op <= FLOAT_MUL && store.width != 4u32) || node.left >= id || (!bridge && node.right >= id) ->
                             invalid,
                         _ -> {
                             let fuel: u64 = frame.fuel - 1u64;
@@ -434,7 +490,7 @@ machine emit_row(
     let invalid: u64 = 18446744073709551615u64;
     transition {
         !emit -> count,
-        node.op == FLOAT_BITS_BRIDGE -> {
+        is_bridge_op(node.op) -> {
             transition count > 0u64 && count <= packed.length {
                 true -> {
                     packed[count - 1u64].result = id;
