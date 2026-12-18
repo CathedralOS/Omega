@@ -75,6 +75,44 @@ public machine digest32_eq(
     }
 }
 
+/// Unbounded caller-slice port of `require_bound_assumption`: returns `VER_OK`
+/// iff `digest` is non-zero and present in `assumptions[0..assumption_count]`.
+public machine require_bound_assumption_slices(
+    assumptions: @[[u8; 32]],
+    assumption_count: u64,
+    digest: @[u8]
+) -> u8
+    requires digest.length == 32u64
+{
+    match assumption_count > assumptions.length {
+        true -> VER_MALFORMED_DESCRIPTION,
+        _ ->
+            match digest32_is_zero(digest) {
+                true -> VER_UNBOUND_ASSUMPTION,
+                _ -> find_digest(assumptions, digest, 0u64, assumption_count)
+            }
+    }
+
+    machine find_digest(
+        assumptions: @[[u8; 32]],
+        digest: @[u8],
+        assumption_index: u64,
+        count: u64
+    ) -> u8
+        requires digest.length == 32u64 && assumption_index <= count && count <= assumptions.length
+        terminates by count - assumption_index
+    {
+        transition assumption_index < count {
+            false -> VER_UNBOUND_ASSUMPTION,
+            _ ->
+                match digest32_eq(@assumptions[assumption_index][..], digest) {
+                    true -> VER_OK,
+                    _ -> find_digest(assumptions, digest, assumption_index + 1u64, count)
+                }
+        }
+    }
+}
+
 /// 1:1 port of `require_bound_assumption`: returns `VER_OK` iff `digest` is
 /// non-zero and present in `desc.assumptions[0..desc.assumption_count]`.
 public machine require_bound_assumption(
@@ -83,36 +121,10 @@ public machine require_bound_assumption(
 ) -> u8
     requires digest.length == 32u64
 {
-    match desc.assumption_count > |r|::CAP_ROSTER {
-        true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
-            match digest32_is_zero(digest) {
-                true -> VER_UNBOUND_ASSUMPTION,
-                _ -> find_digest(desc, digest, 0u64, desc.assumption_count)
-            }
-    }
-
-    machine find_digest(
-        desc: @|r|::ComponentDescription,
-        digest: @[u8],
-        idx: u64,
-        count: u64
-    ) -> u8
-        requires digest.length == 32u64 && idx <= count && count <= |r|::CAP_ROSTER
-        terminates by count - idx
-    {
-        transition idx < count {
-            false -> VER_UNBOUND_ASSUMPTION,
-            _ ->
-                match digest32_eq(@desc.assumptions[idx][..], digest) {
-                    true -> VER_OK,
-                    _ -> find_digest(desc, digest, idx + 1u64, count)
-                }
-        }
-    }
+    require_bound_assumption_slices(@desc.assumptions[..], desc.assumption_count, digest)
 }
 
-/// Compare `(kind, identity)` spans using `records::span_cmp`.
+/// Compare `(kind, identity)` spans across arbitrarily sized text pools.
 machine kind_span_eq(
     pool_a: @[u8],
     kind_a: u8,
@@ -120,47 +132,246 @@ machine kind_span_eq(
     pool_b: @[u8],
     kind_b: u8,
     span_b: |r|::ByteSpan
-) -> bool
-    requires pool_a.length == |r|::CAP_TEXT_POOL && pool_b.length == |r|::CAP_TEXT_POOL
-{
+) -> bool {
     match kind_a != kind_b || span_a.len != span_b.len {
         true -> false,
         _ -> {
-            let as_: u64 = span_a.start as u64;
-            let al: u64 = span_a.len as u64;
-            let bs: u64 = span_b.start as u64;
-            let bl: u64 = span_b.len as u64;
-            match as_ <= |r|::CAP_TEXT_POOL && al <= |r|::CAP_TEXT_POOL - as_ && bs <= |r|::CAP_TEXT_POOL && bl <= |r|::CAP_TEXT_POOL - bs {
-                true -> eq_bytes(pool_a, as_, pool_b, bs, al, 0u64),
+            let start_a: u64 = span_a.start as u64;
+            let len_a: u64 = span_a.len as u64;
+            let start_b: u64 = span_b.start as u64;
+            let len_b: u64 = span_b.len as u64;
+            match start_a <= pool_a.length && len_a <= pool_a.length - start_a && start_b <= pool_b.length && len_b <= pool_b.length - start_b {
+                true -> eq_bytes(pool_a, start_a, pool_b, start_b, len_a, 0u64),
                 _ -> false
             }
         }
     }
 
     machine eq_bytes(
-        pa: @[u8],
-        as_: u64,
-        pb: @[u8],
-        bs: u64,
-        len: u64,
-        idx: u64
+        pool_a: @[u8],
+        start_a: u64,
+        pool_b: @[u8],
+        start_b: u64,
+        length: u64,
+        byte_index: u64
     ) -> bool
-        requires pa.length == |r|::CAP_TEXT_POOL
-            && pb.length == |r|::CAP_TEXT_POOL
-            && as_ <= |r|::CAP_TEXT_POOL
-            && len <= |r|::CAP_TEXT_POOL - as_
-            && bs <= |r|::CAP_TEXT_POOL
-            && len <= |r|::CAP_TEXT_POOL - bs
-            && idx <= len
-        terminates by len - idx
+        requires start_a <= pool_a.length
+            && length <= pool_a.length - start_a
+            && start_b <= pool_b.length
+            && length <= pool_b.length - start_b
+            && byte_index <= length
+        terminates by length - byte_index
     {
-        transition idx < len {
+        transition byte_index < length {
             false -> true,
             _ ->
-                match pa[as_ + idx] == pb[bs + idx] {
-                    true -> eq_bytes(pa, as_, pb, bs, len, idx + 1u64),
+                match pool_a[start_a + byte_index] == pool_b[start_b + byte_index] {
+                    true -> eq_bytes(pool_a, start_a, pool_b, start_b, length, byte_index + 1u64),
                     _ -> false
                 }
+        }
+    }
+}
+
+/// Unbounded caller-slice port of `check_entries`.
+public machine verify_entries_slices(
+    described_entries: @[|r|::ComponentEntry],
+    described_entry_count: u64,
+    described_text_pool: @[u8],
+    described_assumptions: @[[u8; 32]],
+    described_assumption_count: u64,
+    derived_entries: @[|r|::ComponentEntry],
+    derived_entry_count: u64,
+    derived_text_pool: @[u8]
+) -> u8 {
+    match described_entry_count > described_entries.length || derived_entry_count > derived_entries.length || described_assumption_count > described_assumptions.length {
+        true -> VER_MALFORMED_DESCRIPTION,
+        _ ->
+            match described_entry_count == 0u64 && derived_entry_count == 0u64 {
+                true -> VER_OK,
+                _ -> {
+                    let forward_status: u8 = check_described(
+                        described_entries,
+                        described_entry_count,
+                        described_text_pool,
+                        described_assumptions,
+                        described_assumption_count,
+                        derived_entries,
+                        derived_entry_count,
+                        derived_text_pool,
+                        0u64
+                    );
+                    match forward_status != VER_OK {
+                        true -> forward_status,
+                        _ ->
+                            check_all_derived_present(
+                                described_entries,
+                                described_entry_count,
+                                described_text_pool,
+                                derived_entries,
+                                derived_entry_count,
+                                derived_text_pool,
+                                0u64
+                            )
+                    }
+                }
+            }
+    }
+
+    machine has_derived_entry(
+        described_text_pool: @[u8],
+        derived_entries: @[|r|::ComponentEntry],
+        derived_text_pool: @[u8],
+        kind: u8,
+        span: |r|::ByteSpan,
+        derived_entry_count: u64,
+        entry_index: u64
+    ) -> bool
+        requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length
+        terminates by derived_entry_count - entry_index
+    {
+        transition entry_index < derived_entry_count {
+            false -> false,
+            _ -> {
+                let row: |r|::ComponentEntry = derived_entries[entry_index];
+                match kind_span_eq(described_text_pool, kind, span, derived_text_pool, row.kind, row.identity) {
+                    true -> true,
+                    _ -> has_derived_entry(described_text_pool, derived_entries, derived_text_pool, kind, span, derived_entry_count, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_described_entry(
+        described_entries: @[|r|::ComponentEntry],
+        described_text_pool: @[u8],
+        derived_text_pool: @[u8],
+        kind: u8,
+        span: |r|::ByteSpan,
+        described_entry_count: u64,
+        entry_index: u64
+    ) -> bool
+        requires entry_index <= described_entry_count && described_entry_count <= described_entries.length
+        terminates by described_entry_count - entry_index
+    {
+        transition entry_index < described_entry_count {
+            false -> false,
+            _ -> {
+                let row: |r|::ComponentEntry = described_entries[entry_index];
+                match kind_span_eq(described_text_pool, row.kind, row.identity, derived_text_pool, kind, span) {
+                    true -> true,
+                    _ -> has_described_entry(described_entries, described_text_pool, derived_text_pool, kind, span, described_entry_count, entry_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_described(
+        described_entries: @[|r|::ComponentEntry],
+        described_entry_count: u64,
+        described_text_pool: @[u8],
+        described_assumptions: @[[u8; 32]],
+        described_assumption_count: u64,
+        derived_entries: @[|r|::ComponentEntry],
+        derived_entry_count: u64,
+        derived_text_pool: @[u8],
+        entry_index: u64
+    ) -> u8
+        requires entry_index <= described_entry_count
+            && described_entry_count <= described_entries.length
+            && derived_entry_count <= derived_entries.length
+            && described_assumption_count <= described_assumptions.length
+        terminates by described_entry_count - entry_index
+    {
+        transition entry_index < described_entry_count {
+            false -> VER_OK,
+            _ -> {
+                let row: |r|::ComponentEntry = described_entries[entry_index];
+                let step_result: u8 = match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(described_text_pool.length, row.identity) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ ->
+                        match row.evidence_kind == |r|::EV_MODULE_DERIVED {
+                            true ->
+                                match has_derived_entry(
+                                        described_text_pool,
+                                        derived_entries,
+                                        derived_text_pool,
+                                        row.kind,
+                                        row.identity,
+                                        derived_entry_count,
+                                        0u64
+                                    ) {
+                                    true -> VER_OK,
+                                    _ -> VER_UNEXPECTED_DERIVED_ENTRY
+                                },
+                            _ ->
+                                match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
+                                    true -> require_bound_assumption_slices(described_assumptions, described_assumption_count, @row.evidence_digest[..]),
+                                    _ -> VER_INVALID_AUTHORITY_EVIDENCE
+                                }
+                        }
+                };
+                match step_result != VER_OK {
+                    true -> step_result,
+                    _ ->
+                        check_described(
+                            described_entries,
+                            described_entry_count,
+                            described_text_pool,
+                            described_assumptions,
+                            described_assumption_count,
+                            derived_entries,
+                            derived_entry_count,
+                            derived_text_pool,
+                            entry_index + 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_all_derived_present(
+        described_entries: @[|r|::ComponentEntry],
+        described_entry_count: u64,
+        described_text_pool: @[u8],
+        derived_entries: @[|r|::ComponentEntry],
+        derived_entry_count: u64,
+        derived_text_pool: @[u8],
+        entry_index: u64
+    ) -> u8
+        requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length && described_entry_count <= described_entries.length
+        terminates by derived_entry_count - entry_index
+    {
+        transition entry_index < derived_entry_count {
+            false -> VER_OK,
+            _ -> {
+                let row: |r|::ComponentEntry = derived_entries[entry_index];
+                match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(derived_text_pool.length, row.identity) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ ->
+                        match has_described_entry(
+                                described_entries,
+                                described_text_pool,
+                                derived_text_pool,
+                                row.kind,
+                                row.identity,
+                                described_entry_count,
+                                0u64
+                            ) {
+                            false -> VER_MISSING_COMPONENT_ENTRY,
+                            _ ->
+                                check_all_derived_present(
+                                    described_entries,
+                                    described_entry_count,
+                                    described_text_pool,
+                                    derived_entries,
+                                    derived_entry_count,
+                                    derived_text_pool,
+                                    entry_index + 1u64
+                                )
+                        }
+                }
+            }
         }
     }
 }
@@ -172,131 +383,182 @@ public machine verify_entries(
     desc: @|r|::ComponentDescription,
     derived_desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.entry_count > |r|::CAP_ROSTER || derived_desc.entry_count > |r|::CAP_ROSTER || desc.assumption_count > |r|::CAP_ROSTER {
+    verify_entries_slices(
+        @desc.entries[..],
+        desc.entry_count,
+        @desc.text_pool[..],
+        @desc.assumptions[..],
+        desc.assumption_count,
+        @derived_desc.entries[..],
+        derived_desc.entry_count,
+        @derived_desc.text_pool[..]
+    )
+}
+
+/// Unbounded caller-slice port of `check_exports`.
+public machine verify_exports_slices(
+    described_exports: @[|r|::ExportSurface],
+    described_export_count: u64,
+    described_text_pool: @[u8],
+    derived_exports: @[|r|::ExportSurface],
+    derived_export_count: u64,
+    derived_text_pool: @[u8]
+) -> u8 {
+    match described_export_count > described_exports.length || derived_export_count > derived_exports.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let d_count: u64 = desc.entry_count;
-            let i_count: u64 = derived_desc.entry_count;
-            match d_count == 0u64 && i_count == 0u64 {
+        _ ->
+            match described_export_count == 0u64 && derived_export_count == 0u64 {
                 true -> VER_OK,
                 _ -> {
-                    let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
-                    match fwd != VER_OK {
-                        true -> fwd,
-                        _ -> check_all_derived_present(desc, derived_desc, d_count, i_count, 0u64)
+                    let forward_status: u8 = check_described(
+                        described_exports,
+                        described_export_count,
+                        described_text_pool,
+                        derived_exports,
+                        derived_export_count,
+                        derived_text_pool,
+                        0u64
+                    );
+                    match forward_status != VER_OK {
+                        true -> forward_status,
+                        _ ->
+                            check_derived(
+                                described_exports,
+                                described_export_count,
+                                described_text_pool,
+                                derived_exports,
+                                derived_export_count,
+                                derived_text_pool,
+                                0u64
+                            )
                     }
                 }
             }
+    }
+
+    machine has_derived_export(
+        described_text_pool: @[u8],
+        derived_exports: @[|r|::ExportSurface],
+        derived_text_pool: @[u8],
+        span: |r|::ByteSpan,
+        derived_export_count: u64,
+        export_index: u64
+    ) -> bool
+        requires export_index <= derived_export_count && derived_export_count <= derived_exports.length
+        terminates by derived_export_count - export_index
+    {
+        transition export_index < derived_export_count {
+            false -> false,
+            _ ->
+                match kind_span_eq(described_text_pool, 0u8, span, derived_text_pool, 0u8, derived_exports[export_index].identity) {
+                    true -> true,
+                    _ -> has_derived_export(described_text_pool, derived_exports, derived_text_pool, span, derived_export_count, export_index + 1u64)
+                }
         }
     }
 
-    machine has_derived_entry(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        kind: u8,
+    machine has_described_export(
+        described_exports: @[|r|::ExportSurface],
+        described_text_pool: @[u8],
+        derived_text_pool: @[u8],
         span: |r|::ByteSpan,
-        i_count: u64,
-        idx: u64
+        described_export_count: u64,
+        export_index: u64
     ) -> bool
-        requires idx <= i_count && i_count <= |r|::CAP_ROSTER
-        terminates by i_count - idx
+        requires export_index <= described_export_count && described_export_count <= described_exports.length
+        terminates by described_export_count - export_index
     {
-        transition idx < i_count {
+        transition export_index < described_export_count {
             false -> false,
-            _ -> {
-                let row: |r|::ComponentEntry = derived_desc.entries[idx];
-                match kind_span_eq(@desc.text_pool[..], kind, span, @derived_desc.text_pool[..], row.kind, row.identity) {
+            _ ->
+                match kind_span_eq(described_text_pool, 0u8, described_exports[export_index].identity, derived_text_pool, 0u8, span) {
                     true -> true,
-                    _ -> has_derived_entry(desc, derived_desc, kind, span, i_count, idx + 1u64)
+                    _ -> has_described_export(described_exports, described_text_pool, derived_text_pool, span, described_export_count, export_index + 1u64)
                 }
-            }
-        }
-    }
-
-    machine has_described_entry(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        kind: u8,
-        span: |r|::ByteSpan,
-        d_count: u64,
-        idx: u64
-    ) -> bool
-        requires idx <= d_count && d_count <= |r|::CAP_ROSTER
-        terminates by d_count - idx
-    {
-        transition idx < d_count {
-            false -> false,
-            _ -> {
-                let row: |r|::ComponentEntry = desc.entries[idx];
-                match kind_span_eq(@desc.text_pool[..], row.kind, row.identity, @derived_desc.text_pool[..], kind, span) {
-                    true -> true,
-                    _ -> has_described_entry(desc, derived_desc, kind, span, d_count, idx + 1u64)
-                }
-            }
         }
     }
 
     machine check_described(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        d_count: u64,
-        i_count: u64,
-        idx: u64
+        described_exports: @[|r|::ExportSurface],
+        described_export_count: u64,
+        described_text_pool: @[u8],
+        derived_exports: @[|r|::ExportSurface],
+        derived_export_count: u64,
+        derived_text_pool: @[u8],
+        export_index: u64
     ) -> u8
-        requires idx <= d_count && d_count <= |r|::CAP_ROSTER && i_count <= |r|::CAP_ROSTER
-        terminates by d_count - idx
+        requires export_index <= described_export_count && described_export_count <= described_exports.length && derived_export_count <= derived_exports.length
+        terminates by described_export_count - export_index
     {
-        transition idx < d_count {
+        transition export_index < described_export_count {
             false -> VER_OK,
-            _ -> {
-                let row: |r|::ComponentEntry = desc.entries[idx];
-                let step_res: u8 = match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds(row.identity) {
+            _ ->
+                match !|r|::span_in_bounds_slice(described_text_pool.length, described_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     _ ->
-                        match row.evidence_kind == |r|::EV_MODULE_DERIVED {
-                            true ->
-                                match has_derived_entry(desc, derived_desc, row.kind, row.identity, i_count, 0u64) {
-                                    true -> VER_OK,
-                                    _ -> VER_UNEXPECTED_DERIVED_ENTRY
-                                },
+                        match has_derived_export(
+                                described_text_pool,
+                                derived_exports,
+                                derived_text_pool,
+                                described_exports[export_index].identity,
+                                derived_export_count,
+                                0u64
+                            ) {
+                            false -> VER_UNEXPECTED_DERIVED_EXPORT,
                             _ ->
-                                match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
-                                    true -> require_bound_assumption(desc, @row.evidence_digest[..]),
-                                    _ -> VER_INVALID_AUTHORITY_EVIDENCE
-                                }
+                                check_described(
+                                    described_exports,
+                                    described_export_count,
+                                    described_text_pool,
+                                    derived_exports,
+                                    derived_export_count,
+                                    derived_text_pool,
+                                    export_index + 1u64
+                                )
                         }
-                };
-                match step_res != VER_OK {
-                    true -> step_res,
-                    _ -> check_described(desc, derived_desc, d_count, i_count, idx + 1u64)
                 }
-            }
         }
     }
 
-    machine check_all_derived_present(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        d_count: u64,
-        i_count: u64,
-        idx: u64
+    machine check_derived(
+        described_exports: @[|r|::ExportSurface],
+        described_export_count: u64,
+        described_text_pool: @[u8],
+        derived_exports: @[|r|::ExportSurface],
+        derived_export_count: u64,
+        derived_text_pool: @[u8],
+        export_index: u64
     ) -> u8
-        requires idx <= i_count && i_count <= |r|::CAP_ROSTER && d_count <= |r|::CAP_ROSTER
-        terminates by i_count - idx
+        requires export_index <= derived_export_count && derived_export_count <= derived_exports.length && described_export_count <= described_exports.length
+        terminates by derived_export_count - export_index
     {
-        transition idx < i_count {
+        transition export_index < derived_export_count {
             false -> VER_OK,
-            _ -> {
-                let row: |r|::ComponentEntry = derived_desc.entries[idx];
-                match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds(row.identity) {
+            _ ->
+                match !|r|::span_in_bounds_slice(derived_text_pool.length, derived_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     _ ->
-                        match has_described_entry(desc, derived_desc, row.kind, row.identity, d_count, 0u64) {
-                            false -> VER_MISSING_COMPONENT_ENTRY,
-                            _ -> check_all_derived_present(desc, derived_desc, d_count, i_count, idx + 1u64)
+                        match has_described_export(
+                                described_exports,
+                                described_text_pool,
+                                derived_text_pool,
+                                derived_exports[export_index].identity,
+                                described_export_count,
+                                0u64
+                            ) {
+                            false -> VER_MISSING_EXPORT,
+                            _ ->
+                                check_derived(
+                                    described_exports,
+                                    described_export_count,
+                                    described_text_pool,
+                                    derived_exports,
+                                    derived_export_count,
+                                    derived_text_pool,
+                                    export_index + 1u64
+                                )
                         }
                 }
-            }
         }
     }
 }
@@ -306,109 +568,142 @@ public machine verify_exports(
     desc: @|r|::ComponentDescription,
     derived_desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.export_count > |r|::CAP_ROSTER || derived_desc.export_count > |r|::CAP_ROSTER {
+    verify_exports_slices(
+        @desc.exports[..],
+        desc.export_count,
+        @desc.text_pool[..],
+        @derived_desc.exports[..],
+        derived_desc.export_count,
+        @derived_desc.text_pool[..]
+    )
+}
+
+/// Unbounded caller-slice port of `check_imports`.
+public machine verify_imports_slices(
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    outgoing: @[|r|::OutgoingAuthority],
+    outgoing_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    match outgoing_count > outgoing.length || import_count > imports.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let d_count: u64 = desc.export_count;
-            let i_count: u64 = derived_desc.export_count;
-            match d_count == 0u64 && i_count == 0u64 {
+        _ ->
+            match outgoing_count == 0u64 && import_count == 0u64 {
                 true -> VER_OK,
                 _ -> {
-                    let fwd: u8 = check_described(desc, derived_desc, d_count, i_count, 0u64);
-                    match fwd != VER_OK {
-                        true -> fwd,
-                        _ -> check_derived(desc, derived_desc, d_count, i_count, 0u64)
+                    let forward_status: u8 = check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, 0u64);
+                    match forward_status != VER_OK {
+                        true -> forward_status,
+                        _ -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, 0u64)
                     }
+                }
+            }
+    }
+
+    machine is_unsealed_req(
+        outgoing: @[|r|::OutgoingAuthority],
+        text_pool: @[u8],
+        span: |r|::ByteSpan,
+        outgoing_count: u64,
+        outgoing_index: u64
+    ) -> bool
+        requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length
+        terminates by outgoing_count - outgoing_index
+    {
+        transition outgoing_index < outgoing_count {
+            false -> false,
+            _ -> {
+                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
+                match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED && kind_span_eq(
+                        text_pool,
+                        0u8,
+                        row.identity,
+                        text_pool,
+                        0u8,
+                        span
+                    ) {
+                    true -> true,
+                    _ -> is_unsealed_req(outgoing, text_pool, span, outgoing_count, outgoing_index + 1u64)
                 }
             }
         }
     }
 
-    machine has_derived_export(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
+    machine has_import_slot(
+        imports: @[|r|::ImportSlot],
+        text_pool: @[u8],
         span: |r|::ByteSpan,
-        i_count: u64,
-        idx: u64
+        import_count: u64,
+        import_index: u64
     ) -> bool
-        requires idx <= i_count && i_count <= |r|::CAP_ROSTER
-        terminates by i_count - idx
+        requires import_index <= import_count && import_count <= imports.length
+        terminates by import_count - import_index
     {
-        transition idx < i_count {
+        transition import_index < import_count {
             false -> false,
             _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, span, @derived_desc.text_pool[..], 0u8, derived_desc.exports[idx].identity) {
+                match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, span) {
                     true -> true,
-                    _ -> has_derived_export(desc, derived_desc, span, i_count, idx + 1u64)
+                    _ -> has_import_slot(imports, text_pool, span, import_count, import_index + 1u64)
                 }
         }
     }
 
-    machine has_described_export(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        span: |r|::ByteSpan,
-        d_count: u64,
-        idx: u64
-    ) -> bool
-        requires idx <= d_count && d_count <= |r|::CAP_ROSTER
-        terminates by d_count - idx
-    {
-        transition idx < d_count {
-            false -> false,
-            _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, desc.exports[idx].identity, @derived_desc.text_pool[..], 0u8, span) {
-                    true -> true,
-                    _ -> has_described_export(desc, derived_desc, span, d_count, idx + 1u64)
-                }
-        }
-    }
-
-    machine check_described(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        d_count: u64,
-        i_count: u64,
-        idx: u64
+    machine check_slots_unsealed(
+        imports: @[|r|::ImportSlot],
+        import_count: u64,
+        outgoing: @[|r|::OutgoingAuthority],
+        outgoing_count: u64,
+        text_pool: @[u8],
+        import_index: u64
     ) -> u8
-        requires idx <= d_count && d_count <= |r|::CAP_ROSTER && i_count <= |r|::CAP_ROSTER
-        terminates by d_count - idx
+        requires import_index <= import_count && import_count <= imports.length && outgoing_count <= outgoing.length
+        terminates by import_count - import_index
     {
-        transition idx < d_count {
+        transition import_index < import_count {
             false -> VER_OK,
             _ ->
-                match !|r|::span_in_bounds(desc.exports[idx].identity) {
+                match !|r|::span_in_bounds_slice(text_pool.length, imports[import_index].requirement_identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     _ ->
-                        match has_derived_export(desc, derived_desc, desc.exports[idx].identity, i_count, 0u64) {
-                            false -> VER_UNEXPECTED_DERIVED_EXPORT,
-                            _ -> check_described(desc, derived_desc, d_count, i_count, idx + 1u64)
+                        match is_unsealed_req(outgoing, text_pool, imports[import_index].requirement_identity, outgoing_count, 0u64) {
+                            false -> VER_SMUGGLED_IMPORT,
+                            _ -> check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, import_index + 1u64)
                         }
                 }
         }
     }
 
-    machine check_derived(
-        desc: @|r|::ComponentDescription,
-        derived_desc: @|r|::ComponentDescription,
-        d_count: u64,
-        i_count: u64,
-        idx: u64
+    machine check_unsealed_slotted(
+        imports: @[|r|::ImportSlot],
+        import_count: u64,
+        outgoing: @[|r|::OutgoingAuthority],
+        outgoing_count: u64,
+        text_pool: @[u8],
+        outgoing_index: u64
     ) -> u8
-        requires idx <= i_count && i_count <= |r|::CAP_ROSTER && d_count <= |r|::CAP_ROSTER
-        terminates by i_count - idx
+        requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length && import_count <= imports.length
+        terminates by outgoing_count - outgoing_index
     {
-        transition idx < i_count {
+        transition outgoing_index < outgoing_count {
             false -> VER_OK,
-            _ ->
-                match !|r|::span_in_bounds(derived_desc.exports[idx].identity) {
-                    true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
-                        match has_described_export(desc, derived_desc, derived_desc.exports[idx].identity, d_count, 0u64) {
-                            false -> VER_MISSING_EXPORT,
-                            _ -> check_derived(desc, derived_desc, d_count, i_count, idx + 1u64)
+            _ -> {
+                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
+                match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) || !|r|::span_in_bounds_slice(
+                        text_pool.length,
+                        row.identity
+                    ) {
+                    true -> VER_INVALID_AUTHORITY_EVIDENCE,
+                    _ -> {
+                        let needs_slot: bool = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
+                        match needs_slot && !has_import_slot(imports, text_pool, row.identity, import_count, 0u64) {
+                            true -> VER_UNBOUND_REQUIREMENT,
+                            _ -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, outgoing_index + 1u64)
                         }
+                    }
                 }
+            }
         }
     }
 }
@@ -419,116 +714,103 @@ public machine verify_exports(
 public machine verify_imports(
     desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.outgoing_count > |r|::CAP_ROSTER || desc.import_count > |r|::CAP_ROSTER {
+    verify_imports_slices(@desc.imports[..], desc.import_count, @desc.outgoing[..], desc.outgoing_count, @desc.text_pool[..])
+}
+
+/// Unbounded caller-slice port of `check_obligations`.
+public machine verify_obligations_slices(
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    custody: @[|r|::CustodyConstraint],
+    custody_count: u64,
+    obligations: @[|r|::InstallationObligation],
+    obligation_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    match import_count > imports.length || custody_count > custody.length || obligation_count > obligations.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let out_count: u64 = desc.outgoing_count;
-            let imp_count: u64 = desc.import_count;
-            match out_count == 0u64 && imp_count == 0u64 {
+        _ ->
+            match import_count == 0u64 && custody_count == 0u64 {
                 true -> VER_OK,
                 _ -> {
-                    let fwd: u8 = check_slots_unsealed(desc, out_count, imp_count, 0u64);
-                    match fwd != VER_OK {
-                        true -> fwd,
-                        _ -> check_unsealed_slotted(desc, out_count, imp_count, 0u64)
+                    let import_result: u8 = check_import_obls(imports, import_count, obligations, obligation_count, text_pool, 0u64);
+                    match import_result != VER_OK {
+                        true -> import_result,
+                        _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, 0u64)
                     }
+                }
+            }
+    }
+
+    machine has_obligation(
+        obligations: @[|r|::InstallationObligation],
+        text_pool: @[u8],
+        kind: u8,
+        span: |r|::ByteSpan,
+        obligation_count: u64,
+        obligation_index: u64
+    ) -> bool
+        requires obligation_index <= obligation_count && obligation_count <= obligations.length
+        terminates by obligation_count - obligation_index
+    {
+        transition obligation_index < obligation_count {
+            false -> false,
+            _ -> {
+                let obligation: |r|::InstallationObligation = obligations[obligation_index];
+                match kind_span_eq(text_pool, obligation.kind, obligation.identity, text_pool, kind, span) {
+                    true -> true,
+                    _ -> has_obligation(obligations, text_pool, kind, span, obligation_count, obligation_index + 1u64)
                 }
             }
         }
     }
 
-    machine is_unsealed_req(
-        desc: @|r|::ComponentDescription,
-        span: |r|::ByteSpan,
-        out_count: u64,
-        idx: u64
-    ) -> bool
-        requires idx <= out_count && out_count <= |r|::CAP_ROSTER
-        terminates by out_count - idx
+    machine check_import_obls(
+        imports: @[|r|::ImportSlot],
+        import_count: u64,
+        obligations: @[|r|::InstallationObligation],
+        obligation_count: u64,
+        text_pool: @[u8],
+        import_index: u64
+    ) -> u8
+        requires import_index <= import_count && import_count <= imports.length && obligation_count <= obligations.length
+        terminates by import_count - import_index
     {
-        transition idx < out_count {
-            false -> false,
+        transition import_index < import_count {
+            false -> VER_OK,
+            _ ->
+                match has_obligation(obligations, text_pool, |r|::OBL_IMPORT_BINDING, imports[import_index].requirement_identity, obligation_count, 0u64) {
+                    false -> VER_MISSING_OBLIGATION,
+                    _ -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
+                }
+        }
+    }
+
+    machine check_root_obls(
+        custody: @[|r|::CustodyConstraint],
+        custody_count: u64,
+        obligations: @[|r|::InstallationObligation],
+        obligation_count: u64,
+        text_pool: @[u8],
+        custody_index: u64
+    ) -> u8
+        requires custody_index <= custody_count && custody_count <= custody.length && obligation_count <= obligations.length
+        terminates by custody_count - custody_index
+    {
+        transition custody_index < custody_count {
+            false -> VER_OK,
             _ -> {
-                let row: |r|::OutgoingAuthority = desc.outgoing[idx];
-                match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED && kind_span_eq(
-                        @desc.text_pool[..],
-                        0u8,
-                        row.identity,
-                        @desc.text_pool[..],
-                        0u8,
-                        span
+                let constraint: |r|::CustodyConstraint = custody[custody_index];
+                match constraint.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
+                        obligations,
+                        text_pool,
+                        |r|::OBL_RESOURCE_ADMISSION,
+                        constraint.identity,
+                        obligation_count,
+                        0u64
                     ) {
-                    true -> true,
-                    _ -> is_unsealed_req(desc, span, out_count, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine has_import_slot(
-        desc: @|r|::ComponentDescription,
-        span: |r|::ByteSpan,
-        imp_count: u64,
-        idx: u64
-    ) -> bool
-        requires idx <= imp_count && imp_count <= |r|::CAP_ROSTER
-        terminates by imp_count - idx
-    {
-        transition idx < imp_count {
-            false -> false,
-            _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, desc.imports[idx].requirement_identity, @desc.text_pool[..], 0u8, span) {
-                    true -> true,
-                    _ -> has_import_slot(desc, span, imp_count, idx + 1u64)
-                }
-        }
-    }
-
-    machine check_slots_unsealed(
-        desc: @|r|::ComponentDescription,
-        out_count: u64,
-        imp_count: u64,
-        idx: u64
-    ) -> u8
-        requires idx <= imp_count && imp_count <= |r|::CAP_ROSTER && out_count <= |r|::CAP_ROSTER
-        terminates by imp_count - idx
-    {
-        transition idx < imp_count {
-            false -> VER_OK,
-            _ ->
-                match !|r|::span_in_bounds(desc.imports[idx].requirement_identity) {
-                    true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
-                        match is_unsealed_req(desc, desc.imports[idx].requirement_identity, out_count, 0u64) {
-                            false -> VER_SMUGGLED_IMPORT,
-                            _ -> check_slots_unsealed(desc, out_count, imp_count, idx + 1u64)
-                        }
-                }
-        }
-    }
-
-    machine check_unsealed_slotted(
-        desc: @|r|::ComponentDescription,
-        out_count: u64,
-        imp_count: u64,
-        idx: u64
-    ) -> u8
-        requires idx <= out_count && out_count <= |r|::CAP_ROSTER && imp_count <= |r|::CAP_ROSTER
-        terminates by out_count - idx
-    {
-        transition idx < out_count {
-            false -> VER_OK,
-            _ -> {
-                let row: |r|::OutgoingAuthority = desc.outgoing[idx];
-                match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) || !|r|::span_in_bounds(row.identity) {
-                    true -> VER_INVALID_AUTHORITY_EVIDENCE,
-                    _ -> {
-                        let needs_slot: bool = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
-                        match needs_slot && !has_import_slot(desc, row.identity, imp_count, 0u64) {
-                            true -> VER_UNBOUND_REQUIREMENT,
-                            _ -> check_unsealed_slotted(desc, out_count, imp_count, idx + 1u64)
-                        }
-                    }
+                    true -> VER_MISSING_OBLIGATION,
+                    _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, custody_index + 1u64)
                 }
             }
         }
@@ -541,82 +823,79 @@ public machine verify_imports(
 public machine verify_obligations(
     desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.import_count > |r|::CAP_ROSTER || desc.custody_count > |r|::CAP_ROSTER || desc.obligation_count > |r|::CAP_ROSTER {
+    verify_obligations_slices(
+        @desc.imports[..],
+        desc.import_count,
+        @desc.custody[..],
+        desc.custody_count,
+        @desc.obligations[..],
+        desc.obligation_count,
+        @desc.text_pool[..]
+    )
+}
+
+/// Unbounded caller-slice port of provider closure consistency checks.
+public machine verify_provider_roster_invariants_slices(
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    provider_closure_digest: @[u8]
+) -> u8
+    requires provider_closure_digest.length == 32u64
+{
+    match provider_count > providers.length {
         true -> VER_MALFORMED_DESCRIPTION,
         _ -> {
-            let imp_count: u64 = desc.import_count;
-            let cust_count: u64 = desc.custody_count;
-            let obl_count: u64 = desc.obligation_count;
-            match imp_count == 0u64 && cust_count == 0u64 {
-                true -> VER_OK,
-                _ -> {
-                    let imp_res: u8 = check_import_obls(desc, imp_count, obl_count, 0u64);
-                    match imp_res != VER_OK {
-                        true -> imp_res,
-                        _ -> check_root_obls(desc, cust_count, obl_count, 0u64)
+            let rows_status: u8 = check_rows(providers, provider_count, 0u64);
+            match rows_status != VER_OK {
+                true -> rows_status,
+                _ ->
+                    match provider_count > 0u64 && digest32_is_zero(provider_closure_digest) {
+                        true -> VER_INCONSISTENT_PROVIDER,
+                        _ -> VER_OK
                     }
-                }
             }
         }
     }
 
-    machine has_obligation(
-        desc: @|r|::ComponentDescription,
-        kind: u8,
-        span: |r|::ByteSpan,
-        obl_count: u64,
-        idx: u64
+    machine has_prior_digest(
+        providers: @[|r|::RetainedProvider],
+        limit: u64,
+        digest: @[u8],
+        provider_index: u64
     ) -> bool
-        requires idx <= obl_count && obl_count <= |r|::CAP_ROSTER
-        terminates by obl_count - idx
+        requires digest.length == 32u64 && provider_index <= limit && limit <= providers.length
+        terminates by limit - provider_index
     {
-        transition idx < obl_count {
+        transition provider_index < limit {
             false -> false,
-            _ -> {
-                let o: |r|::InstallationObligation = desc.obligations[idx];
-                match kind_span_eq(@desc.text_pool[..], o.kind, o.identity, @desc.text_pool[..], kind, span) {
-                    true -> true,
-                    _ -> has_obligation(desc, kind, span, obl_count, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine check_import_obls(
-        desc: @|r|::ComponentDescription,
-        imp_count: u64,
-        obl_count: u64,
-        idx: u64
-    ) -> u8
-        requires idx <= imp_count && imp_count <= |r|::CAP_ROSTER && obl_count <= |r|::CAP_ROSTER
-        terminates by imp_count - idx
-    {
-        transition idx < imp_count {
-            false -> VER_OK,
             _ ->
-                match has_obligation(desc, |r|::OBL_IMPORT_BINDING, desc.imports[idx].requirement_identity, obl_count, 0u64) {
-                    false -> VER_MISSING_OBLIGATION,
-                    _ -> check_import_obls(desc, imp_count, obl_count, idx + 1u64)
+                match digest32_eq(@providers[provider_index].plan_digest[..], digest) {
+                    true -> true,
+                    _ -> has_prior_digest(providers, limit, digest, provider_index + 1u64)
                 }
         }
     }
 
-    machine check_root_obls(
-        desc: @|r|::ComponentDescription,
-        cust_count: u64,
-        obl_count: u64,
-        idx: u64
+    machine check_rows(
+        providers: @[|r|::RetainedProvider],
+        provider_count: u64,
+        provider_index: u64
     ) -> u8
-        requires idx <= cust_count && cust_count <= |r|::CAP_ROSTER && obl_count <= |r|::CAP_ROSTER
-        terminates by cust_count - idx
+        requires provider_index <= provider_count && provider_count <= providers.length
+        terminates by provider_count - provider_index
     {
-        transition idx < cust_count {
+        transition provider_index < provider_count {
             false -> VER_OK,
             _ -> {
-                let c: |r|::CustodyConstraint = desc.custody[idx];
-                match c.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(desc, |r|::OBL_RESOURCE_ADMISSION, c.identity, obl_count, 0u64) {
-                    true -> VER_MISSING_OBLIGATION,
-                    _ -> check_root_obls(desc, cust_count, obl_count, idx + 1u64)
+                let provider: |r|::RetainedProvider = providers[provider_index];
+                match provider.req_len == 0u32 || digest32_is_zero(@provider.plan_digest[..]) || has_prior_digest(
+                        providers,
+                        provider_index,
+                        @provider.plan_digest[..],
+                        0u64
+                    ) {
+                    true -> VER_INCONSISTENT_PROVIDER,
+                    _ -> check_rows(providers, provider_count, provider_index + 1u64)
                 }
             }
         }
@@ -629,56 +908,157 @@ public machine verify_obligations(
 public machine verify_provider_roster_invariants(
     desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.provider_count > |r|::CAP_ROSTER {
+    verify_provider_roster_invariants_slices(@desc.providers[..], desc.provider_count, @desc.provider_closure_digest[..])
+}
+
+/// Unbounded caller-slice port of provider requirement canonical ordering and
+/// cross-provider disjointness checks.
+public machine verify_provider_claims_disjoint_slices(
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    req_spans: @[|r|::ByteSpan],
+    req_span_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    match provider_count > providers.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let p_count: u64 = desc.provider_count;
-            let rows_ok: u8 = check_rows(desc, p_count, 0u64);
-            match rows_ok != VER_OK {
-                true -> rows_ok,
-                _ ->
-                    match p_count > 0u64 && digest32_is_zero(@desc.provider_closure_digest[..]) {
-                        true -> VER_INCONSISTENT_PROVIDER,
-                        _ -> VER_OK
-                    }
+        _ ->
+            match provider_count == 0u64 {
+                true -> VER_OK,
+                _ -> check_providers_loop(providers, provider_count, req_spans, req_span_count, text_pool, 0u64)
+            }
+    }
+
+    // Prior providers `0..provider_index` have already been verified to have strictly
+    // ascending in-bounds `req_spans[lo..hi]`, so binary search is exact.
+    machine provider_has_span(
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
+        req_cap: u64,
+        low_index: u64,
+        high_index: u64,
+        needle: |r|::ByteSpan
+    ) -> bool
+        requires low_index <= high_index && high_index <= req_cap && req_cap <= req_spans.length
+        terminates by high_index - low_index
+    {
+        transition low_index < high_index {
+            false -> false,
+            _ -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
+                    true -> {
+                        let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[mid_index], needle);
+                        match !cmp_result.ok {
+                            true -> false,
+                            _ ->
+                                match cmp_result.ordering == 0i8 {
+                                    true -> true,
+                                    _ ->
+                                        match cmp_result.ordering < 0i8 {
+                                            true -> provider_has_span(req_spans, text_pool, req_cap, mid_index + 1u64, high_index, needle),
+                                            _ -> provider_has_span(req_spans, text_pool, req_cap, low_index, mid_index, needle)
+                                        }
+                                }
+                        }
+                    },
+                    _ -> false
+                }
             }
         }
     }
 
-    machine has_prior_digest(
-        desc: @|r|::ComponentDescription,
+    machine prior_providers_claim(
+        providers: @[|r|::RetainedProvider],
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
         limit: u64,
-        digest: @[u8],
-        idx: u64
+        req_cap: u64,
+        needle: |r|::ByteSpan,
+        provider_index: u64
     ) -> bool
-        requires digest.length == 32u64 && idx <= limit && limit <= |r|::CAP_ROSTER
-        terminates by limit - idx
+        requires provider_index <= limit && limit <= providers.length && req_cap <= req_spans.length
+        terminates by limit - provider_index
     {
-        transition idx < limit {
+        transition provider_index < limit {
             false -> false,
-            _ ->
-                match digest32_eq(@desc.providers[idx].plan_digest[..], digest) {
+            _ -> {
+                let provider: |r|::RetainedProvider = providers[provider_index];
+                let start: u64 = provider.req_start as u64;
+                let length: u64 = provider.req_len as u64;
+                let hit: bool = match start <= req_cap && length <= req_cap - start {
+                    true -> provider_has_span(req_spans, text_pool, req_cap, start, start + length, needle),
+                    _ -> false
+                };
+                match hit {
                     true -> true,
-                    _ -> has_prior_digest(desc, limit, digest, idx + 1u64)
+                    _ -> prior_providers_claim(providers, req_spans, text_pool, limit, req_cap, needle, provider_index + 1u64)
                 }
+            }
         }
     }
 
-    machine check_rows(
-        desc: @|r|::ComponentDescription,
-        p_count: u64,
-        idx: u64
+    machine check_provider_reqs(
+        providers: @[|r|::RetainedProvider],
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
+        provider_index: u64,
+        req_cap: u64,
+        start: u64,
+        end: u64,
+        span_index: u64
     ) -> u8
-        requires idx <= p_count && p_count <= |r|::CAP_ROSTER
-        terminates by p_count - idx
+        requires provider_index <= providers.length && req_cap <= req_spans.length && span_index >= start && span_index <= end && end <= req_cap
+        terminates by end - span_index
     {
-        transition idx < p_count {
+        transition span_index < end {
             false -> VER_OK,
             _ -> {
-                let p: |r|::RetainedProvider = desc.providers[idx];
-                match p.req_len == 0u32 || digest32_is_zero(@p.plan_digest[..]) || has_prior_digest(desc, idx, @p.plan_digest[..], 0u64) {
+                let current_span: |r|::ByteSpan = req_spans[span_index];
+                match !|r|::span_in_bounds_slice(text_pool.length, current_span) {
+                    true -> VER_MALFORMED_DESCRIPTION,
+                    _ -> {
+                        let order_ok: bool = match span_index > start {
+                            true -> {
+                                let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[span_index - 1u64], current_span);
+                                cmp_result.ok && cmp_result.ordering < 0i8
+                            },
+                            _ -> true
+                        };
+                        match !order_ok || prior_providers_claim(providers, req_spans, text_pool, provider_index, req_cap, current_span, 0u64) {
+                            true -> VER_INCONSISTENT_PROVIDER,
+                            _ -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, end, span_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_providers_loop(
+        providers: @[|r|::RetainedProvider],
+        provider_count: u64,
+        req_spans: @[|r|::ByteSpan],
+        req_cap: u64,
+        text_pool: @[u8],
+        provider_index: u64
+    ) -> u8
+        requires provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
+        terminates by provider_count - provider_index
+    {
+        transition provider_index < provider_count {
+            false -> VER_OK,
+            _ -> {
+                let provider: |r|::RetainedProvider = providers[provider_index];
+                let start: u64 = provider.req_start as u64;
+                let length: u64 = provider.req_len as u64;
+                let step_status: u8 = match length == 0u64 || start > req_cap || length > req_cap - start {
                     true -> VER_INCONSISTENT_PROVIDER,
-                    _ -> check_rows(desc, p_count, idx + 1u64)
+                    _ -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, start + length, start)
+                };
+                match step_status != VER_OK {
+                    true -> step_status,
+                    _ -> check_providers_loop(providers, provider_count, req_spans, req_cap, text_pool, provider_index + 1u64)
                 }
             }
         }
@@ -692,152 +1072,176 @@ public machine verify_provider_roster_invariants(
 public machine verify_provider_claims_disjoint(
     desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.provider_count > |r|::CAP_ROSTER || desc.req_span_count > |r|::CAP_REQ_SPANS {
+    verify_provider_claims_disjoint_slices(@desc.providers[..], desc.provider_count, @desc.req_spans[..], desc.req_span_count, @desc.text_pool[..])
+}
+
+/// Unbounded caller-slice port of outgoing boundary-requirement evidence validation.
+public machine verify_outgoing_boundary_evidence_slices(
+    outgoing: @[|r|::OutgoingAuthority],
+    outgoing_count: u64,
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    req_spans: @[|r|::ByteSpan],
+    req_span_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    match outgoing_count > outgoing.length || provider_count > providers.length || import_count > imports.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let p_count: u64 = desc.provider_count;
-            let req_cap: u64 = desc.req_span_count;
-            match p_count == 0u64 {
+        _ ->
+            match outgoing_count == 0u64 {
                 true -> VER_OK,
-                _ -> check_providers_loop(desc, p_count, req_cap, 0u64)
+                _ -> check_loop(outgoing, outgoing_count, providers, provider_count, imports, import_count, req_spans, req_span_count, text_pool, 0u64)
             }
-        }
     }
 
-    // Prior providers `0..p_idx` have already been verified to have strictly
-    // ascending in-bounds `req_spans[lo..hi]`, so binary search is exact.
-    machine provider_has_span(
-        desc: @|r|::ComponentDescription,
-        lo: u64,
-        hi: u64,
-        needle: |r|::ByteSpan
-    ) -> bool
-        requires lo <= hi && hi <= |r|::CAP_REQ_SPANS
-        terminates by hi - lo
-    {
-        transition lo < hi {
-            false -> false,
-            _ -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                    true -> {
-                        let cmp: |r|::SpanCmpResult = |r|::span_cmp_checked(@desc.text_pool[..], desc.req_spans[mid], needle);
-                        match !cmp.ok {
-                            true -> false,
-                            _ ->
-                                match cmp.ordering == 0i8 {
-                                    true -> true,
-                                    _ ->
-                                        match cmp.ordering < 0i8 {
-                                            true -> provider_has_span(desc, mid + 1u64, hi, needle),
-                                            _ -> provider_has_span(desc, lo, mid, needle)
-                                        }
-                                }
-                        }
-                    },
-                    _ -> false
-                }
-            }
-        }
-    }
-
-    machine prior_providers_claim(
-        desc: @|r|::ComponentDescription,
-        limit: u64,
-        req_cap: u64,
-        needle: |r|::ByteSpan,
-        p_idx: u64
-    ) -> bool
-        requires p_idx <= limit && limit <= |r|::CAP_ROSTER && req_cap <= |r|::CAP_REQ_SPANS
-        terminates by limit - p_idx
-    {
-        transition p_idx < limit {
-            false -> false,
-            _ -> {
-                let p: |r|::RetainedProvider = desc.providers[p_idx];
-                let s: u64 = p.req_start as u64;
-                let l: u64 = p.req_len as u64;
-                let hit: bool = match s <= req_cap && l <= req_cap {
-                    true -> {
-                        let e: u64 = s + l;
-                        match e <= req_cap {
-                            true -> provider_has_span(desc, s, e, needle),
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                };
-                match hit {
-                    true -> true,
-                    _ -> prior_providers_claim(desc, limit, req_cap, needle, p_idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine check_provider_reqs(
-        desc: @|r|::ComponentDescription,
-        p_idx: u64,
+    machine provider_claims_span(
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
         req_cap: u64,
         start: u64,
         end: u64,
-        idx: u64
-    ) -> u8
-        requires p_idx <= |r|::CAP_ROSTER && req_cap <= |r|::CAP_REQ_SPANS && idx >= start && idx <= end && end <= req_cap
-        terminates by end - idx
+        needle: |r|::ByteSpan,
+        span_index: u64
+    ) -> bool
+        requires span_index >= start && span_index <= end && end <= req_cap && req_cap <= req_spans.length
+        terminates by end - span_index
     {
-        transition idx < end {
-            false -> VER_OK,
+        transition span_index < end {
+            false -> false,
+            _ ->
+                match kind_span_eq(text_pool, 0u8, req_spans[span_index], text_pool, 0u8, needle) {
+                    true -> true,
+                    _ -> provider_claims_span(req_spans, text_pool, req_cap, start, end, needle, span_index + 1u64)
+                }
+        }
+    }
+
+    machine find_sealing_provider(
+        providers: @[|r|::RetainedProvider],
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
+        provider_count: u64,
+        req_cap: u64,
+        digest: @[u8],
+        req_span: |r|::ByteSpan,
+        provider_index: u64
+    ) -> bool
+        requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
+        terminates by provider_count - provider_index
+    {
+        transition provider_index < provider_count {
+            false -> false,
             _ -> {
-                let cur: |r|::ByteSpan = desc.req_spans[idx];
-                match !|r|::span_in_bounds(cur) {
-                    true -> VER_MALFORMED_DESCRIPTION,
-                    _ -> {
-                        let order_ok: bool = match idx > start {
-                            true -> {
-                                let cmp: |r|::SpanCmpResult = |r|::span_cmp_checked(@desc.text_pool[..], desc.req_spans[idx - 1u64], cur);
-                                cmp.ok && cmp.ordering < 0i8
-                            },
-                            _ -> true
-                        };
-                        match !order_ok || prior_providers_claim(desc, p_idx, req_cap, cur, 0u64) {
-                            true -> VER_INCONSISTENT_PROVIDER,
-                            _ -> check_provider_reqs(desc, p_idx, req_cap, start, end, idx + 1u64)
+                let provider: |r|::RetainedProvider = providers[provider_index];
+                match digest32_eq(@provider.plan_digest[..], digest) {
+                    true -> {
+                        let start: u64 = provider.req_start as u64;
+                        let length: u64 = provider.req_len as u64;
+                        match start <= req_cap && length <= req_cap - start {
+                            true -> provider_claims_span(req_spans, text_pool, req_cap, start, start + length, req_span, start),
+                            _ -> false
                         }
-                    }
+                    },
+                    _ -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_cap, digest, req_span, provider_index + 1u64)
                 }
             }
         }
     }
 
-    machine check_providers_loop(
-        desc: @|r|::ComponentDescription,
-        p_count: u64,
-        req_cap: u64,
-        p_idx: u64
-    ) -> u8
-        requires p_idx <= p_count && p_count <= |r|::CAP_ROSTER && req_cap <= |r|::CAP_REQ_SPANS
-        terminates by p_count - p_idx
+    machine has_import_slot(
+        imports: @[|r|::ImportSlot],
+        text_pool: @[u8],
+        import_count: u64,
+        req_span: |r|::ByteSpan,
+        import_index: u64
+    ) -> bool
+        requires import_index <= import_count && import_count <= imports.length
+        terminates by import_count - import_index
     {
-        transition p_idx < p_count {
+        transition import_index < import_count {
+            false -> false,
+            _ ->
+                match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, req_span) {
+                    true -> true,
+                    _ -> has_import_slot(imports, text_pool, import_count, req_span, import_index + 1u64)
+                }
+        }
+    }
+
+    machine check_loop(
+        outgoing: @[|r|::OutgoingAuthority],
+        outgoing_count: u64,
+        providers: @[|r|::RetainedProvider],
+        provider_count: u64,
+        imports: @[|r|::ImportSlot],
+        import_count: u64,
+        req_spans: @[|r|::ByteSpan],
+        req_cap: u64,
+        text_pool: @[u8],
+        outgoing_index: u64
+    ) -> u8
+        requires outgoing_index <= outgoing_count
+            && outgoing_count <= outgoing.length
+            && provider_count <= providers.length
+            && import_count <= imports.length
+            && req_cap <= req_spans.length
+        terminates by outgoing_count - outgoing_index
+    {
+        transition outgoing_index < outgoing_count {
             false -> VER_OK,
             _ -> {
-                let p: |r|::RetainedProvider = desc.providers[p_idx];
-                let s: u64 = p.req_start as u64;
-                let l: u64 = p.req_len as u64;
-                let step: u8 = match l == 0u64 || s > req_cap || l > req_cap {
-                    true -> VER_INCONSISTENT_PROVIDER,
-                    _ -> {
-                        let e: u64 = s + l;
-                        match e <= req_cap {
-                            true -> check_provider_reqs(desc, p_idx, req_cap, s, e, s),
-                            _ -> VER_INCONSISTENT_PROVIDER
+                let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
+                let step_status: u8 = match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind)
+                        || !|r|::span_in_bounds_slice(text_pool.length, row.identity) {
+                    true -> VER_INVALID_AUTHORITY_EVIDENCE,
+                    _ ->
+                        match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT {
+                            false -> VER_OK,
+                            _ ->
+                                match row.evidence_kind == |r|::OUT_EV_PROVIDER_SEALED {
+                                    true ->
+                                        match find_sealing_provider(
+                                                providers,
+                                                req_spans,
+                                                text_pool,
+                                                provider_count,
+                                                req_cap,
+                                                @row.evidence_digest[..],
+                                                row.identity,
+                                                0u64
+                                            ) {
+                                            true -> VER_OK,
+                                            _ -> VER_UNSEALED_PROVIDER
+                                        },
+                                    _ ->
+                                        match row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED {
+                                            true ->
+                                                match has_import_slot(imports, text_pool, import_count, row.identity, 0u64) {
+                                                    true -> VER_OK,
+                                                    _ -> VER_UNBOUND_REQUIREMENT
+                                                },
+                                            _ -> VER_INVALID_AUTHORITY_EVIDENCE
+                                        }
+                                }
                         }
-                    }
                 };
-                match step != VER_OK {
-                    true -> step,
-                    _ -> check_providers_loop(desc, p_count, req_cap, p_idx + 1u64)
+                match step_status != VER_OK {
+                    true -> step_status,
+                    _ ->
+                        check_loop(
+                            outgoing,
+                            outgoing_count,
+                            providers,
+                            provider_count,
+                            imports,
+                            import_count,
+                            req_spans,
+                            req_cap,
+                            text_pool,
+                            outgoing_index + 1u64
+                        )
                 }
             }
         }
@@ -851,141 +1255,17 @@ public machine verify_provider_claims_disjoint(
 public machine verify_outgoing_boundary_evidence(
     desc: @|r|::ComponentDescription
 ) -> u8 {
-    match desc.outgoing_count > |r|::CAP_ROSTER || desc.provider_count > |r|::CAP_ROSTER || desc.import_count > |r|::CAP_ROSTER || desc.req_span_count > |r|::CAP_REQ_SPANS {
-        true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
-            let out_count: u64 = desc.outgoing_count;
-            let p_count: u64 = desc.provider_count;
-            let imp_count: u64 = desc.import_count;
-            let req_cap: u64 = desc.req_span_count;
-            match out_count == 0u64 {
-                true -> VER_OK,
-                _ -> check_loop(desc, out_count, p_count, imp_count, req_cap, 0u64)
-            }
-        }
-    }
-
-    machine provider_claims_span(
-        desc: @|r|::ComponentDescription,
-        start: u64,
-        end: u64,
-        needle: |r|::ByteSpan,
-        idx: u64
-    ) -> bool
-        requires idx >= start && idx <= end && end <= |r|::CAP_REQ_SPANS
-        terminates by end - idx
-    {
-        transition idx < end {
-            false -> false,
-            _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, desc.req_spans[idx], @desc.text_pool[..], 0u8, needle) {
-                    true -> true,
-                    _ -> provider_claims_span(desc, start, end, needle, idx + 1u64)
-                }
-        }
-    }
-
-    machine find_sealing_provider(
-        desc: @|r|::ComponentDescription,
-        p_count: u64,
-        req_cap: u64,
-        digest: @[u8],
-        req_span: |r|::ByteSpan,
-        p_idx: u64
-    ) -> bool
-        requires digest.length == 32u64 && p_idx <= p_count && p_count <= |r|::CAP_ROSTER && req_cap <= |r|::CAP_REQ_SPANS
-        terminates by p_count - p_idx
-    {
-        transition p_idx < p_count {
-            false -> false,
-            _ -> {
-                let p: |r|::RetainedProvider = desc.providers[p_idx];
-                match digest32_eq(@p.plan_digest[..], digest) {
-                    true -> {
-                        let s: u64 = p.req_start as u64;
-                        let l: u64 = p.req_len as u64;
-                        match s <= req_cap && l <= req_cap {
-                            true -> {
-                                let e: u64 = s + l;
-                                match e <= req_cap {
-                                    true -> provider_claims_span(desc, s, e, req_span, s),
-                                    _ -> false
-                                }
-                            },
-                            _ -> false
-                        }
-                    },
-                    _ -> find_sealing_provider(desc, p_count, req_cap, digest, req_span, p_idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine has_import_slot(
-        desc: @|r|::ComponentDescription,
-        imp_count: u64,
-        req_span: |r|::ByteSpan,
-        idx: u64
-    ) -> bool
-        requires idx <= imp_count && imp_count <= |r|::CAP_ROSTER
-        terminates by imp_count - idx
-    {
-        transition idx < imp_count {
-            false -> false,
-            _ ->
-                match kind_span_eq(@desc.text_pool[..], 0u8, desc.imports[idx].requirement_identity, @desc.text_pool[..], 0u8, req_span) {
-                    true -> true,
-                    _ -> has_import_slot(desc, imp_count, req_span, idx + 1u64)
-                }
-        }
-    }
-
-    machine check_loop(
-        desc: @|r|::ComponentDescription,
-        out_count: u64,
-        p_count: u64,
-        imp_count: u64,
-        req_cap: u64,
-        idx: u64
-    ) -> u8
-        requires idx <= out_count && out_count <= |r|::CAP_ROSTER && p_count <= |r|::CAP_ROSTER && imp_count <= |r|::CAP_ROSTER && req_cap <= |r|::CAP_REQ_SPANS
-        terminates by out_count - idx
-    {
-        transition idx < out_count {
-            false -> VER_OK,
-            _ -> {
-                let row: |r|::OutgoingAuthority = desc.outgoing[idx];
-                let step: u8 = match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) || !|r|::span_in_bounds(row.identity) {
-                    true -> VER_INVALID_AUTHORITY_EVIDENCE,
-                    _ ->
-                        match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT {
-                            false -> VER_OK,
-                            _ ->
-                                match row.evidence_kind == |r|::OUT_EV_PROVIDER_SEALED {
-                                    true ->
-                                        match find_sealing_provider(desc, p_count, req_cap, @row.evidence_digest[..], row.identity, 0u64) {
-                                            true -> VER_OK,
-                                            _ -> VER_UNSEALED_PROVIDER
-                                        },
-                                    _ ->
-                                        match row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED {
-                                            true ->
-                                                match has_import_slot(desc, imp_count, row.identity, 0u64) {
-                                                    true -> VER_OK,
-                                                    _ -> VER_UNBOUND_REQUIREMENT
-                                                },
-                                            _ -> VER_INVALID_AUTHORITY_EVIDENCE
-                                        }
-                                }
-                        }
-                };
-                match step != VER_OK {
-                    true -> step,
-                    _ -> check_loop(desc, out_count, p_count, imp_count, req_cap, idx + 1u64)
-                }
-            }
-        }
-    }
+    verify_outgoing_boundary_evidence_slices(
+        @desc.outgoing[..],
+        desc.outgoing_count,
+        @desc.providers[..],
+        desc.provider_count,
+        @desc.imports[..],
+        desc.import_count,
+        @desc.req_spans[..],
+        desc.req_span_count,
+        @desc.text_pool[..]
+    )
 }
 
 /// Called boundary requirement sealed to a specific provider plan digest

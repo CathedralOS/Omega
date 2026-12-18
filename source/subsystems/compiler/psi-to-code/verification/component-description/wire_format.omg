@@ -6,6 +6,7 @@ use {wire}/cursor.omg as cur;
 use records.omg as r;
 
 const MAGIC_PREFIX: [u8; 7] = "OMGCMPD";
+const U32_MAX_U64: u64 = 4294967295u64;
 
 public data EncodeResult [copy] {
     ok: bool;
@@ -95,18 +96,18 @@ machine write_span(
     out: @mutable [u8],
     pos: u64,
     pool: @[u8],
-    sp: |r|::ByteSpan
+    span: |r|::ByteSpan
 ) -> |cb|::WriteResult
-    requires pos <= out.length && pool.length == |r|::CAP_TEXT_POOL
+    requires pos <= out.length
 {
-    let s: u64 = sp.start as u64;
-    let l: u64 = sp.len as u64;
-    match s <= |r|::CAP_TEXT_POOL && l <= |r|::CAP_TEXT_POOL - s {
+    let start: u64 = span.start as u64;
+    let length: u64 = span.len as u64;
+    match start <= pool.length && length <= pool.length - start {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
         _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u32(out, pos, sp.len);
+            let w1: |cb|::WriteResult = |cb|::write_u32(out, pos, span.len);
             match w1.ok && w1.next_pos <= out.length {
-                true -> |cb|::write_bytes(out, w1.next_pos, @pool[s..(s + l)]),
+                true -> |cb|::write_bytes(out, w1.next_pos, @pool[start..(start + length)]),
                 _ -> |cb|::WriteResult { ok: false, next_pos: pos }
             }
         }
@@ -123,11 +124,24 @@ machine write_raw32(
     |cb|::write_bytes(out, pos, digest)
 }
 
-public machine encode_component_description(
-    desc: @|r|::ComponentDescription,
+public machine encode_component_description_slices(
+    header: @|r|::ComponentDescriptionHeader,
+    artifact_bytes: @[u8],
+    text_pool: @[u8],
+    service_ids: @[u64],
+    req_spans: @[|r|::ByteSpan],
+    imports: @[|r|::ImportSlot],
+    exports: @[|r|::ExportSurface],
+    entries: @[|r|::ComponentEntry],
+    outgoing: @[|r|::OutgoingAuthority],
+    service_bounds: @[|r|::InstallationServiceBound],
+    custody: @[|r|::CustodyConstraint],
+    providers: @[|r|::RetainedProvider],
+    obligations: @[|r|::InstallationObligation],
+    assumptions: @[[u8; 32]],
     out: @mutable [u8]
 ) -> EncodeResult {
-    match |r|::frontier_tag_valid(desc.frontier) {
+    match |r|::frontier_tag_valid(header.frontier) {
         false -> EncodeResult { ok: false, written: 0u64 },
         _ -> {
             let w0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @MAGIC_PREFIX[..]);
@@ -138,14 +152,32 @@ public machine encode_component_description(
                     match w1.ok && w1.next_pos <= out.length {
                         false -> EncodeResult { ok: false, written: 0u64 },
                         _ -> {
-                            let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, desc.schema);
+                            let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, header.schema);
                             match w2.ok && w2.next_pos <= out.length {
                                 false -> EncodeResult { ok: false, written: 0u64 },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, desc.frontier);
-                                    match w3.ok && w3.next_pos <= out.length && desc.artifact_len <= |r|::CAP_ARTIFACT_BYTES {
+                                    let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, header.frontier);
+                                    match w3.ok && w3.next_pos <= out.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64 {
                                         false -> EncodeResult { ok: false, written: 0u64 },
-                                        _ -> encode_body(desc, out, w3.next_pos)
+                                        _ ->
+                                            encode_body(
+                                                header,
+                                                artifact_bytes,
+                                                text_pool,
+                                                service_ids,
+                                                req_spans,
+                                                imports,
+                                                exports,
+                                                entries,
+                                                outgoing,
+                                                service_bounds,
+                                                custody,
+                                                providers,
+                                                obligations,
+                                                assumptions,
+                                                out,
+                                                w3.next_pos
+                                            )
                                     }
                                 }
                             }
@@ -157,44 +189,100 @@ public machine encode_component_description(
     }
 
     machine encode_body(
-        desc: @|r|::ComponentDescription,
+        header: @|r|::ComponentDescriptionHeader,
+        artifact_bytes: @[u8],
+        text_pool: @[u8],
+        service_ids: @[u64],
+        req_spans: @[|r|::ByteSpan],
+        imports: @[|r|::ImportSlot],
+        exports: @[|r|::ExportSurface],
+        entries: @[|r|::ComponentEntry],
+        outgoing: @[|r|::OutgoingAuthority],
+        service_bounds: @[|r|::InstallationServiceBound],
+        custody: @[|r|::CustodyConstraint],
+        providers: @[|r|::RetainedProvider],
+        obligations: @[|r|::InstallationObligation],
+        assumptions: @[[u8; 32]],
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
-        requires pos <= out.length && desc.artifact_len <= |r|::CAP_ARTIFACT_BYTES
+        requires pos <= out.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64
     {
-        let wa_len: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.artifact_len as u32);
+        let wa_len: |cb|::WriteResult = |cb|::write_u32(out, pos, header.artifact_len as u32);
         match wa_len.ok && wa_len.next_pos <= out.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             _ -> {
-                let wa: |cb|::WriteResult = |cb|::write_bytes(out, wa_len.next_pos, @desc.artifact_bytes[0u64..desc.artifact_len]);
+                let wa: |cb|::WriteResult = |cb|::write_bytes(out, wa_len.next_pos, @artifact_bytes[0u64..header.artifact_len]);
                 match wa.ok && wa.next_pos <= out.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
-                    _ -> encode_part1(desc, out, wa.next_pos)
+                    _ ->
+                        encode_part1(
+                            header,
+                            text_pool,
+                            service_ids,
+                            req_spans,
+                            imports,
+                            exports,
+                            entries,
+                            outgoing,
+                            service_bounds,
+                            custody,
+                            providers,
+                            obligations,
+                            assumptions,
+                            out,
+                            wa.next_pos
+                        )
                 }
             }
         }
     }
 
     machine encode_part1(
-        desc: @|r|::ComponentDescription,
+        header: @|r|::ComponentDescriptionHeader,
+        text_pool: @[u8],
+        service_ids: @[u64],
+        req_spans: @[|r|::ByteSpan],
+        imports: @[|r|::ImportSlot],
+        exports: @[|r|::ExportSurface],
+        entries: @[|r|::ComponentEntry],
+        outgoing: @[|r|::OutgoingAuthority],
+        service_bounds: @[|r|::InstallationServiceBound],
+        custody: @[|r|::CustodyConstraint],
+        providers: @[|r|::RetainedProvider],
+        obligations: @[|r|::InstallationObligation],
+        assumptions: @[[u8; 32]],
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
     {
-        let r1: |cb|::WriteResult = encode_imports(desc, out, pos);
+        let r1: |cb|::WriteResult = encode_imports(imports, header.import_count, text_pool, out, pos);
         match r1.ok && r1.next_pos <= out.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             _ -> {
-                let r2: |cb|::WriteResult = encode_exports(desc, out, r1.next_pos);
+                let r2: |cb|::WriteResult = encode_exports(exports, header.export_count, text_pool, out, r1.next_pos);
                 match r2.ok && r2.next_pos <= out.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     _ -> {
-                        let r3: |cb|::WriteResult = encode_entries(desc, out, r2.next_pos);
+                        let r3: |cb|::WriteResult = encode_entries(entries, header.entry_count, text_pool, out, r2.next_pos);
                         match r3.ok && r3.next_pos <= out.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
-                            _ -> encode_part2(desc, out, r3.next_pos)
+                            _ ->
+                                encode_part2(
+                                    header,
+                                    text_pool,
+                                    service_ids,
+                                    req_spans,
+                                    outgoing,
+                                    service_bounds,
+                                    custody,
+                                    providers,
+                                    obligations,
+                                    assumptions,
+                                    out,
+                                    r3.next_pos
+                                )
                         }
                     }
                 }
@@ -203,24 +291,33 @@ public machine encode_component_description(
     }
 
     machine encode_part2(
-        desc: @|r|::ComponentDescription,
+        header: @|r|::ComponentDescriptionHeader,
+        text_pool: @[u8],
+        service_ids: @[u64],
+        req_spans: @[|r|::ByteSpan],
+        outgoing: @[|r|::OutgoingAuthority],
+        service_bounds: @[|r|::InstallationServiceBound],
+        custody: @[|r|::CustodyConstraint],
+        providers: @[|r|::RetainedProvider],
+        obligations: @[|r|::InstallationObligation],
+        assumptions: @[[u8; 32]],
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
     {
-        let r4: |cb|::WriteResult = encode_outgoing(desc, out, pos);
+        let r4: |cb|::WriteResult = encode_outgoing(outgoing, header.outgoing_count, text_pool, out, pos);
         match r4.ok && r4.next_pos <= out.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             _ -> {
-                let r5: |cb|::WriteResult = encode_service_bounds(desc, out, r4.next_pos);
+                let r5: |cb|::WriteResult = encode_service_bounds(service_bounds, header.service_bound_count, service_ids, text_pool, out, r4.next_pos);
                 match r5.ok && r5.next_pos <= out.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     _ -> {
-                        let r6: |cb|::WriteResult = encode_custody(desc, out, r5.next_pos);
+                        let r6: |cb|::WriteResult = encode_custody(custody, header.custody_count, text_pool, out, r5.next_pos);
                         match r6.ok && r6.next_pos <= out.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
-                            _ -> encode_part3(desc, out, r6.next_pos)
+                            _ -> encode_part3(header, text_pool, req_spans, providers, obligations, assumptions, out, r6.next_pos)
                         }
                     }
                 }
@@ -229,28 +326,33 @@ public machine encode_component_description(
     }
 
     machine encode_part3(
-        desc: @|r|::ComponentDescription,
+        header: @|r|::ComponentDescriptionHeader,
+        text_pool: @[u8],
+        req_spans: @[|r|::ByteSpan],
+        providers: @[|r|::RetainedProvider],
+        obligations: @[|r|::InstallationObligation],
+        assumptions: @[[u8; 32]],
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
     {
-        let r7: |cb|::WriteResult = encode_providers(desc, out, pos);
+        let r7: |cb|::WriteResult = encode_providers(providers, header.provider_count, req_spans, text_pool, out, pos);
         match r7.ok && r7.next_pos <= out.length {
             false -> EncodeResult { ok: false, written: 0u64 },
             _ -> {
-                let r7d: |cb|::WriteResult = write_raw32(out, r7.next_pos, @desc.provider_closure_digest[..]);
+                let r7d: |cb|::WriteResult = write_raw32(out, r7.next_pos, @header.provider_closure_digest[..]);
                 match r7d.ok && r7d.next_pos <= out.length {
                     false -> EncodeResult { ok: false, written: 0u64 },
                     _ -> {
-                        let r8: |cb|::WriteResult = encode_obligations(desc, out, r7d.next_pos);
+                        let r8: |cb|::WriteResult = encode_obligations(obligations, header.obligation_count, text_pool, out, r7d.next_pos);
                         match r8.ok && r8.next_pos <= out.length {
                             false -> EncodeResult { ok: false, written: 0u64 },
                             _ -> {
-                                let r9: |cb|::WriteResult = encode_assumptions(desc, out, r8.next_pos);
+                                let r9: |cb|::WriteResult = encode_assumptions(assumptions, header.assumption_count, out, r8.next_pos);
                                 match r9.ok && r9.next_pos <= out.length {
                                     false -> EncodeResult { ok: false, written: 0u64 },
-                                    _ -> encode_realization(desc, out, r9.next_pos)
+                                    _ -> encode_realization(header, out, r9.next_pos)
                                 }
                             }
                         }
@@ -261,18 +363,18 @@ public machine encode_component_description(
     }
 
     machine encode_realization(
-        desc: @|r|::ComponentDescription,
+        header: @|r|::ComponentDescriptionHeader,
         out: @mutable [u8],
         pos: u64
     ) -> EncodeResult
         requires pos <= out.length
     {
-        match desc.has_realization_identity {
+        match header.has_realization_identity {
             true -> {
                 let wt: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
                 match wt.ok && wt.next_pos <= out.length {
                     true -> {
-                        let wd: |cb|::WriteResult = write_raw32(out, wt.next_pos, @desc.realization_identity[..]);
+                        let wd: |cb|::WriteResult = write_raw32(out, wt.next_pos, @header.realization_identity[..]);
                         EncodeResult { ok: wd.ok, written: wd.next_pos }
                     },
                     _ -> EncodeResult { ok: false, written: 0u64 }
@@ -286,48 +388,51 @@ public machine encode_component_description(
     }
 
     machine encode_imports(
-        desc: @|r|::ComponentDescription,
+        imports: @[|r|::ImportSlot],
+        import_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.import_count <= |r|::CAP_ROSTER {
+        match import_count <= imports.length && import_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.import_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, import_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_imp(desc, out, wl.next_pos, desc.import_count, 0u64),
+                    true -> loop_imp(imports, text_pool, out, wl.next_pos, import_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_imp(
-            desc: @|r|::ComponentDescription,
+            imports: @[|r|::ImportSlot],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            import_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= imports.length && import_index <= count
+            terminates by count - import_index
         {
-            match i < count {
+            match import_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let row: |r|::ImportSlot = desc.imports[i];
+                    let row: |r|::ImportSlot = imports[import_index];
                     let w1: |cb|::WriteResult = |cb|::write_u32(out, pos, row.slot);
                     match w1.ok && w1.next_pos <= out.length {
                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.requirement_identity);
+                            let w2: |cb|::WriteResult = write_span(out, w1.next_pos, text_pool, row.requirement_identity);
                             match w2.ok && w2.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
                                     let w3: |cb|::WriteResult = write_raw32(out, w2.next_pos, @row.contract_identity[..]);
                                     match w3.ok && w3.next_pos <= out.length {
-                                        true -> loop_imp(desc, out, w3.next_pos, count, i + 1u64),
+                                        true -> loop_imp(imports, text_pool, out, w3.next_pos, count, import_index + 1u64),
                                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                     }
                                 }
@@ -340,39 +445,42 @@ public machine encode_component_description(
     }
 
     machine encode_exports(
-        desc: @|r|::ComponentDescription,
+        exports: @[|r|::ExportSurface],
+        export_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.export_count <= |r|::CAP_ROSTER {
+        match export_count <= exports.length && export_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.export_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, export_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_exp(desc, out, wl.next_pos, desc.export_count, 0u64),
+                    true -> loop_exp(exports, text_pool, out, wl.next_pos, export_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_exp(
-            desc: @|r|::ComponentDescription,
+            exports: @[|r|::ExportSurface],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            export_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= exports.length && export_index <= count
+            terminates by count - export_index
         {
-            match i < count {
+            match export_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let w1: |cb|::WriteResult = write_span(out, pos, @desc.text_pool[..], desc.exports[i].identity);
+                    let w1: |cb|::WriteResult = write_span(out, pos, text_pool, exports[export_index].identity);
                     match w1.ok && w1.next_pos <= out.length {
-                        true -> loop_exp(desc, out, w1.next_pos, count, i + 1u64),
+                        true -> loop_exp(exports, text_pool, out, w1.next_pos, count, export_index + 1u64),
                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                     }
                 }
@@ -381,61 +489,64 @@ public machine encode_component_description(
     }
 
     machine encode_entries(
-        desc: @|r|::ComponentDescription,
+        entries: @[|r|::ComponentEntry],
+        entry_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.entry_count <= |r|::CAP_ROSTER {
+        match entry_count <= entries.length && entry_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.entry_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, entry_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_ent(desc, out, wl.next_pos, desc.entry_count, 0u64),
+                    true -> loop_ent(entries, text_pool, out, wl.next_pos, entry_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_ent(
-            desc: @|r|::ComponentDescription,
+            entries: @[|r|::ComponentEntry],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            entry_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= entries.length && entry_index <= count
+            terminates by count - entry_index
         {
-            match i < count {
+            match entry_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let e: |r|::ComponentEntry = desc.entries[i];
-                    match !|r|::entry_kind_tag_valid(e.kind) || !|r|::entry_evidence_tag_valid(e.evidence_kind) {
+                    let entry: |r|::ComponentEntry = entries[entry_index];
+                    match !|r|::entry_kind_tag_valid(entry.kind) || !|r|::entry_evidence_tag_valid(entry.evidence_kind) {
                         true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, e.kind);
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, entry.kind);
                             match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], e.identity);
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, text_pool, entry.identity);
                                     match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                         _ -> {
-                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, e.evidence_kind);
+                                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, entry.evidence_kind);
                                             match w3.ok && w3.next_pos <= out.length {
                                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                                 _ ->
-                                                    match e.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
+                                                    match entry.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
                                                         true -> {
-                                                            let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @e.evidence_digest[..]);
+                                                            let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @entry.evidence_digest[..]);
                                                             match w4.ok && w4.next_pos <= out.length {
-                                                                true -> loop_ent(desc, out, w4.next_pos, count, i + 1u64),
+                                                                true -> loop_ent(entries, text_pool, out, w4.next_pos, count, entry_index + 1u64),
                                                                 _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                                             }
                                                         },
-                                                        _ -> loop_ent(desc, out, w3.next_pos, count, i + 1u64)
+                                                        _ -> loop_ent(entries, text_pool, out, w3.next_pos, count, entry_index + 1u64)
                                                     }
                                             }
                                         }
@@ -450,37 +561,40 @@ public machine encode_component_description(
     }
 
     machine encode_outgoing(
-        desc: @|r|::ComponentDescription,
+        outgoing: @[|r|::OutgoingAuthority],
+        outgoing_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.outgoing_count <= |r|::CAP_ROSTER {
+        match outgoing_count <= outgoing.length && outgoing_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.outgoing_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, outgoing_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_out(desc, out, wl.next_pos, desc.outgoing_count, 0u64),
+                    true -> loop_out(outgoing, text_pool, out, wl.next_pos, outgoing_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_out(
-            desc: @|r|::ComponentDescription,
+            outgoing: @[|r|::OutgoingAuthority],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            outgoing_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= outgoing.length && outgoing_index <= count
+            terminates by count - outgoing_index
         {
-            match i < count {
+            match outgoing_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let row: |r|::OutgoingAuthority = desc.outgoing[i];
+                    let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
                     match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) {
                         true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
@@ -488,7 +602,7 @@ public machine encode_component_description(
                             match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, text_pool, row.identity);
                                     match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                         _ -> {
@@ -500,11 +614,11 @@ public machine encode_component_description(
                                                         true -> {
                                                             let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
                                                             match w4.ok && w4.next_pos <= out.length {
-                                                                true -> loop_out(desc, out, w4.next_pos, count, i + 1u64),
+                                                                true -> loop_out(outgoing, text_pool, out, w4.next_pos, count, outgoing_index + 1u64),
                                                                 _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                                             }
                                                         },
-                                                        _ -> loop_out(desc, out, w3.next_pos, count, i + 1u64)
+                                                        _ -> loop_out(outgoing, text_pool, out, w3.next_pos, count, outgoing_index + 1u64)
                                                     }
                                             }
                                         }
@@ -519,40 +633,43 @@ public machine encode_component_description(
     }
 
     machine encode_service_bounds(
-        desc: @|r|::ComponentDescription,
+        service_bounds: @[|r|::InstallationServiceBound],
+        service_bound_count: u64,
+        service_ids: @[u64],
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.service_bound_count <= |r|::CAP_ROSTER {
+        match service_bound_count <= service_bounds.length && service_bound_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.service_bound_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, service_bound_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_sb(desc, out, wl.next_pos, desc.service_bound_count, 0u64),
+                    true -> loop_sb(service_bounds, service_ids, text_pool, out, wl.next_pos, service_bound_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_sids(
-            desc: @|r|::ComponentDescription,
+            service_ids: @[u64],
             out: @mutable [u8],
             pos: u64,
             start: u64,
-            len: u64,
-            j: u64
+            length: u64,
+            service_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && start <= |r|::CAP_SERVICE_IDS && len <= |r|::CAP_SERVICE_IDS - start && j <= len
-            terminates by len - j
+            requires pos <= out.length && start <= service_ids.length && length <= service_ids.length - start && service_index <= length
+            terminates by length - service_index
         {
-            match j < len {
+            match service_index < length {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let w: |cb|::WriteResult = |cb|::write_u64(out, pos, desc.service_ids[start + j]);
+                    let w: |cb|::WriteResult = |cb|::write_u64(out, pos, service_ids[start + service_index]);
                     match w.ok && w.next_pos <= out.length {
-                        true -> loop_sids(desc, out, w.next_pos, start, len, j + 1u64),
+                        true -> loop_sids(service_ids, out, w.next_pos, start, length, service_index + 1u64),
                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                     }
                 }
@@ -560,32 +677,34 @@ public machine encode_component_description(
         }
 
         machine loop_sb(
-            desc: @|r|::ComponentDescription,
+            service_bounds: @[|r|::InstallationServiceBound],
+            service_ids: @[u64],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            bound_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= service_bounds.length && bound_index <= count
+            terminates by count - bound_index
         {
-            match i < count {
+            match bound_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let row: |r|::InstallationServiceBound = desc.service_bounds[i];
-                    let w1: |cb|::WriteResult = write_span(out, pos, @desc.text_pool[..], row.requirement_identity);
-                    let bs: u64 = row.bound_start as u64;
-                    let bl: u64 = row.bound_len as u64;
-                    match w1.ok && w1.next_pos <= out.length && bs <= |r|::CAP_SERVICE_IDS && bl <= |r|::CAP_SERVICE_IDS - bs {
+                    let row: |r|::InstallationServiceBound = service_bounds[bound_index];
+                    let w1: |cb|::WriteResult = write_span(out, pos, text_pool, row.requirement_identity);
+                    let bound_start: u64 = row.bound_start as u64;
+                    let bound_len: u64 = row.bound_len as u64;
+                    match w1.ok && w1.next_pos <= out.length && bound_start <= service_ids.length && bound_len <= service_ids.length - bound_start {
                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
                             let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, row.bound_len);
                             match w2.ok && w2.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = loop_sids(desc, out, w2.next_pos, bs, bl, 0u64);
+                                    let w3: |cb|::WriteResult = loop_sids(service_ids, out, w2.next_pos, bound_start, bound_len, 0u64);
                                     match w3.ok && w3.next_pos <= out.length {
-                                        true -> loop_sb(desc, out, w3.next_pos, count, i + 1u64),
+                                        true -> loop_sb(service_bounds, service_ids, text_pool, out, w3.next_pos, count, bound_index + 1u64),
                                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                     }
                                 }
@@ -598,37 +717,40 @@ public machine encode_component_description(
     }
 
     machine encode_custody(
-        desc: @|r|::ComponentDescription,
+        custody: @[|r|::CustodyConstraint],
+        custody_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.custody_count <= |r|::CAP_ROSTER {
+        match custody_count <= custody.length && custody_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.custody_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, custody_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_c(desc, out, wl.next_pos, desc.custody_count, 0u64),
+                    true -> loop_c(custody, text_pool, out, wl.next_pos, custody_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_c(
-            desc: @|r|::ComponentDescription,
+            custody: @[|r|::CustodyConstraint],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            custody_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= custody.length && custody_index <= count
+            terminates by count - custody_index
         {
-            match i < count {
+            match custody_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let row: |r|::CustodyConstraint = desc.custody[i];
+                    let row: |r|::CustodyConstraint = custody[custody_index];
                     match !|r|::custody_kind_tag_valid(row.kind) || !|r|::entry_evidence_tag_valid(row.evidence_kind) {
                         true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
@@ -636,7 +758,7 @@ public machine encode_component_description(
                             match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], row.identity);
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, text_pool, row.identity);
                                     match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                         _ -> {
@@ -648,11 +770,11 @@ public machine encode_component_description(
                                                         true -> {
                                                             let w4: |cb|::WriteResult = write_raw32(out, w3.next_pos, @row.evidence_digest[..]);
                                                             match w4.ok && w4.next_pos <= out.length {
-                                                                true -> loop_c(desc, out, w4.next_pos, count, i + 1u64),
+                                                                true -> loop_c(custody, text_pool, out, w4.next_pos, count, custody_index + 1u64),
                                                                 _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                                             }
                                                         },
-                                                        _ -> loop_c(desc, out, w3.next_pos, count, i + 1u64)
+                                                        _ -> loop_c(custody, text_pool, out, w3.next_pos, count, custody_index + 1u64)
                                                     }
                                             }
                                         }
@@ -667,40 +789,44 @@ public machine encode_component_description(
     }
 
     machine encode_providers(
-        desc: @|r|::ComponentDescription,
+        providers: @[|r|::RetainedProvider],
+        provider_count: u64,
+        req_spans: @[|r|::ByteSpan],
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.provider_count <= |r|::CAP_ROSTER {
+        match provider_count <= providers.length && provider_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.provider_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, provider_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_p(desc, out, wl.next_pos, desc.provider_count, 0u64),
+                    true -> loop_p(providers, req_spans, text_pool, out, wl.next_pos, provider_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_reqs(
-            desc: @|r|::ComponentDescription,
+            req_spans: @[|r|::ByteSpan],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             start: u64,
-            len: u64,
-            j: u64
+            length: u64,
+            req_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && start <= |r|::CAP_REQ_SPANS && len <= |r|::CAP_REQ_SPANS - start && j <= len
-            terminates by len - j
+            requires pos <= out.length && start <= req_spans.length && length <= req_spans.length - start && req_index <= length
+            terminates by length - req_index
         {
-            match j < len {
+            match req_index < length {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let w: |cb|::WriteResult = write_span(out, pos, @desc.text_pool[..], desc.req_spans[start + j]);
+                    let w: |cb|::WriteResult = write_span(out, pos, text_pool, req_spans[start + req_index]);
                     match w.ok && w.next_pos <= out.length {
-                        true -> loop_reqs(desc, out, w.next_pos, start, len, j + 1u64),
+                        true -> loop_reqs(req_spans, text_pool, out, w.next_pos, start, length, req_index + 1u64),
                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                     }
                 }
@@ -708,40 +834,42 @@ public machine encode_component_description(
         }
 
         machine loop_p(
-            desc: @|r|::ComponentDescription,
+            providers: @[|r|::RetainedProvider],
+            req_spans: @[|r|::ByteSpan],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            provider_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= providers.length && provider_index <= count
+            terminates by count - provider_index
         {
-            match i < count {
+            match provider_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let p: |r|::RetainedProvider = desc.providers[i];
-                    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, p.report_identity);
+                    let provider: |r|::RetainedProvider = providers[provider_index];
+                    let w1: |cb|::WriteResult = |cb|::write_u64(out, pos, provider.report_identity);
                     match w1.ok && w1.next_pos <= out.length {
                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w2: |cb|::WriteResult = write_raw32(out, w1.next_pos, @p.plan_digest[..]);
+                            let w2: |cb|::WriteResult = write_raw32(out, w1.next_pos, @provider.plan_digest[..]);
                             match w2.ok && w2.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w3: |cb|::WriteResult = write_span(out, w2.next_pos, @desc.text_pool[..], p.plan_input);
-                                    let rs: u64 = p.req_start as u64;
-                                    let rl: u64 = p.req_len as u64;
-                                    match w3.ok && w3.next_pos <= out.length && rs <= |r|::CAP_REQ_SPANS && rl <= |r|::CAP_REQ_SPANS - rs {
+                                    let w3: |cb|::WriteResult = write_span(out, w2.next_pos, text_pool, provider.plan_input);
+                                    let req_start: u64 = provider.req_start as u64;
+                                    let req_len: u64 = provider.req_len as u64;
+                                    match w3.ok && w3.next_pos <= out.length && req_start <= req_spans.length && req_len <= req_spans.length - req_start {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                         _ -> {
-                                            let w4: |cb|::WriteResult = |cb|::write_u32(out, w3.next_pos, p.req_len);
+                                            let w4: |cb|::WriteResult = |cb|::write_u32(out, w3.next_pos, provider.req_len);
                                             match w4.ok && w4.next_pos <= out.length {
                                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                                 _ -> {
-                                                    let w5: |cb|::WriteResult = loop_reqs(desc, out, w4.next_pos, rs, rl, 0u64);
+                                                    let w5: |cb|::WriteResult = loop_reqs(req_spans, text_pool, out, w4.next_pos, req_start, req_len, 0u64);
                                                     match w5.ok && w5.next_pos <= out.length {
-                                                        true -> loop_p(desc, out, w5.next_pos, count, i + 1u64),
+                                                        true -> loop_p(providers, req_spans, text_pool, out, w5.next_pos, count, provider_index + 1u64),
                                                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                                     }
                                                 }
@@ -758,51 +886,54 @@ public machine encode_component_description(
     }
 
     machine encode_obligations(
-        desc: @|r|::ComponentDescription,
+        obligations: @[|r|::InstallationObligation],
+        obligation_count: u64,
+        text_pool: @[u8],
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.obligation_count <= |r|::CAP_ROSTER {
+        match obligation_count <= obligations.length && obligation_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.obligation_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, obligation_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_o(desc, out, wl.next_pos, desc.obligation_count, 0u64),
+                    true -> loop_o(obligations, text_pool, out, wl.next_pos, obligation_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_o(
-            desc: @|r|::ComponentDescription,
+            obligations: @[|r|::InstallationObligation],
+            text_pool: @[u8],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            obligation_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= obligations.length && obligation_index <= count
+            terminates by count - obligation_index
         {
-            match i < count {
+            match obligation_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let o: |r|::InstallationObligation = desc.obligations[i];
-                    match !|r|::obligation_kind_tag_valid(o.kind) {
+                    let obligation: |r|::InstallationObligation = obligations[obligation_index];
+                    match !|r|::obligation_kind_tag_valid(obligation.kind) {
                         true -> |cb|::WriteResult { ok: false, next_pos: pos },
                         _ -> {
-                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, o.kind);
+                            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, obligation.kind);
                             match w1.ok && w1.next_pos <= out.length {
                                 false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                 _ -> {
-                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, @desc.text_pool[..], o.identity);
+                                    let w2: |cb|::WriteResult = write_span(out, w1.next_pos, text_pool, obligation.identity);
                                     match w2.ok && w2.next_pos <= out.length {
                                         false -> |cb|::WriteResult { ok: false, next_pos: pos },
                                         _ -> {
-                                            let w3: |cb|::WriteResult = write_span(out, w2.next_pos, @desc.text_pool[..], o.detail);
+                                            let w3: |cb|::WriteResult = write_span(out, w2.next_pos, text_pool, obligation.detail);
                                             match w3.ok && w3.next_pos <= out.length {
-                                                true -> loop_o(desc, out, w3.next_pos, count, i + 1u64),
+                                                true -> loop_o(obligations, text_pool, out, w3.next_pos, count, obligation_index + 1u64),
                                                 _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                                             }
                                         }
@@ -817,45 +948,70 @@ public machine encode_component_description(
     }
 
     machine encode_assumptions(
-        desc: @|r|::ComponentDescription,
+        assumptions: @[[u8; 32]],
+        assumption_count: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        match desc.assumption_count <= |r|::CAP_ROSTER {
+        match assumption_count <= assumptions.length && assumption_count <= U32_MAX_U64 {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             _ -> {
-                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, desc.assumption_count as u32);
+                let wl: |cb|::WriteResult = |cb|::write_u32(out, pos, assumption_count as u32);
                 match wl.ok && wl.next_pos <= out.length {
-                    true -> loop_a(desc, out, wl.next_pos, desc.assumption_count, 0u64),
+                    true -> loop_a(assumptions, out, wl.next_pos, assumption_count, 0u64),
                     _ -> wl
                 }
             }
         }
 
         machine loop_a(
-            desc: @|r|::ComponentDescription,
+            assumptions: @[[u8; 32]],
             out: @mutable [u8],
             pos: u64,
             count: u64,
-            i: u64
+            assumption_index: u64
         ) -> |cb|::WriteResult
-            requires pos <= out.length && count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires pos <= out.length && count <= assumptions.length && assumption_index <= count
+            terminates by count - assumption_index
         {
-            match i < count {
+            match assumption_index < count {
                 false -> |cb|::WriteResult { ok: true, next_pos: pos },
                 _ -> {
-                    let w1: |cb|::WriteResult = write_raw32(out, pos, @desc.assumptions[i][..]);
+                    let w1: |cb|::WriteResult = write_raw32(out, pos, @assumptions[assumption_index][..]);
                     match w1.ok && w1.next_pos <= out.length {
-                        true -> loop_a(desc, out, w1.next_pos, count, i + 1u64),
+                        true -> loop_a(assumptions, out, w1.next_pos, count, assumption_index + 1u64),
                         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                     }
                 }
             }
         }
     }
+}
+
+public machine encode_component_description(
+    desc: @|r|::ComponentDescription,
+    out: @mutable [u8]
+) -> EncodeResult {
+    let header: |r|::ComponentDescriptionHeader = |r|::header_from_description(desc);
+    encode_component_description_slices(
+        @header,
+        @desc.artifact_bytes[..],
+        @desc.text_pool[..],
+        @desc.service_ids[..],
+        @desc.req_spans[..],
+        @desc.imports[..],
+        @desc.exports[..],
+        @desc.entries[..],
+        @desc.outgoing[..],
+        @desc.service_bounds[..],
+        @desc.custody[..],
+        @desc.providers[..],
+        @desc.obligations[..],
+        @desc.assumptions[..],
+        out
+    )
 }
 
 machine read_digest32(
@@ -881,25 +1037,26 @@ machine read_digest32(
     machine copy32(
         dst: @mutable [u8],
         src: @[u8],
-        i: u64
+        byte_index: u64
     )
-        requires dst.length == 32u64 && src.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
+        requires dst.length == 32u64 && src.length == 32u64 && byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        match i < 32u64 {
+        match byte_index < 32u64 {
             true -> {
-                dst[i] = src[i];
-                copy32(dst, src, i + 1u64)
+                dst[byte_index] = src[byte_index];
+                copy32(dst, src, byte_index + 1u64)
             },
             _ -> {}
         }
     }
 }
 
-machine read_identity_span(
+machine read_identity_span_slice(
     c: @mutable |cur|::Cursor,
     bytes: @[u8],
-    desc: @mutable |r|::ComponentDescription
+    text_pool: @mutable [u8],
+    text_len: @mutable u64
 ) -> DecodeSpanResult {
     let lr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
     let empty: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 0u32 };
@@ -914,14 +1071,13 @@ machine read_identity_span(
                     let take_len: u64 = tr.end - tr.start;
                     match is_valid_utf8(bytes, tr.start, take_len) {
                         false -> DecodeSpanResult { error: |r|::DEC_ERR_IDENTITY_INVALID, span: empty },
-                        _ ->
-                            match desc.text_len <= |r|::CAP_TEXT_POOL && take_len <= |r|::CAP_TEXT_POOL - desc.text_len {
+                        _ -> {
+                            let intern_res: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(text_pool, text_len, @bytes[tr.start..tr.end]);
+                            match intern_res.ok {
                                 false -> DecodeSpanResult { error: |r|::DEC_ERR_CAPACITY, span: empty },
-                                _ -> {
-                                    let sp: |r|::ByteSpan = |r|::desc_intern_bytes(desc, @bytes[tr.start..tr.end]);
-                                    DecodeSpanResult { error: |r|::DEC_OK, span: sp }
-                                }
+                                _ -> DecodeSpanResult { error: |r|::DEC_OK, span: intern_res.span }
                             }
+                        }
                     }
                 }
             }
@@ -929,10 +1085,11 @@ machine read_identity_span(
     }
 }
 
-machine read_raw_span(
+machine read_raw_span_slice(
     c: @mutable |cur|::Cursor,
     bytes: @[u8],
-    desc: @mutable |r|::ComponentDescription
+    text_pool: @mutable [u8],
+    text_len: @mutable u64
 ) -> DecodeSpanResult {
     let lr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
     let empty: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 0u32 };
@@ -947,13 +1104,10 @@ machine read_raw_span(
                     match tr.ok && tr.start <= tr.end && tr.end <= bytes.length {
                         false -> DecodeSpanResult { error: |r|::DEC_ERR_CORRUPT, span: empty },
                         _ -> {
-                            let take_len: u64 = tr.end - tr.start;
-                            match desc.text_len <= |r|::CAP_TEXT_POOL && take_len <= |r|::CAP_TEXT_POOL - desc.text_len {
+                            let intern_res: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(text_pool, text_len, @bytes[tr.start..tr.end]);
+                            match intern_res.ok {
                                 false -> DecodeSpanResult { error: |r|::DEC_ERR_CAPACITY, span: empty },
-                                _ -> {
-                                    let sp: |r|::ByteSpan = |r|::desc_intern_bytes(desc, @bytes[tr.start..tr.end]);
-                                    DecodeSpanResult { error: |r|::DEC_OK, span: sp }
-                                }
+                                _ -> DecodeSpanResult { error: |r|::DEC_OK, span: intern_res.span }
                             }
                         }
                     }
@@ -973,55 +1127,53 @@ machine check_magic(
 }
 
 machine cmp_service_bound_slices(
-    sids: @[u64],
-    a_start: u64,
-    a_len: u64,
-    b_start: u64,
-    b_len: u64
+    service_ids: @[u64],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
 ) -> i8
-    requires sids.length == |r|::CAP_SERVICE_IDS
-        && a_start <= |r|::CAP_SERVICE_IDS
-        && a_len <= |r|::CAP_SERVICE_IDS - a_start
-        && b_start <= |r|::CAP_SERVICE_IDS
-        && b_len <= |r|::CAP_SERVICE_IDS - b_start
+    requires left_start <= service_ids.length
+        && left_len <= service_ids.length - left_start
+        && right_start <= service_ids.length
+        && right_len <= service_ids.length - right_start
 {
-    loop_c(sids, a_start, a_len, b_start, b_len, 0u64)
+    loop_c(service_ids, left_start, left_len, right_start, right_len, 0u64)
 
     machine loop_c(
-        sids: @[u64],
-        a_s: u64,
-        a_l: u64,
-        b_s: u64,
-        b_l: u64,
-        i: u64
+        service_ids: @[u64],
+        left_start: u64,
+        left_len: u64,
+        right_start: u64,
+        right_len: u64,
+        element_index: u64
     ) -> i8
-        requires sids.length == |r|::CAP_SERVICE_IDS
-            && a_s <= |r|::CAP_SERVICE_IDS
-            && a_l <= |r|::CAP_SERVICE_IDS - a_s
-            && b_s <= |r|::CAP_SERVICE_IDS
-            && b_l <= |r|::CAP_SERVICE_IDS - b_s
-            && i <= a_l
-            && i <= b_l
-        terminates by a_l - i
+        requires left_start <= service_ids.length
+            && left_len <= service_ids.length - left_start
+            && right_start <= service_ids.length
+            && right_len <= service_ids.length - right_start
+            && element_index <= left_len
+            && element_index <= right_len
+        terminates by left_len - element_index
     {
-        match i < a_l && i < b_l {
+        match element_index < left_len && element_index < right_len {
             true -> {
-                let va: u64 = sids[a_s + i];
-                let vb: u64 = sids[b_s + i];
-                match va < vb {
+                let left_value: u64 = service_ids[left_start + element_index];
+                let right_value: u64 = service_ids[right_start + element_index];
+                match left_value < right_value {
                     true -> -1i8,
                     _ ->
-                        match va > vb {
+                        match left_value > right_value {
                             true -> 1i8,
-                            _ -> loop_c(sids, a_s, a_l, b_s, b_l, i + 1u64)
+                            _ -> loop_c(service_ids, left_start, left_len, right_start, right_len, element_index + 1u64)
                         }
                 }
             },
             _ ->
-                match a_l < b_l {
+                match left_len < right_len {
                     true -> -1i8,
                     _ ->
-                        match a_l > b_l {
+                        match left_len > right_len {
                             true -> 1i8,
                             _ -> 0i8
                         }
@@ -1030,36 +1182,79 @@ machine cmp_service_bound_slices(
     }
 }
 
-public machine decode_component_description(
+public machine decode_component_description_slices(
     bytes: @[u8],
-    out: @mutable |r|::ComponentDescription
+    out_header: @mutable |r|::ComponentDescriptionHeader,
+    out_artifact_bytes: @mutable [u8],
+    out_text_pool: @mutable [u8],
+    out_service_ids: @mutable [u64],
+    out_req_spans: @mutable [|r|::ByteSpan],
+    out_imports: @mutable [|r|::ImportSlot],
+    out_exports: @mutable [|r|::ExportSurface],
+    out_entries: @mutable [|r|::ComponentEntry],
+    out_outgoing: @mutable [|r|::OutgoingAuthority],
+    out_service_bounds: @mutable [|r|::InstallationServiceBound],
+    out_custody: @mutable [|r|::CustodyConstraint],
+    out_providers: @mutable [|r|::RetainedProvider],
+    out_obligations: @mutable [|r|::InstallationObligation],
+    out_assumptions: @mutable [[u8; 32]]
 ) -> u8 {
     match bytes.length > |r|::MAX_COMPONENT_DESCRIPTION_BYTES {
         true -> |r|::DEC_ERR_ROSTER_BOUND,
         _ -> {
-            out.artifact_len = 0u64;
-            out.text_len = 0u64;
-            out.service_id_count = 0u64;
-            out.req_span_count = 0u64;
-            out.import_count = 0u64;
-            out.export_count = 0u64;
-            out.entry_count = 0u64;
-            out.outgoing_count = 0u64;
-            out.service_bound_count = 0u64;
-            out.custody_count = 0u64;
-            out.provider_count = 0u64;
-            out.obligation_count = 0u64;
-            out.assumption_count = 0u64;
-            out.has_realization_identity = false;
-            mutable c: |cur|::Cursor = |cur|::cursor_new();
-            decode_header_and_body(@mutable c, bytes, out)
+            out_header.artifact_len = 0u64;
+            out_header.text_len = 0u64;
+            out_header.service_id_count = 0u64;
+            out_header.req_span_count = 0u64;
+            out_header.import_count = 0u64;
+            out_header.export_count = 0u64;
+            out_header.entry_count = 0u64;
+            out_header.outgoing_count = 0u64;
+            out_header.service_bound_count = 0u64;
+            out_header.custody_count = 0u64;
+            out_header.provider_count = 0u64;
+            out_header.obligation_count = 0u64;
+            out_header.assumption_count = 0u64;
+            out_header.has_realization_identity = false;
+            mutable cursor: |cur|::Cursor = |cur|::cursor_new();
+            decode_header_and_body(
+                @mutable cursor,
+                bytes,
+                out_header,
+                out_artifact_bytes,
+                out_text_pool,
+                out_service_ids,
+                out_req_spans,
+                out_imports,
+                out_exports,
+                out_entries,
+                out_outgoing,
+                out_service_bounds,
+                out_custody,
+                out_providers,
+                out_obligations,
+                out_assumptions
+            )
         }
     }
 
     machine decode_header_and_body(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_artifact_bytes: @mutable [u8],
+        out_text_pool: @mutable [u8],
+        out_service_ids: @mutable [u64],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_imports: @mutable [|r|::ImportSlot],
+        out_exports: @mutable [|r|::ExportSurface],
+        out_entries: @mutable [|r|::ComponentEntry],
+        out_outgoing: @mutable [|r|::OutgoingAuthority],
+        out_service_bounds: @mutable [|r|::InstallationServiceBound],
+        out_custody: @mutable [|r|::CustodyConstraint],
+        out_providers: @mutable [|r|::RetainedProvider],
+        out_obligations: @mutable [|r|::InstallationObligation],
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
         let mr: |cur|::TakeRangeResult = |cur|::cursor_take(bytes, c, 8u64);
         match mr.ok && mr.start <= mr.end && mr.end <= bytes.length {
@@ -1079,7 +1274,7 @@ public machine decode_component_description(
                                         match sr.value == |r|::COMPONENT_DESCRIPTION_SCHEMA {
                                             false -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                             _ -> {
-                                                out.schema = sr.value;
+                                                out_header.schema = sr.value;
                                                 let fr: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
                                                 match fr.ok {
                                                     false -> |r|::DEC_ERR_CORRUPT,
@@ -1087,8 +1282,25 @@ public machine decode_component_description(
                                                         match |r|::frontier_tag_valid(fr.value) {
                                                             false -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                                             _ -> {
-                                                                out.frontier = fr.value;
-                                                                decode_artifact_and_rosters(c, bytes, out)
+                                                                out_header.frontier = fr.value;
+                                                                decode_artifact_and_rosters(
+                                                                    c,
+                                                                    bytes,
+                                                                    out_header,
+                                                                    out_artifact_bytes,
+                                                                    out_text_pool,
+                                                                    out_service_ids,
+                                                                    out_req_spans,
+                                                                    out_imports,
+                                                                    out_exports,
+                                                                    out_entries,
+                                                                    out_outgoing,
+                                                                    out_service_bounds,
+                                                                    out_custody,
+                                                                    out_providers,
+                                                                    out_obligations,
+                                                                    out_assumptions
+                                                                )
                                                             }
                                                         }
                                                 }
@@ -1106,16 +1318,16 @@ public machine decode_component_description(
         dst: @mutable [u8],
         src: @[u8],
         start: u64,
-        len: u64,
-        i: u64
+        length: u64,
+        byte_index: u64
     )
-        requires len <= dst.length && start <= src.length && len <= src.length - start && i <= len
-        terminates by len - i
+        requires length <= dst.length && start <= src.length && length <= src.length - start && byte_index <= length
+        terminates by length - byte_index
     {
-        match i < len {
+        match byte_index < length {
             true -> {
-                dst[i] = src[start + i];
-                copy_artifact(dst, src, start, len, i + 1u64)
+                dst[byte_index] = src[start + byte_index];
+                copy_artifact(dst, src, start, length, byte_index + 1u64)
             },
             _ -> {}
         }
@@ -1124,7 +1336,20 @@ public machine decode_component_description(
     machine decode_artifact_and_rosters(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_artifact_bytes: @mutable [u8],
+        out_text_pool: @mutable [u8],
+        out_service_ids: @mutable [u64],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_imports: @mutable [|r|::ImportSlot],
+        out_exports: @mutable [|r|::ExportSurface],
+        out_entries: @mutable [|r|::ComponentEntry],
+        out_outgoing: @mutable [|r|::OutgoingAuthority],
+        out_service_bounds: @mutable [|r|::InstallationServiceBound],
+        out_custody: @mutable [|r|::CustodyConstraint],
+        out_providers: @mutable [|r|::RetainedProvider],
+        out_obligations: @mutable [|r|::InstallationObligation],
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
         let alr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match alr.ok {
@@ -1136,12 +1361,28 @@ public machine decode_component_description(
                     false -> |r|::DEC_ERR_CORRUPT,
                     _ -> {
                         let actual_len: u64 = atr.end - atr.start;
-                        match actual_len <= |r|::CAP_ARTIFACT_BYTES {
+                        match actual_len <= out_artifact_bytes.length {
                             false -> |r|::DEC_ERR_CAPACITY,
                             _ -> {
-                                copy_artifact(@mutable out.artifact_bytes[..], bytes, atr.start, actual_len, 0u64);
-                                out.artifact_len = actual_len;
-                                decode_rosters_1(c, bytes, out)
+                                copy_artifact(out_artifact_bytes, bytes, atr.start, actual_len, 0u64);
+                                out_header.artifact_len = actual_len;
+                                decode_rosters_1(
+                                    c,
+                                    bytes,
+                                    out_header,
+                                    out_text_pool,
+                                    out_service_ids,
+                                    out_req_spans,
+                                    out_imports,
+                                    out_exports,
+                                    out_entries,
+                                    out_outgoing,
+                                    out_service_bounds,
+                                    out_custody,
+                                    out_providers,
+                                    out_obligations,
+                                    out_assumptions
+                                )
                             }
                         }
                     }
@@ -1153,19 +1394,45 @@ public machine decode_component_description(
     machine decode_rosters_1(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_service_ids: @mutable [u64],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_imports: @mutable [|r|::ImportSlot],
+        out_exports: @mutable [|r|::ExportSurface],
+        out_entries: @mutable [|r|::ComponentEntry],
+        out_outgoing: @mutable [|r|::OutgoingAuthority],
+        out_service_bounds: @mutable [|r|::InstallationServiceBound],
+        out_custody: @mutable [|r|::CustodyConstraint],
+        out_providers: @mutable [|r|::RetainedProvider],
+        out_obligations: @mutable [|r|::InstallationObligation],
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let e1: u8 = decode_imports(c, bytes, out);
+        let e1: u8 = decode_imports(c, bytes, out_header, out_text_pool, out_imports);
         match e1 == |r|::DEC_OK {
             false -> e1,
             _ -> {
-                let e2: u8 = decode_exports(c, bytes, out);
+                let e2: u8 = decode_exports(c, bytes, out_header, out_text_pool, out_exports);
                 match e2 == |r|::DEC_OK {
                     false -> e2,
                     _ -> {
-                        let e3: u8 = decode_entries(c, bytes, out);
+                        let e3: u8 = decode_entries(c, bytes, out_header, out_text_pool, out_entries);
                         match e3 == |r|::DEC_OK {
-                            true -> decode_rosters_2(c, bytes, out),
+                            true ->
+                                decode_rosters_2(
+                                    c,
+                                    bytes,
+                                    out_header,
+                                    out_text_pool,
+                                    out_service_ids,
+                                    out_req_spans,
+                                    out_outgoing,
+                                    out_service_bounds,
+                                    out_custody,
+                                    out_providers,
+                                    out_obligations,
+                                    out_assumptions
+                                ),
                             _ -> e3
                         }
                     }
@@ -1177,19 +1444,28 @@ public machine decode_component_description(
     machine decode_rosters_2(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_service_ids: @mutable [u64],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_outgoing: @mutable [|r|::OutgoingAuthority],
+        out_service_bounds: @mutable [|r|::InstallationServiceBound],
+        out_custody: @mutable [|r|::CustodyConstraint],
+        out_providers: @mutable [|r|::RetainedProvider],
+        out_obligations: @mutable [|r|::InstallationObligation],
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let e4: u8 = decode_outgoing(c, bytes, out);
+        let e4: u8 = decode_outgoing(c, bytes, out_header, out_text_pool, out_outgoing);
         match e4 == |r|::DEC_OK {
             false -> e4,
             _ -> {
-                let e5: u8 = decode_service_bounds(c, bytes, out);
+                let e5: u8 = decode_service_bounds(c, bytes, out_header, out_text_pool, out_service_ids, out_service_bounds);
                 match e5 == |r|::DEC_OK {
                     false -> e5,
                     _ -> {
-                        let e6: u8 = decode_custody(c, bytes, out);
+                        let e6: u8 = decode_custody(c, bytes, out_header, out_text_pool, out_custody);
                         match e6 == |r|::DEC_OK {
-                            true -> decode_rosters_3(c, bytes, out),
+                            true -> decode_rosters_3(c, bytes, out_header, out_text_pool, out_req_spans, out_providers, out_obligations, out_assumptions),
                             _ -> e6
                         }
                     }
@@ -1201,9 +1477,14 @@ public machine decode_component_description(
     machine decode_rosters_3(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_providers: @mutable [|r|::RetainedProvider],
+        out_obligations: @mutable [|r|::InstallationObligation],
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
-        let e7: u8 = decode_providers(c, bytes, out);
+        let e7: u8 = decode_providers(c, bytes, out_header, out_text_pool, out_req_spans, out_providers);
         match e7 == |r|::DEC_OK {
             false -> e7,
             _ -> {
@@ -1211,14 +1492,14 @@ public machine decode_component_description(
                 match pcd.error == |r|::DEC_OK {
                     false -> pcd.error,
                     _ -> {
-                        out.provider_closure_digest = pcd.digest;
-                        let e8: u8 = decode_obligations(c, bytes, out);
+                        out_header.provider_closure_digest = pcd.digest;
+                        let e8: u8 = decode_obligations(c, bytes, out_header, out_text_pool, out_obligations);
                         match e8 == |r|::DEC_OK {
                             false -> e8,
                             _ -> {
-                                let e9: u8 = decode_assumptions(c, bytes, out);
+                                let e9: u8 = decode_assumptions(c, bytes, out_header, out_assumptions);
                                 match e9 == |r|::DEC_OK {
-                                    true -> decode_tail(c, bytes, out),
+                                    true -> decode_tail(c, bytes, out_header),
                                     _ -> e9
                                 }
                             }
@@ -1232,7 +1513,7 @@ public machine decode_component_description(
     machine decode_tail(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader
     ) -> u8 {
         let rpres: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
         match rpres.ok {
@@ -1252,8 +1533,8 @@ public machine decode_component_description(
                                 match rd.error == |r|::DEC_OK {
                                     false -> rd.error,
                                     _ -> {
-                                        out.has_realization_identity = true;
-                                        out.realization_identity = rd.digest;
+                                        out_header.has_realization_identity = true;
+                                        out_header.realization_identity = rd.digest;
                                         match |cur|::cursor_remaining(bytes, c) == 0u64 {
                                             true -> |r|::DEC_OK,
                                             _ -> |r|::DEC_ERR_CORRUPT
@@ -1269,7 +1550,9 @@ public machine decode_component_description(
     machine decode_imports(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_imports: @mutable [|r|::ImportSlot]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1279,9 +1562,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_imports.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_imp(c, bytes, out, count, 0u64)
+                            _ -> loop_imp(c, bytes, out_header, out_text_pool, out_imports, count, 0u64)
                         }
                 }
             }
@@ -1290,21 +1573,25 @@ public machine decode_component_description(
         machine loop_imp(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_imports: @mutable [|r|::ImportSlot],
             count: u64,
-            i: u64
+            import_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_imports.length && import_index <= count
+            terminates by count - import_index
         {
-            match i < count {
+            match import_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let sr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
                     match sr.ok {
                         false -> |r|::DEC_ERR_CORRUPT,
                         _ -> {
-                            let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                            mutable next_text_len: u64 = out_header.text_len;
+                            let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                            out_header.text_len = next_text_len;
                             match idr.error != |r|::DEC_OK {
                                 true -> idr.error,
                                 _ -> {
@@ -1312,11 +1599,11 @@ public machine decode_component_description(
                                     match dr.error != |r|::DEC_OK {
                                         true -> dr.error,
                                         _ -> {
-                                            let order_ok: bool = match i > 0u64 {
+                                            let order_ok: bool = match import_index > 0u64 {
                                                 true -> {
-                                                    let prev: |r|::ImportSlot = out.imports[i - 1u64];
-                                                    prev.slot < sr.value || (prev.slot == sr.value && |r|::span_cmp(
-                                                        @out.text_pool[..],
+                                                    let prev: |r|::ImportSlot = out_imports[import_index - 1u64];
+                                                    prev.slot < sr.value || (prev.slot == sr.value && |r|::span_cmp_slice(
+                                                        @out_text_pool[..],
                                                         prev.requirement_identity,
                                                         idr.span
                                                     ) < 0i8)
@@ -1326,13 +1613,13 @@ public machine decode_component_description(
                                             match order_ok {
                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                 _ -> {
-                                                    out.imports[i] = |r|::ImportSlot {
+                                                    out_imports[import_index] = |r|::ImportSlot {
                                                         slot: sr.value,
                                                         requirement_identity: idr.span,
                                                         contract_identity: dr.digest
                                                     };
-                                                    out.import_count = i + 1u64;
-                                                    loop_imp(c, bytes, out, count, i + 1u64)
+                                                    out_header.import_count = import_index + 1u64;
+                                                    loop_imp(c, bytes, out_header, out_text_pool, out_imports, count, import_index + 1u64)
                                                 }
                                             }
                                         }
@@ -1349,7 +1636,9 @@ public machine decode_component_description(
     machine decode_exports(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_exports: @mutable [|r|::ExportSurface]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1359,9 +1648,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_exports.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_exp(c, bytes, out, count, 0u64)
+                            _ -> loop_exp(c, bytes, out_header, out_text_pool, out_exports, count, 0u64)
                         }
                 }
             }
@@ -1370,30 +1659,34 @@ public machine decode_component_description(
         machine loop_exp(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_exports: @mutable [|r|::ExportSurface],
             count: u64,
-            i: u64
+            export_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_exports.length && export_index <= count
+            terminates by count - export_index
         {
-            match i < count {
+            match export_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
-                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                    mutable next_text_len: u64 = out_header.text_len;
+                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                    out_header.text_len = next_text_len;
                     match idr.error != |r|::DEC_OK {
                         true -> idr.error,
                         _ -> {
-                            let order_ok: bool = match i > 0u64 {
-                                true -> |r|::span_cmp(@out.text_pool[..], out.exports[i - 1u64].identity, idr.span) < 0i8,
+                            let order_ok: bool = match export_index > 0u64 {
+                                true -> |r|::span_cmp_slice(@out_text_pool[..], out_exports[export_index - 1u64].identity, idr.span) < 0i8,
                                 _ -> true
                             };
                             match order_ok {
                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                 _ -> {
-                                    out.exports[i] = |r|::ExportSurface { identity: idr.span };
-                                    out.export_count = i + 1u64;
-                                    loop_exp(c, bytes, out, count, i + 1u64)
+                                    out_exports[export_index] = |r|::ExportSurface { identity: idr.span };
+                                    out_header.export_count = export_index + 1u64;
+                                    loop_exp(c, bytes, out_header, out_text_pool, out_exports, count, export_index + 1u64)
                                 }
                             }
                         }
@@ -1406,7 +1699,9 @@ public machine decode_component_description(
     machine decode_entries(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_entries: @mutable [|r|::ComponentEntry]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1416,9 +1711,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_entries.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_ent(c, bytes, out, count, 0u64)
+                            _ -> loop_ent(c, bytes, out_header, out_text_pool, out_entries, count, 0u64)
                         }
                 }
             }
@@ -1427,14 +1722,16 @@ public machine decode_component_description(
         machine loop_ent(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_entries: @mutable [|r|::ComponentEntry],
             count: u64,
-            i: u64
+            entry_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_entries.length && entry_index <= count
+            terminates by count - entry_index
         {
-            match i < count {
+            match entry_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let kr: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
@@ -1444,7 +1741,9 @@ public machine decode_component_description(
                             match !|r|::entry_kind_tag_valid(kr.value) {
                                 true -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                 _ -> {
-                                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                                    mutable next_text_len: u64 = out_header.text_len;
+                                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                                    out_header.text_len = next_text_len;
                                     match idr.error != |r|::DEC_OK {
                                         true -> idr.error,
                                         _ -> {
@@ -1468,11 +1767,11 @@ public machine decode_component_description(
                                                     match ev_err != |r|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match i > 0u64 {
+                                                            let order_ok: bool = match entry_index > 0u64 {
                                                                 true -> {
-                                                                    let prev: |r|::ComponentEntry = out.entries[i - 1u64];
-                                                                    prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp(
-                                                                        @out.text_pool[..],
+                                                                    let prev: |r|::ComponentEntry = out_entries[entry_index - 1u64];
+                                                                    prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp_slice(
+                                                                        @out_text_pool[..],
                                                                         prev.identity,
                                                                         idr.span
                                                                     ) < 0i8)
@@ -1482,14 +1781,14 @@ public machine decode_component_description(
                                                             match order_ok {
                                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 _ -> {
-                                                                    out.entries[i] = |r|::ComponentEntry {
+                                                                    out_entries[entry_index] = |r|::ComponentEntry {
                                                                         kind: kr.value,
                                                                         identity: idr.span,
                                                                         evidence_kind: evr.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out.entry_count = i + 1u64;
-                                                                    loop_ent(c, bytes, out, count, i + 1u64)
+                                                                    out_header.entry_count = entry_index + 1u64;
+                                                                    loop_ent(c, bytes, out_header, out_text_pool, out_entries, count, entry_index + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -1509,7 +1808,9 @@ public machine decode_component_description(
     machine decode_outgoing(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_outgoing: @mutable [|r|::OutgoingAuthority]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1519,9 +1820,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_outgoing.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_out(c, bytes, out, count, 0u64)
+                            _ -> loop_out(c, bytes, out_header, out_text_pool, out_outgoing, count, 0u64)
                         }
                 }
             }
@@ -1530,14 +1831,16 @@ public machine decode_component_description(
         machine loop_out(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_outgoing: @mutable [|r|::OutgoingAuthority],
             count: u64,
-            i: u64
+            outgoing_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_outgoing.length && outgoing_index <= count
+            terminates by count - outgoing_index
         {
-            match i < count {
+            match outgoing_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let kr: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
@@ -1547,7 +1850,9 @@ public machine decode_component_description(
                             match !|r|::outgoing_class_tag_valid(kr.value) {
                                 true -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                 _ -> {
-                                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                                    mutable next_text_len: u64 = out_header.text_len;
+                                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                                    out_header.text_len = next_text_len;
                                     match idr.error != |r|::DEC_OK {
                                         true -> idr.error,
                                         _ -> {
@@ -1571,11 +1876,11 @@ public machine decode_component_description(
                                                     match ev_err != |r|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match i > 0u64 {
+                                                            let order_ok: bool = match outgoing_index > 0u64 {
                                                                 true -> {
-                                                                    let prev: |r|::OutgoingAuthority = out.outgoing[i - 1u64];
-                                                                    prev.class_tag < kr.value || (prev.class_tag == kr.value && |r|::span_cmp(
-                                                                        @out.text_pool[..],
+                                                                    let prev: |r|::OutgoingAuthority = out_outgoing[outgoing_index - 1u64];
+                                                                    prev.class_tag < kr.value || (prev.class_tag == kr.value && |r|::span_cmp_slice(
+                                                                        @out_text_pool[..],
                                                                         prev.identity,
                                                                         idr.span
                                                                     ) < 0i8)
@@ -1585,14 +1890,14 @@ public machine decode_component_description(
                                                             match order_ok {
                                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 _ -> {
-                                                                    out.outgoing[i] = |r|::OutgoingAuthority {
+                                                                    out_outgoing[outgoing_index] = |r|::OutgoingAuthority {
                                                                         class_tag: kr.value,
                                                                         identity: idr.span,
                                                                         evidence_kind: evr.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out.outgoing_count = i + 1u64;
-                                                                    loop_out(c, bytes, out, count, i + 1u64)
+                                                                    out_header.outgoing_count = outgoing_index + 1u64;
+                                                                    loop_out(c, bytes, out_header, out_text_pool, out_outgoing, count, outgoing_index + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -1612,7 +1917,10 @@ public machine decode_component_description(
     machine decode_service_bounds(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_service_ids: @mutable [u64],
+        out_service_bounds: @mutable [|r|::InstallationServiceBound]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1622,9 +1930,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_service_bounds.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_sb(c, bytes, out, count, 0u64)
+                            _ -> loop_sb(c, bytes, out_header, out_text_pool, out_service_ids, out_service_bounds, count, 0u64)
                         }
                 }
             }
@@ -1633,17 +1941,18 @@ public machine decode_component_description(
         machine loop_sids(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_service_ids: @mutable [u64],
             start: u64,
             bcount: u64,
-            j: u64
+            service_index: u64
         ) -> u8
-            requires start <= |r|::CAP_SERVICE_IDS && bcount <= |r|::CAP_SERVICE_IDS - start && j <= bcount
-            terminates by bcount - j
+            requires start <= out_service_ids.length && bcount <= out_service_ids.length - start && service_index <= bcount
+            terminates by bcount - service_index
         {
-            match j < bcount {
+            match service_index < bcount {
                 false -> {
-                    out.service_id_count = start + bcount;
+                    out_header.service_id_count = start + bcount;
                     |r|::DEC_OK
                 },
                 _ -> {
@@ -1651,16 +1960,16 @@ public machine decode_component_description(
                     match !sr.ok || sr.value == 0u64 {
                         true -> |r|::DEC_ERR_CORRUPT,
                         _ -> {
-                            let idx: u64 = start + j;
-                            let order_ok: bool = match j > 0u64 {
-                                true -> out.service_ids[start + (j - 1u64)] < sr.value,
+                            let idx: u64 = start + service_index;
+                            let order_ok: bool = match service_index > 0u64 {
+                                true -> out_service_ids[idx - 1u64] < sr.value,
                                 _ -> true
                             };
                             match order_ok {
                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                 _ -> {
-                                    out.service_ids[idx] = sr.value;
-                                    loop_sids(c, bytes, out, start, bcount, j + 1u64)
+                                    out_service_ids[idx] = sr.value;
+                                    loop_sids(c, bytes, out_header, out_service_ids, start, bcount, service_index + 1u64)
                                 }
                             }
                         }
@@ -1672,17 +1981,22 @@ public machine decode_component_description(
         machine loop_sb(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_service_ids: @mutable [u64],
+            out_service_bounds: @mutable [|r|::InstallationServiceBound],
             count: u64,
-            i: u64
+            bound_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_service_bounds.length && bound_index <= count
+            terminates by count - bound_index
         {
-            match i < count {
+            match bound_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
-                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                    mutable next_text_len: u64 = out_header.text_len;
+                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                    out_header.text_len = next_text_len;
                     match idr.error != |r|::DEC_OK {
                         true -> idr.error,
                         _ -> {
@@ -1694,35 +2008,44 @@ public machine decode_component_description(
                                     match bcount > |r|::MAX_DESCRIPTION_ROSTER {
                                         true -> |r|::DEC_ERR_ROSTER_BOUND,
                                         _ -> {
-                                            let start: u64 = out.service_id_count;
-                                            match start <= |r|::CAP_SERVICE_IDS && bcount <= |r|::CAP_SERVICE_IDS - start {
+                                            let start: u64 = out_header.service_id_count;
+                                            match start <= out_service_ids.length && bcount <= out_service_ids.length - start && start <= U32_MAX_U64 {
                                                 false -> |r|::DEC_ERR_CAPACITY,
                                                 _ -> {
-                                                    let se: u8 = loop_sids(c, bytes, out, start, bcount, 0u64);
+                                                    let se: u8 = loop_sids(c, bytes, out_header, out_service_ids, start, bcount, 0u64);
                                                     match se != |r|::DEC_OK {
                                                         true -> se,
                                                         _ -> {
-                                                            let order_ok: bool = match i > 0u64 {
+                                                            let order_ok: bool = match bound_index > 0u64 {
                                                                 true -> {
-                                                                    let prev: |r|::InstallationServiceBound = out.service_bounds[i - 1u64];
-                                                                    let sc: i8 = |r|::span_cmp(@out.text_pool[..], prev.requirement_identity, idr.span);
+                                                                    let prev: |r|::InstallationServiceBound = out_service_bounds[bound_index - 1u64];
+                                                                    let sc: i8 = |r|::span_cmp_slice(@out_text_pool[..], prev.requirement_identity, idr.span);
                                                                     let ps: u64 = prev.bound_start as u64;
                                                                     let pl: u64 = prev.bound_len as u64;
-                                                                    sc < 0i8 || (sc == 0i8 && ps <= |r|::CAP_SERVICE_IDS && pl <= |r|::CAP_SERVICE_IDS - ps
-                                                                        && cmp_service_bound_slices(@out.service_ids[..], ps, pl, start, bcount) < 0i8)
+                                                                    sc < 0i8 || (sc == 0i8 && ps <= out_service_ids.length && pl <= out_service_ids.length - ps
+                                                                        && cmp_service_bound_slices(@out_service_ids[..], ps, pl, start, bcount) < 0i8)
                                                                 },
                                                                 _ -> true
                                                             };
                                                             match order_ok {
                                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 _ -> {
-                                                                    out.service_bounds[i] = |r|::InstallationServiceBound {
+                                                                    out_service_bounds[bound_index] = |r|::InstallationServiceBound {
                                                                         requirement_identity: idr.span,
                                                                         bound_start: start as u32,
                                                                         bound_len: bcount as u32
                                                                     };
-                                                                    out.service_bound_count = i + 1u64;
-                                                                    loop_sb(c, bytes, out, count, i + 1u64)
+                                                                    out_header.service_bound_count = bound_index + 1u64;
+                                                                    loop_sb(
+                                                                        c,
+                                                                        bytes,
+                                                                        out_header,
+                                                                        out_text_pool,
+                                                                        out_service_ids,
+                                                                        out_service_bounds,
+                                                                        count,
+                                                                        bound_index + 1u64
+                                                                    )
                                                                 }
                                                             }
                                                         }
@@ -1743,7 +2066,9 @@ public machine decode_component_description(
     machine decode_custody(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_custody: @mutable [|r|::CustodyConstraint]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1753,9 +2078,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_custody.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_c(c, bytes, out, count, 0u64)
+                            _ -> loop_c(c, bytes, out_header, out_text_pool, out_custody, count, 0u64)
                         }
                 }
             }
@@ -1764,14 +2089,16 @@ public machine decode_component_description(
         machine loop_c(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_custody: @mutable [|r|::CustodyConstraint],
             count: u64,
-            i: u64
+            custody_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_custody.length && custody_index <= count
+            terminates by count - custody_index
         {
-            match i < count {
+            match custody_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let kr: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
@@ -1781,7 +2108,9 @@ public machine decode_component_description(
                             match !|r|::custody_kind_tag_valid(kr.value) {
                                 true -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                 _ -> {
-                                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                                    mutable next_text_len: u64 = out_header.text_len;
+                                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                                    out_header.text_len = next_text_len;
                                     match idr.error != |r|::DEC_OK {
                                         true -> idr.error,
                                         _ -> {
@@ -1805,11 +2134,11 @@ public machine decode_component_description(
                                                     match ev_err != |r|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match i > 0u64 {
+                                                            let order_ok: bool = match custody_index > 0u64 {
                                                                 true -> {
-                                                                    let prev: |r|::CustodyConstraint = out.custody[i - 1u64];
-                                                                    prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp(
-                                                                        @out.text_pool[..],
+                                                                    let prev: |r|::CustodyConstraint = out_custody[custody_index - 1u64];
+                                                                    prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp_slice(
+                                                                        @out_text_pool[..],
                                                                         prev.identity,
                                                                         idr.span
                                                                     ) < 0i8)
@@ -1819,14 +2148,14 @@ public machine decode_component_description(
                                                             match order_ok {
                                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                 _ -> {
-                                                                    out.custody[i] = |r|::CustodyConstraint {
+                                                                    out_custody[custody_index] = |r|::CustodyConstraint {
                                                                         kind: kr.value,
                                                                         identity: idr.span,
                                                                         evidence_kind: evr.value,
                                                                         evidence_digest: ev_d
                                                                     };
-                                                                    out.custody_count = i + 1u64;
-                                                                    loop_c(c, bytes, out, count, i + 1u64)
+                                                                    out_header.custody_count = custody_index + 1u64;
+                                                                    loop_c(c, bytes, out_header, out_text_pool, out_custody, count, custody_index + 1u64)
                                                                 }
                                                             }
                                                         }
@@ -1846,7 +2175,10 @@ public machine decode_component_description(
     machine decode_providers(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_req_spans: @mutable [|r|::ByteSpan],
+        out_providers: @mutable [|r|::RetainedProvider]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1856,9 +2188,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_providers.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_p(c, bytes, out, count, 0u64)
+                            _ -> loop_p(c, bytes, out_header, out_text_pool, out_req_spans, out_providers, count, 0u64)
                         }
                 }
             }
@@ -1867,34 +2199,38 @@ public machine decode_component_description(
         machine loop_reqs(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_req_spans: @mutable [|r|::ByteSpan],
             start: u64,
             rcount: u64,
-            j: u64
+            req_index: u64
         ) -> u8
-            requires start <= |r|::CAP_REQ_SPANS && rcount <= |r|::CAP_REQ_SPANS - start && j <= rcount
-            terminates by rcount - j
+            requires start <= out_req_spans.length && rcount <= out_req_spans.length - start && req_index <= rcount
+            terminates by rcount - req_index
         {
-            match j < rcount {
+            match req_index < rcount {
                 false -> {
-                    out.req_span_count = start + rcount;
+                    out_header.req_span_count = start + rcount;
                     |r|::DEC_OK
                 },
                 _ -> {
-                    let rr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                    mutable next_text_len: u64 = out_header.text_len;
+                    let rr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                    out_header.text_len = next_text_len;
                     match rr.error != |r|::DEC_OK {
                         true -> rr.error,
                         _ -> {
-                            let idx: u64 = start + j;
-                            let order_ok: bool = match j > 0u64 {
-                                true -> |r|::span_cmp(@out.text_pool[..], out.req_spans[start + (j - 1u64)], rr.span) < 0i8,
+                            let idx: u64 = start + req_index;
+                            let order_ok: bool = match req_index > 0u64 {
+                                true -> |r|::span_cmp_slice(@out_text_pool[..], out_req_spans[idx - 1u64], rr.span) < 0i8,
                                 _ -> true
                             };
                             match order_ok {
                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                 _ -> {
-                                    out.req_spans[idx] = rr.span;
-                                    loop_reqs(c, bytes, out, start, rcount, j + 1u64)
+                                    out_req_spans[idx] = rr.span;
+                                    loop_reqs(c, bytes, out_header, out_text_pool, out_req_spans, start, rcount, req_index + 1u64)
                                 }
                             }
                         }
@@ -1906,14 +2242,17 @@ public machine decode_component_description(
         machine loop_p(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_req_spans: @mutable [|r|::ByteSpan],
+            out_providers: @mutable [|r|::RetainedProvider],
             count: u64,
-            i: u64
+            provider_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_providers.length && provider_index <= count
+            terminates by count - provider_index
         {
-            match i < count {
+            match provider_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let rep: |cur|::ReadU64Result = |cur|::cursor_u64(bytes, c);
@@ -1924,7 +2263,9 @@ public machine decode_component_description(
                             match pd.error != |r|::DEC_OK {
                                 true -> pd.error,
                                 _ -> {
-                                    let pi: DecodeSpanResult = read_raw_span(c, bytes, out);
+                                    mutable next_text_len: u64 = out_header.text_len;
+                                    let pi: DecodeSpanResult = read_raw_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                                    out_header.text_len = next_text_len;
                                     match pi.error != |r|::DEC_OK {
                                         true -> pi.error,
                                         _ -> {
@@ -1936,30 +2277,48 @@ public machine decode_component_description(
                                                     match rcount > |r|::MAX_DESCRIPTION_ROSTER {
                                                         true -> |r|::DEC_ERR_ROSTER_BOUND,
                                                         _ -> {
-                                                            let start: u64 = out.req_span_count;
-                                                            match start <= |r|::CAP_REQ_SPANS && rcount <= |r|::CAP_REQ_SPANS - start {
+                                                            let start: u64 = out_header.req_span_count;
+                                                            match start <= out_req_spans.length && rcount <= out_req_spans.length - start && start <= U32_MAX_U64 {
                                                                 false -> |r|::DEC_ERR_CAPACITY,
                                                                 _ -> {
-                                                                    let re: u8 = loop_reqs(c, bytes, out, start, rcount, 0u64);
+                                                                    let re: u8 = loop_reqs(
+                                                                        c,
+                                                                        bytes,
+                                                                        out_header,
+                                                                        out_text_pool,
+                                                                        out_req_spans,
+                                                                        start,
+                                                                        rcount,
+                                                                        0u64
+                                                                    );
                                                                     match re != |r|::DEC_OK {
                                                                         true -> re,
                                                                         _ -> {
-                                                                            let order_ok: bool = match i > 0u64 {
-                                                                                true -> out.providers[i - 1u64].report_identity < rep.value,
+                                                                            let order_ok: bool = match provider_index > 0u64 {
+                                                                                true -> out_providers[provider_index - 1u64].report_identity < rep.value,
                                                                                 _ -> true
                                                                             };
                                                                             match order_ok {
                                                                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                                                 _ -> {
-                                                                                    out.providers[i] = |r|::RetainedProvider {
+                                                                                    out_providers[provider_index] = |r|::RetainedProvider {
                                                                                         report_identity: rep.value,
                                                                                         plan_digest: pd.digest,
                                                                                         plan_input: pi.span,
                                                                                         req_start: start as u32,
                                                                                         req_len: rcount as u32
                                                                                     };
-                                                                                    out.provider_count = i + 1u64;
-                                                                                    loop_p(c, bytes, out, count, i + 1u64)
+                                                                                    out_header.provider_count = provider_index + 1u64;
+                                                                                    loop_p(
+                                                                                        c,
+                                                                                        bytes,
+                                                                                        out_header,
+                                                                                        out_text_pool,
+                                                                                        out_req_spans,
+                                                                                        out_providers,
+                                                                                        count,
+                                                                                        provider_index + 1u64
+                                                                                    )
                                                                                 }
                                                                             }
                                                                         }
@@ -1984,7 +2343,9 @@ public machine decode_component_description(
     machine decode_obligations(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_text_pool: @mutable [u8],
+        out_obligations: @mutable [|r|::InstallationObligation]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -1994,9 +2355,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_obligations.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_o(c, bytes, out, count, 0u64)
+                            _ -> loop_o(c, bytes, out_header, out_text_pool, out_obligations, count, 0u64)
                         }
                 }
             }
@@ -2005,14 +2366,16 @@ public machine decode_component_description(
         machine loop_o(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_text_pool: @mutable [u8],
+            out_obligations: @mutable [|r|::InstallationObligation],
             count: u64,
-            i: u64
+            obligation_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_obligations.length && obligation_index <= count
+            terminates by count - obligation_index
         {
-            match i < count {
+            match obligation_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let kr: |cur|::ReadU8Result = |cur|::cursor_byte(bytes, c);
@@ -2022,19 +2385,23 @@ public machine decode_component_description(
                             match !|r|::obligation_kind_tag_valid(kr.value) {
                                 true -> |r|::DEC_ERR_UNSUPPORTED_TAG,
                                 _ -> {
-                                    let idr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                                    mutable next_text_len: u64 = out_header.text_len;
+                                    let idr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_text_len);
+                                    out_header.text_len = next_text_len;
                                     match idr.error != |r|::DEC_OK {
                                         true -> idr.error,
                                         _ -> {
-                                            let detr: DecodeSpanResult = read_identity_span(c, bytes, out);
+                                            mutable next_detail_text_len: u64 = out_header.text_len;
+                                            let detr: DecodeSpanResult = read_identity_span_slice(c, bytes, out_text_pool, @mutable next_detail_text_len);
+                                            out_header.text_len = next_detail_text_len;
                                             match detr.error != |r|::DEC_OK {
                                                 true -> detr.error,
                                                 _ -> {
-                                                    let order_ok: bool = match i > 0u64 {
+                                                    let order_ok: bool = match obligation_index > 0u64 {
                                                         true -> {
-                                                            let prev: |r|::InstallationObligation = out.obligations[i - 1u64];
-                                                            prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp(
-                                                                @out.text_pool[..],
+                                                            let prev: |r|::InstallationObligation = out_obligations[obligation_index - 1u64];
+                                                            prev.kind < kr.value || (prev.kind == kr.value && |r|::span_cmp_slice(
+                                                                @out_text_pool[..],
                                                                 prev.identity,
                                                                 idr.span
                                                             ) < 0i8)
@@ -2044,13 +2411,13 @@ public machine decode_component_description(
                                                     match order_ok {
                                                         false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                                         _ -> {
-                                                            out.obligations[i] = |r|::InstallationObligation {
+                                                            out_obligations[obligation_index] = |r|::InstallationObligation {
                                                                 kind: kr.value,
                                                                 identity: idr.span,
                                                                 detail: detr.span
                                                             };
-                                                            out.obligation_count = i + 1u64;
-                                                            loop_o(c, bytes, out, count, i + 1u64)
+                                                            out_header.obligation_count = obligation_index + 1u64;
+                                                            loop_o(c, bytes, out_header, out_text_pool, out_obligations, count, obligation_index + 1u64)
                                                         }
                                                     }
                                                 }
@@ -2068,7 +2435,8 @@ public machine decode_component_description(
     machine decode_assumptions(
         c: @mutable |cur|::Cursor,
         bytes: @[u8],
-        out: @mutable |r|::ComponentDescription
+        out_header: @mutable |r|::ComponentDescriptionHeader,
+        out_assumptions: @mutable [[u8; 32]]
     ) -> u8 {
         let cr: |cur|::ReadU32Result = |cur|::cursor_u32(bytes, c);
         match cr.ok {
@@ -2078,9 +2446,9 @@ public machine decode_component_description(
                 match count > |r|::MAX_DESCRIPTION_ROSTER {
                     true -> |r|::DEC_ERR_ROSTER_BOUND,
                     _ ->
-                        match count > |r|::CAP_ROSTER {
+                        match count > out_assumptions.length {
                             true -> |r|::DEC_ERR_CAPACITY,
-                            _ -> loop_a(c, bytes, out, count, 0u64)
+                            _ -> loop_a(c, bytes, out_header, out_assumptions, count, 0u64)
                         }
                 }
             }
@@ -2089,30 +2457,31 @@ public machine decode_component_description(
         machine loop_a(
             c: @mutable |cur|::Cursor,
             bytes: @[u8],
-            out: @mutable |r|::ComponentDescription,
+            out_header: @mutable |r|::ComponentDescriptionHeader,
+            out_assumptions: @mutable [[u8; 32]],
             count: u64,
-            i: u64
+            assumption_index: u64
         ) -> u8
-            requires count <= |r|::CAP_ROSTER && i <= count
-            terminates by count - i
+            requires count <= out_assumptions.length && assumption_index <= count
+            terminates by count - assumption_index
         {
-            match i < count {
+            match assumption_index < count {
                 false -> |r|::DEC_OK,
                 _ -> {
                     let dr: DecodeDigestResult = read_digest32(c, bytes);
                     match dr.error != |r|::DEC_OK {
                         true -> dr.error,
                         _ -> {
-                            let order_ok: bool = match i > 0u64 {
-                                true -> |r|::digest32_cmp(@out.assumptions[i - 1u64][..], @dr.digest[..]) < 0i8,
+                            let order_ok: bool = match assumption_index > 0u64 {
+                                true -> |r|::digest32_cmp(@out_assumptions[assumption_index - 1u64][..], @dr.digest[..]) < 0i8,
                                 _ -> true
                             };
                             match order_ok {
                                 false -> |r|::DEC_ERR_NON_CANONICAL_ORDER,
                                 _ -> {
-                                    out.assumptions[i] = dr.digest;
-                                    out.assumption_count = i + 1u64;
-                                    loop_a(c, bytes, out, count, i + 1u64)
+                                    out_assumptions[assumption_index] = dr.digest;
+                                    out_header.assumption_count = assumption_index + 1u64;
+                                    loop_a(c, bytes, out_header, out_assumptions, count, assumption_index + 1u64)
                                 }
                             }
                         }
@@ -2121,4 +2490,30 @@ public machine decode_component_description(
             }
         }
     }
+}
+
+public machine decode_component_description(
+    bytes: @[u8],
+    out: @mutable |r|::ComponentDescription
+) -> u8 {
+    mutable header: |r|::ComponentDescriptionHeader = |r|::header_from_description(out);
+    let status: u8 = decode_component_description_slices(
+        bytes,
+        @mutable header,
+        @mutable out.artifact_bytes[..],
+        @mutable out.text_pool[..],
+        @mutable out.service_ids[..],
+        @mutable out.req_spans[..],
+        @mutable out.imports[..],
+        @mutable out.exports[..],
+        @mutable out.entries[..],
+        @mutable out.outgoing[..],
+        @mutable out.service_bounds[..],
+        @mutable out.custody[..],
+        @mutable out.providers[..],
+        @mutable out.obligations[..],
+        @mutable out.assumptions[..]
+    );
+    |r|::apply_header_to_description(@header, out);
+    status
 }
