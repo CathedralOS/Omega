@@ -3983,6 +3983,84 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
 }
 
+// Rust integer_multiple_remainder/parameter, semantic bytes 86323..86403.
+// Substitute a different caller ID and distinguish its value from the
+// residue. The caller must supply the factor before the callee can use it.
+public machine test_rust_remainder_requirement()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable wire: [u8; 80];
+    require_true(|bytes|::write_bytes(
+        @mutable wire[..],
+        0,
+        "\x01\0\0\0\x04\x01\0\0\0\x03\x02\x10\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x10\0\x03\x02\x10\0\x02\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1d\x02\x10\0\0\0\0\0\x01\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::unsigned_type(16);
+    let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
+    mutable locals: |homes|::Locals;
+    let goal: |conditions|::Comparison = read(@wire[..], @locals);
+    require_true(goal.relation == 4 && |conditions|::formal_id(goal.right) == 1 && |conditions|::value_id(goal.right) == 0);
+    require_true(!|conditions|::same(goal.right, |conditions|::Term::Value { id: 1 }));
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 1;
+    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 2, .. };
+    let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 1,
+        operation_count: 2,
+        argument_end: 1,
+        ..
+    };
+    mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, parameter_count: 1, .. };
+    callee.result.scalar_type = |body|::unit_result_type();
+    callee.requirements.count = 1;
+    callee.requirements.rows[0] = goal;
+    mutable ops: [|body|::ScalarOperation; 2];
+    let parameter: |ranges|::ScalarInterval = |body|::direct_range(@callee.requirements, @params[..], @ops[..0], 1);
+    require_true(parameter.valid && |ranges|::factor(parameter) == 2 && parameter.hi > 0);
+    ops[0] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 14,
+        result: |body|::ScalarValue { id: 7, scalar_type: word },
+        result_interval: |body|::literal_range(14, word),
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::UNIT_CALL,
+        argument_count: 1,
+        requirements: |conditions|::Obligations { first: 1, count: 1 },
+        ..
+    };
+    ops[1].result.scalar_type = |body|::unit_result_type();
+    let args: [u64; 1] = [7];
+    require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    ops[0].constant = 15;
+    ops[0].result_interval = |body|::literal_range(15, word);
+    require_true(!|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    wire[52] = 3;
+    callee.requirements.rows[0] = read(@wire[..], @locals);
+    require_true(|body|::call_at(@wire[..], caller, callee, @table, @params[..0], @ops[..], @params[..], @args[..], 1, false));
+    wire[14] = 1;
+    require_true(|conditions|::required_factor(read(@wire[..], @locals), |conditions|::Term::Value { id: 1 }) == 0);
+    wire[14] = 0;
+    wire[52] = 0;
+    require_true(read(@wire[..], @locals).relation == 0);
+    wire[52] = 2;
+    wire[45] = 32;
+    require_true(read(@wire[..], @locals).relation == 0);
+
+    machine read(
+        bytes: @[u8],
+        locals: @|homes|::Locals
+    ) -> |conditions|::Comparison {
+        mutable pos: |cursor|::Cursor;
+        |conditions|::read(bytes, locals, 0, @mutable pos)
+    }
+}
+
 // Rust sret_aggregate_return_bound, semantic bytes 84726..84931.
 // Three numbered comparisons constrain field 3 of result place 1.
 public machine test_rust_record_result_clauses()

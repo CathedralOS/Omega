@@ -620,6 +620,7 @@ public data ScalarBodyResult [copy] {
     has_installed_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
+    has_data_obligations: bool;
     has_runtime_arrival: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool;
@@ -3638,8 +3639,8 @@ machine requirements(
                 let start: u64 = pos.offset;
                 let c: |conditions|::Comparison = |conditions|::read(bytes, locals, formals, pos);
                 let ty: ScalarType = c.ty;
-                let left: u64 = |conditions|::value_id(c.left);
-                let right: u64 = |conditions|::value_id(c.right);
+                let left: u64 = |conditions|::formal_id(c.left);
+                let right: u64 = |conditions|::formal_id(c.right);
                 transition {
                     c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
                     left != 0 && !same_type(parameter_type(params, n, left), ty) -> false,
@@ -5694,6 +5695,7 @@ public machine read_with_records(
         result_bound: ResultBound { .. },
         ..
     };
+    mutable data_obligations: bool;
     mutable bindings: |policies|::Bindings;
     mutable tails: TailSites;
     mutable arrays: ArrayDefinitions;
@@ -5721,7 +5723,7 @@ public machine read_with_records(
         !|policies|::resolve(bytes, identities, qualifications, machine_id, @mutable bindings) -> body,
         !check_values(@mutable bindings, bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) || !|policies|::complete(@bindings) ->
             body,
-        (locals.has_requirements || body.result_bound.present) && !local_ranges(bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
+        (locals.has_requirements || body.result_bound.present) && !local_ranges(@mutable data_obligations, bytes, @body, table, arguments, @parameters[..body.parameter_count], @mutable operations[..body.operation_count], @locals, 0) ->
             body,
         !normal_clauses(@locals, table, arguments, @parameters[..body.parameter_count], @operations[..body.operation_count], bytes, @mutable pos, @mutable body) || !count_is(bytes, @mutable pos, 0) ->
             body,
@@ -5729,6 +5731,7 @@ public machine read_with_records(
         body.first_call_obligation != 0 && body.first_call_obligation <= body.result_bound.count -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
+            body.has_data_obligations = data_obligations;
             body.layout.array_storage = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
@@ -6225,6 +6228,7 @@ public machine result_interval(
 // Compute facts available without trusting any callee. Each constructor
 // must satisfy its declaration before an alias can acquire those facts.
 machine local_ranges(
+    checked: @mutable bool,
     bytes: @[u8],
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
@@ -6244,15 +6248,16 @@ machine local_ranges(
             let value: |ranges|::ScalarInterval = result_interval(bytes, body, table, arguments, params, @ops[..index], op);
             ops[index].result_interval = value;
             transition {
-                (case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(bytes, body, table, arguments, params, @ops[..index], locals, op) ->
+                (case_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_RECORD || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) && !proves_record(checked, bytes, body, table, arguments, params, @ops[..index], locals, op) ->
                     false,
-                _ -> local_ranges(bytes, body, table, arguments, params, ops, locals, index + 1)
+                _ -> local_ranges(checked, bytes, body, table, arguments, params, ops, locals, index + 1)
             }
         }
     }
 }
 
 machine proves_record(
+    checked: @mutable bool,
     bytes: @[u8],
     body: @ScalarBodyResult,
     table: @ScalarBlocks,
@@ -6281,7 +6286,13 @@ machine proves_record(
                 (home.case_count != 0) != (selected != 0) -> false,
                 span.start >= span.end || span.end > bytes.length || count > fields.length -> false,
                 !bind(bytes, body, table, arguments, params, prior, locals, op, home, @mutable fields[..count], 0) -> false,
-                _ -> |record_rules|::proves(@bytes[span.start..span.end], selected, @fields[..count])
+                !|record_rules|::proves(@bytes[span.start..span.end], selected, @fields[..count]) -> false,
+                _ -> {
+                    // Rust installs DataDomain obligations per constructor.
+                    // Only an actual, checked clause can account for an owner.
+                    $checked = true;
+                    true
+                }
             }
         }
     }
@@ -6389,13 +6400,20 @@ machine narrow(
                 true -> fact.right,
                 false -> fact.left
             };
-            let next: |ranges|::ScalarInterval = match same_type(fact.ty, range.ty) && (upper || |conditions|::same(fact.right, subject)) {
+            mutable next: |ranges|::ScalarInterval = match same_type(fact.ty, range.ty) && (upper || |conditions|::same(fact.right, subject)) {
                 false -> range,
                 true ->
                     match other {
                         |conditions|::Term::Constant { bits } -> |ranges|::constrain(range, fact.relation, upper, integer_literal(bits, fact.ty.signed)),
                         _ -> range
                     }
+            };
+            let divisor: u64 = |conditions|::required_factor(fact, subject);
+            match divisor != 0 && same_type(fact.ty, range.ty) && (next.divisor == 0 || divisor % next.divisor == 0) {
+                true -> {
+                    next.divisor = divisor;
+                },
+                false -> {}
             };
             narrow(facts, subject, next, remaining - 1)
         }
@@ -6549,6 +6567,14 @@ public machine term_range(
 ) -> |ranges|::ScalarInterval {
     transition term {
         |conditions|::Term::Invalid -> |ranges|::ScalarInterval { .. },
+        |conditions|::Term::Remainder { id, divisor } -> {
+            let dividend: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, arguments, params, prior, id);
+            let modulus: |ranges|::ScalarInterval = literal_range(divisor, ty);
+            transition dividend.valid && same_type(dividend.ty, ty) && modulus.valid && modulus.lo > 0 {
+                true -> |ranges|::structural(|structural|::OP_EXACT_INTEGER_REMAINDER, 0, dividend, modulus, ty),
+                false -> |ranges|::ScalarInterval { .. }
+            }
+        },
         |conditions|::Term::Returned { index } ->
             match index < table.returns.count && index < table.returns.rows.length && same_type(ty, table.returns.rows[index].ty) {
                 true -> table.returns.rows[index],
@@ -6639,26 +6665,30 @@ machine proves_call(
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
-            |conditions|::Term::Value { id } -> {
-                let index: u64 = parameter_position(params, params.length, id);
-                transition {
-                    index >= params.length || index >= args.length || args[index] == 0 -> |conditions|::Term::Invalid,
-                    _ -> {
-                        let value: u64 = args[index];
-                        let source: u64 = producer(prior, prior.length, value);
-                        transition source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {
-                            true -> |conditions|::Term::Constant { bits: prior[source].constant },
-                            false -> |conditions|::Term::Value { id: value }
-                        }
-                    }
-                }
-            },
             |conditions|::Term::Field { place, slot } -> {
                 let at: u64 = (inputs.first as u64) +| (place -| 1);
                 transition {
                     place == 0 || place >(inputs.count as u64) || at >= table.records.count || at >= table.records.rows.length -> |conditions|::Term::Invalid,
                     slot >= table.records.rows[at].count -> |conditions|::Term::Invalid,
                     _ -> |field_sources|::source(table, caller, arguments, prior, table.records.rows[at].place, slot, block)
+                }
+            },
+            _ -> {
+                let index: u64 = parameter_position(params, params.length, |conditions|::formal_id(term));
+                transition {
+                    index >= params.length || index >= args.length || args[index] == 0 -> |conditions|::Term::Invalid,
+                    _ -> {
+                        let value: u64 = args[index];
+                        let source: u64 = producer(prior, prior.length, value);
+                        transition term {
+                            |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
+                            _ ->
+                                match source < prior.length && (prior[source].kind == INTEGER_CONSTANT || prior[source].kind == BOOLEAN_CONSTANT) {
+                                    true -> |conditions|::Term::Constant { bits: prior[source].constant },
+                                    false -> |conditions|::Term::Value { id: value }
+                                }
+                        }
+                    }
                 }
             }
         }
