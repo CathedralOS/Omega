@@ -253,41 +253,114 @@ public data ForeignCallHeader [copy] {
     call_constraint_matches: bool;
 }
 
-machine insert_sorted_u64(
-    arr: @mutable [u64],
+machine is_nondecreasing_u64(
+    values: @[u64],
     count: u64,
-    value: u64
-) -> u64
-    requires count < arr.length
-    ensures result == count + 1u64
+    scan_index: u64
+) -> bool
+    requires count <= values.length && scan_index <= count
+    terminates by count - scan_index
     reaches none
 {
-    arr[count] = value;
-    sift(arr, count);
-    count + 1u64
+    transition scan_index < count {
+        false -> true,
+        true ->
+            match scan_index > 0u64 && values[scan_index - 1u64] > values[scan_index] {
+                true -> false,
+                false -> is_nondecreasing_u64(values, count, scan_index + 1u64)
+            }
+    }
+}
 
-    machine sift(
-        a: @mutable [u64],
-        pos: u64
+machine sift_down_u64_heap(
+    values: @mutable [u64],
+    heap_size: u64,
+    root_index: u64
+)
+    requires heap_size <= values.length && root_index < heap_size
+    terminates by heap_size - root_index
+    reaches none
+{
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+                false -> {},
+                true -> {
+                    let saved_value: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_value;
+                    sift_down_u64_heap(values, heap_size, largest_child)
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_heapsort(
+    values: @mutable [u64],
+    count: u64
+)
+    requires count <= values.length
+    reaches none
+{
+    match count <= 1u64 || is_nondecreasing_u64(@values[..], count, 1u64) {
+        true -> {},
+        false -> {
+            build_heap(values, count, count / 2u64);
+            drain_heap(values, count);
+        }
+    }
+
+    machine build_heap(
+        heap_values: @mutable [u64],
+        heap_size: u64,
+        remaining_roots: u64
     )
-        requires pos < a.length
-        terminates by pos
+        requires heap_size <= heap_values.length && remaining_roots <= heap_size
+        terminates by remaining_roots
         reaches none
     {
-        match pos == 0u64 {
+        transition remaining_roots == 0u64 {
             true -> {},
             false -> {
-                let prev: u64 = pos - 1u64;
-                let left_val: u64 = a[prev];
-                let cur_val: u64 = a[pos];
-                match left_val > cur_val {
-                    true -> {
-                        a[prev] = cur_val;
-                        a[pos] = left_val;
-                        sift(a, prev)
-                    },
-                    false -> {}
-                }
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_u64_heap(heap_values, heap_size, root_index);
+                build_heap(heap_values, heap_size, root_index)
+            }
+        }
+    }
+
+    machine drain_heap(
+        heap_values: @mutable [u64],
+        heap_size: u64
+    )
+        requires heap_size <= heap_values.length
+        terminates by heap_size
+        reaches none
+    {
+        transition heap_size <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_size - 1u64;
+                let saved_value: u64 = heap_values[0u64];
+                heap_values[0u64] = heap_values[last_index];
+                heap_values[last_index] = saved_value;
+                sift_down_u64_heap(heap_values, last_index, 0u64);
+                drain_heap(heap_values, last_index)
             }
         }
     }
@@ -301,38 +374,40 @@ machine sorted_contains_u64(
     requires count <= arr.length
     reaches none
 {
-    search(arr, 0u64, count, target, count)
+    search(arr, 0u64, count, target)
 
     machine search(
-        a: @[u64],
-        low: u64,
-        high: u64,
-        val: u64,
-        fuel: u64
+        values: @[u64],
+        low_index: u64,
+        high_index: u64,
+        target_value: u64
     ) -> bool
-        requires low <= high && high <= a.length
-        terminates by fuel
+        requires low_index <= high_index && high_index <= values.length
+        terminates by high_index - low_index
         reaches none
     {
-        match low >= high || fuel == 0u64 {
-            true -> false,
-            false -> {
-                let span: u64 = high - low;
-                let half: u64 = span / 2u64;
-                match half < span {
-                    false -> false,
-                    true -> {
-                        let mid: u64 = low + half;
-                        let v: u64 = a[mid];
-                        match v == val {
-                            true -> true,
+        transition low_index < high_index {
+            false -> false,
+            true -> {
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let mid_value: u64 = values[mid_index];
+                match mid_value == target_value {
+                    true -> true,
+                    false ->
+                        match mid_value < target_value {
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                match next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> search(values, next_low, high_index, target_value),
+                                    false -> false
+                                }
+                            },
                             false ->
-                                match v < val {
-                                    true -> search(a, mid + 1u64, high, val, fuel - 1u64),
-                                    false -> search(a, low, mid, val, fuel - 1u64)
+                                match mid_index - low_index < high_index - low_index {
+                                    true -> search(values, low_index, mid_index, target_value),
+                                    false -> false
                                 }
                         }
-                    }
                 }
             }
         }
@@ -348,7 +423,9 @@ public machine collect_private_callback_ordinals(
     ensures result <= ordinals_out.length
     reaches none
 {
-    walk(callbacks, ordinals_out, 0u64, 0u64)
+    let written: u64 = walk(callbacks, ordinals_out, 0u64, 0u64);
+    sort_u64_heapsort(ordinals_out, written);
+    written
 
     machine walk(
         cbs: @[CallbackEntry],
@@ -367,8 +444,8 @@ public machine collect_private_callback_ordinals(
                 let cb: CallbackEntry = cbs[idx];
                 match cb.destination_kind == DEST_PARAMETER && written < out.length {
                     true -> {
-                        let next_w: u64 = insert_sorted_u64(out, written, cb.resolved_operand_ordinal);
-                        walk(cbs, out, idx + 1u64, next_w)
+                        out[written] = cb.resolved_operand_ordinal;
+                        walk(cbs, out, idx + 1u64, written + 1u64)
                     },
                     false -> walk(cbs, out, idx + 1u64, written)
                 }
@@ -522,7 +599,10 @@ public machine validate_callbacks(
         reaches none
     {
         match idx >= cbs.length {
-            true -> ValidateCallbacksResult { status: NF_OK, private_count: priv_written },
+            true -> {
+                sort_u64_heapsort(out, priv_written);
+                ValidateCallbacksResult { status: NF_OK, private_count: priv_written }
+            },
             false -> {
                 let cb: CallbackEntry = cbs[idx];
                 let dest_ok: bool = match cb.destination_kind {
@@ -544,8 +624,8 @@ public machine validate_callbacks(
                                 match priv_written >= out.length {
                                     true -> ValidateCallbacksResult { status: NF_ERR_SCRATCH_CAPACITY, private_count: 0u64 },
                                     false -> {
-                                        let next_w: u64 = insert_sorted_u64(out, priv_written, cb.resolved_operand_ordinal);
-                                        walk(has_op, inv_op, ptr_size_u32, ptr_shape, first_ctx, cbs, out, idx + 1u64, next_w)
+                                        out[priv_written] = cb.resolved_operand_ordinal;
+                                        walk(has_op, inv_op, ptr_size_u32, ptr_shape, first_ctx, cbs, out, idx + 1u64, priv_written + 1u64)
                                     }
                                 },
                             false -> walk(has_op, inv_op, ptr_size_u32, ptr_shape, first_ctx, cbs, out, idx + 1u64, priv_written)
