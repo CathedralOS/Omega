@@ -321,62 +321,101 @@ machine build_identity_chain_loop(
 }
 
 machine build_nested_sigma_loop(
-    h: @mutable |pe|::EqArenaHeader,
+    header: @mutable |pe|::EqArenaHeader,
     terms: @mutable [|pe|::EqTerm],
-    base_ty: u32,
+    base_type: u32,
     tag_offset: u32,
     depth: u32
 ) -> u32
     requires tag_offset <= 1000000u32 && depth <= 1000000u32
-    terminates by depth
 {
-    match depth == 0u32 {
-        true -> base_ty,
-        false -> {
-            let lit: u32 = |pe|::mk_int_lit_slice(h, terms, (tag_offset as i64) + (depth as i64));
-            let le_self: u32 = |pe|::mk_le_slice(h, terms, lit, lit);
-            let inner: u32 = build_nested_sigma_loop(h, terms, base_ty, tag_offset, depth - 1u32);
-            |pe|::mk_sigma_slice(h, terms, le_self, inner)
+    build_step(header, terms, base_type, tag_offset, depth, 1u32)
+
+    machine build_step(
+        header: @mutable |pe|::EqArenaHeader,
+        terms: @mutable [|pe|::EqTerm],
+        current_type: u32,
+        tag_offset: u32,
+        depth: u32,
+        step_index: u32
+    ) -> u32
+        requires tag_offset <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
+        terminates by depth + 1u32 - step_index
+    {
+        match step_index > depth {
+            true -> current_type,
+            false -> {
+                let literal_term: u32 = |pe|::mk_int_lit_slice(header, terms, (tag_offset as i64) + (step_index as i64));
+                let le_self: u32 = |pe|::mk_le_slice(header, terms, literal_term, literal_term);
+                let next_type: u32 = |pe|::mk_sigma_slice(header, terms, le_self, current_type);
+                build_step(header, terms, next_type, tag_offset, depth, step_index + 1u32)
+            }
         }
     }
 }
 
 machine build_nested_sigma_atoms_loop(
-    h: @mutable |pe|::EqArenaHeader,
+    header: @mutable |pe|::EqArenaHeader,
     terms: @mutable [|pe|::EqTerm],
-    base_ty: u32,
+    base_type: u32,
     atom_base: u32,
     depth: u32
 ) -> u32
     requires atom_base <= 1000000u32 && depth <= 1000000u32
-    terminates by depth
 {
-    match depth == 0u32 {
-        true -> base_ty,
-        false -> {
-            let elem: u32 = |pe|::mk_atom_slice(h, terms, atom_base + depth);
-            let inner: u32 = build_nested_sigma_atoms_loop(h, terms, base_ty, atom_base, depth - 1u32);
-            |pe|::mk_sigma_slice(h, terms, elem, inner)
+    build_step(header, terms, base_type, atom_base, depth, 1u32)
+
+    machine build_step(
+        header: @mutable |pe|::EqArenaHeader,
+        terms: @mutable [|pe|::EqTerm],
+        current_type: u32,
+        atom_base: u32,
+        depth: u32,
+        step_index: u32
+    ) -> u32
+        requires atom_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
+        terminates by depth + 1u32 - step_index
+    {
+        match step_index > depth {
+            true -> current_type,
+            false -> {
+                let element_term: u32 = |pe|::mk_atom_slice(header, terms, atom_base + step_index);
+                let next_type: u32 = |pe|::mk_sigma_slice(header, terms, element_term, current_type);
+                build_step(header, terms, next_type, atom_base, depth, step_index + 1u32)
+            }
         }
     }
 }
 
 machine build_left_nested_sigma_atoms_loop(
-    h: @mutable |pe|::EqArenaHeader,
+    header: @mutable |pe|::EqArenaHeader,
     terms: @mutable [|pe|::EqTerm],
-    base_ty: u32,
+    base_type: u32,
     atom_base: u32,
     depth: u32
 ) -> u32
     requires atom_base <= 1000000u32 && depth <= 1000000u32
-    terminates by depth
 {
-    match depth == 0u32 {
-        true -> base_ty,
-        false -> {
-            let elem: u32 = |pe|::mk_atom_slice(h, terms, atom_base + depth);
-            let inner: u32 = build_left_nested_sigma_atoms_loop(h, terms, base_ty, atom_base, depth - 1u32);
-            |pe|::mk_sigma_slice(h, terms, inner, elem)
+    build_step(header, terms, base_type, atom_base, depth, 1u32)
+
+    machine build_step(
+        header: @mutable |pe|::EqArenaHeader,
+        terms: @mutable [|pe|::EqTerm],
+        current_type: u32,
+        atom_base: u32,
+        depth: u32,
+        step_index: u32
+    ) -> u32
+        requires atom_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
+        terminates by depth + 1u32 - step_index
+    {
+        match step_index > depth {
+            true -> current_type,
+            false -> {
+                let element_term: u32 = |pe|::mk_atom_slice(header, terms, atom_base + step_index);
+                let next_type: u32 = |pe|::mk_sigma_slice(header, terms, current_type, element_term);
+                build_step(header, terms, next_type, atom_base, depth, step_index + 1u32)
+            }
         }
     }
 }
