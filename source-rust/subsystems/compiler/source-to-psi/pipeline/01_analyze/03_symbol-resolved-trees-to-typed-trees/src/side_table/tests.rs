@@ -3263,3 +3263,106 @@ fn derived_const_extent_ignores_earlier_modules_same_named_constant() {
         bad.refusals()
     );
 }
+
+#[test]
+fn const_generic_machine_call_and_contract_diagnostics_twins() {
+    // 1. Const-generic machine call reading a local buffer's fixed-array `.length`:
+    //    positive (`Buffer<outer()>` where `outer()` reads `Buffer<leaf()>.slots.length`) passes,
+    //    negative (`Buffer<missing()>`) fails closed with `ContractMismatch`.
+    let const_call_valid = "
+        data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
+        data ComputedStorage { buffer: Buffer<outer()>; }
+        machine leaf() -> u64 { 4 }
+        machine outer() -> u64 {
+            let buffer: Buffer<leaf()>;
+            buffer.slots.length
+        }
+        machine main() -> u64 {
+            let result: ComputedStorage;
+            result.buffer.slots.length
+        }
+    ";
+    let typed_const_valid = parse_resolve_and_type(const_call_valid);
+    assert!(
+        typed_const_valid.is_ok(),
+        "valid const-generic machine call reading array length must pass Stage 03, got stage02={:?}, stage03={:?}",
+        typed_const_valid.resolved.refusals(),
+        typed_const_valid.refusals()
+    );
+
+    let const_call_invalid = "
+        data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
+        data ComputedStorage { buffer: Buffer<missing()>; }
+        machine main() -> u64 { 0u64 }
+    ";
+    let typed_const_invalid = parse_resolve_and_type(const_call_invalid);
+    assert!(
+        typed_const_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "unresolved const-generic machine call must refuse with ContractMismatch, got {:?}",
+        typed_const_invalid.refusals()
+    );
+
+    // 2. Positional implementation binder mismatch emits the exact trait-inheritance diagnostic.
+    let binder_invalid = "
+        trait Reading { machine floor() -> u64; }
+        trait Loose { machine floor() -> u64; }
+        Other satisfies Loose { machine floor() -> u64 { 6u64 } }
+        trait Carrier<Mark, const Reader: Reading, Tag> {
+            machine floor() -> u64 { Reading::floor::<Reader>() }
+        }
+        Chosen satisfies Carrier<u64, Other, i32> {}
+        machine main() -> u64 { Chosen::floor() }
+    ";
+    let typed_binder_invalid = parse_resolve_and_type(binder_invalid);
+    assert!(
+        typed_binder_invalid.refusal_messages.iter().any(|msg| {
+            msg.contains("`Other` implements `Loose<>`, which neither is nor inherits `Reading`")
+        }),
+        "expected trait inheritance diagnostic for mismatched positional binder, got {:?}",
+        typed_binder_invalid.refusal_messages
+    );
+
+    // 3. Callback return guarantee mismatch emits the exact return-guarantee diagnostic;
+    //    positive twin satisfying the full ensures clause passes.
+    let callback_valid = "
+        machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 && result >= value { value }
+        data BoundedStep = machine(input: u64) -> u64 reaches none requires input <= 64 ensures result <= 64 && result >= input;
+        boundary trait CallbackApply {
+            machine apply<const Selected: BoundedStep>(value: u64) -> u64
+                reaches none requires value <= 64 ensures result <= 64;
+        }
+        machine main() -> u64 reaches CallbackApply invokes CallbackApply {
+            CallbackApply::apply::<identity>(42)
+        }
+    ";
+    let typed_cb_valid = parse_resolve_and_type(callback_valid);
+    assert!(
+        typed_cb_valid.is_ok(),
+        "callback satisfying BoundedStep ensures must pass Stage 03, got {:?}",
+        typed_cb_valid.refusals()
+    );
+
+    let callback_invalid = "
+        machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 { value }
+        data BoundedStep = machine(input: u64) -> u64 reaches none requires input <= 64 ensures result <= 64 && result >= input;
+        boundary trait CallbackApply {
+            machine apply<const Selected: BoundedStep>(value: u64) -> u64
+                reaches none requires value <= 64 ensures result <= 64;
+        }
+        machine main() -> u64 reaches CallbackApply invokes CallbackApply {
+            CallbackApply::apply::<identity>(42)
+        }
+    ";
+    let typed_cb_invalid = parse_resolve_and_type(callback_invalid);
+    assert!(
+        typed_cb_invalid
+            .refusal_messages
+            .iter()
+            .any(|msg| { msg.contains("cannot prove the normal return guarantee of `identity`") }),
+        "expected normal return guarantee diagnostic for weakened callback ensures, got {:?}",
+        typed_cb_invalid.refusal_messages
+    );
+}

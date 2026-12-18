@@ -890,6 +890,7 @@ pub(crate) fn lower_machine_contracts(
                     let rendered = clause_text_from_proof_fact(
                         context.syntax,
                         &requires_scope.formal_names,
+                        &requires_scope.const_bindings,
                         false,
                         &fact,
                     );
@@ -913,6 +914,7 @@ pub(crate) fn lower_machine_contracts(
                     let rendered = clause_text_from_proof_fact(
                         context.syntax,
                         &ensures_scope.formal_names,
+                        &ensures_scope.const_bindings,
                         true,
                         &fact,
                     );
@@ -1050,6 +1052,7 @@ pub(crate) fn lower_machine_contracts(
 fn clause_text_from_proof_fact(
     syntax: &syntax_trees::SyntaxTrees,
     formal_names: &[String],
+    const_bindings: &[(String, ScalarTerm, ScalarType)],
     is_ensures: bool,
     fact: &ProofFact,
 ) -> crate::ClauseText {
@@ -1057,7 +1060,14 @@ fn clause_text_from_proof_fact(
     match fact {
         ProofFact::Expression(handle) => {
             out.source = crate::SourceOrigin::of(syntax.expressions.source_span(*handle)).span();
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, *handle, &mut out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                *handle,
+                &mut out,
+            );
         }
         ProofFact::Membership(membership) => {
             out.source =
@@ -1065,6 +1075,7 @@ fn clause_text_from_proof_fact(
             write_clause_text_from_syntax(
                 syntax,
                 formal_names,
+                const_bindings,
                 is_ensures,
                 membership.value,
                 &mut out,
@@ -1087,6 +1098,7 @@ fn clause_text_from_proof_fact(
 fn write_clause_text_from_syntax(
     syntax: &syntax_trees::SyntaxTrees,
     formal_names: &[String],
+    const_bindings: &[(String, ScalarTerm, ScalarType)],
     is_ensures: bool,
     handle: syntax_trees::expression::ExpressionHandle,
     out: &mut crate::ClauseText,
@@ -1109,16 +1121,53 @@ fn write_clause_text_from_syntax(
                     out.pieces.push(crate::Piece::Formal(position));
                     return;
                 }
+                if let Some((_, term, _)) = const_bindings.iter().find(|(n, _, _)| n == name) {
+                    match term {
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(v),
+                            ..
+                        } => {
+                            out.push_text(&v.to_string());
+                            return;
+                        }
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Signed(v),
+                            ..
+                        } => {
+                            out.push_text(&v.to_string());
+                            return;
+                        }
+                        ScalarTerm::Boolean(b) => {
+                            out.push_text(if *b { "true" } else { "false" });
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
             }
             out.push_text(&syntax.expressions.expression(handle).display_name(syntax));
         }
         ExpressionNode::Binary(binary) => {
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, binary.left, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                binary.left,
+                out,
+            );
             out.push_text(" ");
             out.push_text(binary.operator.display_name());
             out.push_text(binary.policy.operator_suffix());
             out.push_text(" ");
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, binary.right, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                binary.right,
+                out,
+            );
         }
         ExpressionNode::Unary(unary) => {
             out.push_text(unary.operator.display_name());
@@ -1129,13 +1178,27 @@ fn write_clause_text_from_syntax(
             if grouped {
                 out.push_text("(");
             }
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, unary.operand, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                unary.operand,
+                out,
+            );
             if grouped {
                 out.push_text(")");
             }
         }
         ExpressionNode::Member(member) => {
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, member.receiver, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                member.receiver,
+                out,
+            );
             out.push_text(".");
             match member.position {
                 Some(position) => out.push_text(&position.to_string()),
@@ -1146,30 +1209,66 @@ fn write_clause_text_from_syntax(
             write_clause_text_from_syntax(
                 syntax,
                 formal_names,
+                const_bindings,
                 is_ensures,
                 indexed.collection,
                 out,
             );
             out.push_text("[");
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, indexed.index, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                indexed.index,
+                out,
+            );
             out.push_text("]");
         }
         ExpressionNode::Range(range) => {
             let separator = if range.end_inclusive { "..=" } else { ".." };
             if range.start.is_valid() {
-                write_clause_text_from_syntax(syntax, formal_names, is_ensures, range.start, out);
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    is_ensures,
+                    range.start,
+                    out,
+                );
             }
             out.push_text(separator);
             if range.end.is_valid() {
-                write_clause_text_from_syntax(syntax, formal_names, is_ensures, range.end, out);
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    is_ensures,
+                    range.end,
+                    out,
+                );
             }
         }
         ExpressionNode::Borrow(borrow) => {
             out.push_text(borrow.access.borrow_prefix());
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, borrow.target, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                borrow.target,
+                out,
+            );
         }
         ExpressionNode::Cast(cast) => {
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, cast.value, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                cast.value,
+                out,
+            );
             out.push_text(" as ");
             let parts = syntax
                 .expressions
@@ -1182,7 +1281,14 @@ fn write_clause_text_from_syntax(
             }
         }
         ExpressionNode::Membership(membership) => {
-            write_clause_text_from_syntax(syntax, formal_names, is_ensures, membership.value, out);
+            write_clause_text_from_syntax(
+                syntax,
+                formal_names,
+                const_bindings,
+                is_ensures,
+                membership.value,
+                out,
+            );
             out.push_text(" in ");
             let parts = syntax
                 .expressions
@@ -1196,7 +1302,14 @@ fn write_clause_text_from_syntax(
         }
         ExpressionNode::Call(call) => {
             if call.receiver.is_valid() {
-                write_clause_text_from_syntax(syntax, formal_names, is_ensures, call.receiver, out);
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    is_ensures,
+                    call.receiver,
+                    out,
+                );
                 out.push_text(if call.target_is_static { "::" } else { "." });
             }
             out.push_text(call.target.as_str(syntax));
@@ -1206,7 +1319,14 @@ fn write_clause_text_from_syntax(
                 if index != 0 {
                     out.push_text(", ");
                 }
-                write_clause_text_from_syntax(syntax, formal_names, is_ensures, arg, out);
+                write_clause_text_from_syntax(
+                    syntax,
+                    formal_names,
+                    const_bindings,
+                    is_ensures,
+                    arg,
+                    out,
+                );
             }
             out.push_text(")");
         }
@@ -1781,7 +1901,7 @@ fn expand_type_ref_domain_constraints(
         if facts.is_empty() {
             continue;
         }
-        let domain_scope = match value_type {
+        let mut domain_scope = match value_type {
             ValueType::Scalar(scalar_type, _) => {
                 let term = scalar_field_term(
                     ContentPlaceVersion::Current,
@@ -1796,6 +1916,14 @@ fn expand_type_ref_domain_constraints(
             }
             _ => continue,
         };
+        let constraint = &context.syntax.type_references.constraints(*constraints)[ordinal];
+        bind_domain_constraint_arguments(
+            context,
+            scope,
+            domain_def,
+            constraint.arguments,
+            &mut domain_scope,
+        );
         for fact in facts {
             lower_proof_fact(context, &domain_scope, fact, out)?;
         }
@@ -2240,39 +2368,108 @@ fn expand_domain_constraints_on_scope(
         } else {
             continue;
         };
-        let type_params = context
-            .syntax
-            .items
-            .type_parameters(domain_def.type_parameters);
-        let domain_args = context
-            .syntax
-            .type_references
-            .type_reference_handles(constraint.arguments);
-        for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
-            let expected_scalar = match param.kind {
-                syntax_trees::item::TypeParameterKind::Const { type_reference } => context
-                    .type_reference_type(type_reference)
-                    .and_then(|ty| context.integer_type(ty))
-                    .map(ScalarType::Integer),
-                _ => None,
-            };
-            if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
-                context.syntax.type_references.type_reference(arg_ref)
-                && let Ok((term, scalar_ty)) =
-                    lower_scalar_term(context, base_scope, *expr_handle, expected_scalar)
-            {
-                domain_scope.const_bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
-                    term,
-                    scalar_ty,
-                ));
-            }
-        }
+        bind_domain_constraint_arguments(
+            context,
+            base_scope,
+            domain_def,
+            constraint.arguments,
+            &mut domain_scope,
+        );
         for fact in facts {
             lower_proof_fact(context, &domain_scope, fact, out)?;
         }
     }
     Ok(())
+}
+
+fn bind_domain_constraint_arguments(
+    context: &SideTableContext<'_>,
+    base_scope: &ClauseScope<'_>,
+    domain_def: &DomainDefinition,
+    arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
+    domain_scope: &mut ClauseScope<'_>,
+) {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(domain_def.type_parameters);
+    let domain_args = context
+        .syntax
+        .type_references
+        .type_reference_handles(arguments);
+    for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+        match param.kind {
+            syntax_trees::item::TypeParameterKind::Const { type_reference } => {
+                let expected_scalar = context
+                    .type_reference_type(type_reference)
+                    .and_then(|ty| context.integer_type(ty))
+                    .map(ScalarType::Integer);
+                match context.syntax.type_references.type_reference(arg_ref) {
+                    syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
+                        if let Ok((term, scalar_ty)) =
+                            lower_scalar_term(context, base_scope, *expr_handle, expected_scalar)
+                        {
+                            domain_scope.const_bindings.push((
+                                param.name.as_str(context.syntax).to_owned(),
+                                term,
+                                scalar_ty,
+                            ));
+                        }
+                    }
+                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                        let arg_name = ident.as_str(context.syntax);
+                        if let Some((_, term, scalar_ty)) = base_scope
+                            .const_bindings
+                            .iter()
+                            .find(|(name, _, _)| name == arg_name)
+                            .cloned()
+                            .or_else(|| {
+                                let symbol =
+                                    context.resolved.type_symbol(context.dense_index, arg_ref)?;
+                                lookup_const_item_scalar(context, base_scope, symbol)
+                                    .map(|(t, ty)| (String::new(), t, ty))
+                            })
+                        {
+                            domain_scope.const_bindings.push((
+                                param.name.as_str(context.syntax).to_owned(),
+                                term,
+                                scalar_ty,
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            syntax_trees::item::TypeParameterKind::Type => {
+                let Some(param_symbol) =
+                    context.resolved.parameter_symbol(param.name.source_span())
+                else {
+                    continue;
+                };
+                let resolved_arg = context
+                    .resolved
+                    .type_symbol(context.dense_index, arg_ref)
+                    .and_then(|sym| {
+                        base_scope
+                            .type_param_bindings
+                            .iter()
+                            .find(|(p, _)| *p == sym)
+                            .map(|&(_, ty)| ty)
+                    })
+                    .or_else(|| {
+                        context.type_reference_type(arg_ref).map(|raw| {
+                            substitute_generic_param_type(context, raw, base_scope.spec_type_args)
+                        })
+                    });
+                if let Some(arg_ty) = resolved_arg {
+                    domain_scope
+                        .type_param_bindings
+                        .push((param_symbol, arg_ty));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn expand_formal_domain_predicates(
@@ -2795,6 +2992,29 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 .composite_const_bindings
                                 .extend(mach_comp.clone());
                             sat_ens_scope.composite_const_bindings.extend(mach_comp);
+                            let sig_const = const_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                mach_args,
+                            );
+                            let sig_comp = composite_const_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                mach_args,
+                            );
+                            let sig_types = type_param_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                mach_args,
+                            );
+                            sat_req_scope.const_bindings.extend(sig_const.clone());
+                            sat_ens_scope.const_bindings.extend(sig_const);
+                            sat_req_scope
+                                .composite_const_bindings
+                                .extend(sig_comp.clone());
+                            sat_ens_scope.composite_const_bindings.extend(sig_comp);
+                            sat_req_scope.type_param_bindings.extend(sig_types.clone());
+                            sat_ens_scope.type_param_bindings.extend(sig_types);
                         } else {
                             let mach_const = const_bindings_from_type_params(
                                 context,
@@ -2812,6 +3032,29 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 .composite_const_bindings
                                 .extend(mach_comp.clone());
                             sat_ens_scope.composite_const_bindings.extend(mach_comp);
+                            let sig_const = const_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                &plan_spec_args,
+                            );
+                            let sig_comp = composite_const_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                &plan_spec_args,
+                            );
+                            let sig_types = type_param_bindings_from_type_params(
+                                context,
+                                state_sig.type_parameters,
+                                &plan_spec_args,
+                            );
+                            sat_req_scope.const_bindings.extend(sig_const.clone());
+                            sat_ens_scope.const_bindings.extend(sig_const);
+                            sat_req_scope
+                                .composite_const_bindings
+                                .extend(sig_comp.clone());
+                            sat_ens_scope.composite_const_bindings.extend(sig_comp);
+                            sat_req_scope.type_param_bindings.extend(sig_types.clone());
+                            sat_ens_scope.type_param_bindings.extend(sig_types);
                         }
                     }
                     let mut sig_param_names: Vec<String> = context
@@ -3215,6 +3458,32 @@ fn inherit_enclosing_conformance_trait_contracts(
         sat_req_scope.formal_names = sig_param_names.clone();
         sat_ens_scope.formal_names = sig_param_names;
     }
+    let conf_param_count = context
+        .syntax
+        .items
+        .type_parameters(conf.type_parameters)
+        .len();
+    let method_spec_args = requires_scope
+        .spec_type_args
+        .get(conf_param_count..)
+        .unwrap_or(&[]);
+    let sig_const =
+        const_bindings_from_type_params(context, state_sig.type_parameters, method_spec_args);
+    let sig_comp = composite_const_bindings_from_type_params(
+        context,
+        state_sig.type_parameters,
+        method_spec_args,
+    );
+    let sig_types =
+        type_param_bindings_from_type_params(context, state_sig.type_parameters, method_spec_args);
+    sat_req_scope.const_bindings.extend(sig_const.clone());
+    sat_ens_scope.const_bindings.extend(sig_const);
+    sat_req_scope
+        .composite_const_bindings
+        .extend(sig_comp.clone());
+    sat_ens_scope.composite_const_bindings.extend(sig_comp);
+    sat_req_scope.type_param_bindings.extend(sig_types.clone());
+    sat_ens_scope.type_param_bindings.extend(sig_types);
     let trait_params = context
         .syntax
         .items

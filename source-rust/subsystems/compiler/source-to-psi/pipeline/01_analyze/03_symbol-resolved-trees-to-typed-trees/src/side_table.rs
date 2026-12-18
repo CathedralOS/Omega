@@ -879,6 +879,210 @@ impl<'input> SideTableTyper<'input> {
         .then_some(transfer)
     }
 
+    fn eval_const_u64_machine_call(
+        &self,
+        handle: ExpressionHandle,
+        call: &syntax_trees::expression::TableCallExpression,
+        depth: usize,
+    ) -> Option<u64> {
+        if depth >= 32
+            || !call.callee.is_valid()
+            || !call.arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+        {
+            return None;
+        }
+        let symbol = self
+            .resolved
+            .expression_symbol(self.dense_index, handle)
+            .or_else(|| {
+                self.resolved
+                    .expression_symbol(self.dense_index, call.callee)
+            })?;
+        let item = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
+        let Item::Machine(machine) = self.ast.items.item(item) else {
+            return None;
+        };
+        if !machine.type_parameters.is_empty() || !machine.contracts.is_empty() {
+            return None;
+        }
+        let &[state_handle] = self.ast.items.state_handles(machine.states) else {
+            return None;
+        };
+        let state = self.ast.items.state(state_handle);
+        if !state.parameters.is_empty()
+            || !state.contracts.is_empty()
+            || !state.return_type.is_valid()
+            || !matches!(
+                self.ast.type_references.type_reference(state.return_type),
+                TypeReferenceNode::Named(name) if name.as_str(self.ast) == "u64"
+            )
+        {
+            return None;
+        }
+        let statements = self.ast.items.statements(state.statements);
+        let (&last_stmt, prefix) = statements.split_last()?;
+        let StatementNode::Transition(transfer) = self.ast.statements.statement(last_stmt) else {
+            return None;
+        };
+        if !matches!(
+            transfer.exit,
+            syntax_trees::statement::TransitionExit::Ordinary
+        ) || !matches!(transfer.guard, TransitionGuardNode::Always)
+            || !transfer.patterns.is_empty()
+            || transfer.continuation.is_valid()
+            || !transfer.target.is_valid()
+        {
+            return None;
+        }
+        let TransitionTargetNode::Value(result_expr) =
+            self.ast.statements.transition_target(transfer.target)
+        else {
+            return None;
+        };
+        let mut local_types: Vec<(&str, TypeReferenceHandle)> = Vec::new();
+        for &stmt_handle in prefix {
+            let StatementNode::LocalData(local) = self.ast.statements.statement(stmt_handle) else {
+                return None;
+            };
+            if local.type_reference.is_valid() {
+                local_types.push((local.name.as_str(self.ast), local.type_reference));
+            }
+        }
+        self.eval_const_u64_with_locals(*result_expr, &local_types, depth + 1)
+    }
+
+    fn eval_const_u64_with_locals(
+        &self,
+        handle: ExpressionHandle,
+        local_types: &[(&str, TypeReferenceHandle)],
+        depth: usize,
+    ) -> Option<u64> {
+        if !handle.is_valid() || depth >= 32 {
+            return None;
+        }
+        if let ExpressionNode::Member(member) = self.ast.expressions.expression(handle)
+            && member.member.as_str(self.ast) == "length"
+        {
+            return self.eval_const_array_length_of_expr(member.receiver, local_types, depth + 1);
+        }
+        self.eval_const_u64(handle, depth + 1)
+    }
+
+    fn eval_const_array_length_of_expr(
+        &self,
+        handle: ExpressionHandle,
+        local_types: &[(&str, TypeReferenceHandle)],
+        depth: usize,
+    ) -> Option<u64> {
+        if !handle.is_valid() || depth >= 32 {
+            return None;
+        }
+        let (type_ref, subst) = self.resolve_const_expr_type_ref(handle, local_types, depth + 1)?;
+        let TypeReferenceNode::FixedArray { length, .. } =
+            self.ast.type_references.type_reference(type_ref)
+        else {
+            return None;
+        };
+        match length {
+            FixedArrayLength::Literal(count) => Some(*count as u64),
+            FixedArrayLength::ConstParameter(ident) => {
+                let param_name = ident.as_str(self.ast);
+                let arg_ref = subst
+                    .iter()
+                    .find(|(name, _)| *name == param_name)
+                    .map(|(_, arg)| *arg)?;
+                match self.ast.type_references.type_reference(arg_ref) {
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        self.eval_const_u64(*expr, depth + 1)
+                    }
+                    _ => None,
+                }
+            }
+            FixedArrayLength::Expression(expr_ref) => {
+                match self.ast.type_references.type_reference(*expr_ref) {
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        self.eval_const_u64(*expr, depth + 1)
+                    }
+                    _ => None,
+                }
+            }
+            FixedArrayLength::ConstCall(_) => None,
+        }
+    }
+
+    fn resolve_const_expr_type_ref(
+        &self,
+        handle: ExpressionHandle,
+        local_types: &[(&str, TypeReferenceHandle)],
+        depth: usize,
+    ) -> Option<(TypeReferenceHandle, Vec<(&str, TypeReferenceHandle)>)> {
+        if !handle.is_valid() || depth >= 32 {
+            return None;
+        }
+        match self.ast.expressions.expression(handle) {
+            ExpressionNode::Name { members, .. } => {
+                let parts = self.ast.expressions.identifier_path_members(*members);
+                if parts.len() != 1 {
+                    return None;
+                }
+                let name = parts[0].as_str(self.ast);
+                let &(_, type_ref) = local_types.iter().rev().find(|(n, _)| *n == name)?;
+                Some((type_ref, Vec::new()))
+            }
+            ExpressionNode::Member(member) => {
+                let (owner_ref, _) =
+                    self.resolve_const_expr_type_ref(member.receiver, local_types, depth + 1)?;
+                let (owner_sym, arg_handles) =
+                    match self.ast.type_references.type_reference(owner_ref) {
+                        TypeReferenceNode::Named(_) => (
+                            self.resolved.type_symbol(self.dense_index, owner_ref)?,
+                            &[][..],
+                        ),
+                        TypeReferenceNode::Generic { arguments, .. } => (
+                            self.resolved.type_symbol(self.dense_index, owner_ref)?,
+                            self.ast.type_references.type_reference_handles(*arguments),
+                        ),
+                        _ => return None,
+                    };
+                let data_item = self.ast.roots.items.iter().copied().find(|&item| {
+                    self.resolved.item_symbol(self.dense_index, item) == Some(owner_sym)
+                })?;
+                let Item::Data(data_def) = self.ast.items.item(data_item) else {
+                    return None;
+                };
+                let field_name = member.member.as_str(self.ast);
+                let field_type = self
+                    .ast
+                    .items
+                    .data_members(data_def.members)
+                    .iter()
+                    .find_map(|m| match m {
+                        DataMember::Field(field) if field.name.as_str(self.ast) == field_name => {
+                            Some(field.type_reference)
+                        }
+                        _ => None,
+                    })?;
+                let subst: Vec<(&str, TypeReferenceHandle)> = self
+                    .ast
+                    .items
+                    .type_parameters(data_def.type_parameters)
+                    .iter()
+                    .zip(arg_handles.iter())
+                    .map(|(param, &arg)| (param.name.as_str(self.ast), arg))
+                    .collect();
+                Some((field_type, subst))
+            }
+            _ => None,
+        }
+    }
+
     fn const_value_for_symbol(&self, symbol: SymbolId) -> Option<u64> {
         self.const_values_by_symbol
             .get(symbol.zero_based_index())
@@ -903,25 +1107,21 @@ impl<'input> SideTableTyper<'input> {
         }
         match self.ast.expressions.expression(handle) {
             ExpressionNode::Integer(literal) => literal.value_u64(),
-            ExpressionNode::Call(_) => {
-                let transfer = self.integer_supplier_exit(handle)?;
-                if !matches!(
-                    transfer.exit,
-                    syntax_trees::statement::TransitionExit::Ordinary
-                ) || !transfer.target.is_valid()
+            ExpressionNode::Call(call) => {
+                if let Some(transfer) = self.integer_supplier_exit(handle)
+                    && matches!(
+                        transfer.exit,
+                        syntax_trees::statement::TransitionExit::Ordinary
+                    )
+                    && transfer.target.is_valid()
+                    && let TransitionTargetNode::Value(value) =
+                        self.ast.statements.transition_target(transfer.target)
+                    && let ExpressionNode::Integer(literal) =
+                        self.ast.expressions.expression(*value)
                 {
-                    return None;
+                    return literal.value_u64();
                 }
-                let TransitionTargetNode::Value(value) =
-                    self.ast.statements.transition_target(transfer.target)
-                else {
-                    return None;
-                };
-                let ExpressionNode::Integer(literal) = self.ast.expressions.expression(*value)
-                else {
-                    return None;
-                };
-                literal.value_u64()
+                self.eval_const_u64_machine_call(handle, call, depth + 1)
             }
             ExpressionNode::Name { members, .. } => {
                 let resolved_sym = self.resolved.expression_symbol(self.dense_index, handle);
@@ -2933,7 +3133,33 @@ impl<'input> SideTableTyper<'input> {
                                 .iter()
                                 .any(|&parent| self.trait_inherits_or_equals(implemented, parent))
                     });
-                if !satisfies || !self.satisfies_operational_refinements(supplied, required) {
+                if !satisfies {
+                    let supplied_name = match self.ast.type_references.type_reference(reference) {
+                        TypeReferenceNode::Named(ident) => ident.as_str(self.ast),
+                        TypeReferenceNode::Generic { base_name, .. } => base_name.as_str(self.ast),
+                        _ => "",
+                    };
+                    let supplied_leaf = supplied_name.rsplit("::").next().unwrap_or(supplied_name);
+                    let implemented_name = self
+                        .trait_schemas
+                        .iter()
+                        .find(|schema| schema.symbol_id == implemented.raw())
+                        .map_or("", |schema| schema.name.as_str());
+                    let required_name = self
+                        .trait_schemas
+                        .iter()
+                        .find(|schema| schema.symbol_id == required.raw())
+                        .map_or("", |schema| schema.name.as_str());
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        conformance.trait_name.source_span(),
+                        None,
+                        None,
+                        format!(
+                            "`{supplied_leaf}` implements `{implemented_name}<>`, which neither is nor inherits `{required_name}`"
+                        ),
+                    );
+                } else if !self.satisfies_operational_refinements(supplied, required) {
                     self.record_refusal(
                         TypeRefusalKind::ContractMismatch,
                         conformance.trait_name.source_span(),
@@ -5801,7 +6027,16 @@ impl<'input> SideTableTyper<'input> {
                 .iter()
                 .any(|req| !supplied_conjuncts.contains(req))
             {
-                self.record_refusal(TypeRefusalKind::ContractMismatch, span, None, None);
+                self.record_diagnostic(
+                    TypeRefusalKind::ContractMismatch,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "cannot prove the normal return guarantee of `{}`",
+                        machine.name.as_str(self.ast)
+                    ),
+                );
             }
         }
     }
