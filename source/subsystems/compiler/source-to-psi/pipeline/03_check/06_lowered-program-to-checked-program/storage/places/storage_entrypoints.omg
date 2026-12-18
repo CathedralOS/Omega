@@ -143,6 +143,60 @@ public machine places_inline_array_element(
     |lf|::inline_array_element(decls, fields, cases, elem_type, memo)
 }
 
+public machine places_inline_array_element_into(
+    decls: @[|lf|::TypeDecl],
+    fields: @[|lf|::FieldDecl],
+    cases: @[|lf|::CaseDecl],
+    elem_type: u64,
+    memo: @mutable [u8],
+    stack: @mutable [|lf|::InlineFrame]
+) -> |lf|::InlineCheckResult
+    requires decls.length <= memo.length
+{
+    |lf|::inline_array_element_into(decls, fields, cases, elem_type, memo, stack)
+}
+
+public machine places_walk_any_leaf_into(
+    decls: @[|lf|::TypeDecl],
+    fields: @[|lf|::FieldDecl],
+    cases: @[|lf|::CaseDecl],
+    shape: |lf|::PlaceShape,
+    path_buf: @mutable [|lin|::Segment],
+    initial_len: u64,
+    est_offsets: @[u64],
+    est_segs: @[|lin|::Segment],
+    est_count: u64,
+    target_offsets: @[u64],
+    target_segs: @[|lin|::Segment],
+    target_count: u64,
+    memo: @mutable [u8],
+    inline_stack: @mutable [|lf|::InlineFrame],
+    walk_stack: @mutable [|lf|::WalkFrame]
+) -> |lf|::LeafWalkResult
+    requires initial_len <= path_buf.length
+    requires decls.length <= memo.length
+    requires est_count < est_offsets.length
+    requires target_count < target_offsets.length
+{
+    |lf|::walk_any_leaf_into(
+        decls,
+        fields,
+        cases,
+        shape,
+        path_buf,
+        initial_len,
+        est_offsets,
+        est_segs,
+        est_count,
+        target_offsets,
+        target_segs,
+        target_count,
+        memo,
+        inline_stack,
+        walk_stack
+    )
+}
+
 // Wires direct module `projected_callables`.
 public machine places_propagate_origin_graph_worklist(
     node_count: u64,
