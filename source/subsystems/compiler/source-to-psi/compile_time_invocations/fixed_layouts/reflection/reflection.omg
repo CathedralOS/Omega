@@ -159,38 +159,35 @@ machine copy_u64_loop(
 machine sift_down_u64(
     values: @mutable [u64],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_count <= values.length
-    requires root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= values.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < values.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < values.length {
-                        true ->
-                            match values[left_child] < values[right_child] {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match values[root_index] < values[best_child] {
-                        false -> {},
-                        true -> {
-                            let saved_root: u64 = values[root_index];
-                            values[root_index] = values[best_child];
-                            values[best_child] = saved_root;
-                            sift_down_u64(values, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved_root;
+                    sift_down_u64(values, largest_child, heap_size)
                 }
             }
         }
@@ -210,7 +207,7 @@ machine build_u64_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u64(values, root_index, value_count, 64u64);
+            sift_down_u64(values, root_index, value_count);
             build_u64_heap(values, root_index, value_count)
         }
     }
@@ -218,19 +215,19 @@ machine build_u64_heap(
 
 machine drain_u64_heap(
     values: @mutable [u64],
-    heap_count: u64
+    heap_size: u64
 )
-    requires heap_count <= values.length
-    terminates by heap_count
+    requires heap_size <= values.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_value: u64 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top_value;
-            sift_down_u64(values, 0u64, last_index, 64u64);
+            sift_down_u64(values, 0u64, last_index);
             drain_u64_heap(values, last_index)
         }
     }
@@ -357,38 +354,35 @@ machine reflected_member_lt(
 machine sift_down_members_by_identity(
     members: @mutable [ReflectedMember],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_count <= members.length
-    requires root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= members.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < members.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match reflected_member_lt(members[left_child], members[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && reflected_member_lt(members[root_index], members[largest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < members.length {
-                        true ->
-                            match reflected_member_lt(members[left_child], members[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match reflected_member_lt(members[root_index], members[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: ReflectedMember = members[root_index];
-                            members[root_index] = members[best_child];
-                            members[best_child] = saved_root;
-                            sift_down_members_by_identity(members, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: ReflectedMember = members[root_index];
+                    members[root_index] = members[largest_child];
+                    members[largest_child] = saved_root;
+                    sift_down_members_by_identity(members, largest_child, heap_size)
                 }
             }
         }
@@ -408,7 +402,7 @@ machine build_members_by_identity_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_members_by_identity(members, root_index, member_count, 64u64);
+            sift_down_members_by_identity(members, root_index, member_count);
             build_members_by_identity_heap(members, root_index, member_count)
         }
     }
@@ -416,19 +410,19 @@ machine build_members_by_identity_heap(
 
 machine drain_members_by_identity_heap(
     members: @mutable [ReflectedMember],
-    heap_count: u64
+    heap_size: u64
 )
-    requires heap_count <= members.length
-    terminates by heap_count
+    requires heap_size <= members.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_member: ReflectedMember = members[0u64];
             members[0u64] = members[last_index];
             members[last_index] = top_member;
-            sift_down_members_by_identity(members, 0u64, last_index, 64u64);
+            sift_down_members_by_identity(members, 0u64, last_index);
             drain_members_by_identity_heap(members, last_index)
         }
     }
