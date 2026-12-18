@@ -134,6 +134,84 @@ public machine math_signature_tables_reset(
     |sig_tbl|::st_tables_reset(sig, decl_len);
 }
 
+public machine math_st_register_constructor_slice(
+    header: @mutable |sig_tbl|::SignatureTablesHeader,
+    ctors: @mutable [|sig_tbl|::CtorMeta],
+    meta: |sig_tbl|::CtorMeta
+) -> u8 {
+    |sig_tbl|::st_register_constructor_slice(header, ctors, meta)
+}
+
+public machine math_st_get_constructor_slice(
+    ctors: @[|sig_tbl|::CtorMeta],
+    ctors_len: u64,
+    index: u32
+) -> |sig_tbl|::CtorLookup {
+    |sig_tbl|::st_get_constructor_slice(ctors, ctors_len, index)
+}
+
+public machine math_st_register_recursor_slice(
+    header: @mutable |sig_tbl|::SignatureTablesHeader,
+    recs: @mutable [|sig_tbl|::RecMeta],
+    meta: |sig_tbl|::RecMeta
+) -> u8 {
+    |sig_tbl|::st_register_recursor_slice(header, recs, meta)
+}
+
+public machine math_st_get_recursor_slice(
+    recs: @[|sig_tbl|::RecMeta],
+    recs_len: u64,
+    index: u32
+) -> |sig_tbl|::RecLookup {
+    |sig_tbl|::st_get_recursor_slice(recs, recs_len, index)
+}
+
+public machine math_st_prefix_in_place_slice(
+    header: @mutable |sig_tbl|::SignatureTablesHeader,
+    ctors: @[|sig_tbl|::CtorMeta],
+    recs: @[|sig_tbl|::RecMeta],
+    limit: u32
+) {
+    |sig_tbl|::st_prefix_in_place_slice(header, ctors, recs, limit);
+}
+
+public machine math_st_assumption_closure_beyond_prefix_slice(
+    terms: @[|sig_tbl|::SimpleTermRow],
+    decls: @[|sig_tbl|::SimpleDeclRow],
+    root_term: u32,
+    prefix_terms: u32,
+    prefix_decls: u32,
+    seen_terms: @mutable [bool],
+    visited_decls: @mutable [bool],
+    term_stack: @mutable [u32],
+    decl_stack: @mutable [u32],
+    assumptions: @mutable [u32]
+) -> |sig_tbl|::AssumptionClosureResult {
+    |sig_tbl|::st_assumption_closure_beyond_prefix_slice(
+        terms,
+        decls,
+        root_term,
+        prefix_terms,
+        prefix_decls,
+        seen_terms,
+        visited_decls,
+        term_stack,
+        decl_stack,
+        assumptions
+    )
+}
+
+public machine math_st_contains_any_inductive_slice(
+    terms: @[|sig_tbl|::SimpleTermRow],
+    root_term: u32,
+    base: u32,
+    num_mutual: u32,
+    seen_terms: @mutable [bool],
+    term_stack: @mutable [u32]
+) -> bool {
+    |sig_tbl|::st_contains_any_inductive_slice(terms, root_term, base, num_mutual, seen_terms, term_stack)
+}
+
 public machine math_share_term_in_place(
     nodes: @mutable [|tw|::TermNode],
     len: u32,
