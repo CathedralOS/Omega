@@ -360,6 +360,13 @@ public machine test_wired_all_isa_conformance_entrypoints()
     require_true(|entry|::isa_conformance_target_architecture(|harness|::TARGET_PROFILE_LINUX_X86_64) == |harness|::ARCH_X86_64);
     require_true(|entry|::isa_conformance_narrow_load_family_for_width(1u16) == |harness|::ALTERNATIVE_FAMILY_LOAD8);
     require_true(|entry|::isa_conformance_representative_syscall_number(1u64) == 211i64);
+
+    let empty_bytes: [u8; 0] = [];
+    let empty_stream: |harness|::ByteStream = |entry|::isa_conformance_byte_stream_from_slice(@empty_bytes[..]);
+    require_true(empty_stream.length == 0u64);
+    let sample_bytes: [u8; 3] = [0x0Fu8, 0xB6u8, 0x01u8];
+    let sample_stream: |harness|::ByteStream = |entry|::isa_conformance_byte_stream_from_slice(@sample_bytes[..]);
+    require_true(sample_stream.length == 3u64 && sample_stream.bytes[0u64] == 0x0Fu8 && sample_stream.bytes[2u64] == 0x01u8);
 }
 
 public machine test_narrow_load_unbounded_slices()
@@ -411,8 +418,8 @@ public machine test_narrow_load_unbounded_slices()
     let exact_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
         base_operand: 1u16,
         destination_operand: 2u16,
-        expected_width1: |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
-        expected_width2: |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
+        expected_width1: |entry|::isa_conformance_byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
+        expected_width2: |entry|::isa_conformance_byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
         signed_opcode_index: 2u64,
         signed_opcode_width1: 128u8,
         signed_opcode_width2: 128u8
@@ -442,7 +449,7 @@ public machine test_narrow_load_unbounded_slices()
         |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 65536u32 }
     ];
 
-    let ok: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+    let ok: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         |harness|::ARCH_AARCH64,
         @bases[..],
         2u16,
@@ -457,7 +464,7 @@ public machine test_narrow_load_unbounded_slices()
 
     // Fail-closed negative twin 1: valid view placed at index 9 (> legacy cap 8) caught.
     invalid_views[9u64] = 0u16;
-    let bad_view: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+    let bad_view: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         |harness|::ARCH_AARCH64,
         @bases[0u64..1u64],
         2u16,
@@ -472,7 +479,7 @@ public machine test_narrow_load_unbounded_slices()
 
     // Fail-closed negative twin 2: valid offset placed at index 9 (> legacy cap 8) caught.
     invalid_offsets[9u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 0u32 };
-    let bad_off: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+    let bad_off: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         |harness|::ARCH_AARCH64,
         @bases[0u64..1u64],
         2u16,
@@ -487,7 +494,7 @@ public machine test_narrow_load_unbounded_slices()
 
     // Fail-closed negative twin 3: invalid base (sp = 31) at index 11 (> legacy cap 8) caught.
     bases[11u64] = 31u16;
-    let bad_base: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+    let bad_base: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         |harness|::ARCH_AARCH64,
         @bases[..],
         2u16,
@@ -500,7 +507,7 @@ public machine test_narrow_load_unbounded_slices()
     require_true(!bad_base.passed && bad_base.failure_code == |narrow|::NARROW_LOAD_ERR_ENCODE_FAILED && bad_base.failing_case_index == 11u64);
 
     // Fail-closed negative twin 4: unknown architecture rejected.
-    let bad_arch: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+    let bad_arch: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_narrow_load_conformance_slice(
         99u8,
         @bases[0u64..1u64],
         2u16,
@@ -587,8 +594,8 @@ public machine test_system_call_effects_unbounded_slices()
     fill_general_foreign_families(@mutable other_families[..], 0u64);
 
     let key_variants: [u16; 5] = [0u16, 2u16, 4u16, 5u16, 6u16];
-    require_true(|syscall|::validate_machine_effect_catalog_slice(@declarations[..]));
-    let pass_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance_slice(
+    require_true(|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    let pass_verdict: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
         @declarations[..],
         @key_variants[..],
         4u16,
@@ -598,8 +605,8 @@ public machine test_system_call_effects_unbounded_slices()
 
     // Fail-closed twin 1: corrupt call effect at slot 23 (> legacy cap 16) rejected by both validator and conformance runner.
     declarations[23u64].call_effect_kind = |harness|::CALL_EFFECT_EXTERNAL_NORMAL_RETURN_V1;
-    require_true(!|syscall|::validate_machine_effect_catalog_slice(@declarations[..]));
-    let bad_call: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance_slice(
+    require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
+    let bad_call: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
         @declarations[..],
         @key_variants[..],
         4u16,
@@ -610,7 +617,7 @@ public machine test_system_call_effects_unbounded_slices()
 
     // Fail-closed twin 2: SystemCall family placed at index 23 (> legacy cap 16) in other_families rejected.
     other_families[23u64] = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
-    let bad_other: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance_slice(
+    let bad_other: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
         @declarations[..],
         @key_variants[..],
         4u16,
@@ -621,7 +628,7 @@ public machine test_system_call_effects_unbounded_slices()
 
     // Fail-closed twin 3: missing variant key rejected.
     let missing_variants: [u16; 2] = [0u16, 99u16];
-    let missing_v: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance_slice(
+    let missing_v: |harness|::ConformanceVerdict = |entry|::isa_conformance_run_system_call_effects_conformance_slice(
         @declarations[..],
         @missing_variants[..],
         4u16,
