@@ -2077,3 +2077,518 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     );
     assert_true(call_unproved.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
 }
+
+machine init_left_nested_scalar_chain_step(
+    terms: @mutable [|reuse|::ScalarTermNode],
+    u32_type: |reuse|::ScalarTypeDesc,
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth < terms.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {},
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            terms[next_idx] = |reuse|::ScalarTermNode {
+                kind: |reuse|::SCALAR_TERM_EXACT_ADD,
+                value_id: 0u64,
+                scalar_type: u32_type,
+                integer_value: |reuse|::integer_literal_unsigned(0u64),
+                boolean_value: false,
+                float_format: |reuse|::FLOAT_FORMAT_BINARY32,
+                float_bits: 0u64,
+                left_term: idx,
+                right_term: 0u64
+            };
+            init_left_nested_scalar_chain_step(terms, u32_type, depth, next_idx)
+        }
+    }
+}
+
+machine init_left_nested_math_chain_step(
+    maths: @mutable [|reuse|::IntegerMathTermNode],
+    u32_type: |reuse|::ScalarTypeDesc,
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth < maths.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {},
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            maths[next_idx] = |reuse|::IntegerMathTermNode {
+                kind: |reuse|::MATH_TERM_ADD,
+                source_type: u32_type,
+                value_id: 0u64,
+                literal_value: |reuse|::integer_literal_unsigned(0u64),
+                left_term: idx,
+                right_term: 0u64
+            };
+            init_left_nested_math_chain_step(maths, u32_type, depth, next_idx)
+        }
+    }
+}
+
+machine init_left_nested_imp_chain_step(
+    props: @mutable [|reuse|::PropositionNode],
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth < props.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {},
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            props[next_idx] = make_scalar_rel_prop(|reuse|::PROP_IMPLICATION, idx, 0u64);
+            init_left_nested_imp_chain_step(props, depth, next_idx)
+        }
+    }
+}
+
+machine init_wide_conjunction_leaves_step(
+    props: @mutable [|reuse|::PropositionNode],
+    children: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= children.length
+    requires count < props.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            let prop_idx: u64 = idx + 1u64;
+            props[prop_idx] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
+            children[idx] = prop_idx;
+            init_wide_conjunction_leaves_step(props, children, count, prop_idx)
+        }
+    }
+}
+
+machine init_deep_symmetry_proof_chain_step(
+    proofs: @mutable [|reuse|::ProofNodeRecord],
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth < proofs.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {},
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            mutable node: |reuse|::ProofNodeRecord;
+            node.conclusion_prop_index = 0u64;
+            node.rule_kind = |reuse|::PROOF_RULE_EQUALITY_SYMMETRY;
+            node.first_child_proof = idx;
+            proofs[next_idx] = node;
+            init_deep_symmetry_proof_chain_step(proofs, depth, next_idx)
+        }
+    }
+}
+
+// 7. Unbounded slice term/proposition equality and leaf collection beyond legacy 32-slot caps.
+public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_collection()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+
+    // 1. 40-deep left-nested scalar term chain (> legacy 32 stack cap).
+    mutable terms: [|reuse|::ScalarTermNode; 48];
+    terms[0u64] = make_unsigned_int_term(u32_type, 7u64);
+    init_left_nested_scalar_chain_step(@mutable terms[..], u32_type, 40u64, 0u64);
+
+    mutable left_stack: [u64; 64];
+    mutable right_stack: [u64; 64];
+    assert_true(|reuse|::scalar_terms_equal_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
+    assert_true(!|reuse|::scalar_terms_equal(@terms[..], 40u64, @terms[..], 40u64));
+    assert_true(!|reuse|::scalar_terms_equal_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[0u64..0u64], @mutable right_stack[..], 512u64));
+
+    // 2. 40-deep left-nested integer math term chain (> legacy 32 stack cap).
+    mutable maths: [|reuse|::IntegerMathTermNode; 48];
+    maths[0u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_LITERAL,
+        source_type: u32_type,
+        value_id: 0u64,
+        literal_value: |reuse|::integer_literal_unsigned(3u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    init_left_nested_math_chain_step(@mutable maths[..], u32_type, 40u64, 0u64);
+    assert_true(|reuse|::math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
+    assert_true(!|reuse|::math_terms_equal(@maths[..], 40u64, @maths[..], 40u64));
+    assert_true(!|reuse|::math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[0u64..0u64], @mutable right_stack[..], 512u64));
+
+    // 3. 40-deep left-nested proposition implication chain (> legacy 32 stack cap).
+    mutable props: [|reuse|::PropositionNode; 48];
+    props[0u64] = make_scalar_rel_prop(|reuse|::PROP_TRUTH, 0u64, 0u64);
+    init_left_nested_imp_chain_step(@mutable props[..], 40u64, 0u64);
+    mutable empty_children: [u64; 1];
+    assert_true(|reuse|::propositions_equal_slice(
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @empty_children[0u64..0u64],
+        40u64,
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @empty_children[0u64..0u64],
+        40u64,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        512u64
+    ));
+    assert_true(!|reuse|::propositions_equal(
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @empty_children[0u64..0u64],
+        40u64,
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @empty_children[0u64..0u64],
+        40u64
+    ));
+
+    // 4. 40-child conjunction -> 80 leaves (> legacy 32-leaf and 32-stack caps).
+    mutable leaf_terms: [|reuse|::ScalarTermNode; 2];
+    leaf_terms[0u64] = make_unsigned_int_term(u32_type, 1u64);
+    leaf_terms[1u64] = make_unsigned_int_term(u32_type, 2u64);
+    mutable wide_props: [|reuse|::PropositionNode; 44];
+    mutable wide_children: [u64; 40];
+    wide_props[0u64] = |reuse|::PropositionNode {
+        kind: |reuse|::PROP_CONJUNCTION,
+        left_index: 0u64,
+        right_index: 0u64,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: |reuse|::scalar_type_boolean(),
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 40u64
+    };
+    init_wide_conjunction_leaves_step(@mutable wide_props[..], @mutable wide_children[..], 40u64, 0u64);
+
+    mutable out_leaves_80: [u64; 80];
+    let leaves_ok: |reuse|::LeafCollectResult = |reuse|::collect_proposition_leaf_terms_slice(
+        @leaf_terms[..],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @mutable out_leaves_80[..],
+        @mutable left_stack[..],
+        512u64
+    );
+    assert_true(leaves_ok.succeeded && leaves_ok.leaf_count == 80u64);
+
+    // Fail-closed negative twins: undersized leaf output (32 < 80) and empty work stack.
+    mutable out_leaves_32: [u64; 32];
+    let leaves_small: |reuse|::LeafCollectResult = |reuse|::collect_proposition_leaf_terms_slice(
+        @leaf_terms[..],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @mutable out_leaves_32[..],
+        @mutable left_stack[..],
+        512u64
+    );
+    assert_true(!leaves_small.succeeded);
+
+    let leaves_empty_stack: |reuse|::LeafCollectResult = |reuse|::collect_proposition_leaf_terms_slice(
+        @leaf_terms[..],
+        @wide_props[..],
+        @wide_children[..],
+        0u64,
+        @mutable out_leaves_80[..],
+        @mutable left_stack[0u64..0u64],
+        512u64
+    );
+    assert_true(!leaves_empty_stack.succeeded);
+}
+
+// 8. Unbounded slice scalar/math/proposition/proof-DAG transport beyond legacy 32/64 caps.
+public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
+    satisfies SpecializationAndTransportTests::run
+    crashes? Trap
+{
+    let u32_type: |reuse|::ScalarTypeDesc = |reuse|::scalar_type_fixed_integer(|reuse|::INT_SIGN_UNSIGNED, 32u64);
+    let policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_INSTANTIATION);
+    let inst: |reuse|::InstantiationState = |reuse|::instantiation_state_new(1u64, 0u64, 0u64);
+    mutable empty_values: [|reuse|::ValueTableRow; 1];
+    mutable empty_actuals: [u64; 1];
+    mutable empty_explicit: [|reuse|::ExplicitValueMapping; 1];
+    mutable empty_assumptions: [|reuse|::ExplicitAssumptionSubstitution; 1];
+    mutable empty_axioms: [|reuse|::ExplicitAxiomMapping; 1];
+    mutable empty_children: [u64; 1];
+    mutable empty_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 1];
+
+    mutable work_stack: [|reuse|::WorkFrame; 128];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 64];
+
+    // 1. 36-deep left-nested scalar term chain (> legacy 32 stack/local_map cap).
+    mutable src_terms: [|reuse|::ScalarTermNode; 40];
+    src_terms[0u64] = make_unsigned_int_term(u32_type, 5u64);
+    init_left_nested_scalar_chain_step(@mutable src_terms[..], u32_type, 36u64, 0u64);
+    mutable dst_terms: [|reuse|::ScalarTermNode; 64];
+
+    let scalar_ok: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        36u64,
+        @mutable dst_terms[..],
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        512u64
+    );
+    assert_true(scalar_ok.status == |reuse|::STATUS_OK && scalar_ok.counts.scalar_term_count == 37u64);
+
+    let scalar_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        36u64,
+        @mutable dst_terms[..],
+        make_zero_counts()
+    );
+    assert_true(scalar_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    let scalar_empty_stack: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        36u64,
+        @mutable dst_terms[..],
+        make_zero_counts(),
+        @mutable work_stack[0u64..0u64],
+        @mutable local_map[..],
+        512u64
+    );
+    assert_true(scalar_empty_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    // 2. 36-deep left-nested integer math term chain (> legacy 32 stack/local_map cap).
+    mutable src_maths: [|reuse|::IntegerMathTermNode; 40];
+    src_maths[0u64] = |reuse|::IntegerMathTermNode {
+        kind: |reuse|::MATH_TERM_LITERAL,
+        source_type: u32_type,
+        value_id: 0u64,
+        literal_value: |reuse|::integer_literal_unsigned(9u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    init_left_nested_math_chain_step(@mutable src_maths[..], u32_type, 36u64, 0u64);
+    mutable dst_maths: [|reuse|::IntegerMathTermNode; 64];
+
+    let math_ok: |reuse|::NodeTransportResult = |reuse|::transport_integer_math_term_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_maths[..],
+        36u64,
+        @mutable dst_maths[..],
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        512u64
+    );
+    assert_true(math_ok.status == |reuse|::STATUS_OK && math_ok.counts.math_term_count == 37u64);
+
+    let math_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_integer_math_term(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_maths[..],
+        36u64,
+        @mutable dst_maths[..],
+        make_zero_counts()
+    );
+    assert_true(math_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    // 3. 36-deep left-nested proposition implication chain (> legacy 32 stack/local_map cap).
+    mutable src_props: [|reuse|::PropositionNode; 40];
+    src_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_TRUTH, 0u64, 0u64);
+    init_left_nested_imp_chain_step(@mutable src_props[..], 36u64, 0u64);
+    mutable dst_props: [|reuse|::PropositionNode; 64];
+    mutable dst_prop_children: [u64; 16];
+
+    let prop_ok: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        @src_maths[..],
+        @src_props[..],
+        @empty_children[0u64..0u64],
+        36u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        512u64
+    );
+    assert_true(prop_ok.status == |reuse|::STATUS_OK && prop_ok.counts.proposition_count == 37u64);
+
+    let prop_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @src_terms[..],
+        @src_maths[..],
+        @src_props[..],
+        @empty_children[0u64..0u64],
+        36u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dst_props[..],
+        @mutable dst_prop_children[..],
+        make_zero_counts()
+    );
+    assert_true(prop_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    // 4. 70-deep unary proof DAG chain (> legacy 64 work_stack cap).
+    mutable src_proofs: [|reuse|::ProofNodeRecord; 72];
+    src_proofs[0u64] = make_assumption_proof(0u64, 0u64);
+    init_deep_symmetry_proof_chain_step(@mutable src_proofs[..], 70u64, 0u64);
+
+    mutable dag_dst_props: [|reuse|::PropositionNode; 96];
+    mutable dag_dst_proofs: [|reuse|::ProofNodeRecord; 96];
+    mutable dag_dst_proof_children: [u64; 16];
+    mutable dag_dst_def_axioms: [u64; 8];
+    mutable dag_dst_lit_axioms: [|reuse|::AffineLiteralAxiomSlot; 8];
+    mutable t_entries: [|tables|::TransportedProofEntry; 96];
+    mutable t_buckets: [u32; 256];
+
+    let dag_ok: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @empty_assumptions[0u64..0u64],
+        @empty_axioms[0u64..0u64],
+        @src_terms[..],
+        @src_maths[..],
+        @src_props[..],
+        @empty_children[0u64..0u64],
+        @src_proofs[..],
+        @empty_children[0u64..0u64],
+        @empty_children[0u64..0u64],
+        @empty_lit_axioms[0u64..0u64],
+        70u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dag_dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dag_dst_proofs[..],
+        @mutable dag_dst_proof_children[..],
+        @mutable dag_dst_def_axioms[..],
+        @mutable dag_dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts(),
+        @mutable work_stack[..],
+        512u64
+    );
+    assert_true(dag_ok.status == |reuse|::STATUS_OK && dag_ok.counts.proof_node_count == 71u64);
+
+    let dag_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @empty_assumptions[0u64..0u64],
+        @empty_axioms[0u64..0u64],
+        @src_terms[..],
+        @src_maths[..],
+        @src_props[..],
+        @empty_children[0u64..0u64],
+        @src_proofs[..],
+        @empty_children[0u64..0u64],
+        @empty_children[0u64..0u64],
+        @empty_lit_axioms[0u64..0u64],
+        70u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dag_dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dag_dst_proofs[..],
+        @mutable dag_dst_proof_children[..],
+        @mutable dag_dst_def_axioms[..],
+        @mutable dag_dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts()
+    );
+    assert_true(dag_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+
+    let dag_empty_stack: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
+        policy,
+        @inst,
+        @empty_values[0u64..0u64],
+        @empty_actuals[0u64..0u64],
+        @empty_explicit[0u64..0u64],
+        @empty_assumptions[0u64..0u64],
+        @empty_axioms[0u64..0u64],
+        @src_terms[..],
+        @src_maths[..],
+        @src_props[..],
+        @empty_children[0u64..0u64],
+        @src_proofs[..],
+        @empty_children[0u64..0u64],
+        @empty_children[0u64..0u64],
+        @empty_lit_axioms[0u64..0u64],
+        70u64,
+        @mutable dst_terms[..],
+        @mutable dst_maths[..],
+        @mutable dag_dst_props[..],
+        @mutable dst_prop_children[..],
+        @mutable dag_dst_proofs[..],
+        @mutable dag_dst_proof_children[..],
+        @mutable dag_dst_def_axioms[..],
+        @mutable dag_dst_lit_axioms[..],
+        @mutable t_entries[..],
+        @mutable t_buckets[..],
+        make_zero_counts(),
+        @mutable work_stack[0u64..0u64],
+        512u64
+    );
+    assert_true(dag_empty_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+}
