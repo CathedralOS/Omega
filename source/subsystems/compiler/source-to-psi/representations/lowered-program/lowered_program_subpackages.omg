@@ -88,6 +88,33 @@ public machine lp_unproved_cause_is_incomplete(
     |lp_ref|::unproved_cause_is_incomplete(cause)
 }
 
+public machine lp_crash_summary_slice_init(
+) -> |lp_ref|::CrashSummarySliceState {
+    |lp_ref|::crash_summary_slice_init()
+}
+
+public machine lp_crash_summary_upsert_slices(
+    state: |lp_ref|::CrashSummarySliceState,
+    rows: @mutable [|lp_ref|::CrashSummaryRow],
+    slots: @mutable [u64],
+    machine_id: u64,
+    route_mask: u64
+) -> |lp_ref|::CrashSummaryUpsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    |lp_ref|::crash_summary_upsert_slices(state, rows, slots, machine_id, route_mask)
+}
+
+public machine lp_crash_summary_routes_slices(
+    state: |lp_ref|::CrashSummarySliceState,
+    rows: @[|lp_ref|::CrashSummaryRow],
+    slots: @[u64],
+    machine_id: u64,
+    published_mask: u64
+) -> u64 {
+    |lp_ref|::crash_summary_routes_slices(state, rows, slots, machine_id, published_mask)
+}
+
 public machine lp_knowledge_init(
     mk: @mutable |lp_know|::MachineKnowledge
 )
@@ -104,10 +131,88 @@ public machine lp_knowledge_len(
     |lp_know|::mk_len(mk)
 }
 
+public machine lp_knowledge_slice_init(
+) -> |lp_know|::MachineKnowledgeSliceState {
+    |lp_know|::mk_slice_init()
+}
+
+public machine lp_knowledge_slice_push(
+    state: |lp_know|::MachineKnowledgeSliceState,
+    body_cap: u64,
+    phase: @mutable [|lp_know|::KnowledgeRow],
+    row: |lp_know|::KnowledgeRow
+) -> |lp_know|::KnowledgePushSliceResult
+    ensures result.state.phase_len <= phase.length || result.id == 0u64
+{
+    |lp_know|::mk_slice_push(state, body_cap, phase, row)
+}
+
+public machine lp_knowledge_slice_share_body(
+    state: |lp_know|::MachineKnowledgeSliceState,
+    body: @mutable [|lp_know|::KnowledgeRow],
+    phase: @[|lp_know|::KnowledgeRow]
+) -> |lp_know|::KnowledgeShareSliceResult
+    ensures result.state.body_len <= body.length || !result.ok
+{
+    |lp_know|::mk_slice_share_body(state, body, phase)
+}
+
+public machine lp_knowledge_slice_get(
+    state: |lp_know|::MachineKnowledgeSliceState,
+    body: @[|lp_know|::KnowledgeRow],
+    phase: @[|lp_know|::KnowledgeRow],
+    knowledge_id: u64
+) -> |lp_know|::KnowledgeLookupResult {
+    |lp_know|::mk_slice_get(state, body, phase, knowledge_id)
+}
+
+public machine lp_knowledge_slice_set(
+    state: |lp_know|::MachineKnowledgeSliceState,
+    body: @mutable [|lp_know|::KnowledgeRow],
+    phase: @mutable [|lp_know|::KnowledgeRow],
+    knowledge_id: u64,
+    row: |lp_know|::KnowledgeRow
+) -> bool {
+    |lp_know|::mk_slice_set(state, body, phase, knowledge_id, row)
+}
+
 public machine lp_obligation_kind_is_conserved(
     kind: u8
 ) -> bool {
     |lp_obl|::obligation_kind_is_conserved(kind)
+}
+
+public machine lp_obligation_slice_push(
+    rows: @mutable [|lp_obl|::ObligationRow],
+    len: u64,
+    row: |lp_obl|::ObligationRow
+) -> |lp_obl|::ObligationPushSliceResult
+    ensures result.next_len <= rows.length || result.id == 0u64
+{
+    |lp_obl|::obligation_slice_push(rows, len, row)
+}
+
+public machine lp_obligation_slice_get(
+    rows: @[|lp_obl|::ObligationRow],
+    len: u64,
+    obligation_id: u64,
+    out: @mutable |lp_obl|::ObligationRow
+) -> bool {
+    |lp_obl|::obligation_slice_get(rows, len, obligation_id, out)
+}
+
+public machine lp_obligation_slice_count_conserved(
+    rows: @[|lp_obl|::ObligationRow],
+    len: u64
+) -> u64 {
+    |lp_obl|::obligation_slice_count_conserved(rows, len)
+}
+
+public machine lp_obligation_slice_count_preceding(
+    rows: @[|lp_obl|::ObligationRow],
+    len: u64
+) -> u64 {
+    |lp_obl|::obligation_slice_count_preceding(rows, len)
 }
 
 public machine lp_prop_span_empty(

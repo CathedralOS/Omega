@@ -301,3 +301,243 @@ public machine crash_summary_routes(
             }
     }
 }
+
+const CRASH_SUMMARY_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
+public data CrashSummarySliceState [copy] {
+    len: u64;
+    promoted: bool;
+}
+
+public data CrashSummaryUpsertResult [copy] {
+    ok: bool;
+    state: CrashSummarySliceState;
+}
+
+public machine crash_summary_slice_init(
+) -> CrashSummarySliceState {
+    CrashSummarySliceState { len: 0u64, promoted: false }
+}
+
+machine crash_summary_clear_slots_slice(
+    slots: @mutable [u64],
+    slot_idx: u64
+)
+    requires slot_idx <= slots.length
+    terminates by slots.length - slot_idx
+{
+    transition slot_idx == slots.length {
+        true -> {},
+        false -> {
+            slots[slot_idx] = CRASH_SUMMARY_EMPTY_SLOT;
+            crash_summary_clear_slots_slice(slots, slot_idx + 1u64)
+        }
+    }
+}
+
+machine crash_summary_place_slot_slice(
+    slots: @mutable [u64],
+    entry_index: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> bool
+    requires slots.length > 0u64 && slot_position < slots.length && remaining_probes <= slots.length
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> false,
+        false ->
+            match slots[slot_position] == CRASH_SUMMARY_EMPTY_SLOT {
+                true -> {
+                    slots[slot_position] = entry_index;
+                    true
+                },
+                false -> {
+                    let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                        true -> slot_position + 1u64,
+                        false -> 0u64
+                    };
+                    crash_summary_place_slot_slice(slots, entry_index, next_slot, remaining_probes - 1u64)
+                }
+            }
+    }
+}
+
+machine crash_summary_promote_slices_loop(
+    rows: @[CrashSummaryRow],
+    slots: @mutable [u64],
+    entry_index: u64,
+    len: u64
+) -> bool
+    requires slots.length > 0u64 && entry_index <= len && len <= rows.length
+    terminates by len - entry_index
+{
+    transition entry_index == len {
+        true -> true,
+        false -> {
+            let start_slot: u64 = hash_crash_summary_machine(rows[entry_index].machine_id) % slots.length;
+            match crash_summary_place_slot_slice(slots, entry_index, start_slot, slots.length) {
+                false -> false,
+                true -> crash_summary_promote_slices_loop(rows, slots, entry_index + 1u64, len)
+            }
+        }
+    }
+}
+
+machine crash_summary_find_inline_slice(
+    rows: @[CrashSummaryRow],
+    len: u64,
+    machine_id: u64,
+    position: u64
+) -> u64
+    requires position <= len && len <= rows.length
+    ensures result <= len
+    terminates by len - position
+{
+    transition position == len {
+        true -> len,
+        false ->
+            match rows[position].machine_id == machine_id {
+                true -> position,
+                false -> crash_summary_find_inline_slice(rows, len, machine_id, position + 1u64)
+            }
+    }
+}
+
+machine crash_summary_find_open_slice(
+    rows: @[CrashSummaryRow],
+    slots: @[u64],
+    len: u64,
+    machine_id: u64,
+    slot_position: u64,
+    remaining_probes: u64
+) -> u64
+    requires len <= rows.length && slots.length > 0u64 && slot_position < slots.length && remaining_probes <= slots.length
+    ensures result <= len
+    terminates by remaining_probes
+{
+    transition remaining_probes == 0u64 {
+        true -> len,
+        false -> {
+            let entry_index: u64 = slots[slot_position];
+            match entry_index == CRASH_SUMMARY_EMPTY_SLOT {
+                true -> len,
+                false ->
+                    match entry_index < len && rows[entry_index].machine_id == machine_id {
+                        true -> entry_index,
+                        false -> {
+                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
+                                true -> slot_position + 1u64,
+                                false -> 0u64
+                            };
+                            crash_summary_find_open_slice(rows, slots, len, machine_id, next_slot, remaining_probes - 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Unbounded slice-backed crash summary upsert supporting arbitrary/prime slot counts,
+// 100%-load open addressing, and dirty-scratch slot clearing on inline-16 promotion.
+public machine crash_summary_upsert_slices(
+    state: CrashSummarySliceState,
+    rows: @mutable [CrashSummaryRow],
+    slots: @mutable [u64],
+    machine_id: u64,
+    route_mask: u64
+) -> CrashSummaryUpsertResult
+    ensures result.state.len <= rows.length || !result.ok
+{
+    let len: u64 = state.len;
+    match len > rows.length || (state.promoted && slots.length == 0u64) {
+        true -> CrashSummaryUpsertResult { ok: false, state: state },
+        false -> {
+            let existing: u64 = match
+            state.promoted {
+                false -> crash_summary_find_inline_slice(@rows[..], len, machine_id, 0u64), true -> {
+                    let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
+                    crash_summary_find_open_slice(@rows[..], @slots[..], len, machine_id, start_slot, slots.length)
+                }
+            }
+            ;
+            match existing < len {
+                true -> {
+                    rows[existing].route_mask = route_mask;
+                    CrashSummaryUpsertResult { ok: true, state: state }
+                },
+                false ->
+                    match len < rows.length {
+                        false -> CrashSummaryUpsertResult { ok: false, state: state },
+                        true -> {
+                            let next_len: u64 = len + 1u64;
+                            let needs_open: bool = state.promoted || next_len > CRASH_SUMMARY_INLINE_LIMIT;
+                            match needs_open && slots.length < next_len {
+                                true -> CrashSummaryUpsertResult { ok: false, state: state },
+                                false -> {
+                                    rows[len] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
+                                    match state.promoted {
+                                        true -> {
+                                            let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
+                                            match crash_summary_place_slot_slice(slots, len, start_slot, slots.length) {
+                                                true -> CrashSummaryUpsertResult {
+                                                        ok: true,
+                                                        state: CrashSummarySliceState { len: next_len, promoted: true }
+                                                    },
+                                                false -> CrashSummaryUpsertResult { ok: false, state: state }
+                                            }
+                                        },
+                                        false ->
+                                            match next_len > CRASH_SUMMARY_INLINE_LIMIT {
+                                                true -> {
+                                                    crash_summary_clear_slots_slice(slots, 0u64);
+                                                    match crash_summary_promote_slices_loop(@rows[..], slots, 0u64, next_len) {
+                                                        true ->
+                                                            CrashSummaryUpsertResult {
+                                                                ok: true,
+                                                                state: CrashSummarySliceState { len: next_len, promoted: true }
+                                                            },
+                                                        false -> CrashSummaryUpsertResult { ok: false, state: state }
+                                                    }
+                                                },
+                                                false -> CrashSummaryUpsertResult {
+                                                        ok: true,
+                                                        state: CrashSummarySliceState { len: next_len, promoted: false }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine crash_summary_routes_slices(
+    state: CrashSummarySliceState,
+    rows: @[CrashSummaryRow],
+    slots: @[u64],
+    machine_id: u64,
+    published_mask: u64
+) -> u64 {
+    let len: u64 = state.len;
+    match len > rows.length || (state.promoted && slots.length == 0u64) {
+        true -> published_mask,
+        false -> {
+            let found_index: u64 = match
+            state.promoted {
+                false -> crash_summary_find_inline_slice(rows, len, machine_id, 0u64), true -> {
+                    let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
+                    crash_summary_find_open_slice(rows, slots, len, machine_id, start_slot, slots.length)
+                }
+            }
+            ;
+            match found_index < len {
+                true -> rows[found_index].route_mask,
+                false -> published_mask
+            }
+        }
+    }
+}

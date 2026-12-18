@@ -1,6 +1,7 @@
 // Unit & parity tests for `obligations.omg`, `values.omg`, and `refusals.omg`.
 
 use {lowered_program_contracts_and_math}/contracts_and_math.omg as contracts;
+use proofs/knowledge.omg as kn;
 use proofs/obligations.omg as obl;
 use control_flow/refusals.omg as rf;
 use values/values.omg as val;
@@ -273,4 +274,181 @@ machine fill_crash_summaries_reverse(
         true -> {},
         false -> fill_crash_summaries_reverse(tbl, current_id - 1u64, min_id)
     }
+}
+
+machine dirty_u64_slots(
+    slots: @mutable [u64],
+    i: u64
+)
+    requires i <= slots.length
+    terminates by slots.length - i
+{
+    transition i == slots.length {
+        true -> {},
+        false -> {
+            slots[i] = 777777u64;
+            dirty_u64_slots(slots, i + 1u64)
+        }
+    }
+}
+
+machine push_210_obligations_slice(
+    rows: @mutable [|obl|::ObligationRow],
+    len: u64,
+    i: u64,
+    pt: |obl|::ProgramPoint
+) -> u64
+    requires i <= 210u64 && len <= rows.length
+    ensures result <= rows.length
+    terminates by 210u64 - i
+    crashes? Trap
+{
+    transition i == 210u64 {
+        true -> len,
+        false -> {
+            let k: u8 = (i % (|obl|::OBL_KIND_COUNT as u64)) as u8;
+            let row: |obl|::ObligationRow = |obl|::ObligationRow {
+                kind: k,
+                primary_id: i + 1u64,
+                secondary_id: i,
+                aux_tag: 0u8,
+                aux_id: 0u64,
+                created_at: pt
+            };
+            let res: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, len, row);
+            require_true(res.id == i + 1u64 && res.next_len == i + 1u64);
+            match res.next_len <= rows.length {
+                true -> push_210_obligations_slice(rows, res.next_len, i + 1u64, pt),
+                false -> len
+            }
+        }
+    }
+}
+
+machine push_50_knowledge_slice(
+    state: |kn|::MachineKnowledgeSliceState,
+    body_cap: u64,
+    phase: @mutable [|kn|::KnowledgeRow],
+    i: u64,
+    base_sub: u64
+) -> |kn|::MachineKnowledgeSliceState
+    requires i <= 50u64 && base_sub <= 1000000u64
+    terminates by 50u64 - i
+    crashes? Trap
+{
+    transition i == 50u64 {
+        true -> state,
+        false -> {
+            let row: |kn|::KnowledgeRow = |kn|::KnowledgeRow {
+                kind: 1u8,
+                subject_id: base_sub + i,
+                proposition_id: i + 10u64
+            };
+            let res: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(state, body_cap, phase, row);
+            require_true(res.id > 0u64);
+            push_50_knowledge_slice(res.state, body_cap, phase, i + 1u64, base_sub)
+        }
+    }
+}
+
+machine upsert_crash_slices_loop(
+    state: |rf|::CrashSummarySliceState,
+    rows: @mutable [|rf|::CrashSummaryRow],
+    slots: @mutable [u64],
+    i: u64,
+    total: u64
+) -> |rf|::CrashSummarySliceState
+    requires i <= total && total <= 1000000u64
+    terminates by total - i
+    crashes? Trap
+{
+    transition i == total {
+        true -> state,
+        false -> {
+            let mid: u64 = total - i;
+            let res: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, mid, mid * 3u64);
+            require_true(res.ok);
+            upsert_crash_slices_loop(res.state, rows, slots, i + 1u64, total)
+        }
+    }
+}
+
+public machine test_unbounded_obligations_knowledge_and_crash_summary_slices(
+    bufs: @mutable ObligationsValuesBufs
+)
+    satisfies ObligationsValuesTests::run
+    crashes? Trap
+{
+    // 1. Obligations slice: 210 rows (> 128 legacy cap; 10 full rounds of 21 kinds -> 50 conserved, 70 preceding).
+    mutable obl_rows: [|obl|::ObligationRow; 210];
+    let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
+        kind: |obl|::PT_BLOCK_ENTRY,
+        primary_id: 1u64,
+        action_ordinal: 0u32
+    };
+    let obl_len: u64 = push_210_obligations_slice(@mutable obl_rows[..], 0u64, 0u64, pt);
+    require_true(obl_len == 210u64);
+    require_true(|obl|::obligation_slice_count_conserved(@obl_rows[..], obl_len) == 50u64);
+    require_true(|obl|::obligation_slice_count_preceding(@obl_rows[..], obl_len) == 70u64);
+    require_true(|obl|::obligation_slice_get(@obl_rows[..], obl_len, 210u64, @mutable bufs.out_row));
+    require_true(bufs.out_row.primary_id == 210u64 && bufs.out_row.kind == 20u8);
+    // Negative twins: overflow at capacity, invalid kind, out-of-range ID.
+    require_true(|obl|::obligation_slice_push(@mutable obl_rows[..], obl_len, bufs.out_row).id == 0u64);
+    require_true(!|obl|::obligation_slice_get(@obl_rows[..], obl_len, 211u64, @mutable bufs.out_row));
+
+    // 2. MachineKnowledge slices: 50 body rows + 50 phase rows = 100 rows (> 32/64 legacy cap).
+    mutable kn_body: [|kn|::KnowledgeRow; 50];
+    mutable kn_phase: [|kn|::KnowledgeRow; 50];
+    let kn0: |kn|::MachineKnowledgeSliceState = |kn|::mk_slice_init();
+    let kn_pre: |kn|::MachineKnowledgeSliceState = push_50_knowledge_slice(kn0, 50u64, @mutable kn_phase[..], 0u64, 1000u64);
+    require_true(kn_pre.phase_len == 50u64 && kn_pre.body_len == 0u64);
+    // Negative twin: undersized body slice fails closed on share_body without corrupting state.
+    mutable tiny_body: [|kn|::KnowledgeRow; 40];
+    let bad_share: |kn|::KnowledgeShareSliceResult = |kn|::mk_slice_share_body(kn_pre, @mutable tiny_body[..], @kn_phase[..]);
+    require_true(!bad_share.ok && !bad_share.state.has_shared_body && bad_share.state.phase_len == 50u64);
+    let shared: |kn|::KnowledgeShareSliceResult = |kn|::mk_slice_share_body(kn_pre, @mutable kn_body[..], @kn_phase[..]);
+    require_true(shared.ok && shared.state.has_shared_body && shared.state.body_len == 50u64 && shared.state.phase_len == 0u64);
+    // Double share fails closed.
+    require_true(!|kn|::mk_slice_share_body(shared.state, @mutable kn_body[..], @kn_phase[..]).ok);
+    let kn_full: |kn|::MachineKnowledgeSliceState = push_50_knowledge_slice(shared.state, 50u64, @mutable kn_phase[..], 0u64, 2000u64);
+    require_true(|kn|::mk_slice_len(kn_full) == 100u64);
+    let got_body: |kn|::KnowledgeLookupResult = |kn|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 50u64);
+    let got_phase: |kn|::KnowledgeLookupResult = |kn|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 100u64);
+    require_true(got_body.found && got_body.row.subject_id == 1049u64);
+    require_true(got_phase.found && got_phase.row.subject_id == 2049u64);
+    require_true(|kn|::mk_slice_set(
+        kn_full,
+        @mutable kn_body[..],
+        @mutable kn_phase[..],
+        100u64,
+        |kn|::KnowledgeRow { kind: 2u8, subject_id: 9999u64, proposition_id: 1u64 }
+    ));
+    require_true(|kn|::mk_slice_get(kn_full, @kn_body[..], @kn_phase[..], 100u64).row.subject_id == 9999u64);
+    require_true(|kn|::mk_slice_push(kn_full, 50u64, @mutable kn_phase[..], got_phase.row).id == 0u64);
+
+    // 3. CrashSummary slices: 120 machines (> 64 cap) in prime 151-slot dirty scratch + 100%-load 48-in-48 table.
+    mutable cs_rows_120: [|rf|::CrashSummaryRow; 120];
+    mutable cs_slots_151: [u64; 151];
+    dirty_u64_slots(@mutable cs_slots_151[..], 0u64);
+    let cs0: |rf|::CrashSummarySliceState = |rf|::crash_summary_slice_init();
+    let cs_120: |rf|::CrashSummarySliceState = upsert_crash_slices_loop(cs0, @mutable cs_rows_120[..], @mutable cs_slots_151[..], 0u64, 120u64);
+    require_true(cs_120.promoted && cs_120.len == 120u64);
+    // Overwrite at full row capacity succeeds without growing.
+    let ov: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(cs_120, @mutable cs_rows_120[..], @mutable cs_slots_151[..], 75u64, 9876u64);
+    require_true(ov.ok && ov.state.len == 120u64);
+    require_true(|rf|::crash_summary_routes_slices(ov.state, @cs_rows_120[..], @cs_slots_151[..], 75u64, 255u64) == 9876u64);
+    require_true(|rf|::crash_summary_routes_slices(ov.state, @cs_rows_120[..], @cs_slots_151[..], 120u64, 255u64) == 360u64);
+    require_true(|rf|::crash_summary_routes_slices(ov.state, @cs_rows_120[..], @cs_slots_151[..], 999u64, 255u64) == 255u64);
+    // Negative twin: new key at full 120-row capacity fails closed.
+    require_true(!|rf|::crash_summary_upsert_slices(ov.state, @mutable cs_rows_120[..], @mutable cs_slots_151[..], 999u64, 1u64).ok);
+
+    // 100%-load 48-in-48 dirty scratch table.
+    mutable cs_rows_48: [|rf|::CrashSummaryRow; 48];
+    mutable cs_slots_48: [u64; 48];
+    dirty_u64_slots(@mutable cs_slots_48[..], 0u64);
+    let cs_48: |rf|::CrashSummarySliceState = upsert_crash_slices_loop(cs0, @mutable cs_rows_48[..], @mutable cs_slots_48[..], 0u64, 48u64);
+    require_true(cs_48.promoted && cs_48.len == 48u64);
+    require_true(|rf|::crash_summary_routes_slices(cs_48, @cs_rows_48[..], @cs_slots_48[..], 1u64, 255u64) == 3u64);
+    require_true(|rf|::crash_summary_routes_slices(cs_48, @cs_rows_48[..], @cs_slots_48[..], 48u64, 255u64) == 144u64);
+    require_true(|rf|::crash_summary_routes_slices(cs_48, @cs_rows_48[..], @cs_slots_48[..], 999u64, 255u64) == 255u64);
 }
