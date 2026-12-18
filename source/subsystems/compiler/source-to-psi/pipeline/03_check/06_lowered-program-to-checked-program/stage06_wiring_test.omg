@@ -10,6 +10,7 @@ use {stage06_effects_check}/ceilings_and_crashes.omg as s6_eff_cc;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
+use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
 use stage06_entrypoints.omg as s6_entrypoints;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -284,4 +285,65 @@ public machine test_wired_all_stage06_root_sibling_entrypoints()
 
     mutable waits: |s6_waiting|::Waiting;
     require_ok(!|s6_entrypoints|::stage06_waiting_guarantees_seed(@program, @typed, 0u64, 0u64, @mutable waits, false));
+}
+
+public machine test_wired_all_stage06_subpackage_entrypoints()
+    satisfies Stage06WiringTests::run
+    crashes? Trap
+{
+    // control_flow + joins
+    require_ok(|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
+    require_ok(!|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
+    require_ok(|s6_entrypoints|::stage06_control_flow_joins_propagate_exact(1u64, true, true));
+    require_ok(!|s6_entrypoints|::stage06_control_flow_joins_propagate_exact(1u64, true, false));
+
+    // effects facade
+    let goal_kind: u64 = |s6_entrypoints|::stage06_effects_compose_crash_goal_parts(0u64, 0u64, 0u64, 0u64, 0u64, 1u64);
+    let goal_kind_other: u64 = |s6_entrypoints|::stage06_effects_compose_crash_goal_parts(1u64, 1u64, 2u64, 1u64, 1u64, 3u64);
+    require_ok(goal_kind != goal_kind_other || goal_kind == 0u64);
+
+    // proofs/arithmetic facade
+    require_ok(|s6_entrypoints|::stage06_arithmetic_zero_is_zero());
+    require_ok(|s6_entrypoints|::stage06_arithmetic_flip_direction(0u8) != 0u8);
+
+    // proofs/counterexample facade
+    require_ok(|s6_entrypoints|::stage06_counterexample_all_bits(8u32) == 255u64);
+    require_ok(|s6_entrypoints|::stage06_counterexample_carrier_hi(8u32) == 255u64);
+
+    // proofs/equality facade
+    require_ok(|s6_entrypoints|::stage06_equality_preorder_weight(0u64) >= 1u64);
+    require_ok(|s6_entrypoints|::stage06_equality_classify_refusal(0u8) == |s6_entrypoints|::stage06_equality_classify_refusal(0u8));
+
+    // proofs/floats facade
+    require_ok(|s6_entrypoints|::stage06_floats_cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
+    require_ok(|s6_entrypoints|::stage06_floats_cmp_negated(0u8) == 0u8);
+
+    // proofs/known facade
+    require_ok(|s6_entrypoints|::stage06_known_parent_declaration(1u64, 4u64, 1u64, 4u64, 2u64) != 18446744073709551615u64);
+    require_ok(|s6_entrypoints|::stage06_known_parent_declaration(1u64, 4u64, 1u64, 4u64, 4u64) == 18446744073709551615u64);
+
+    // proofs/laws facade
+    require_ok(|s6_entrypoints|::stage06_laws_refusal_kind_for_cause(0u8) == |s6_entrypoints|::stage06_laws_refusal_kind_for_cause(0u8));
+
+    // proofs/ordering facade
+    require_ok(|s6_entrypoints|::stage06_ordering_carrier_min_present(0u64) || !|s6_entrypoints|::stage06_ordering_carrier_min_present(99u64));
+
+    // proofs/reuse_and_oracle facade
+    require_ok(|s6_entrypoints|::stage06_reuse_hash_via_facade(1u64) != |s6_entrypoints|::stage06_reuse_hash_via_facade(2u64));
+
+    // proofs/search facade
+    require_ok(|s6_entrypoints|::stage06_search_is_contiguous_low_bit_mask(15u64));
+    require_ok(!|s6_entrypoints|::stage06_search_is_contiguous_low_bit_mask(10u64));
+
+    // reports facade
+    require_ok(|s6_entrypoints|::stage06_reports_watch_poll_interval(1000u64) > 0u64);
+
+    // storage/places/{loans,reaching} facades
+    require_ok(!|s6_entrypoints|::stage06_loans_access_is_exclusive(0u64));
+    let crossed: [bool; 2] = [false, true];
+    require_ok(|s6_entrypoints|::stage06_reaching_current_extent(0u64, @crossed[..]));
+    require_ok(!|s6_entrypoints|::stage06_reaching_current_extent(1u64, @crossed[..]));
+
+    // verdict/verdict_checks facade
+    require_ok(|s6_entrypoints|::stage06_verdict_checks_reference_end_reason(0u8) != |s6_entrypoints|::stage06_verdict_checks_reference_end_reason(9u8));
 }

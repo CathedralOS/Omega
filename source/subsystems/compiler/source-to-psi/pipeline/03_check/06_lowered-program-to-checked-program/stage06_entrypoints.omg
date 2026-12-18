@@ -1,29 +1,48 @@
 // Root Stage 06 facade wiring all ported Stage 06 subsystems (`calls`,
-// `discharge`, `effects/effects_check`, `obligations`, `proofs/{equality,
-// floats,known,laws,ordering,reuse_and_oracle,search}`, `publication`,
-// `reports`, `storage`, `verdict`) into `lowered_program_to_checked_program`.
+// `control_flow`, `discharge`, `effects`, `effects/effects_check`,
+// `obligations`, `proofs/{arithmetic,counterexample,equality,floats,known,
+// laws,ordering,reuse_and_oracle,search}`, `publication`, `reports`,
+// `storage`, `storage/places/{loans,reaching}`, `verdict`,
+// `verdict/verdict_checks`) into `lowered_program_to_checked_program`.
 
 use {stage06_calls_and_storage_check}/calls_entrypoints.omg as s6_calls;
 use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
 use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
+use {stage06_control_flow_check}/control_flow_entrypoints.omg as s6_cf_entry;
 use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
+use {stage06_effects}/crashes.omg as s6_eff_crsh;
+use {stage06_effects}/effects_entrypoints.omg as s6_eff_entry;
 use {stage06_effects_check}/ceilings_and_crashes.omg as s6_eff_cc;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
 use {stage06_obligations}/obligations_entrypoints.omg as s6_obligations;
+use {stage06_proof_arithmetic}/arithmetic_entrypoints.omg as s6_arith_entry;
+use {stage06_proof_counterexample}/counterexample_entrypoints.omg as s6_ce_entry;
+use {stage06_proof_counterexample}/ranges.omg as s6_ce_rg;
+use {stage06_proof_equality}/equality_entrypoints.omg as s6_eq_entry;
 use {stage06_proof_equality}/rearrangement.omg as s6_eq;
+use {stage06_proof_floats}/floats_entrypoints.omg as s6_floats_entry;
 use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
+use {stage06_proof_known}/known_entrypoints.omg as s6_known_entry;
 use {stage06_proof_known}/normalization.omg as s6_known;
 use {stage06_proof_laws}/judgment.omg as s6_laws;
+use {stage06_proof_laws}/laws_entrypoints.omg as s6_laws_entry;
+use {stage06_proof_ordering}/ordering_entrypoints.omg as s6_ord_entry;
 use {stage06_proof_ordering}/premise_order.omg as s6_ordering;
+use {stage06_proof_reuse_and_oracle}/reuse_and_oracle_entrypoints.omg as s6_reuse_entry;
 use {stage06_proof_reuse_and_oracle}/transport_and_oracle_tables.omg as s6_reuse;
 use {stage06_proof_search}/fact_tables.omg as s6_search;
+use {stage06_proof_search}/search_entrypoints.omg as s6_search_entry;
 use {stage06_publication}/publication_entrypoints.omg as s6_pub;
+use {stage06_reports}/reports_entrypoints.omg as s6_rep_entry;
 use {stage06_reports}/slow_check.omg as s6_reports;
 use {stage06_storage}/storage_parent_entrypoints.omg as s6_storage;
+use {stage06_storage_loans}/loans_entrypoints.omg as s6_loans_entry;
+use {stage06_storage_reaching}/reaching_entrypoints.omg as s6_reach_entry;
 use {stage06_verdict}/verdict_entrypoints.omg as s6_verdict;
+use {stage06_verdict_checks}/verdict_checks_entrypoints.omg as s6_vc_entry;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -426,4 +445,167 @@ public machine stage06_waiting_guarantees_seed(
     requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES
 {
     |s6_waiting|::seed(program, typed, slot, count, waits, needed)
+}
+
+// ---------------------------------------------------------------------------
+// Stage 06 unified subpackage entrypoints (`control_flow`, `effects`,
+// `proofs/{arithmetic,counterexample,equality,floats,known,laws,ordering,
+// reuse_and_oracle,search}`, `reports`, `storage/places/{loans,reaching}`,
+// `verdict/verdict_checks`)
+// ---------------------------------------------------------------------------
+
+public machine stage06_control_flow_joins_dom_dominates(
+    outer_enter: u64,
+    outer_exit: u64,
+    inner_enter: u64,
+    inner_exit: u64
+) -> bool {
+    |s6_cf_entry|::joins_dom_dominates(outer_enter, outer_exit, inner_enter, inner_exit)
+}
+
+public machine stage06_control_flow_joins_propagate_exact(
+    formal_place: u64,
+    source_exact: bool,
+    edge_exact: bool
+) -> bool {
+    |s6_cf_entry|::joins_propagate_formal_view_root_exact(formal_place, source_exact, edge_exact)
+}
+
+public machine stage06_effects_compose_crash_goal_parts(
+    guard_kind: u64,
+    guard_prop_kind: u64,
+    guard_prop_id: u64,
+    path_parts: u64,
+    coverage_kind: u64,
+    coverage_id: u64
+) -> u64 {
+    let composed: |s6_eff_crsh|::ComposedGoal = |s6_eff_entry|::stage06_effects_compose_crash_goal(
+        guard_kind,
+        guard_prop_kind,
+        guard_prop_id,
+        path_parts,
+        coverage_kind,
+        coverage_id
+    );
+    composed.kind
+}
+
+public machine stage06_arithmetic_zero_is_zero(
+) -> bool {
+    |s6_arith_entry|::arithmetic_exact_is_zero(|s6_arith_entry|::arithmetic_exact_zero())
+}
+
+public machine stage06_arithmetic_carrier_is_computational(
+    carrier_kind: u8
+) -> bool {
+    |s6_arith_entry|::arithmetic_carrier_is_computational(carrier_kind)
+}
+
+public machine stage06_arithmetic_flip_direction(
+    direction: u8
+) -> u8 {
+    |s6_arith_entry|::arithmetic_flip_direction(direction)
+}
+
+public machine stage06_counterexample_all_bits(
+    width: u32
+) -> u64 {
+    |s6_ce_entry|::counterexample_all_bits_u64(width)
+}
+
+public machine stage06_counterexample_carrier_hi(
+    bits: u32
+) -> u64 {
+    let interval: |s6_ce_rg|::UnsignedInterval = |s6_ce_entry|::counterexample_carrier_interval_u64(bits);
+    interval.hi
+}
+
+public machine stage06_equality_preorder_weight(
+    tree_depth: u64
+) -> u64
+    requires tree_depth <= 30u64
+{
+    |s6_eq_entry|::equality_preorder_weight(tree_depth)
+}
+
+public machine stage06_equality_classify_refusal(
+    error_code: u8
+) -> u8 {
+    |s6_eq_entry|::equality_classify_declaration_refusal(error_code)
+}
+
+public machine stage06_floats_cmp_negated(
+    kind: u8
+) -> u8 {
+    |s6_floats_entry|::cmp_negated(kind)
+}
+
+public machine stage06_known_parent_declaration(
+    child_assumptions: u64,
+    child_declared: u64,
+    parent_assumptions: u64,
+    parent_declared: u64,
+    query_index: u64
+) -> u64 {
+    let child: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta {
+        assumption_count: child_assumptions,
+        declared_count: child_declared,
+        eq_fact_len: 0u64
+    };
+    let parent: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta {
+        assumption_count: parent_assumptions,
+        declared_count: parent_declared,
+        eq_fact_len: 0u64
+    };
+    |s6_known_entry|::known_parent_declaration(child, parent, query_index)
+}
+
+public machine stage06_laws_refusal_kind_for_cause(
+    cause: u8
+) -> u8 {
+    |s6_laws_entry|::refusal_kind_for_cause(cause)
+}
+
+public machine stage06_ordering_carrier_min_present(
+    carrier: u64
+) -> bool {
+    let bound: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(carrier);
+    bound.present
+}
+
+public machine stage06_reuse_hash_via_facade(
+    node_address: u64
+) -> u64 {
+    |s6_reuse_entry|::reuse_hash_node_address(node_address)
+}
+
+public machine stage06_search_is_contiguous_low_bit_mask(
+    mask: u64
+) -> bool {
+    |s6_search_entry|::search_is_contiguous_low_bit_mask(mask)
+}
+
+public machine stage06_reports_watch_poll_interval(
+    threshold_ms: u64
+) -> u64 {
+    |s6_rep_entry|::reports_watch_poll_interval_ms(threshold_ms)
+}
+
+public machine stage06_loans_access_is_exclusive(
+    ref_access: u64
+) -> bool {
+    |s6_loans_entry|::loans_access_is_exclusive(ref_access)
+}
+
+public machine stage06_reaching_current_extent(
+    producer_owner_block: u64,
+    crossed_entries: @[bool]
+) -> bool {
+    |s6_reach_entry|::reaching_current_extent(producer_owner_block, crossed_entries)
+}
+
+public machine stage06_verdict_checks_reference_end_reason(
+    error_kind: u8
+) -> u8 {
+    |s6_vc_entry|::verdict_reference_end_refusal_reason(error_kind)
 }

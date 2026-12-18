@@ -1,3 +1,9 @@
+use {stage07_production_and_build}/build_custody.omg as s7_bc;
+use {stage07_provider_supply}/supply_resolution.omg as s7_ps_res;
+use {stage07_provider_supply}/validation.omg as s7_ps_val;
+use {stage07_publication_build_companions}/locator_shapes.omg as s7_shapes;
+use {stage07_publication_provider_supply}/supply_resolution.omg as s7_pps_res;
+use {stage07_source_selections}/source_publication.omg as s7_ss;
 use checked_program_to_psi.omg as stage07;
 
 public trait CheckedProgramToPsiTests {
@@ -69,4 +75,120 @@ public machine test_stage07_publication_closure_phases()
     p4_spec.consent_question_id = 99u32;
     let p4: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p4_spec);
     require_ok(p4.status == |stage07|::STAGE07_ERR_SOURCE_SELECTIONS);
+}
+
+public machine test_stage07_wired_subpackage_facades()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap
+{
+    // 1. locator_shapes via build_companions_entrypoints (unique vs duplicate type ids)
+    let unique_types: [|s7_shapes|::StructuralTypeDescriptor; 2] = [
+        |s7_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 1u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: 0u32,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        },
+        |s7_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 2u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: 0u32,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        }
+    ];
+    let dup_types: [|s7_shapes|::StructuralTypeDescriptor; 2] = [
+        |s7_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 2u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: 0u32,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        },
+        |s7_shapes|::StructuralTypeDescriptor {
+            structural_type_id: 2u32,
+            owns_linear_claim: false,
+            has_quotient_carrier: false,
+            shape_kind: 0u32,
+            array_element_type_id: 0u32,
+            array_has_literal_extent: false,
+            field_start: 0u32,
+            field_count: 0u32,
+            case_start: 0u32,
+            case_count: 0u32
+        }
+    ];
+    require_ok(|stage07|::stage07_verify_structural_type_table_unique(@unique_types[..]) == |s7_shapes|::SHAPE_OK);
+    require_ok(|stage07|::stage07_verify_structural_type_table_unique(@dup_types[..]) == |s7_shapes|::SHAPE_ERR_DUPLICATE_TYPE_ID);
+
+    // 2. build_custody via production_and_build_entrypoints (present vs missing provider)
+    let candidates: [u64; 2] = [10u64, 20u64];
+    require_ok(|stage07|::stage07_verify_provider_from_distribution(@candidates[..], 20u64) == |s7_bc|::BUILD_CUSTODY_OK);
+    require_ok(|stage07|::stage07_verify_provider_from_distribution(@candidates[..], 99u64) == |s7_bc|::BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER);
+
+    // 3. provider_supply via provider_supply_entrypoints (empty unsupplied vs unique winner)
+    let one_supply: [|s7_ps_res|::ProviderSupplyEntry; 1] = [|s7_ps_res|::ProviderSupplyEntry { authority: 3u64, is_native: false, provider_symbol: |s7_ps_val|::SymbolKey { arena_index: 1u32, generation: 1u32 }, has_provider_application: false, provider_application_hash: 0u64, source_index: 0u64 }];
+    let empty_choice: |s7_ps_res|::SupplyChoiceOutcome = |stage07|::stage07_choose_provider_supply(@one_supply[..], 0u64);
+    let unique_choice: |s7_ps_res|::SupplyChoiceOutcome = |stage07|::stage07_choose_provider_supply(@one_supply[..], 1u64);
+    require_ok(empty_choice.kind == |s7_ps_res|::CHOICE_UNSUPPLIED);
+    require_ok(unique_choice.kind == |s7_ps_res|::CHOICE_UNIQUE && unique_choice.winning_authority == 3u64);
+
+    // 4. publication provider_supply::choose_supply (Build beats TargetDefault vs competing tie)
+    let build_beats_default: [|s7_pps_res|::ProviderSupplyCandidate; 2] = [
+        |s7_pps_res|::ProviderSupplyCandidate {
+            authority: |s7_pps_res|::AUTHORITY_TARGET_DEFAULT,
+            selection_kind: |s7_pps_res|::SUPPLY_KIND_CHECKED,
+            source_index: 0u32
+        },
+        |s7_pps_res|::ProviderSupplyCandidate {
+            authority: |s7_pps_res|::AUTHORITY_BUILD,
+            selection_kind: |s7_pps_res|::SUPPLY_KIND_NATIVE,
+            source_index: 1u32
+        }
+    ];
+    let tie_build: [|s7_pps_res|::ProviderSupplyCandidate; 2] = [
+        |s7_pps_res|::ProviderSupplyCandidate {
+            authority: |s7_pps_res|::AUTHORITY_BUILD,
+            selection_kind: |s7_pps_res|::SUPPLY_KIND_CHECKED,
+            source_index: 0u32
+        },
+        |s7_pps_res|::ProviderSupplyCandidate {
+            authority: |s7_pps_res|::AUTHORITY_BUILD,
+            selection_kind: |s7_pps_res|::SUPPLY_KIND_NATIVE,
+            source_index: 1u32
+        }
+    ];
+    let pub_win: |s7_pps_res|::ChooseSupplyResult = |stage07|::stage07_choose_publication_provider_supply(@build_beats_default[..]);
+    let pub_tie: |s7_pps_res|::ChooseSupplyResult = |stage07|::stage07_choose_publication_provider_supply(@tie_build[..]);
+    require_ok(pub_win.status == |s7_pps_res|::CHOOSE_UNIQUE && pub_win.winner_authority == |s7_pps_res|::AUTHORITY_BUILD);
+    require_ok(pub_tie.status == |s7_pps_res|::CHOOSE_COMPETING);
+
+    // 5. source_selections single-shot publication retention (matching vs mismatched mask)
+    let init_retain: |s7_ss|::PublicationRetainState = |s7_ss|::PublicationRetainState {
+        fixed_optimization_mask: 5u64,
+        lifecycle_state: |s7_ss|::PUB_STATE_UNPUBLISHED,
+        artifact_id: 0u32,
+        refusal_code: 0u32,
+        produce_attempt_count: 0u32
+    };
+    let retain_ok: |s7_ss|::PublicationRetainOutcome = |stage07|::stage07_retain_publication_once(init_retain, 5u64, true, 77u32, 0u32);
+    let retain_bad: |s7_ss|::PublicationRetainOutcome = |stage07|::stage07_retain_publication_once(init_retain, 9u64, true, 77u32, 0u32);
+    require_ok(retain_ok.status == |s7_ss|::PUB_RESULT_PUBLISHED && retain_ok.artifact_id == 77u32);
+    require_ok(retain_bad.status == |s7_ss|::PUB_RESULT_OPTIMIZATION_MISMATCH);
 }
