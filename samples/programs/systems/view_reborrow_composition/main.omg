@@ -1,0 +1,270 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {system}/console.omg;
+
+// Real-workload stress sample: multi-layer view/reborrow composition.
+// Exercises:
+//   1. Helper returning a borrowed view of a runtime-indexed array element
+//   2. Branch selection between borrowed views
+//   3. Field projection + runtime-bounded subslice reborrow
+//   4. Disjoint sibling-field mutation while the composed view remains live
+//   5. Passing the composed subslice across a boundary provider call
+// Expected exit: 0
+
+data PacketSlot [copy]
+    requires self.payload_length <= 16u64
+{
+    tag: u32;
+    payload_length: u64;
+    payload: [u8; 16];
+}
+
+data PacketTable {
+    slots: [PacketSlot; 4];
+    audit_writes: u64 in |numeric_policy|::Wrapping;
+    digest_total: u64 in |numeric_policy|::Wrapping;
+}
+
+public boundary trait FrameDigest {
+    machine digest(
+        bytes: @[u8],
+        salt: u32
+    ) -> u64 in |numeric_policy|::Wrapping
+        reaches none;
+}
+
+public ActualFrameDigest satisfies FrameDigest {
+    machine digest(
+        bytes: @[u8],
+        salt: u32
+    ) -> u64 in |numeric_policy|::Wrapping {
+        fold_bytes(bytes, 0u64, salt as u64 + |numeric_policy|::Wrapping)
+    }
+
+    machine fold_bytes(
+        bytes: @[u8],
+        cursor: u64,
+        accumulator: u64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping
+        requires cursor <= bytes.length
+        terminates by (cursor, bytes.length) -> Nat::BoundedDistance
+    {
+        transition cursor < bytes.length {
+            true -> step(bytes, cursor, accumulator),
+            false -> accumulator
+        }
+    }
+
+    machine step(
+        bytes: @[u8],
+        cursor: u64,
+        accumulator: u64 in |numeric_policy|::Wrapping
+    ) -> u64 in |numeric_policy|::Wrapping
+        requires cursor < bytes.length
+        terminates by (cursor, bytes.length) -> Nat::BoundedDistance
+    {
+        let byte_value: u64 in |numeric_policy|::Wrapping = bytes[cursor] as u64 + |numeric_policy|::Wrapping;
+        let position_weight: u64 in |numeric_policy|::Wrapping = (cursor as u64 + |numeric_policy|::Wrapping) + 1u64;
+        let next_accumulator: u64 in |numeric_policy|::Wrapping = (accumulator * 33u64) + (byte_value * position_weight);
+        fold_bytes(bytes, cursor + 1u64, next_accumulator)
+    }
+}
+
+machine select_slot<'table>(
+    slots: @'table[PacketSlot; 4],
+    primary_index: u64,
+    fallback_index: u64,
+    use_primary: bool
+) -> @'table PacketSlot
+    requires primary_index < 4u64 && fallback_index < 4u64
+{
+    transition use_primary {
+        true -> @slots[primary_index],
+        false -> @slots[fallback_index]
+    }
+}
+
+machine project_window<'slot>(
+    slot: @'slot PacketSlot,
+    start_offset: u64,
+    end_offset: u64
+) -> @'slot[u8]
+    requires start_offset <= end_offset && end_offset <= 16u64
+{
+    @slot.payload[start_offset..end_offset]
+}
+
+machine hex_digit(
+    nibble: u64
+) -> u8
+    requires nibble < 16u64
+{
+    transition nibble < 10u64 {
+        true -> (48u64 + nibble) as u8,
+        false -> (87u64 + nibble) as u8
+    }
+}
+
+machine write_hex_u64(
+    value: u64 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable digits: [u8; 16];
+    let raw: u64 = value as u64;
+    fill_digits(@mutable digits, raw, 0u64);
+    |console|::Console::write(@digits[..]);
+
+    machine fill_digits(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position <= 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        transition position < 16u64 {
+            true -> write_one(digits, raw, position),
+            false -> done()
+        }
+    }
+
+    machine write_one(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position < 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        let shift: u64 = (15u64 - position) * 4u64;
+        let nibble: u64 = (raw >> shift) & 15u64;
+        digits[position] = hex_digit(nibble);
+        fill_digits(digits, raw, position + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+machine process_request(
+    table: @mutable PacketTable,
+    primary_index: u64,
+    fallback_index: u64,
+    use_primary: bool,
+    start_offset: u64,
+    end_offset: u64
+)
+    requires primary_index < 4u64 && fallback_index < 4u64 && start_offset <= end_offset && end_offset <= 16u64
+    reaches FrameDigest
+{
+    let chosen_slot: @PacketSlot = select_slot(@table.slots, primary_index, fallback_index, use_primary);
+    let payload_window: @[u8] = project_window(chosen_slot, start_offset, end_offset);
+    // Disjoint sibling-field write while chosen_slot and payload_window remain live.
+    table.audit_writes = table.audit_writes + 1u64;
+    let round_digest: u64 in |numeric_policy|::Wrapping = FrameDigest::digest(payload_window, chosen_slot.tag);
+    table.digest_total = table.digest_total + round_digest;
+}
+
+machine initialize_table(
+    table: @mutable PacketTable
+) {
+    table.slots[0u64].tag = 101u32;
+    table.slots[0u64].payload_length = 8u64;
+    table.slots[0u64].payload = [
+        11u8,
+        22u8,
+        33u8,
+        44u8,
+        55u8,
+        66u8,
+        77u8,
+        88u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    table.slots[1u64].tag = 202u32;
+    table.slots[1u64].payload_length = 10u64;
+    table.slots[1u64].payload = [
+        5u8,
+        15u8,
+        25u8,
+        35u8,
+        45u8,
+        55u8,
+        65u8,
+        75u8,
+        85u8,
+        95u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    table.slots[2u64].tag = 303u32;
+    table.slots[2u64].payload_length = 12u64;
+    table.slots[2u64].payload = [
+        9u8,
+        18u8,
+        27u8,
+        36u8,
+        45u8,
+        54u8,
+        63u8,
+        72u8,
+        81u8,
+        90u8,
+        99u8,
+        108u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    table.slots[3u64].tag = 404u32;
+    table.slots[3u64].payload_length = 6u64;
+    table.slots[3u64].payload = [
+        7u8,
+        14u8,
+        21u8,
+        28u8,
+        35u8,
+        42u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+}
+
+machine entry_start()
+    reaches FrameDigest + |process_authority|::StandardOutput
+{
+    mutable table: PacketTable;
+    initialize_table(@mutable table);
+    process_request(@mutable table, 1u64, 2u64, true, 2u64, 8u64);
+    process_request(@mutable table, 0u64, 3u64, false, 1u64, 5u64);
+    process_request(@mutable table, 2u64, 0u64, true, 3u64, 11u64);
+    |console|::Console::write("digest=");
+    write_hex_u64(table.digest_total);
+    |console|::Console::write(" audits=");
+    write_hex_u64(table.audit_writes);
+    |console|::Console::write_line("");
+}

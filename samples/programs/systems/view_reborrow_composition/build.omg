@@ -1,0 +1,26 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "view_reborrow_composition" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 1] = [Build::service::<|process_authority|::StandardOutput>(builder)];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, windows_x86_64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, windows_arm64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, linux_x86_64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, linux_arm64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, macos_arm64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, macos_x86_64);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, cross_platform_cli);
+    Build::select_provider::<|app|::FrameDigest, |app|::ActualFrameDigest>(builder, local_unchecked);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry_start);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::entry_start);
+}

@@ -1,0 +1,106 @@
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {system}/console.omg;
+use {dispatch_protocol}/messages.omg as protocol;
+use {dispatch_executor}/dispatcher.omg as executor;
+
+// Real-workload stress sample: multi-package large-aggregate command dispatch.
+// Exercises 2 local dependency packages (dispatch_protocol + dispatch_executor)
+// exchanging >3 KiB request/response structs by value across package and
+// boundary provider boundaries, verifying stack-frame hygiene at first/mid/last words.
+// Expected exit: 0
+
+machine summarize_response(
+    response: @|protocol|::CommandResponse
+) -> u64 in |numeric_policy|::Wrapping {
+    let status_mix: u64 in |numeric_policy|::Wrapping = (response.status as u64 + |numeric_policy|::Wrapping) * 1000003u64;
+    let count_mix: u64 in |numeric_policy|::Wrapping = (response.processed_count as u64 + |numeric_policy|::Wrapping) * 97u64;
+    let edge_words: u64 in |numeric_policy|::Wrapping = (response.words[0u64] * 3u64) ^ (response.words[191u64] * 5u64) ^ (response.words[383u64] * 7u64);
+    response.checksum ^ status_mix ^ count_mix ^ edge_words
+}
+
+machine hex_digit(
+    nibble: u64
+) -> u8
+    requires nibble < 16u64
+{
+    transition nibble < 10u64 {
+        true -> (48u64 + nibble) as u8,
+        false -> (87u64 + nibble) as u8
+    }
+}
+
+machine write_hex_u64(
+    value: u64 in |numeric_policy|::Wrapping
+)
+    reaches |process_authority|::StandardOutput
+{
+    mutable digits: [u8; 16];
+    let raw: u64 = value as u64;
+    fill_digits(@mutable digits, raw, 0u64);
+    |console|::Console::write(@digits[..]);
+
+    machine fill_digits(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position <= 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        transition position < 16u64 {
+            true -> write_one(digits, raw, position),
+            false -> done()
+        }
+    }
+
+    machine write_one(
+        digits: @mutable [u8; 16],
+        raw: u64,
+        position: u64
+    )
+        requires position < 16u64
+        terminates by position -> Nat::IncreasingTo(16)
+    {
+        let shift: u64 = (15u64 - position) * 4u64;
+        let nibble: u64 = (raw >> shift) & 15u64;
+        digits[position] = hex_digit(nibble);
+        fill_digits(digits, raw, position + 1u64);
+    }
+
+    machine done() {
+    }
+}
+
+machine entry_start()
+    reaches |protocol|::CommandExecutor + |process_authority|::StandardOutput
+{
+    let scan_response: |protocol|::CommandResponse = |executor|::dispatch_command(
+        |protocol|::CommandKind::Scan,
+        101u64 as + |numeric_policy|::Wrapping,
+        11u64 as + |numeric_policy|::Wrapping
+    );
+    let transform_response: |protocol|::CommandResponse = |executor|::dispatch_command(
+        |protocol|::CommandKind::Transform,
+        scan_response.words[191u64],
+        17u64 as + |numeric_policy|::Wrapping
+    );
+    let digest_request: |protocol|::CommandRequest = |executor|::build_request(
+        |protocol|::CommandKind::Digest,
+        transform_response.words[383u64],
+        23u64 as + |numeric_policy|::Wrapping
+    );
+    let digest_response: |protocol|::CommandResponse = |protocol|::CommandExecutor::execute(@digest_request);
+
+    let scan_summary: u64 in |numeric_policy|::Wrapping = summarize_response(@scan_response);
+    let transform_summary: u64 in |numeric_policy|::Wrapping = summarize_response(@transform_response);
+    let digest_summary: u64 in |numeric_policy|::Wrapping = summarize_response(@digest_response);
+
+    |console|::Console::write("scan=");
+    write_hex_u64(scan_summary);
+    |console|::Console::write(" transform=");
+    write_hex_u64(transform_summary);
+    |console|::Console::write(" digest=");
+    write_hex_u64(digest_summary);
+    |console|::Console::write_line("");
+}

@@ -1,0 +1,31 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Multi-KB request and response aggregates exchanged across package and
+// provider boundaries (384 * 8 = 3072 bytes payload + header > 3 KiB each).
+
+public data CommandKind [copy] {
+    case Scan;
+    case Transform;
+    case Digest;
+}
+
+public data CommandRequest [copy] {
+    command: CommandKind;
+    seed: u64 in |numeric_policy|::Wrapping;
+    stride: u64 in |numeric_policy|::Wrapping;
+    words: [u64 in |numeric_policy|::Wrapping; 384];
+}
+
+public data CommandResponse [copy] {
+    status: u32;
+    processed_count: u64;
+    checksum: u64 in |numeric_policy|::Wrapping;
+    words: [u64 in |numeric_policy|::Wrapping; 384];
+}
+
+public boundary trait CommandExecutor {
+    machine execute(
+        request: @CommandRequest
+    ) -> CommandResponse
+        reaches none;
+}
