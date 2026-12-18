@@ -4014,10 +4014,10 @@ public machine test_scalar_terms_unbounded_slices(
     mutable rebased_len: u64 = 0u64;
     init_20_segs(@mutable pfx[..], 100u64, 0u64);
     init_20_segs(@mutable orig[..], 200u64, 0u64);
-    require_true(|scalar_terms|::structural_path_rebase_into(@orig[..], @pfx[..], @mutable rebased[..], @mutable rebased_len) == |scalar_terms|::SCALAR_OK);
+    require_true(|fe|::fe_structural_path_rebase_into(@orig[..], @pfx[..], @mutable rebased[..], @mutable rebased_len) == |scalar_terms|::SCALAR_OK);
     require_true(rebased_len == 40u64 && rebased[0u64].value == 100u64 && rebased[19u64].value == 119u64 && rebased[20u64].value == 200u64 && rebased[39u64].value == 219u64);
     mutable tiny_segs: [|scalar_terms|::CanonicalPathSegment; 16] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 16]>();
-    require_true(|scalar_terms|::structural_path_rebase_into(@orig[..], @pfx[..], @mutable tiny_segs[..], @mutable rebased_len) == |scalar_terms|::SCALAR_ERR_CAPACITY);
+    require_true(|fe|::fe_structural_path_rebase_into(@orig[..], @pfx[..], @mutable tiny_segs[..], @mutable rebased_len) == |scalar_terms|::SCALAR_ERR_CAPACITY);
 
     // 2. Checked builders over 76 nodes (> 32), 40 args/projs/path_segs (> 32), and wide u256 limbs:
     mutable snodes: [|scalar_terms|::FullScalarNode; 76] = zero_value::<[|scalar_terms|::FullScalarNode; 76]>();
@@ -4041,7 +4041,7 @@ public machine test_scalar_terms_unbounded_slices(
     add_node.primary_int_type = ty_u64;
     add_node.left_node = 0u16;
     add_node.right_node = 67u16;
-    let r68: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked_into(
+    let r68: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_arena_push_checked_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[0u64..0u64],
@@ -4055,7 +4055,7 @@ public machine test_scalar_terms_unbounded_slices(
     // Node 69: 40-argument DECL_APP (> 32 args!)
     mutable in_args: [u16; 40] = zero_value::<[u16; 40]>();
     init_40_u16(@mutable in_args[..], 0u64);
-    let r69: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_decl_application_into(
+    let r69: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_decl_application_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[0u64..0u64],
@@ -4072,7 +4072,7 @@ public machine test_scalar_terms_unbounded_slices(
     // Node 70: 40-projection STRUCTURAL_READ (> 32 projs!)
     mutable in_projs: [|scalar_terms|::ScalarReadProjectionEntry; 40] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 40]>();
     init_40_projs(@mutable in_projs[..], 0u64);
-    let r70: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_structural_read_into(
+    let r70: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_structural_read_into(
         @mutable snodes[..],
         @mutable snlen,
         @mutable sprojs[..],
@@ -4087,7 +4087,7 @@ public machine test_scalar_terms_unbounded_slices(
     require_true(r70.status == |scalar_terms|::SCALAR_OK && r70.node_index == 70u16 && snlen == 71u64 && splen == 40u64);
 
     // Node 71: 40-segment INTEGER_FIELD (> 32 path_segments!)
-    let r71: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_field_path_into(
+    let r71: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_field_path_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[..],
@@ -4108,7 +4108,7 @@ public machine test_scalar_terms_unbounded_slices(
     // Nodes 72 & 73: wide u256 literals + Node 74: wide EXACT_ADD(72, 73)
     let wide_a: [u64; 2] = [10u64, 1u64];
     let wide_b: [u64; 2] = [20u64, 2u64];
-    let r72: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer_into(
+    let r72: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_wide_integer_into(
         @mutable snodes[..],
         @mutable snlen,
         @mutable slimbs[..],
@@ -4117,7 +4117,7 @@ public machine test_scalar_terms_unbounded_slices(
         false,
         @wide_a[..]
     );
-    let r73: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer_into(
+    let r73: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_wide_integer_into(
         @mutable snodes[..],
         @mutable snlen,
         @mutable slimbs[..],
@@ -4133,7 +4133,7 @@ public machine test_scalar_terms_unbounded_slices(
     wide_add.primary_int_type = ty_u256;
     wide_add.left_node = 72u16;
     wide_add.right_node = 73u16;
-    let r74: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked_into(
+    let r74: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_arena_push_checked_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[..],
@@ -4150,7 +4150,7 @@ public machine test_scalar_terms_unbounded_slices(
     i64_node.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
     i64_node.primary_int_type = ty_i64;
     i64_node.integer_value = |integer_types|::int_val_s(5i64);
-    let r75: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked_into(
+    let r75: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_arena_push_checked_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[..],
@@ -4162,7 +4162,7 @@ public machine test_scalar_terms_unbounded_slices(
     require_true(r75.status == |scalar_terms|::SCALAR_OK && snlen == 76u64);
 
     // Fail-closed capacity when snodes (76) is full:
-    let r_full: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked_into(
+    let r_full: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_arena_push_checked_into(
         @mutable snodes[..],
         @mutable snlen,
         @sprojs[..],
@@ -4174,15 +4174,21 @@ public machine test_scalar_terms_unbounded_slices(
     require_true(r_full.status == |scalar_terms|::SCALAR_ERR_CAPACITY && snlen == 76u64);
 
     // 3. Validate all 76 nodes via validate_full_scalar_arena_slice:
-    require_true(|scalar_terms|::validate_full_scalar_arena_slice(@snodes[..], @sprojs[..], @ssegs[..], @sargs[..], @slimbs[0u64..4u64], 76u64) == |scalar_terms|::SCALAR_OK);
+    require_true(|fe|::fe_validate_full_scalar_arena_slice(@snodes[..], @sprojs[..], @ssegs[..], @sargs[..], @slimbs[0u64..4u64], 76u64) == |scalar_terms|::SCALAR_OK);
+    require_true(|fe|::fe_validate_full_scalar_node_slice(@snodes[..], @sprojs[..], @ssegs[..], @sargs[..], @slimbs[0u64..4u64], 69u64) == |scalar_terms|::SCALAR_OK);
+    require_true(|fe|::fe_validate_full_scalar_node_slice(@snodes[..], @sprojs[..], @ssegs[..], @sargs[..], @slimbs[0u64..4u64], 0u64) == |scalar_terms|::SCALAR_OK);
+    let wmag: @[u64] = |fe|::fe_wide_magnitude_slice(@slimbs[0u64..4u64], 0u16, 2u16);
+    require_true(wmag.length == 2u64);
+    let wmag_oob: @[u64] = |fe|::fe_wide_magnitude_slice(@slimbs[0u64..4u64], 3u16, 4u16);
+    require_true(wmag_oob.length == 0u64);
 
     // 4. full_scalar_append_operands_slice over 40-argument DECL_APP + fail-closed overflow:
     mutable ops_out: [u16; 48] = zero_value::<[u16; 48]>();
     mutable tiny_ops: [u16; 16] = zero_value::<[u16; 16]>();
     mutable ovf: bool = false;
-    let op_cnt: u64 = |scalar_terms|::full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable ops_out[..], 0u64, @mutable ovf);
+    let op_cnt: u64 = |fe|::fe_full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable ops_out[..], 0u64, @mutable ovf);
     require_true(!ovf && op_cnt == 40u64 && ops_out[0u64] == 0u16 && ops_out[39u64] == 39u16);
-    _ = |scalar_terms|::full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable tiny_ops[..], 0u64, @mutable ovf);
+    _ = |fe|::fe_full_scalar_append_operands_slice(@snodes[..], @sprojs[..], @sargs[..], 69u64, @mutable tiny_ops[..], 0u64, @mutable ovf);
     require_true(ovf);
 
     // 5. eval_full_scalar_arena_into over all 76 nodes (> 32!) + normalize_wide_result_into + fail-closed:
@@ -4194,7 +4200,7 @@ public machine test_scalar_terms_unbounded_slices(
     mutable tmp_l: [u64; 16] = zero_value::<[u64; 16]>();
     mutable tmp_s: [u64; 16] = zero_value::<[u64; 16]>();
 
-    |scalar_terms|::eval_full_scalar_arena_into(
+    |fe|::fe_eval_full_scalar_arena_into(
         @snodes[..],
         @sprojs[..],
         @ssegs[..],
@@ -4213,7 +4219,7 @@ public machine test_scalar_terms_unbounded_slices(
     require_true(eval_mags[74u64].length == 2u16);
 
     // Normalize wide addition node 74 in-place into snodes + slimbs:
-    require_true(|scalar_terms|::normalize_wide_result_into(
+    require_true(|fe|::fe_normalize_wide_result_into(
         @mutable snodes[..],
         @mutable slimbs[..],
         @mutable sllen,
@@ -4227,7 +4233,7 @@ public machine test_scalar_terms_unbounded_slices(
 
     // Fail-closed on undersized eval_ints:
     mutable tiny_ints: [|scalar_terms|::ScalarOptTypedInt; 16] = zero_value::<[|scalar_terms|::ScalarOptTypedInt; 16]>();
-    |scalar_terms|::eval_full_scalar_arena_into(
+    |fe|::fe_eval_full_scalar_arena_into(
         @snodes[..],
         @sprojs[..],
         @ssegs[..],
@@ -4248,12 +4254,12 @@ public machine test_scalar_terms_unbounded_slices(
     mutable mnodes: [|scalar_terms|::MathNode; 44] = zero_value::<[|scalar_terms|::MathNode; 44]>();
     mutable mlen: u64 = 0u64;
     push_38_math_lits(@mutable mnodes[..], @mutable mlen, 0u64);
-    let me: |scalar_terms|::MathBuildResult = |scalar_terms|::math_embed_scalar_into(@mutable mnodes[..], @mutable mlen, @snodes[..], 68u64);
+    let me: |scalar_terms|::MathBuildResult = |fe|::fe_math_embed_scalar_into(@mutable mnodes[..], @mutable mlen, @snodes[..], 68u64);
     require_true(me.some && me.node_index == 38u16 && mlen == 39u64);
-    let mmin: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_minimum_into(@mutable mnodes[..], @mutable mlen, ty_u64);
-    let mmax: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_maximum_into(@mutable mnodes[..], @mutable mlen, ty_u64);
+    let mmin: |scalar_terms|::MathBuildResult = |fe|::fe_math_carrier_minimum_into(@mutable mnodes[..], @mutable mlen, ty_u64);
+    let mmax: |scalar_terms|::MathBuildResult = |fe|::fe_math_carrier_maximum_into(@mutable mnodes[..], @mutable mlen, ty_u64);
     require_true(mmin.some && mmax.some && mlen == 41u64);
-    require_true(|scalar_terms|::validate_math_arena_slice(@mnodes[0u64..41u64], @snodes[..], 41u64) == |scalar_terms|::SCALAR_OK);
+    require_true(|fe|::fe_validate_math_arena_slice(@mnodes[0u64..41u64], @snodes[..], 41u64) == |scalar_terms|::SCALAR_OK);
 
     // Overwrite node 74 with a mixed-carrier comparison (u64 node 0 < i64 node 75? No, operand < node_index -> use node 75 as cmp of 0 (u64) < 74! Wait: put i64 at 74 and cmp at 75!)
     snodes[74u64] = i64_node;
@@ -4263,7 +4269,7 @@ public machine test_scalar_terms_unbounded_slices(
     snodes[75u64].primary_int_type = ty_u64;
     snodes[75u64].left_node = 0u16;
     snodes[75u64].right_node = 74u16;
-    let lowered: |scalar_terms|::LoweredMathComparison = |scalar_terms|::scalar_lower_mathematical_comparison_into(
+    let lowered: |scalar_terms|::LoweredMathComparison = |fe|::fe_scalar_lower_mathematical_comparison_into(
         @snodes[..],
         @eval_ints[..],
         75u64,
@@ -4272,6 +4278,57 @@ public machine test_scalar_terms_unbounded_slices(
         @mutable mlen
     );
     require_true(lowered.some && lowered.comparison_kind == 1u8 && mlen == 43u64);
+
+    // 7. Facade coverage for scalar_push_ieee_float_bits_into and math_{arena_push,push_value,push_binary}_into (+ fail-closed):
+    mutable fb_nodes: [|scalar_terms|::FullScalarNode; 2] = zero_value::<[|scalar_terms|::FullScalarNode; 2]>();
+    mutable fb_len: u64 = 1u64;
+    fb_nodes[0u64] = |scalar_terms|::zero_scalar_node();
+    fb_nodes[0u64].kind = |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_LITERAL;
+    fb_nodes[0u64].float_format = |scalars|::IEEE_FMT_BINARY32;
+    fb_nodes[0u64].float_bits = 0x3f800000u64;
+    let fb_ok: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_ieee_float_bits_into(
+        @mutable fb_nodes[..],
+        @mutable fb_len,
+        @sprojs[0u64..0u64],
+        @ssegs[0u64..0u64],
+        @sargs[0u64..0u64],
+        @slimbs[0u64..0u64],
+        |scalars|::IEEE_FMT_BINARY32,
+        0u16
+    );
+    require_true(fb_ok.status == |scalar_terms|::SCALAR_OK && fb_len == 2u64 && fb_nodes[1u64].integer_value.unsigned_val == 0x3f800000u64);
+    let fb_oob: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_push_ieee_float_bits_into(
+        @mutable fb_nodes[..],
+        @mutable fb_len,
+        @sprojs[0u64..0u64],
+        @ssegs[0u64..0u64],
+        @sargs[0u64..0u64],
+        @slimbs[0u64..0u64],
+        |scalars|::IEEE_FMT_BINARY32,
+        9u16
+    );
+    require_true(fb_oob.status == |scalar_terms|::SCALAR_ERR_OUT_OF_BOUNDS);
+
+    mutable sm_nodes: [|scalar_terms|::MathNode; 3] = zero_value::<[|scalar_terms|::MathNode; 3]>();
+    mutable sm_len: u64 = 0u64;
+    let mv_ok: |scalar_terms|::MathBuildResult = |fe|::fe_math_push_value_into(@mutable sm_nodes[..], @mutable sm_len, ty_u64, 11u64);
+    let sm_copy: |scalar_terms|::MathNode = sm_nodes[0u64];
+    let mv_raw: |scalar_terms|::MathBuildResult = |fe|::fe_math_arena_push_into(@mutable sm_nodes[..], @mutable sm_len, sm_copy);
+    let mb_ok: |scalar_terms|::MathBuildResult = |fe|::fe_math_push_binary_into(
+        @mutable sm_nodes[..],
+        @mutable sm_len,
+        |scalar_terms|::MATH_KIND_ADD,
+        0u16,
+        1u16
+    );
+    let mb_full: |scalar_terms|::MathBuildResult = |fe|::fe_math_push_binary_into(
+        @mutable sm_nodes[..],
+        @mutable sm_len,
+        |scalar_terms|::MATH_KIND_ADD,
+        0u16,
+        1u16
+    );
+    require_true(mv_ok.some && mv_raw.some && mb_ok.some && sm_len == 3u64 && !mb_full.some);
 
     machine init_20_segs(
         out: @mutable [|scalar_terms|::CanonicalPathSegment],
@@ -4310,7 +4367,7 @@ public machine test_scalar_terms_unbounded_slices(
                 n.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
                 n.primary_int_type = ty;
                 n.integer_value = |integer_types|::int_val_u(i + 1u64);
-                let r: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked_into(
+                let r: |scalar_terms|::ScalarBuildResult = |fe|::fe_scalar_arena_push_checked_into(
                     nodes,
                     nlen,
                     @p1[0u64..0u64],
@@ -4373,7 +4430,7 @@ public machine test_scalar_terms_unbounded_slices(
     {
         transition i < 38u64 {
             true -> {
-                let r: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal_into(nodes, mlen, |integer_types|::int_val_u(i));
+                let r: |scalar_terms|::MathBuildResult = |fe|::fe_math_push_literal_into(nodes, mlen, |integer_types|::int_val_u(i));
                 require_true(r.some);
                 push_38_math_lits(nodes, mlen, i + 1u64)
             },
