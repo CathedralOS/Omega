@@ -679,3 +679,178 @@ public machine test_verdict_publication_entrypoints_wiring()
     let s2: |vp|::UniformArgSlot = |ep|::publication_merge_uniform_arg_slot(s1, true, 43u64);
     assert_true(s2.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
 }
+
+data LargePublicationWorklistScratch {
+    has_op_a: [bool; 4200];
+    op_a: [u32; 4200];
+    has_op_b: [bool; 4200];
+    op_b: [u32; 4200];
+    is_eliminable: [bool; 4200];
+    use_counts: [u32; 4200];
+    eliminated: [bool; 4200];
+    worklist: [u32; 4200];
+    dep_offsets: [u32; 4201];
+    dep_targets: [u32; 4199];
+    param_slots: [|vp|::UniformArgSlot; 4200];
+    in_worklist: [bool; 4200];
+}
+
+public machine test_lifted_4096_worklist_caps_dead_scalars_and_loop_params()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+{
+    mutable scratch: LargePublicationWorklistScratch;
+
+    // 1. Dead pure scalar elimination over a 4,200-value chain (> old 4096 cap).
+    fill_dead_chain(
+        @mutable scratch.has_op_a[..],
+        @mutable scratch.op_a[..],
+        @mutable scratch.has_op_b[..],
+        @mutable scratch.is_eliminable[..],
+        @mutable scratch.use_counts[..],
+        @mutable scratch.eliminated[..],
+        0u64,
+        true
+    );
+    let elim_all: u64 = |ep|::publication_eliminate_dead_pure_scalars_worklist(
+        4200u64,
+        @scratch.has_op_a[..],
+        @scratch.op_a[..],
+        @scratch.has_op_b[..],
+        @scratch.op_b[..],
+        @scratch.is_eliminable[..],
+        @mutable scratch.use_counts[..],
+        @mutable scratch.eliminated[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(elim_all == 4200u64 && scratch.eliminated[0u64] && scratch.eliminated[4199u64]);
+
+    // Negative twin: marking tail value 4199 non-eliminable preserves the entire 4,200-value chain.
+    fill_dead_chain(
+        @mutable scratch.has_op_a[..],
+        @mutable scratch.op_a[..],
+        @mutable scratch.has_op_b[..],
+        @mutable scratch.is_eliminable[..],
+        @mutable scratch.use_counts[..],
+        @mutable scratch.eliminated[..],
+        0u64,
+        false
+    );
+    let elim_none: u64 = |ep|::publication_eliminate_dead_pure_scalars_worklist(
+        4200u64,
+        @scratch.has_op_a[..],
+        @scratch.op_a[..],
+        @scratch.has_op_b[..],
+        @scratch.op_b[..],
+        @scratch.is_eliminable[..],
+        @mutable scratch.use_counts[..],
+        @mutable scratch.eliminated[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(elim_none == 0u64 && !scratch.eliminated[0u64] && !scratch.eliminated[4199u64]);
+
+    // 2. Loop parameter source propagation over 4,200 parameters (> old 4096 cap) with dirty in_worklist.
+    fill_param_chain(
+        @mutable scratch.dep_offsets[..],
+        @mutable scratch.dep_targets[..],
+        @mutable scratch.param_slots[..],
+        @mutable scratch.in_worklist[..],
+        0u64
+    );
+    scratch.dep_offsets[4200u64] = 4199u32;
+    let lp_ok: u64 = |ep|::publication_solve_loop_param_sources_worklist(
+        4200u64,
+        @scratch.dep_offsets[..],
+        @scratch.dep_targets[..],
+        @mutable scratch.param_slots[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(lp_ok == 0u64 && scratch.param_slots[4199u64].state == |vp|::UNIFORM_ARG_SINGLE && scratch.param_slots[4199u64].value_id == 99u64);
+
+    // Negative twin: inverted CSR offsets fail closed with non-zero status.
+    scratch.dep_offsets[0u64] = 5u32;
+    scratch.dep_offsets[1u64] = 1u32;
+    let lp_bad: u64 = |ep|::publication_solve_loop_param_sources_worklist(
+        4200u64,
+        @scratch.dep_offsets[..],
+        @scratch.dep_targets[..],
+        @mutable scratch.param_slots[..],
+        @mutable scratch.in_worklist[..],
+        @mutable scratch.worklist[..]
+    );
+    assert_true(lp_bad != 0u64);
+
+    machine fill_dead_chain(
+        has_op_a: @mutable [bool],
+        op_a: @mutable [u32],
+        has_op_b: @mutable [bool],
+        is_eliminable: @mutable [bool],
+        use_counts: @mutable [u32],
+        eliminated: @mutable [bool],
+        idx: u64,
+        tail_eliminable: bool
+    )
+        requires has_op_a.length == 4200u64 && op_a.length == 4200u64 && has_op_b.length == 4200u64
+        requires is_eliminable.length == 4200u64 && use_counts.length == 4200u64 && eliminated.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                let is_root: bool = idx == 0u64;
+                let is_tail: bool = idx == 4199u64;
+                has_op_a[idx] = !is_root;
+                op_a[idx] = match is_root {
+                    true -> 0u32,
+                    false -> (idx - 1u64) as u32
+                };
+                has_op_b[idx] = false;
+                is_eliminable[idx] = match is_tail {
+                    true -> tail_eliminable,
+                    false -> true
+                };
+                use_counts[idx] = match is_tail {
+                    true -> 0u32,
+                    false -> 1u32
+                };
+                eliminated[idx] = false;
+                fill_dead_chain(has_op_a, op_a, has_op_b, is_eliminable, use_counts, eliminated, idx + 1u64, tail_eliminable)
+            }
+        }
+    }
+
+    machine fill_param_chain(
+        dep_offsets: @mutable [u32],
+        dep_targets: @mutable [u32],
+        param_slots: @mutable [|vp|::UniformArgSlot],
+        in_worklist: @mutable [bool],
+        idx: u64
+    )
+        requires dep_offsets.length == 4201u64 && dep_targets.length == 4199u64
+        requires param_slots.length == 4200u64 && in_worklist.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                in_worklist[idx] = true;
+                param_slots[idx] = match idx == 0u64 {
+                    true -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 99u64 },
+                    false -> |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+                };
+                dep_offsets[idx] = match idx < 4199u64 {
+                    true -> idx as u32,
+                    false -> 4199u32
+                };
+                match idx < 4199u64 {
+                    false -> {},
+                    true -> {
+                        dep_targets[idx] = (idx + 1u64) as u32;
+                    }
+                };
+                fill_param_chain(dep_offsets, dep_targets, param_slots, in_worklist, idx + 1u64)
+            }
+        }
+    }
+}

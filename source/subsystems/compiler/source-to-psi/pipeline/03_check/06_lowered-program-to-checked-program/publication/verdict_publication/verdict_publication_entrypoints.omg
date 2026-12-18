@@ -32,3 +32,44 @@ public machine publication_merge_uniform_arg_slot(
 ) -> |vp|::UniformArgSlot {
     |vp|::merge_uniform_arg_slot(current_slot, has_arg, incoming_value_id)
 }
+
+public machine publication_eliminate_dead_pure_scalars_worklist(
+    value_count: u64,
+    has_operand_a: @[bool],
+    operand_a: @[u32],
+    has_operand_b: @[bool],
+    operand_b: @[u32],
+    is_eliminable: @[bool],
+    use_counts: @mutable [u32],
+    eliminated: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires value_count <= 4294967295u64
+    requires value_count <= has_operand_a.length
+    requires value_count <= operand_a.length
+    requires value_count <= has_operand_b.length
+    requires value_count <= operand_b.length
+    requires value_count <= is_eliminable.length
+    requires value_count <= use_counts.length
+    requires value_count <= eliminated.length
+    requires value_count <= worklist.length
+{
+    |vp|::eliminate_dead_pure_scalars_worklist(value_count, has_operand_a, operand_a, has_operand_b, operand_b, is_eliminable, use_counts, eliminated, worklist)
+}
+
+public machine publication_solve_loop_param_sources_worklist(
+    param_count: u64,
+    dep_offsets: @[u32],
+    dep_targets: @[u32],
+    param_slots: @mutable [|vp|::UniformArgSlot],
+    in_worklist: @mutable [bool],
+    worklist: @mutable [u32]
+) -> u64
+    requires param_count <= 4294967295u64
+    requires param_count + 1u64 <= dep_offsets.length
+    requires param_count <= param_slots.length
+    requires param_count <= in_worklist.length
+    requires param_count <= worklist.length
+{
+    |vp|::solve_loop_param_sources_worklist(param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist)
+}

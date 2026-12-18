@@ -561,7 +561,7 @@ machine dead_scalar_worklist_loop(
     eliminated: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires value_count <= 4096u64
+    requires value_count <= 4294967295u64
     requires value_count <= has_operand_a.length
     requires value_count <= operand_a.length
     requires value_count <= has_operand_b.length
@@ -570,7 +570,7 @@ machine dead_scalar_worklist_loop(
     requires value_count <= use_counts.length
     requires value_count <= eliminated.length
     requires worklist_length <= worklist.length
-    requires eliminated_count <= 4096u64
+    requires eliminated_count <= 4294967295u64
     terminates by budget
 {
     transition budget == 0u64 || worklist_length == 0u64 {
@@ -620,7 +620,7 @@ machine dead_scalar_worklist_loop(
                             ),
                         false -> remaining_length
                     };
-                    let next_eliminated: u64 = match eliminated_count < 4096u64 {
+                    let next_eliminated: u64 = match eliminated_count < 4294967295u64 {
                         true -> eliminated_count + 1u64,
                         false -> eliminated_count
                     };
@@ -661,7 +661,7 @@ public machine eliminate_dead_pure_scalars_worklist(
     eliminated: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires value_count <= 4096u64
+    requires value_count <= 4294967295u64
     requires value_count <= has_operand_a.length
     requires value_count <= operand_a.length
     requires value_count <= has_operand_b.length
@@ -845,7 +845,7 @@ machine loop_param_sources_worklist_loop(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires param_count <= 4096u64
+    requires param_count <= 4294967295u64
     requires param_count + 1u64 <= dep_offsets.length
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
@@ -911,7 +911,7 @@ public machine solve_loop_param_sources_worklist(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32]
 ) -> u64
-    requires param_count <= 4096u64
+    requires param_count <= 4294967295u64
     requires param_count + 1u64 <= dep_offsets.length
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
