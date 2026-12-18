@@ -114,6 +114,125 @@ public machine merge_sorted_unique_u64(
     }
 }
 
+/// Unbounded flat CSR incoming-edge table builder (`offsets[dst]..offsets[dst + 1]`
+/// slices into `incoming_edges`) in two linear passes over `edges`, using caller-owned
+/// `cursors_scratch` (`>= node_count`). Fails closed (`valid == false`) if dimensions
+/// are undersized or any edge references an out-of-range node.
+/// Mirrors `reachability::incoming_flow`.
+public machine build_incoming_csr_with_scratch(
+    node_count: u64,
+    edges: @[|pr|::FlowEdgeDesc],
+    offsets: @mutable [u64],
+    incoming_edges: @mutable [IncomingEdge],
+    cursors_scratch: @mutable [u64]
+) -> IncomingCsrBuildResult {
+    match node_count >= 18446744073709551615u64 || node_count + 1u64 > offsets.length || node_count > cursors_scratch.length || edges.length > incoming_edges.length {
+        true -> IncomingCsrBuildResult { valid: false, total_edges: 0u64 },
+        false -> {
+            zero_u64_slice(cursors_scratch, 0u64, node_count);
+            match count_incoming(node_count, edges, cursors_scratch, 0u64) {
+                false -> IncomingCsrBuildResult { valid: false, total_edges: 0u64 },
+                true -> {
+                    let total: u64 = prefix_sum_incoming(node_count, offsets, cursors_scratch, 0u64, 0u64, edges.length);
+                    scatter_incoming(node_count, edges, cursors_scratch, incoming_edges, 0u64);
+                    IncomingCsrBuildResult { valid: true, total_edges: total }
+                }
+            }
+        }
+    }
+
+    machine count_incoming(
+        node_count: u64,
+        edges: @[|pr|::FlowEdgeDesc],
+        counts: @mutable [u64],
+        ei: u64
+    ) -> bool
+        requires node_count <= counts.length && ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei >= edges.length {
+            true -> true,
+            false -> {
+                let e: |pr|::FlowEdgeDesc = edges[ei];
+                match e.src < node_count && e.dst < node_count {
+                    false -> false,
+                    true -> {
+                        let cur: u64 = counts[e.dst];
+                        match cur < edges.length {
+                            false -> false,
+                            true -> {
+                                counts[e.dst] = cur + 1u64;
+                                count_incoming(node_count, edges, counts, ei + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum_incoming(
+        node_count: u64,
+        offsets: @mutable [u64],
+        counts_and_cursors: @mutable [u64],
+        idx: u64,
+        running: u64,
+        max_edges: u64
+    ) -> u64
+        requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
+        terminates by node_count - idx
+    {
+        transition idx >= node_count {
+            true -> {
+                offsets[idx] = running;
+                running
+            },
+            false -> {
+                let c: u64 = counts_and_cursors[idx];
+                offsets[idx] = running;
+                counts_and_cursors[idx] = running;
+                let next_running: u64 = match c <= max_edges - running {
+                    true -> running + c,
+                    false -> max_edges
+                };
+                prefix_sum_incoming(node_count, offsets, counts_and_cursors, idx + 1u64, next_running, max_edges)
+            }
+        }
+    }
+
+    machine scatter_incoming(
+        node_count: u64,
+        edges: @[|pr|::FlowEdgeDesc],
+        cursors: @mutable [u64],
+        incoming_edges: @mutable [IncomingEdge],
+        ei: u64
+    )
+        requires node_count <= cursors.length && edges.length <= incoming_edges.length && ei <= edges.length
+        terminates by edges.length - ei
+    {
+        transition ei < edges.length {
+            true -> {
+                let e: |pr|::FlowEdgeDesc = edges[ei];
+                match e.dst < node_count {
+                    true -> {
+                        let slot: u64 = cursors[e.dst];
+                        match slot < edges.length {
+                            true -> {
+                                incoming_edges[slot] = IncomingEdge { src_idx: e.src, ordinal: ei };
+                                cursors[e.dst] = slot + 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                scatter_incoming(node_count, edges, cursors, incoming_edges, ei + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 /// Builds a flat CSR incoming-edge table (`offsets[dst]..offsets[dst + 1]` slices into `incoming_edges`)
 /// in two linear passes over `edges`, returning `valid = false` if any edge references an out-of-range node.
 /// Mirrors `reachability::incoming_flow`.
@@ -128,158 +247,20 @@ public machine build_incoming_csr(
     requires offsets.length == CSR_MAX_OFFSETS
     requires incoming_edges.length == CSR_MAX_EDGES
 {
-    mutable counts: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let ok: bool = count_incoming(node_count, edges, @mutable counts[..], 0u64);
-    match !ok {
-        true -> IncomingCsrBuildResult { valid: false, total_edges: 0u64 },
-        false -> {
-            mutable cursors: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let total: u64 = prefix_sum_incoming(node_count, @counts[..], offsets, @mutable cursors[..], 0u64, 0u64);
-            scatter_incoming(node_count, edges, @mutable cursors[..], incoming_edges, 0u64);
-            IncomingCsrBuildResult { valid: true, total_edges: total }
-        }
-    }
+    mutable cursors: [u64; 16];
+    build_incoming_csr_with_scratch(node_count, edges, offsets, incoming_edges, @mutable cursors[..])
+}
 
-    machine count_incoming(
-        node_count: u64,
-        edges: @[|pr|::FlowEdgeDesc],
-        counts: @mutable [u64],
-        ei: u64
-    ) -> bool
-        requires node_count <= CSR_MAX_NODES
-        requires edges.length <= CSR_MAX_EDGES
-        requires counts.length == CSR_MAX_NODES
-        requires ei <= edges.length
-        terminates by edges.length - ei
-    {
-        match ei < edges.length {
-            false -> true,
-            true -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.src < node_count && e.dst < node_count {
-                    false -> false,
-                    true -> {
-                        let cur: u64 = counts[e.dst];
-                        match cur < CSR_MAX_EDGES {
-                            true -> {
-                                counts[e.dst] = cur + 1u64;
-                                count_incoming(node_count, edges, counts, ei + 1u64)
-                            },
-                            false -> false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine prefix_sum_incoming(
-        node_count: u64,
-        counts: @[u64],
-        offsets: @mutable [u64],
-        cursors: @mutable [u64],
-        idx: u64,
-        running: u64
-    ) -> u64
-        requires node_count <= CSR_MAX_NODES
-        requires counts.length == CSR_MAX_NODES
-        requires offsets.length == CSR_MAX_OFFSETS
-        requires cursors.length == CSR_MAX_NODES
-        requires idx <= node_count
-        requires running <= CSR_MAX_EDGES
-        terminates by node_count - idx
-    {
-        match idx < node_count {
-            false -> {
-                offsets[idx] = running;
-                running
-            },
-            true -> {
-                offsets[idx] = running;
-                cursors[idx] = running;
-                let c: u64 = counts[idx];
-                let next_running: u64 = match c <= CSR_MAX_EDGES - running {
-                    true -> running + c,
-                    false -> CSR_MAX_EDGES
-                };
-                prefix_sum_incoming(node_count, counts, offsets, cursors, idx + 1u64, next_running)
-            }
-        }
-    }
-
-    machine scatter_incoming(
-        node_count: u64,
-        edges: @[|pr|::FlowEdgeDesc],
-        cursors: @mutable [u64],
-        incoming_edges: @mutable [IncomingEdge],
-        ei: u64
-    )
-        reaches none
-        requires node_count <= CSR_MAX_NODES
-        requires edges.length <= CSR_MAX_EDGES
-        requires cursors.length == CSR_MAX_NODES
-        requires incoming_edges.length == CSR_MAX_EDGES
-        requires ei <= edges.length
-        terminates by edges.length - ei
-    {
-        match ei < edges.length {
-            false -> done(),
-            true -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.dst < node_count {
-                    true -> {
-                        let slot: u64 = cursors[e.dst];
-                        match slot < CSR_MAX_EDGES {
-                            true -> {
-                                incoming_edges[slot] = IncomingEdge { src_idx: e.src, ordinal: ei };
-                                cursors[e.dst] = slot + 1u64;
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                scatter_incoming(node_count, edges, cursors, incoming_edges, ei + 1u64)
-            }
-        }
-
-        machine done() {
-        }
-    }
+/// Unbounded slice-backed incoming CSR range lookup for `dst_idx < node_count`.
+public machine incoming_csr_range_slice(
+    offsets: @[u64],
+    node_count: u64,
+    dst_idx: u64
+) -> IncomingRange
+    requires node_count < offsets.length
+    requires dst_idx < node_count
+{
+    IncomingRange { start: offsets[dst_idx], end: offsets[dst_idx + 1u64] }
 }
 
 public machine incoming_csr_range(
@@ -291,7 +272,7 @@ public machine incoming_csr_range(
     requires offsets.length == CSR_MAX_OFFSETS
     requires dst_idx < node_count
 {
-    IncomingRange { start: offsets[dst_idx], end: offsets[dst_idx + 1u64] }
+    incoming_csr_range_slice(offsets, node_count, dst_idx)
 }
 
 // =========================================================================

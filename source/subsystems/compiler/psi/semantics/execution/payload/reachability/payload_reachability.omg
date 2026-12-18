@@ -219,62 +219,142 @@ public machine before_edge(
     }
 }
 
-/// 1:1 port of `QueryFlow::predecessors_with_incoming` (including the
-/// predicate-free fast path and O(1) `in_queue` tracking).
-public machine predecessors_backward(
+/// Number of 64-bit bitset words needed to represent `count` elements.
+public machine bitset_words_needed(
+    count: u64
+) -> u64 {
+    match count == 0u64 {
+        true -> 0u64,
+        _ -> ((count - 1u64) / 64u64) + 1u64
+    }
+}
+
+machine bitset_test(
+    words: @[u64],
+    idx: u64
+) -> bool {
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        true -> (words[w] & (1u64 << b)) != 0u64,
+        _ -> false
+    }
+}
+
+machine bitset_set(
+    words: @mutable [u64],
+    idx: u64
+) -> bool {
+    let w: u64 = idx / 64u64;
+    let b: u64 = idx % 64u64;
+    match w < words.length {
+        false -> false,
+        _ -> {
+            let mask: u64 = 1u64 << b;
+            let prev: u64 = words[w];
+            match (prev & mask) != 0u64 {
+                true -> false,
+                _ -> {
+                    words[w] = prev | mask;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine clear_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, count, idx + 1u64)
+        }
+    }
+}
+
+/// Unbounded slice-backed `QueryFlow::predecessors_with_incoming` using
+/// caller-owned multi-word bitsets (`out_positions_bits`, `out_edges_bits`) and
+/// scratch arrays (`conds_scratch`, `in_queue_scratch`, `queue_scratch`), each
+/// sized to the active domain (`positions.length` / `edges.length`).
+/// Uses a predicate-free O(V + E) BFS fast path when no edge carries a predicate,
+/// and a single-pass O(65 * (V + E)) ring-buffer worklist otherwise.
+/// Fails closed (`false`) if inputs or scratch buffers are invalid or undersized.
+public machine predecessors_backward_slices(
     positions: @[PositionDesc],
     edges: @[FlowEdgeDesc],
     bindings: @[EdgeBinding],
     has_any_predicates: bool,
-    query: u64
-) -> ReachSet {
-    match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length || !edges_in_bounds(edges, positions.length, 0u64) {
-        true -> ReachSet { positions: 0u64, edges: 0u64 },
-        _ ->
+    query: u64,
+    out_positions_bits: @mutable [u64],
+    out_edges_bits: @mutable [u64],
+    conds_scratch: @mutable [BoolConds],
+    in_queue_scratch: @mutable [bool],
+    queue_scratch: @mutable [u64]
+) -> bool {
+    let n: u64 = positions.length;
+    let m: u64 = edges.length;
+    let pos_words: u64 = bitset_words_needed(n);
+    let edge_words: u64 = bitset_words_needed(m);
+    let bad_dims: bool = n == 0u64 || n > 100000000u64 || query >= n || out_positions_bits.length < pos_words || out_edges_bits.length < edge_words
+        || conds_scratch.length < n || in_queue_scratch.length < n || queue_scratch.length < n;
+    match bad_dims || !edges_in_bounds(edges, n, 0u64) {
+        true -> false,
+        _ -> {
+            clear_u64_prefix(out_positions_bits, pos_words, 0u64);
+            clear_u64_prefix(out_edges_bits, edge_words, 0u64);
             match !has_any_predicates && !edges_have_predicate(edges, 0u64) {
-                true -> fast_bfs(edges, bit_u64(query), 0u64, bit_u64(query), 0u64, MAX_POSITIONS),
+                true -> {
+                    _ = bitset_set(out_positions_bits, query);
+                    queue_scratch[0u64] = query;
+                    fast_bfs(n, edges, out_positions_bits, out_edges_bits, queue_scratch, 0u64, 1u64)
+                },
                 _ -> {
-                    let z: BoolConds = empty_conds();
-                    mutable conds: [BoolConds; 32] = [
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z,
-                        z
-                    ];
-                    let init_seen: u64 = bit_u64(query);
-                    let init_rank: u64 = total_lattice_rank(init_seen, @conds[..], 0u64, 0u64);
-                    let init_q: u64 = popcount_n(init_seen, MAX_POSITIONS, 0u64, 0u64);
-                    pred_worklist(positions, edges, bindings, @mutable conds[..], init_seen, 0u64, init_seen, init_rank, init_q)
+                    clear_bool_prefix(in_queue_scratch, n, 0u64);
+                    conds_scratch[query] = empty_conds();
+                    _ = bitset_set(out_positions_bits, query);
+                    in_queue_scratch[query] = true;
+                    queue_scratch[0u64] = query;
+                    pred_worklist(
+                        positions,
+                        edges,
+                        bindings,
+                        out_positions_bits,
+                        out_edges_bits,
+                        conds_scratch,
+                        in_queue_scratch,
+                        queue_scratch,
+                        0u64,
+                        1u64,
+                        65u64 * n
+                    )
                 }
             }
+        }
     }
 
     machine edges_in_bounds(
@@ -315,118 +395,90 @@ public machine predecessors_backward(
     }
 
     machine fast_step(
+        n: u64,
         edges: @[FlowEdgeDesc],
         dst: u64,
-        pos_mask: u64,
-        edge_mask: u64,
-        queue_mask: u64,
+        out_positions_bits: @mutable [u64],
+        out_edges_bits: @mutable [u64],
+        queue: @mutable [u64],
+        tail: u64,
         idx: u64
-    ) -> ReachSet
-        requires idx <= edges.length
+    ) -> u64
+        requires tail <= queue.length && idx <= edges.length
+        ensures result <= queue.length
         terminates by edges.length - idx
     {
         transition idx < edges.length {
-            false -> ReachSet { positions: pos_mask, edges: edge_mask },
+            false -> tail,
             true -> {
                 let e: FlowEdgeDesc = edges[idx];
                 match e.dst == dst {
-                    true -> fast_step(edges, dst, pos_mask | bit_u64(e.src), edge_mask | bit_u64(idx), queue_mask, idx + 1u64),
-                    _ -> fast_step(edges, dst, pos_mask, edge_mask, queue_mask, idx + 1u64)
+                    false -> fast_step(n, edges, dst, out_positions_bits, out_edges_bits, queue, tail, idx + 1u64),
+                    _ -> {
+                        _ = bitset_set(out_edges_bits, idx);
+                        match e.src < n && bitset_set(out_positions_bits, e.src) && tail < queue.length {
+                            true -> {
+                                queue[tail] = e.src;
+                                fast_step(n, edges, dst, out_positions_bits, out_edges_bits, queue, tail + 1u64, idx + 1u64)
+                            },
+                            _ -> fast_step(n, edges, dst, out_positions_bits, out_edges_bits, queue, tail, idx + 1u64)
+                        }
+                    }
                 }
-            }
-        }
-    }
-
-    machine first_set_bit(
-        mask: u64,
-        idx: u64
-    ) -> u64
-        requires idx <= MAX_POSITIONS
-        ensures result <= MAX_POSITIONS
-        terminates by MAX_POSITIONS - idx
-    {
-        transition idx < MAX_POSITIONS {
-            false -> MAX_POSITIONS,
-            true ->
-                match (mask & bit_u64(idx)) != 0u64 {
-                    true -> idx,
-                    _ -> first_set_bit(mask, idx + 1u64)
-                }
-        }
-    }
-
-    machine popcount_n(
-        mask: u64,
-        width: u64,
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires width <= 64u64 && idx <= width && acc <= idx
-        ensures result <= width
-        terminates by width - idx
-    {
-        transition idx < width {
-            false -> acc,
-            true -> {
-                let inc: u64 = match (mask & bit_u64(idx)) != 0u64 {
-                    true -> 1u64,
-                    _ -> 0u64
-                };
-                popcount_n(mask, width, idx + 1u64, acc + inc)
-            }
-        }
-    }
-
-    machine total_lattice_rank(
-        seen_mask: u64,
-        conds: @[BoolConds],
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires conds.length == MAX_POSITIONS && idx <= MAX_POSITIONS && acc <= idx * 65u64
-        ensures result <= 2080u64
-        terminates by MAX_POSITIONS - idx
-    {
-        transition idx < MAX_POSITIONS {
-            false -> acc,
-            true -> {
-                let contrib: u64 = match (seen_mask & bit_u64(idx)) == 0u64 {
-                    true -> 65u64,
-                    _ -> popcount_n(conds[idx].present, 64u64, 0u64, 0u64)
-                };
-                total_lattice_rank(seen_mask, conds, idx + 1u64, acc + contrib)
             }
         }
     }
 
     machine fast_bfs(
+        n: u64,
         edges: @[FlowEdgeDesc],
-        pos_mask: u64,
-        edge_mask: u64,
-        queue_mask: u64,
-        popped_mask: u64,
-        rem_pops: u64
-    ) -> ReachSet
-        requires rem_pops <= MAX_POSITIONS
-        terminates by rem_pops
+        out_positions_bits: @mutable [u64],
+        out_edges_bits: @mutable [u64],
+        queue: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> bool
+        requires head <= tail && tail <= queue.length
+        terminates by queue.length - head
     {
-        transition queue_mask != 0u64 && rem_pops > 0u64 {
-            false -> ReachSet { positions: pos_mask, edges: edge_mask },
+        transition head < tail {
+            false -> true,
             true -> {
-                let dst: u64 = first_set_bit(queue_mask, 0u64);
-                match dst >= MAX_POSITIONS {
-                    true -> ReachSet { positions: pos_mask, edges: edge_mask },
-                    _ -> {
-                        let dbit: u64 = bit_u64(dst);
-                        let q_rest: u64 = queue_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ dbit);
-                        let step: ReachSet = fast_step(edges, dst, pos_mask, edge_mask, q_rest, 0u64);
-                        let newly_seen: u64 = step.positions & (0xFFFF_FFFF_FFFF_FFFFu64 ^ pos_mask);
-                        match (popped_mask & dbit) == 0u64 {
-                            true -> fast_bfs(edges, step.positions, step.edges, q_rest | newly_seen, popped_mask | dbit, rem_pops - 1u64),
-                            _ -> ReachSet { positions: step.positions, edges: step.edges }
-                        }
-                    }
+                let dst: u64 = queue[head];
+                let next_tail: u64 = fast_step(n, edges, dst, out_positions_bits, out_edges_bits, queue, tail, 0u64);
+                match head + 1u64 <= next_tail {
+                    true -> fast_bfs(n, edges, out_positions_bits, out_edges_bits, queue, head + 1u64, next_tail),
+                    _ -> false
                 }
+            }
+        }
+    }
+
+    machine enqueue_ring(
+        n: u64,
+        in_queue: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        count: u64,
+        node: u64
+    ) -> u64
+        requires n > 0u64 && n <= 100000000u64 && n <= in_queue.length && n <= queue.length && head < n && count <= n && node < n
+        ensures result <= n
+    {
+        match !in_queue[node] && count < n {
+            false -> count,
+            _ -> {
+                in_queue[node] = true;
+                match count < n - head {
+                    true -> {
+                        queue[head + count] = node;
+                    },
+                    _ -> {
+                        let wrapped: u64 = count - (n - head);
+                        queue[wrapped] = node;
+                    }
+                };
+                count + 1u64
             }
         }
     }
@@ -437,96 +489,99 @@ public machine predecessors_backward(
         bindings: @[EdgeBinding],
         dst: u64,
         dst_cond: BoolConds,
+        out_positions_bits: @mutable [u64],
+        out_edges_bits: @mutable [u64],
         conds: @mutable [BoolConds],
-        seen_mask: u64,
-        edge_mask: u64,
-        queue_mask: u64,
+        in_queue: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        count: u64,
         idx: u64
-    ) -> ReachSet
-        requires conds.length == MAX_POSITIONS && idx <= edges.length
+    ) -> u64
+        requires positions.length > 0u64
+            && positions.length <= 100000000u64
+            && positions.length <= conds.length
+            && positions.length <= in_queue.length
+            && positions.length <= queue.length
+            && head < positions.length
+            && count <= positions.length
+            && idx <= edges.length
+        ensures result <= positions.length
         terminates by edges.length - idx
     {
         transition idx < edges.length {
-            false -> ReachSet { positions: seen_mask, edges: edge_mask },
+            false -> count,
             true -> {
                 let e: FlowEdgeDesc = edges[idx];
-                match e.dst == dst && e.src < MAX_POSITIONS {
-                    false -> pred_edges_for_dst(positions, edges, bindings, dst, dst_cond, conds, seen_mask, edge_mask, queue_mask, idx + 1u64),
+                match e.dst == dst && e.src < positions.length {
+                    false ->
+                        pred_edges_for_dst(
+                            positions,
+                            edges,
+                            bindings,
+                            dst,
+                            dst_cond,
+                            out_positions_bits,
+                            out_edges_bits,
+                            conds,
+                            in_queue,
+                            queue,
+                            head,
+                            count,
+                            idx + 1u64
+                        ),
                     _ -> {
                         let arrival: BoolConds = before_edge(positions, e, bindings, dst_cond);
                         match !arrival.feasible {
-                            true -> pred_edges_for_dst(positions, edges, bindings, dst, dst_cond, conds, seen_mask, edge_mask, queue_mask, idx + 1u64),
+                            true ->
+                                pred_edges_for_dst(
+                                    positions,
+                                    edges,
+                                    bindings,
+                                    dst,
+                                    dst_cond,
+                                    out_positions_bits,
+                                    out_edges_bits,
+                                    conds,
+                                    in_queue,
+                                    queue,
+                                    head,
+                                    count,
+                                    idx + 1u64
+                                ),
                             _ -> {
-                                let sbit: u64 = bit_u64(e.src);
-                                let next_edges: u64 = edge_mask | bit_u64(idx);
-                                match (seen_mask & sbit) != 0u64 {
-                                    false -> {
+                                _ = bitset_set(out_edges_bits, idx);
+                                let newly_seen: bool = bitset_set(out_positions_bits, e.src);
+                                let next_count: u64 = match newly_seen {
+                                    true -> {
                                         conds[e.src] = arrival;
-                                        pred_edges_for_dst(
-                                            positions,
-                                            edges,
-                                            bindings,
-                                            dst,
-                                            dst_cond,
-                                            conds,
-                                            seen_mask | sbit,
-                                            next_edges,
-                                            queue_mask | sbit,
-                                            idx + 1u64
-                                        )
+                                        enqueue_ring(positions.length, in_queue, queue, head, count, e.src)
                                     },
                                     _ -> {
                                         let prev: BoolConds = conds[e.src];
                                         let met: BoolConds = meet_conds(prev, arrival);
-                                        let changed: bool = met.present != prev.present;
                                         conds[e.src] = met;
-                                        let next_q: u64 = match changed {
-                                            true -> queue_mask | sbit,
-                                            _ -> queue_mask
-                                        };
-                                        pred_edges_for_dst(positions, edges, bindings, dst, dst_cond, conds, seen_mask, next_edges, next_q, idx + 1u64)
+                                        match met.present != prev.present {
+                                            true -> enqueue_ring(positions.length, in_queue, queue, head, count, e.src),
+                                            _ -> count
+                                        }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine collect_changed_queue(
-        positions: @[PositionDesc],
-        edges: @[FlowEdgeDesc],
-        bindings: @[EdgeBinding],
-        dst: u64,
-        dst_cond: BoolConds,
-        conds: @[BoolConds],
-        prev_seen: u64,
-        idx: u64,
-        acc_q: u64
-    ) -> u64
-        requires conds.length == MAX_POSITIONS && idx <= edges.length
-        terminates by edges.length - idx
-    {
-        transition idx < edges.length {
-            false -> acc_q,
-            true -> {
-                let e: FlowEdgeDesc = edges[idx];
-                match e.dst == dst && e.src < MAX_POSITIONS {
-                    false -> collect_changed_queue(positions, edges, bindings, dst, dst_cond, conds, prev_seen, idx + 1u64, acc_q),
-                    _ -> {
-                        let arrival: BoolConds = before_edge(positions, e, bindings, dst_cond);
-                        match !arrival.feasible {
-                            true -> collect_changed_queue(positions, edges, bindings, dst, dst_cond, conds, prev_seen, idx + 1u64, acc_q),
-                            _ -> {
-                                let sbit: u64 = bit_u64(e.src);
-                                let wake: bool = (prev_seen & sbit) == 0u64 || meet_conds(conds[e.src], arrival).present != conds[e.src].present;
-                                let next_q: u64 = match wake {
-                                    true -> acc_q | sbit,
-                                    _ -> acc_q
                                 };
-                                collect_changed_queue(positions, edges, bindings, dst, dst_cond, conds, prev_seen, idx + 1u64, next_q)
+                                pred_edges_for_dst(
+                                    positions,
+                                    edges,
+                                    bindings,
+                                    dst,
+                                    dst_cond,
+                                    out_positions_bits,
+                                    out_edges_bits,
+                                    conds,
+                                    in_queue,
+                                    queue,
+                                    head,
+                                    next_count,
+                                    idx + 1u64
+                                )
                             }
                         }
                     }
@@ -539,35 +594,246 @@ public machine predecessors_backward(
         positions: @[PositionDesc],
         edges: @[FlowEdgeDesc],
         bindings: @[EdgeBinding],
+        out_positions_bits: @mutable [u64],
+        out_edges_bits: @mutable [u64],
         conds: @mutable [BoolConds],
-        seen_mask: u64,
-        edge_mask: u64,
-        queue_mask: u64,
-        rank: u64,
-        q_count: u64
-    ) -> ReachSet
-        requires conds.length == MAX_POSITIONS && rank <= 2080u64 && q_count <= MAX_POSITIONS
-        terminates by 33u64 * rank + q_count
+        in_queue: @mutable [bool],
+        queue: @mutable [u64],
+        head: u64,
+        count: u64,
+        rem_pops: u64
+    ) -> bool
+        requires positions.length > 0u64
+            && positions.length <= 100000000u64
+            && positions.length <= conds.length
+            && positions.length <= in_queue.length
+            && positions.length <= queue.length
+            && head < positions.length
+            && count <= positions.length
+        terminates by rem_pops
     {
-        transition queue_mask != 0u64 {
-            false -> ReachSet { positions: seen_mask, edges: edge_mask },
-            true -> {
-                let dst: u64 = first_set_bit(queue_mask, 0u64);
-                match dst >= MAX_POSITIONS {
-                    true -> ReachSet { positions: seen_mask, edges: edge_mask },
+        transition count > 0u64 {
+            false -> true,
+            true ->
+                match rem_pops == 0u64 {
+                    true -> false,
                     _ -> {
-                        let q_rest: u64 = queue_mask & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit_u64(dst));
-                        let dst_cond: BoolConds = conds[dst];
-                        let woke: u64 = collect_changed_queue(positions, edges, bindings, dst, dst_cond, @conds[..], seen_mask, 0u64, q_rest);
-                        let step: ReachSet = pred_edges_for_dst(positions, edges, bindings, dst, dst_cond, conds, seen_mask, edge_mask, q_rest, 0u64);
-                        let next_rank: u64 = total_lattice_rank(step.positions, @conds[..], 0u64, 0u64);
-                        let next_q: u64 = popcount_n(woke, MAX_POSITIONS, 0u64, 0u64);
-                        match 33u64 * next_rank + next_q < 33u64 * rank + q_count {
-                            true -> pred_worklist(positions, edges, bindings, conds, step.positions, step.edges, woke, next_rank, next_q),
-                            _ -> ReachSet { positions: step.positions, edges: step.edges }
+                        let n: u64 = positions.length;
+                        let dst: u64 = queue[head];
+                        let next_head: u64 = match head + 1u64 < n {
+                            true -> head + 1u64,
+                            _ -> 0u64
+                        };
+                        let rem_count: u64 = count - 1u64;
+                        match dst < n {
+                            false -> false,
+                            _ -> {
+                                in_queue[dst] = false;
+                                let dst_cond: BoolConds = conds[dst];
+                                let next_count: u64 = pred_edges_for_dst(
+                                    positions,
+                                    edges,
+                                    bindings,
+                                    dst,
+                                    dst_cond,
+                                    out_positions_bits,
+                                    out_edges_bits,
+                                    conds,
+                                    in_queue,
+                                    queue,
+                                    next_head,
+                                    rem_count,
+                                    0u64
+                                );
+                                pred_worklist(
+                                    positions,
+                                    edges,
+                                    bindings,
+                                    out_positions_bits,
+                                    out_edges_bits,
+                                    conds,
+                                    in_queue,
+                                    queue,
+                                    next_head,
+                                    next_count,
+                                    rem_pops - 1u64
+                                )
+                            }
                         }
                     }
                 }
+        }
+    }
+}
+
+/// 1:1 port of `QueryFlow::predecessors_with_incoming` (including the
+/// predicate-free fast path and O(1) `in_queue` tracking).
+public machine predecessors_backward(
+    positions: @[PositionDesc],
+    edges: @[FlowEdgeDesc],
+    bindings: @[EdgeBinding],
+    has_any_predicates: bool,
+    query: u64
+) -> ReachSet {
+    match positions.length > MAX_POSITIONS || edges.length > MAX_EDGES || query >= positions.length {
+        true -> ReachSet { positions: 0u64, edges: 0u64 },
+        _ -> {
+            mutable out_pos: [u64; 1];
+            mutable out_edges: [u64; 1];
+            mutable conds: [BoolConds; 32];
+            mutable in_queue: [bool; 32];
+            mutable queue: [u64; 32];
+            match predecessors_backward_slices(
+                    positions,
+                    edges,
+                    bindings,
+                    has_any_predicates,
+                    query,
+                    @mutable out_pos[..],
+                    @mutable out_edges[..],
+                    @mutable conds[..],
+                    @mutable in_queue[..],
+                    @mutable queue[..]
+                ) {
+                true -> ReachSet { positions: out_pos[0u64], edges: out_edges[0u64] },
+                _ -> ReachSet { positions: 0u64, edges: 0u64 }
+            }
+        }
+    }
+}
+
+/// Unbounded slice-backed `Reachability::compatible_frontier` over caller-owned
+/// multi-word position and edge bitsets. Fails closed (`false`) on undersized
+/// slices, out-of-range edge endpoints, stray edge bits at or beyond
+/// `edges.length`, or incompatible edge/position sets.
+public machine compatible_frontier_slices(
+    edges: @[FlowEdgeDesc],
+    pos_count: u64,
+    cur_pos_bits: @[u64],
+    cur_edge_bits: @[u64],
+    prev_pos_bits: @[u64],
+    prev_edge_bits: @[u64],
+    out_frontier_bits: @mutable [u64]
+) -> bool {
+    let pos_words: u64 = bitset_words_needed(pos_count);
+    let edge_words: u64 = bitset_words_needed(edges.length);
+    let bad_dims: bool = cur_pos_bits.length < pos_words || prev_pos_bits.length < pos_words || out_frontier_bits.length < pos_words || cur_edge_bits.length < edge_words
+        || prev_edge_bits.length < edge_words;
+    match bad_dims || !edges_endpoints_valid(edges, pos_count, 0u64) {
+        true -> false,
+        _ -> {
+            let stray: bool = has_stray_bits(cur_edge_bits, edges.length, 0u64) || has_stray_bits(prev_edge_bits, edges.length, 0u64);
+            match stray || !edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, 0u64) {
+                true -> false,
+                _ -> {
+                    clear_u64_prefix(out_frontier_bits, pos_words, 0u64);
+                    collect_frontier(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, out_frontier_bits, 0u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine edges_endpoints_valid(
+        edges: @[FlowEdgeDesc],
+        pos_count: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                let e: FlowEdgeDesc = edges[idx];
+                match e.src < pos_count && e.dst < pos_count {
+                    true -> edges_endpoints_valid(edges, pos_count, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine has_stray_bits(
+        words: @[u64],
+        valid_count: u64,
+        word_idx: u64
+    ) -> bool
+        requires word_idx <= words.length
+        terminates by words.length - word_idx
+    {
+        transition word_idx < words.length {
+            false -> false,
+            true -> {
+                let full_words: u64 = valid_count / 64u64;
+                let rem_bits: u64 = valid_count % 64u64;
+                let invalid_mask: u64 = match word_idx < full_words {
+                    true -> 0u64,
+                    _ ->
+                        match word_idx == full_words && rem_bits > 0u64 {
+                            true -> 0xFFFF_FFFF_FFFF_FFFFu64 ^ ((1u64 << rem_bits) - 1u64),
+                            _ -> 0xFFFF_FFFF_FFFF_FFFFu64
+                        }
+                };
+                match (words[word_idx] & invalid_mask) != 0u64 {
+                    true -> true,
+                    _ -> has_stray_bits(words, valid_count, word_idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine edges_compatible(
+        edges: @[FlowEdgeDesc],
+        cur_pos_bits: @[u64],
+        cur_edge_bits: @[u64],
+        prev_pos_bits: @[u64],
+        prev_edge_bits: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> true,
+            true -> {
+                let e: FlowEdgeDesc = edges[idx];
+                let cur_has_e: bool = bitset_test(cur_edge_bits, idx);
+                let prev_has_e: bool = bitset_test(prev_edge_bits, idx);
+                let cur_has_t: bool = bitset_test(cur_pos_bits, e.dst);
+                let prev_has_t: bool = bitset_test(prev_pos_bits, e.dst);
+                match (cur_has_e && prev_has_t && !prev_has_e) || (prev_has_e && cur_has_t && !cur_has_e) {
+                    true -> false,
+                    _ -> edges_compatible(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, prev_edge_bits, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine collect_frontier(
+        edges: @[FlowEdgeDesc],
+        cur_pos_bits: @[u64],
+        cur_edge_bits: @[u64],
+        prev_pos_bits: @[u64],
+        out_frontier_bits: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= edges.length
+        terminates by edges.length - idx
+    {
+        transition idx < edges.length {
+            false -> {},
+            true -> {
+                let e: FlowEdgeDesc = edges[idx];
+                let is_frontier: bool = bitset_test(prev_pos_bits, e.src) && bitset_test(cur_pos_bits, e.src) && bitset_test(cur_edge_bits, idx)
+                    && !bitset_test(prev_pos_bits, e.dst);
+                match is_frontier {
+                    true -> {
+                        _ = bitset_set(out_frontier_bits, e.src);
+                    },
+                    _ -> {}
+                };
+                collect_frontier(edges, cur_pos_bits, cur_edge_bits, prev_pos_bits, out_frontier_bits, idx + 1u64)
             }
         }
     }
@@ -579,95 +845,17 @@ public machine compatible_frontier(
     current: ReachSet,
     previous: ReachSet
 ) -> FrontierResult {
-    match edges.length > MAX_EDGES || !edges_endpoints_valid(edges, 0u64) {
+    match edges.length > MAX_EDGES {
         true -> FrontierResult { compatible: false, frontier: 0u64 },
         _ -> {
-            let valid_edge_mask: u64 = match edges.length < 64u64 {
-                true -> (1u64 << edges.length) - 1u64,
-                _ -> 0xFFFF_FFFF_FFFF_FFFFu64
-            };
-            let invalid_edge_mask: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 ^ valid_edge_mask;
-            let stray_bits: bool = (current.edges & invalid_edge_mask) != 0u64 || (previous.edges & invalid_edge_mask) != 0u64;
-            match stray_bits || !edges_compatible(edges, current, previous, 0u64) {
-                true -> FrontierResult { compatible: false, frontier: 0u64 },
-                _ -> FrontierResult {
-                        compatible: true,
-                        frontier: collect_frontier(edges, current, previous, 0u64, 0u64)
-                    }
-            }
-        }
-    }
-
-    machine edges_endpoints_valid(
-        edges: @[FlowEdgeDesc],
-        idx: u64
-    ) -> bool
-        requires idx <= edges.length
-        terminates by edges.length - idx
-    {
-        transition idx < edges.length {
-            false -> true,
-            true -> {
-                let e: FlowEdgeDesc = edges[idx];
-                match e.src < 64u64 && e.dst < 64u64 {
-                    true -> edges_endpoints_valid(edges, idx + 1u64),
-                    _ -> false
-                }
-            }
-        }
-    }
-
-    machine edges_compatible(
-        edges: @[FlowEdgeDesc],
-        current: ReachSet,
-        previous: ReachSet,
-        idx: u64
-    ) -> bool
-        requires idx <= edges.length
-        terminates by edges.length - idx
-    {
-        transition idx < edges.length {
-            false -> true,
-            true -> {
-                let e: FlowEdgeDesc = edges[idx];
-                let ebit: u64 = bit_u64(idx);
-                let tbit: u64 = bit_u64(e.dst);
-                let cur_has_e: bool = (current.edges & ebit) != 0u64;
-                let prev_has_e: bool = (previous.edges & ebit) != 0u64;
-                let cur_has_t: bool = (current.positions & tbit) != 0u64;
-                let prev_has_t: bool = (previous.positions & tbit) != 0u64;
-                match (cur_has_e && prev_has_t && !prev_has_e) || (prev_has_e && cur_has_t && !cur_has_e) {
-                    true -> false,
-                    _ -> edges_compatible(edges, current, previous, idx + 1u64)
-                }
-            }
-        }
-    }
-
-    machine collect_frontier(
-        edges: @[FlowEdgeDesc],
-        current: ReachSet,
-        previous: ReachSet,
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires idx <= edges.length
-        terminates by edges.length - idx
-    {
-        transition idx < edges.length {
-            false -> acc,
-            true -> {
-                let e: FlowEdgeDesc = edges[idx];
-                let ebit: u64 = bit_u64(idx);
-                let sbit: u64 = bit_u64(e.src);
-                let tbit: u64 = bit_u64(e.dst);
-                let is_frontier: bool = (previous.positions & sbit) != 0u64 && (current.positions & sbit) != 0u64 && (current.edges & ebit) != 0u64
-                    && (previous.positions & tbit) == 0u64;
-                let next_acc: u64 = match is_frontier {
-                    true -> acc | sbit,
-                    _ -> acc
-                };
-                collect_frontier(edges, current, previous, idx + 1u64, next_acc)
+            let cur_pos: [u64; 1] = [current.positions];
+            let cur_edges: [u64; 1] = [current.edges];
+            let prev_pos: [u64; 1] = [previous.positions];
+            let prev_edges: [u64; 1] = [previous.edges];
+            mutable out_frontier: [u64; 1];
+            match compatible_frontier_slices(edges, 64u64, @cur_pos[..], @cur_edges[..], @prev_pos[..], @prev_edges[..], @mutable out_frontier[..]) {
+                true -> FrontierResult { compatible: true, frontier: out_frontier[0u64] },
+                _ -> FrontierResult { compatible: false, frontier: 0u64 }
             }
         }
     }
