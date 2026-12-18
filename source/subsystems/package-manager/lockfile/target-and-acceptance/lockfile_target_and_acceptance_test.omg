@@ -853,3 +853,273 @@ public machine test_wired_target_and_acceptance_entrypoints()
     assert_true(|ep|::target_and_acceptance_row_initial_requires_decision(|oa|::ROW_KIND_CAPABILITY) == 1u64);
     assert_true(|ep|::target_and_acceptance_row_initial_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
 }
+
+machine fill_unsorted_rows_loop(
+    rows: @mutable [|oa|::AcceptanceRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            let kind: u64 = (count - 1u64 - idx) % 4u64;
+            let key_id: u64 = (count - idx) * 10u64;
+            rows[idx] = |oa|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: idx + 1u64 };
+            fill_unsorted_rows_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+machine verify_rows_sorted_loop(
+    rows: @[|oa|::AcceptanceRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> true,
+        false -> {
+            transition (idx == 0u64) {
+                true -> verify_rows_sorted_loop(rows, count, 1u64),
+                false -> {
+                    let prev: |oa|::AcceptanceRow = rows[idx - 1u64];
+                    let cur: |oa|::AcceptanceRow = rows[idx];
+                    let ok: bool = prev.kind < cur.kind || (prev.kind == cur.kind && prev.key_id <= cur.key_id);
+                    transition (ok) {
+                        true -> verify_rows_sorted_loop(rows, count, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_native_bindings_loop(
+    nbs: @mutable [|oa|::NativeBindingRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= nbs.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            nbs[idx] = |oa|::NativeBindingRow {
+                target_name_id: 7u64,
+                supplier_package_id: 100u64,
+                eval_valid: 1u64
+            };
+            fill_native_bindings_loop(nbs, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_project_acceptance_rows_in_slice_40_rows()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+{
+    mutable rows: [|oa|::AcceptanceRow; 40];
+    fill_unsorted_rows_loop(@mutable rows[..], 40u64, 0u64);
+
+    let proj: |oa|::AcceptanceProjectSummary = |ep|::target_and_acceptance_project_acceptance_rows_in_slice(@mutable rows[..], 40u64);
+    assert_true(proj.status == |oa|::LOCK_OK);
+    assert_true(proj.row_count == 40u64);
+    assert_true(proj.sort_runs == 1u64);
+    // 10 rows of each kind (0..=3); kinds 1 (CAPABILITY) and 3 (RUNTIME_CONSENT) -> 20 consents
+    assert_true(proj.runtime_consent_count == 20u64);
+    assert_true(verify_rows_sorted_loop(@rows[..], 40u64, 0u64));
+
+    // Validate 24 native bindings beyond legacy 16-item cap
+    mutable nbs: [|oa|::NativeBindingRow; 24];
+    fill_native_bindings_loop(@mutable nbs[..], 24u64, 0u64);
+    let occ: |oa|::PolicyOccurrenceInfo = |oa|::PolicyOccurrenceInfo {
+        acceptance_package_id: 100u64,
+        acceptance_target_id: 7u64,
+        context_purpose: |oa|::PURPOSE_PRODUCT,
+        context_target_id: 7u64,
+        has_build_exec_profile: 0u64,
+        build_exec_profile_id: 0u64,
+        native_binding_offset: 0u64,
+        native_binding_count: 24u64,
+        semantic_binding_offset: 0u64,
+        semantic_binding_count: 0u64
+    };
+    assert_true(|ep|::target_and_acceptance_validate_policy_occurrence_in_slice(occ, @nbs[..]) == |oa|::LOCK_OK);
+}
+
+machine fill_lock_target_40_loop(
+    cats: @mutable [|ltv|::CatalogInputRow],
+    roster: @mutable [|ltv|::RosterSlot],
+    occs: @mutable [|oa|::PolicyOccurrenceInfo],
+    sbs: @mutable [u64],
+    pkgs: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64
+        && count <= cats.length
+        && count <= roster.length
+        && count <= occs.length
+        && count <= sbs.length
+        && count <= pkgs.length
+        && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            let pkg_id: u64 = 1000u64 + idx;
+            let rev_pkg_id: u64 = 1000u64 + (count - 1u64 - idx);
+            cats[idx] = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
+            roster[idx] = |ltv|::RosterSlot { package_identity: pkg_id, purpose: |oa|::PURPOSE_PRODUCT };
+            occs[idx] = |oa|::PolicyOccurrenceInfo {
+                acceptance_package_id: pkg_id,
+                acceptance_target_id: 42u64,
+                context_purpose: |oa|::PURPOSE_PRODUCT,
+                context_target_id: 42u64,
+                has_build_exec_profile: 0u64,
+                build_exec_profile_id: 0u64,
+                native_binding_offset: 0u64,
+                native_binding_count: 0u64,
+                semantic_binding_offset: idx,
+                semantic_binding_count: 1u64
+            };
+            sbs[idx] = pkg_id;
+            // Deliberately descending to exercise heapsort before O(log P) binary search
+            pkgs[idx] = rev_pkg_id;
+            fill_lock_target_40_loop(cats, roster, occs, sbs, pkgs, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_validate_lock_target_with_scratch_40_items()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+{
+    mutable cats: [|ltv|::CatalogInputRow; 40];
+    mutable roster: [|ltv|::RosterSlot; 40];
+    mutable occs: [|oa|::PolicyOccurrenceInfo; 40];
+    mutable nbs: [|oa|::NativeBindingRow; 1];
+    nbs[0u64] = empty_nb();
+    mutable sbs: [u64; 40];
+    mutable pkgs: [u64; 40];
+    mutable scratch: [u64; 40];
+    fill_lock_target_40_loop(@mutable cats[..], @mutable roster[..], @mutable occs[..], @mutable sbs[..], @mutable pkgs[..], 40u64, 0u64);
+
+    let ok_res: |ltv|::LockTargetValidationResult = |ep|::target_and_acceptance_validate_lock_target_with_scratch(
+        @cats[..],
+        40u64,
+        @roster[..],
+        40u64,
+        @occs[..],
+        40u64,
+        @nbs[..],
+        @sbs[..],
+        @pkgs[..],
+        40u64,
+        42u64,
+        9001u64,
+        9001u64,
+        @mutable scratch[..]
+    );
+    assert_true(ok_res.status == |oa|::LOCK_OK);
+    assert_true(ok_res.identity_index_builds == 1u64);
+    assert_true(ok_res.binding_binary_searches == 40u64);
+
+    // Undersized scratch fails closed with ERR_COUNT_LIMIT_EXCEEDED
+    let cap_res: |ltv|::LockTargetValidationResult = |ep|::target_and_acceptance_validate_lock_target_with_scratch(
+        @cats[..],
+        40u64,
+        @roster[..],
+        40u64,
+        @occs[..],
+        40u64,
+        @nbs[..],
+        @sbs[..],
+        @pkgs[..],
+        40u64,
+        42u64,
+        9001u64,
+        9001u64,
+        @mutable scratch[0u64..39u64]
+    );
+    assert_true(cap_res.status == |oa|::ERR_COUNT_LIMIT_EXCEEDED);
+
+    // Absent semantic binding fails closed with ERR_SOURCE_COVERAGE
+    sbs[27u64] = 999999u64;
+    let miss_res: |ltv|::LockTargetValidationResult = |ep|::target_and_acceptance_validate_lock_target_with_scratch(
+        @cats[..],
+        40u64,
+        @roster[..],
+        40u64,
+        @occs[..],
+        40u64,
+        @nbs[..],
+        @sbs[..],
+        @pkgs[..],
+        40u64,
+        42u64,
+        9001u64,
+        9001u64,
+        @mutable scratch[..]
+    );
+    assert_true(miss_res.status == |oa|::ERR_SOURCE_COVERAGE);
+}
+
+machine fill_sorted_targets_loop(
+    targets: @mutable [|ltv|::LockTargetSummary],
+    count: u64,
+    idx: u64
+)
+    requires count <= 100u64 && count <= targets.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            targets[idx] = |ltv|::LockTargetSummary {
+                target_identity: (idx + 1u64) * 100u64,
+                source_graph_hash: 555u64,
+                pkg_count: 2u64,
+                dep_request_count: 3u64,
+                authored_request_sum: 1u64,
+                decision_count: 1u64,
+                target_valid: 1u64
+            };
+            fill_sorted_targets_loop(targets, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_validate_and_lookup_package_lock_in_slice_40_targets()
+    satisfies LockfileTargetAndAcceptanceTests::run
+    crashes? Trap
+{
+    mutable targets: [|ltv|::LockTargetSummary; 40];
+    fill_sorted_targets_loop(@mutable targets[..], 40u64, 0u64);
+
+    let limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {
+        maximum_targets: 64u64,
+        maximum_packages: 1000u64,
+        maximum_dependency_requests: 1000u64,
+        maximum_decisions: 1000u64
+    };
+    let val: |ltv|::PackageLockValidationResult = |ep|::target_and_acceptance_validate_package_lock_in_slice(@targets[..], 40u64, limits);
+    assert_true(val.status == |oa|::LOCK_OK);
+    assert_true(val.same_graph_checks == 39u64);
+    assert_true(val.total_packages == 80u64);
+    assert_true(val.total_requests == 160u64);
+    assert_true(val.total_decisions == 40u64);
+
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 100u64) == 0u64);
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2400u64) == 23u64);
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 4000u64) == 39u64);
+    assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 40u64, 2450u64) == |ltv|::LOCK_TARGET_NOT_FOUND);
+}
