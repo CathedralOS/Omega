@@ -453,6 +453,42 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
     require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
 }
 
+public machine test_sum_parameter_owns_distinct_case_evidence()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.closed = true;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        storage: 3,
+        first: 5,
+        count: 2,
+        case_count: 2,
+        selected_case: 7,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.excluded = 2;
+    locals.slots[1] = |homes|::Place { block: 11, .. };
+    mutable formal: |inputs|::Input = |inputs|::Input {
+        place: 2,
+        storage: 3,
+        access: |tags|::ACCESS_OWNED,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    require_true(|homes|::block_parameter(@mutable locals, 11, 0, @mutable formal));
+    require_true(|homes|::live_sum(@locals, 2) && |homes|::active_case(@locals, 2) == 0);
+    require_true(locals.slots[1].first == 5 && locals.slots[1].first_case == 2);
+    |homes|::refine_cases(@mutable locals, 2, 9, true);
+    require_true(locals.excluded == 6 && locals.case_count == 4);
+}
+
 public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

@@ -623,6 +623,7 @@ machine borrowed_parameter(
 machine record_layout(
     locals: @Locals,
     storage: u64,
+    block: bool,
     remaining: u64
 ) -> Place
     terminates by remaining
@@ -631,7 +632,8 @@ machine record_layout(
         remaining == 0 || remaining > locals.slots.length -> Place { .. },
         _ -> {
             let prior: Place = locals.slots[remaining - 1];
-            transition prior.storage == storage && !prior.byte_view && prior.count != 0 && prior.case_count == 0 && prior.extent == 0 {
+            transition prior.storage == storage && !prior.byte_view && ((prior.count != 0 && (block || prior.case_count == 0) && prior.extent == 0)
+                    || (block && prior.element.tag != 0 && prior.extent != 0)) {
                 true ->
                     Place {
                         storage: storage,
@@ -640,10 +642,14 @@ machine record_layout(
                         referent: prior.referent,
                         access: prior.access,
                         first: prior.first,
+                        extent: prior.extent,
+                        element: prior.element,
+                        first_case: prior.first_case,
+                        case_count: prior.case_count,
                         count: prior.count,
                         ..
                     },
-                false -> record_layout(locals, storage, remaining - 1)
+                false -> record_layout(locals, storage, block, remaining - 1)
             }
         }
     }
@@ -667,7 +673,7 @@ machine read_places(
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let kind: |places|::StructuralPlaceWire = decoded.value;
-            mutable place: Place = record_layout(locals, kind.id_b, index);
+            mutable place: Place = record_layout(locals, kind.id_b, false, index);
             place.producer = kind.id_a;
             pos.offset = reader.offset;
             transition {
@@ -1384,17 +1390,47 @@ public machine block_parameter(
         parameter.access != |tags|::ACCESS_OWNED || parameter.storage == 0 -> false,
         _ -> {
             let declaration: Place = locals.slots[id - 1];
-            let row: Place = record_layout(locals, parameter.storage, locals.count);
+            mutable row: Place = record_layout(locals, parameter.storage, true, locals.count);
+            let start: u64 = locals.case_count;
             transition {
                 declaration.block != block || declaration.position as u64 != position || declaration.live -> false,
-                row.count == 0 || row.multiplicity != parameter.multiplicity -> false,
+                (row.count == 0 && row.element.tag == 0) || row.multiplicity != parameter.multiplicity -> false,
+                !copy_cases(locals, row.first_case, row.case_count) -> false,
                 _ -> {
+                    row.first_case = match row.case_count == 0 {
+                        true -> 0,
+                        false -> start
+                    };
+                    row.block = block;
+                    parameter.array_extent = row.extent;
                     parameter.place = id;
                     parameter.count = row.count;
                     locals.slots[id - 1] = row;
                     activate(locals, id, row);
-                    true
+                    row.case_count == 0 || bind_sum(locals, id)
                 }
+            }
+        }
+    }
+
+    // A block parameter reuses the declared scalar layout but has its
+    // own runtime tag. No incoming place can select its active case.
+    machine copy_cases(
+        locals: @mutable Locals,
+        source: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        let next: u64 = locals.case_count;
+        transition {
+            remaining == 0 -> true,
+            next >= locals.cases.length || source >= next || remaining > next - source -> false,
+            _ -> {
+                locals.cases[next] = locals.cases[source];
+                locals.cases[next].bit = 1u64 <<% next;
+                locals.case_count = next + 1;
+                copy_cases(locals, source + 1, remaining - 1)
             }
         }
     }
