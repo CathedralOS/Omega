@@ -8,9 +8,84 @@ public machine joins_propagate_edge_view_root(
     |inf|::propagate_edge_view_root(source_root, edge_exact)
 }
 
+public machine joins_collect_dominating_rows_intrusive_csr(
+    used_block: u32,
+    used_position: u32,
+    block_count: u64,
+    idom: @[u32],
+    block_entry_head: @[u32],
+    block_entry_nodes: @[|inf|::BlockEntryRowNode],
+    node_count: u64,
+    block_row_offsets: @[u32],
+    block_row_entries: @[|inf|::BlockOpRowU32],
+    edge_target_row_offsets: @[u32],
+    edge_target_row_entries: @[u32],
+    out_rows: @mutable [u32]
+) -> |inf|::DominanceCollectResult
+    ensures result.count <= out_rows.length
+{
+    |inf|::collect_dominating_rows_intrusive_csr(
+        used_block,
+        used_position,
+        block_count,
+        idom,
+        block_entry_head,
+        block_entry_nodes,
+        node_count,
+        block_row_offsets,
+        block_row_entries,
+        edge_target_row_offsets,
+        edge_target_row_entries,
+        out_rows
+    )
+}
+
 public machine joins_dom_dominates(
     a: |sc|::DomInterval,
     b: |sc|::DomInterval
 ) -> bool {
     |sc|::dom_dominates(a, b)
+}
+
+public machine joins_in_scope_into(
+    places: @[|sc|::PlaceRootInfo],
+    values: @[|sc|::ValueRowInfo],
+    doms: @[|sc|::DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    nodes: @[|sc|::PropNode],
+    children: @[u64],
+    root_node: u64,
+    stack: @mutable [u64]
+) -> bool {
+    |sc|::in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, stack)
+}
+
+public machine joins_normalize_connective_into(
+    nodes: @[|sc|::PropNode],
+    children: @[u64],
+    parts: @[u64],
+    conjunction: bool,
+    flat_out: @mutable [u64],
+    stack: @mutable [u64]
+) -> |sc|::ConnectiveResult
+    ensures result.child_count <= flat_out.length
+{
+    |sc|::normalize_connective_into(nodes, children, parts, conjunction, flat_out, stack)
+}
+
+public machine joins_factor_joined_predicate_into(
+    nodes: @[|sc|::PropNode],
+    children: @[u64],
+    arrivals: @[u64],
+    arms_out: @mutable [u64],
+    common_out: @mutable [u64],
+    stack: @mutable [u64],
+    leaves: @mutable [u64]
+) -> |sc|::JoinedPredicateResult
+    ensures result.arm_count <= arms_out.length
+    ensures result.common_count <= common_out.length
+{
+    |sc|::factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, stack, leaves)
 }
