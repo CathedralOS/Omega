@@ -863,10 +863,10 @@ public machine validate_callable_catalog_and_envelopes(
                                         match !b.has_declaration {
                                             true -> ERR_UNCHECKED_BOUNDARY,
                                             false ->
-                                                match row.invocations_start > inv_pool.length || row.invocations_len > inv_pool.length - row.invocations_start
-                                                        || b.sync_entries_start > sync_pool.length || b.sync_entries_len > sync_pool.length - b.sync_entries_start {
-                                                    true -> ERR_ENVELOPE_DIFFERS,
-                                                    false -> {
+                                                match row.invocations_start <= inv_pool.length && row.invocations_len <= inv_pool.length - row.invocations_start
+                                                        && b.sync_entries_start <= sync_pool.length && b.sync_entries_len <= sync_pool.length - b.sync_entries_start {
+                                                    false -> ERR_ENVELOPE_DIFFERS,
+                                                    true -> {
                                                         let entries_ok: bool = service_entries_match(
                                                             inv_pool,
                                                             row.invocations_start,
@@ -1026,43 +1026,37 @@ public machine validate_body_decl_contract_disjointness(
         machine sift_down_u64(
             arr: @mutable [u64],
             heap_len: u64,
-            root: u64,
-            fuel: u64
+            root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by fuel
+            terminates by heap_len - root
         {
-            transition fuel > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_len - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let rem_m1: u64 = (heap_len - root) - 1u64;
-                    match root < rem_m1 {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail: u64 = rem_m1 - root;
-                            let left: u64 = heap_len - tail;
-                            let best: u64 = match tail > 1u64 {
-                                true -> {
-                                    let right: u64 = heap_len - (tail - 1u64);
-                                    match arr[left] < arr[right] {
-                                        true -> right,
-                                        false -> left
-                                    }
-                                },
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            match arr[left] < arr[right] {
+                                true -> right,
                                 false -> left
-                            };
-                            match arr[root] < arr[best] {
-                                false -> {},
-                                true -> {
-                                    let tmp: u64 = arr[root];
-                                    arr[root] = arr[best];
-                                    arr[best] = tmp;
-                                    sift_down_u64(arr, heap_len, best, fuel - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
+                        true -> {
+                            let tmp: u64 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_u64(arr, heap_len, best)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -1078,7 +1072,7 @@ public machine validate_body_decl_contract_disjointness(
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_u64(arr, count, root, 64u64);
+                    sift_down_u64(arr, count, root);
                     heapify_u64(arr, count, root)
                 }
             }
@@ -1098,7 +1092,7 @@ public machine validate_body_decl_contract_disjointness(
                     let tmp: u64 = arr[0u64];
                     arr[0u64] = arr[last];
                     arr[last] = tmp;
-                    sift_down_u64(arr, last, 0u64, 64u64);
+                    sift_down_u64(arr, last, 0u64);
                     extract_u64(arr, last)
                 }
             }

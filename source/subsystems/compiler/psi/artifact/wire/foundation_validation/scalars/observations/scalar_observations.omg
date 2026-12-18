@@ -563,10 +563,10 @@ public machine validate_observation_terms_into(
                                                                                                         || n.resolved_read_scalar_type_id == 0u32 {
                                                                                                     true -> ERR_STRUCTURAL_READ_CARRIER,
                                                                                                     false ->
-                                                                                                        match n.child_start > children.length
-                                                                                                                || n.child_len > children.length - n.child_start {
-                                                                                                            true -> ERR_WORKSTACK_OVERFLOW,
-                                                                                                            false -> {
+                                                                                                        match n.child_start <= children.length
+                                                                                                                && n.child_len <= children.length - n.child_start {
+                                                                                                            false -> ERR_WORKSTACK_OVERFLOW,
+                                                                                                            true -> {
                                                                                                                 let pushed: u64 = push_children(
                                                                                                                     children,
                                                                                                                     n.child_start,
@@ -606,9 +606,9 @@ public machine validate_observation_terms_into(
                                                                                             ) {
                                                                                             true -> ERR_SELECTOR_VALUE,
                                                                                             false ->
-                                                                                                match n.child_start > children.length || n.child_len > children.length - n.child_start {
-                                                                                                    true -> ERR_WORKSTACK_OVERFLOW,
-                                                                                                    false -> {
+                                                                                                match n.child_start <= children.length && n.child_len <= children.length - n.child_start {
+                                                                                                    false -> ERR_WORKSTACK_OVERFLOW,
+                                                                                                    true -> {
                                                                                                         let pushed: u64 = push_children(
                                                                                                             children,
                                                                                                             n.child_start,

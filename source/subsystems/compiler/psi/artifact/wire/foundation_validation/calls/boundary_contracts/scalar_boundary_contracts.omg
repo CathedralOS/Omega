@@ -338,9 +338,9 @@ public machine validate_arguments(
                                             true -> ERR_ABSENT_QUAL_SET,
                                             false -> {
                                                 let row: QualSetRow = sets[s_idx];
-                                                match row.dom_start > pool.length || row.dom_count > pool.length - row.dom_start {
-                                                    true -> ERR_INVALID_SPAN,
-                                                    false ->
+                                                match row.dom_start <= pool.length && row.dom_count <= pool.length - row.dom_start {
+                                                    false -> ERR_INVALID_SPAN,
+                                                    true ->
                                                         match !pool_contains(pool, row.dom_start, row.dom_count, req.domain_id, 0u64) {
                                                             true -> ERR_ARG_LACKS_DOMAIN,
                                                             false -> walk(reqs, arguments, values, sets, pool, idx + 1u64)
@@ -433,9 +433,9 @@ public machine validate_provider(
                             true -> ERR_ABSENT_QUAL_SET,
                             false -> {
                                 let row: QualSetRow = sets[s_idx];
-                                let r: u32 = match row.dom_start > pool.length || row.dom_count > pool.length - row.dom_start {
-                                    true -> ERR_INVALID_SPAN,
-                                    false ->
+                                let r: u32 = match row.dom_start <= pool.length && row.dom_count <= pool.length - row.dom_start {
+                                    false -> ERR_INVALID_SPAN,
+                                    true ->
                                         match row.dom_count == 0u64 {
                                             true -> ERR_OK,
                                             false ->

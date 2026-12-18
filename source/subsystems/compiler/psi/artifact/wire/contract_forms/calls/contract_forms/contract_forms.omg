@@ -270,43 +270,37 @@ public machine canonicalize_clauses(
         machine sift_down_clauses(
             arr: @mutable [ClauseSpec],
             heap_len: u64,
-            root: u64,
-            fuel: u64
+            root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by fuel
+            terminates by heap_len - root
         {
-            transition fuel > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_len - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let rem_m1: u64 = (heap_len - root) - 1u64;
-                    match root < rem_m1 {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail: u64 = rem_m1 - root;
-                            let left: u64 = heap_len - tail;
-                            let best: u64 = match tail > 1u64 {
-                                true -> {
-                                    let right: u64 = heap_len - (tail - 1u64);
-                                    match arr[left].order_key < arr[right].order_key {
-                                        true -> right,
-                                        false -> left
-                                    }
-                                },
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            match arr[left].order_key < arr[right].order_key {
+                                true -> right,
                                 false -> left
-                            };
-                            match arr[root].order_key < arr[best].order_key {
-                                false -> {},
-                                true -> {
-                                    let tmp: ClauseSpec = arr[root];
-                                    arr[root] = arr[best];
-                                    arr[best] = tmp;
-                                    sift_down_clauses(arr, heap_len, best, fuel - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_len - best < heap_len - root && arr[root].order_key < arr[best].order_key {
+                        true -> {
+                            let tmp: ClauseSpec = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_clauses(arr, heap_len, best)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -322,7 +316,7 @@ public machine canonicalize_clauses(
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_clauses(arr, count, root, 64u64);
+                    sift_down_clauses(arr, count, root);
                     heapify_clauses(arr, count, root)
                 }
             }
@@ -342,7 +336,7 @@ public machine canonicalize_clauses(
                     let tmp: ClauseSpec = arr[0u64];
                     arr[0u64] = arr[last];
                     arr[last] = tmp;
-                    sift_down_clauses(arr, last, 0u64, 64u64);
+                    sift_down_clauses(arr, last, 0u64);
                     extract_clauses(arr, last)
                 }
             }
@@ -648,43 +642,37 @@ public machine canonicalize_routes(
         machine sift_down_alts(
             arr: @mutable [RouteAltSpec],
             heap_len: u64,
-            root: u64,
-            fuel: u64
+            root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by fuel
+            terminates by heap_len - root
         {
-            transition fuel > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_len - root;
+            transition tail_count > root + 1u64 {
                 true -> {
-                    let rem_m1: u64 = (heap_len - root) - 1u64;
-                    match root < rem_m1 {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - rem_after_left;
+                    let best: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail: u64 = rem_m1 - root;
-                            let left: u64 = heap_len - tail;
-                            let best: u64 = match tail > 1u64 {
-                                true -> {
-                                    let right: u64 = heap_len - (tail - 1u64);
-                                    match route_alt_lt(arr[left], arr[right]) {
-                                        true -> right,
-                                        false -> left
-                                    }
-                                },
+                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            match route_alt_lt(arr[left], arr[right]) {
+                                true -> right,
                                 false -> left
-                            };
-                            match route_alt_lt(arr[root], arr[best]) {
-                                false -> {},
-                                true -> {
-                                    let tmp: RouteAltSpec = arr[root];
-                                    arr[root] = arr[best];
-                                    arr[best] = tmp;
-                                    sift_down_alts(arr, heap_len, best, fuel - 1u64)
-                                }
                             }
-                        }
+                        },
+                        false -> left
+                    };
+                    match best > root && heap_len - best < heap_len - root && route_alt_lt(arr[root], arr[best]) {
+                        true -> {
+                            let tmp: RouteAltSpec = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_alts(arr, heap_len, best)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -700,7 +688,7 @@ public machine canonicalize_routes(
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_alts(arr, count, root, 64u64);
+                    sift_down_alts(arr, count, root);
                     heapify_alts(arr, count, root)
                 }
             }
@@ -720,7 +708,7 @@ public machine canonicalize_routes(
                     let tmp: RouteAltSpec = arr[0u64];
                     arr[0u64] = arr[last];
                     arr[last] = tmp;
-                    sift_down_alts(arr, last, 0u64, 64u64);
+                    sift_down_alts(arr, last, 0u64);
                     extract_alts(arr, last)
                 }
             }
@@ -895,15 +883,15 @@ public machine restate_formal_read(
                                                 lowered_to_structural_read: false
                                             },
                                         false ->
-                                            match storage.prefix_start > prefix_pool.length || storage.prefix_len > prefix_pool.length - storage.prefix_start {
-                                                true ->
+                                            match storage.prefix_start <= prefix_pool.length && storage.prefix_len <= prefix_pool.length - storage.prefix_start {
+                                                false ->
                                                     RestatePathResult {
                                                         status: ERR_CAPACITY,
                                                         root_place: 0u64,
                                                         path_len: 0u64,
                                                         lowered_to_structural_read: false
                                                     },
-                                                false -> {
+                                                true -> {
                                                     let p_end: u64 = storage.prefix_start + storage.prefix_len;
                                                     let all_static: bool = prefix_all_static(prefix_pool, storage.prefix_start, p_end);
                                                     match is_byte_predicate && !all_static {
@@ -915,15 +903,15 @@ public machine restate_formal_read(
                                                                 lowered_to_structural_read: false
                                                             },
                                                         false ->
-                                                            match storage.prefix_len > out_path.length || path.length > out_path.length - storage.prefix_len {
-                                                                true ->
+                                                            match storage.prefix_len <= out_path.length && path.length <= out_path.length - storage.prefix_len {
+                                                                false ->
                                                                     RestatePathResult {
                                                                         status: ERR_CAPACITY,
                                                                         root_place: 0u64,
                                                                         path_len: 0u64,
                                                                         lowered_to_structural_read: false
                                                                     },
-                                                                false -> {
+                                                                true -> {
                                                                     copy_steps(prefix_pool, storage.prefix_start, p_end, out_path, 0u64);
                                                                     copy_steps(path, 0u64, path.length, out_path, storage.prefix_len);
                                                                     RestatePathResult {
