@@ -155,6 +155,7 @@ machine build(
     Build::select_provider::<|hosted|::HostTarget, |hosted|::WindowsArm64>(builder, windows_arm64);
     Build::select_provider::<|hosted|::HostTarget, |hosted|::MacosX64>(builder, macos_x86_64);
     Build::select_provider::<|hosted|::HostTarget, |hosted|::MacosArm64>(builder, macos_arm64);
+    Build::select_provider::<|hosted|::HostTarget, |hosted|::AlphaBootstrap>(builder, alpha_bootstrap);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry_start);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry_start);
