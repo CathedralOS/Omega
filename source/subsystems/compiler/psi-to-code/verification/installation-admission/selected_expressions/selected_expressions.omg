@@ -266,21 +266,64 @@ machine is_pow2_ge2(
     v >= 2 && ((v & (v - 1)) == 0)
 }
 
-machine trailing_zeros_loop(
-    v: u64,
-    bit: u64
+machine trailing_zeros_clamped63(
+    v: u64
 ) -> u64
-    requires bit <= 63
     ensures result <= 63
-    terminates by 63 - bit
 {
-    transition bit < 63 {
-        true ->
-            match (v & 1) == 1 {
-                true -> bit,
-                _ -> trailing_zeros_loop(v >> 1, bit + 1)
-            },
-        _ -> 63
+    match (v & 0x7fffffffffffffffu64) == 0u64 {
+        true -> 63u64,
+        false -> {
+            let z32: bool = (v & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> v >> 32u64,
+                false -> v
+            };
+            let b1: u64 = match z32 {
+                true -> 32u64,
+                false -> 0u64
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u64 = match z16 {
+                true -> b1 + 16u64,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u64 = match z8 {
+                true -> b2 + 8u64,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u64 = match z4 {
+                true -> b3 + 4u64,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u64 = match z2 {
+                true -> b4 + 2u64,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u64,
+                false -> b5
+            }
+        }
     }
 }
 
@@ -439,7 +482,7 @@ machine expr_binary_inner_slice(
                                                                     match op == BIN_MUL && rnode.kind == WORD_CONSTANT && is_pow2_ge2(rnode.imm_or_id) {
                                                                         true -> {
                                                                             let saved_cnt: u64 = $count;
-                                                                            let shift: u64 = trailing_zeros_loop(rnode.imm_or_id, 0);
+                                                                            let shift: u64 = trailing_zeros_clamped63(rnode.imm_or_id);
                                                                             let sc: ExprRef = expr_constant_slice(nodes, count, shift);
                                                                             match sc.status != EXPR_OK {
                                                                                 true -> sc,

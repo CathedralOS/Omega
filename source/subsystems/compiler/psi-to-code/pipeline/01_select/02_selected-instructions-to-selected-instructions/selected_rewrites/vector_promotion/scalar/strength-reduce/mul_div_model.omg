@@ -76,37 +76,64 @@ public machine is_power_of_two_u64(
     }
 }
 
-machine ctz_loop(
-    v: u64,
-    acc: u8
-) -> u8
-    requires acc <= 64u8
-    terminates by 64u8 - acc
-{
-    transition acc >= 64u8 || (v & 1u64) != 0u64 {
-        true -> acc,
-        false -> ctz_loop(v / 2u64, acc + 1u8)
-    }
-}
-
 public machine trailing_zeros_u64(
     x: u64
-) -> u8 {
+) -> u8
+    ensures result <= 64u8
+{
     transition x == 0u64 {
         true -> 64u8,
-        false -> ctz_loop(x, 0u8)
-    }
-}
-
-machine shr_u64_loop(
-    v: u64,
-    rem: u8
-) -> u64
-    terminates by rem
-{
-    transition rem == 0u8 {
-        true -> v,
-        false -> shr_u64_loop(v / 2u64, rem - 1u8)
+        false -> {
+            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let m1: u64 = match z32 {
+                true -> x >> 32u64,
+                false -> x
+            };
+            let b1: u8 = match z32 {
+                true -> 32u8,
+                false -> 0u8
+            };
+            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let m2: u64 = match z16 {
+                true -> m1 >> 16u64,
+                false -> m1
+            };
+            let b2: u8 = match z16 {
+                true -> b1 + 16u8,
+                false -> b1
+            };
+            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let m3: u64 = match z8 {
+                true -> m2 >> 8u64,
+                false -> m2
+            };
+            let b3: u8 = match z8 {
+                true -> b2 + 8u8,
+                false -> b2
+            };
+            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let m4: u64 = match z4 {
+                true -> m3 >> 4u64,
+                false -> m3
+            };
+            let b4: u8 = match z4 {
+                true -> b3 + 4u8,
+                false -> b3
+            };
+            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let m5: u64 = match z2 {
+                true -> m4 >> 2u64,
+                false -> m4
+            };
+            let b5: u8 = match z2 {
+                true -> b4 + 2u8,
+                false -> b4
+            };
+            match (m5 & 0x1u64) == 0u64 {
+                true -> b5 + 1u8,
+                false -> b5
+            }
+        }
     }
 }
 
@@ -116,7 +143,7 @@ public machine shr_u64(
 ) -> u64 {
     transition shift >= 64u8 {
         true -> 0u64,
-        false -> shr_u64_loop(v, shift)
+        false -> v >>(shift as u64)
     }
 }
 
