@@ -53,6 +53,16 @@ public data UnsafeServiceLookup [copy] {
     atom_kind: u64;
 }
 
+public data CollectEntryOriginsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data CanonicalizeUnsafeIdentitiesResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
@@ -513,6 +523,67 @@ public machine collect_and_sort_entry_origins(
             };
             entry_count
         }
+    }
+}
+
+machine collect_entry_origins_checked_loop(
+    all_origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    scan_index: u64,
+    entry_machine: u64,
+    out_origins: @mutable [StaticReachOriginRow],
+    written_count: u64
+) -> CollectEntryOriginsResult
+    requires origin_count <= all_origins.length
+    requires scan_index <= origin_count
+    requires written_count <= out_origins.length
+    ensures result.count <= out_origins.length
+    terminates by origin_count - scan_index
+{
+    match scan_index < origin_count {
+        false -> CollectEntryOriginsResult { ok: true, count: written_count },
+        true -> {
+            let row: StaticReachOriginRow = all_origins[scan_index];
+            match row.owner_machine == entry_machine {
+                false -> collect_entry_origins_checked_loop(all_origins, origin_count, scan_index + 1u64, entry_machine, out_origins, written_count),
+                true ->
+                    match written_count < out_origins.length {
+                        false -> CollectEntryOriginsResult { ok: false, count: 0u64 },
+                        true -> {
+                            out_origins[written_count] = row;
+                            collect_entry_origins_checked_loop(all_origins, origin_count, scan_index + 1u64, entry_machine, out_origins, written_count + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_and_sort_entry_origins_checked(
+    all_origins: @[StaticReachOriginRow],
+    origin_count: u64,
+    entry_machine: u64,
+    out_origins: @mutable [StaticReachOriginRow]
+) -> CollectEntryOriginsResult
+    requires origin_count <= all_origins.length
+    ensures result.count <= out_origins.length
+{
+    let collected: CollectEntryOriginsResult = collect_entry_origins_checked_loop(all_origins, origin_count, 0u64, entry_machine, out_origins, 0u64);
+    match collected.ok {
+        false -> CollectEntryOriginsResult { ok: false, count: 0u64 },
+        true ->
+            match collected.count <= 1u64 {
+                true -> collected,
+                false -> {
+                    match origins_are_sorted_loop(out_origins, collected.count, 1u64) {
+                        true -> {},
+                        false -> {
+                            sort_origins_heapsort(out_origins, collected.count);
+                        }
+                    };
+                    collected
+                }
+            }
     }
 }
 
@@ -1095,6 +1166,204 @@ public machine canonicalize_unsafe_service_identities(
             };
             dedup_unsafe_identities_keep_last_loop(identities, identity_count, 1u64, 1u64)
         }
+    }
+}
+
+machine unsafe_identity_order_less_than(
+    copy_scratch: @[UnsafeServiceIdentityRow],
+    left_orig: u64,
+    right_orig: u64
+) -> bool {
+    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+        false -> false,
+        true -> {
+            let left_digest: u64 = copy_scratch[left_orig].identity_digest;
+            let right_digest: u64 = copy_scratch[right_orig].identity_digest;
+            match left_digest < right_digest {
+                true -> true,
+                false ->
+                    match left_digest > right_digest {
+                        true -> false,
+                        false -> left_orig < right_orig
+                    }
+            }
+        }
+    }
+}
+
+machine init_unsafe_identity_scratch_loop(
+    identities: @[UnsafeServiceIdentityRow],
+    identity_count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [UnsafeServiceIdentityRow],
+    current_index: u64
+)
+    requires identity_count <= identities.length
+    requires identity_count <= order_scratch.length
+    requires identity_count <= copy_scratch.length
+    requires current_index <= identity_count
+    terminates by identity_count - current_index
+{
+    match current_index < identity_count {
+        false -> {},
+        true -> {
+            order_scratch[current_index] = current_index;
+            copy_scratch[current_index] = identities[current_index];
+            init_unsafe_identity_scratch_loop(identities, identity_count, order_scratch, copy_scratch, current_index + 1u64)
+        }
+    }
+}
+
+machine sift_down_unsafe_identity_order(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[UnsafeServiceIdentityRow],
+    heap_length: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_length <= order_scratch.length
+    requires root_index < heap_length
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 4611686018427387903u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_length && left_child < order_scratch.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_with_left: u64 = match unsafe_identity_order_less_than(copy_scratch, order_scratch[root_index], order_scratch[left_child]) {
+                        true -> left_child,
+                        false -> root_index
+                    };
+                    let largest_index: u64 = match right_child < heap_length && right_child < order_scratch.length {
+                        true ->
+                            match unsafe_identity_order_less_than(copy_scratch, order_scratch[largest_with_left], order_scratch[right_child]) {
+                                true -> right_child,
+                                false -> largest_with_left
+                            },
+                        false -> largest_with_left
+                    };
+                    match largest_index == root_index {
+                        true -> {},
+                        false -> {
+                            let saved_root: u64 = order_scratch[root_index];
+                            order_scratch[root_index] = order_scratch[largest_index];
+                            order_scratch[largest_index] = saved_root;
+                            sift_down_unsafe_identity_order(order_scratch, copy_scratch, heap_length, largest_index, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_unsafe_identity_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[UnsafeServiceIdentityRow],
+    heap_length: u64,
+    next_root: u64
+)
+    requires heap_length <= order_scratch.length
+    requires next_root <= heap_length
+    terminates by next_root
+{
+    match next_root == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = next_root - 1u64;
+            sift_down_unsafe_identity_order(order_scratch, copy_scratch, heap_length, root_index, 64u64);
+            build_unsafe_identity_order_heap(order_scratch, copy_scratch, heap_length, root_index)
+        }
+    }
+}
+
+machine extract_unsafe_identity_order_heap(
+    order_scratch: @mutable [u64],
+    copy_scratch: @[UnsafeServiceIdentityRow],
+    heap_length: u64
+)
+    requires heap_length <= order_scratch.length
+    terminates by heap_length
+{
+    match heap_length <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_length - 1u64;
+            let top_index: u64 = order_scratch[0u64];
+            order_scratch[0u64] = order_scratch[last_index];
+            order_scratch[last_index] = top_index;
+            sift_down_unsafe_identity_order(order_scratch, copy_scratch, last_index, 0u64, 64u64);
+            extract_unsafe_identity_order_heap(order_scratch, copy_scratch, last_index)
+        }
+    }
+}
+
+machine scatter_unsafe_identities_loop(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    identity_count: u64,
+    order_scratch: @[u64],
+    copy_scratch: @[UnsafeServiceIdentityRow],
+    current_index: u64
+) -> bool
+    requires identity_count <= identities.length
+    requires identity_count <= order_scratch.length
+    requires identity_count <= copy_scratch.length
+    requires current_index <= identity_count
+    terminates by identity_count - current_index
+{
+    match current_index < identity_count {
+        false -> true,
+        true -> {
+            let src_index: u64 = order_scratch[current_index];
+            match src_index < identity_count {
+                false -> false,
+                true -> {
+                    identities[current_index] = copy_scratch[src_index];
+                    scatter_unsafe_identities_loop(identities, identity_count, order_scratch, copy_scratch, current_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// O(N) non-decreasing fast-path + O(N log N) stable index-heapsort + last-wins dedup.
+// Fails closed if caller scratch slices are smaller than `identity_count`.
+public machine canonicalize_unsafe_service_identities_with_scratch(
+    identities: @mutable [UnsafeServiceIdentityRow],
+    identity_count: u64,
+    order_scratch: @mutable [u64],
+    copy_scratch: @mutable [UnsafeServiceIdentityRow]
+) -> CanonicalizeUnsafeIdentitiesResult
+    requires identity_count <= identities.length
+    ensures result.count <= identity_count
+{
+    match order_scratch.length < identity_count || copy_scratch.length < identity_count {
+        true -> CanonicalizeUnsafeIdentitiesResult { ok: false, count: 0u64 },
+        false ->
+            match identity_count <= 1u64 {
+                true -> CanonicalizeUnsafeIdentitiesResult { ok: true, count: identity_count },
+                false -> {
+                    let sort_ok: bool = match unsafe_identities_are_sorted_loop(identities, identity_count, 1u64) {
+                        true -> true,
+                        false -> {
+                            init_unsafe_identity_scratch_loop(@identities[..], identity_count, order_scratch, copy_scratch, 0u64);
+                            build_unsafe_identity_order_heap(order_scratch, @copy_scratch[..], identity_count, identity_count / 2u64);
+                            extract_unsafe_identity_order_heap(order_scratch, @copy_scratch[..], identity_count);
+                            scatter_unsafe_identities_loop(identities, identity_count, @order_scratch[..], @copy_scratch[..], 0u64)
+                        }
+                    };
+                    match sort_ok {
+                        false -> CanonicalizeUnsafeIdentitiesResult { ok: false, count: 0u64 },
+                        true -> CanonicalizeUnsafeIdentitiesResult {
+                                ok: true,
+                                count: dedup_unsafe_identities_keep_last_loop(identities, identity_count, 1u64, 1u64)
+                            }
+                    }
+                }
+            }
     }
 }
 
