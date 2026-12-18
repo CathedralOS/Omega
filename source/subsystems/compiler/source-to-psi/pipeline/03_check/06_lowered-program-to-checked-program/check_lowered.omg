@@ -9069,12 +9069,7 @@ machine check_block(
                         ),
                     false -> {}
                 };
-                match verdict.checked_inst_count < 4294967295u32 {
-                    true -> {
-                        verdict.checked_inst_count = verdict.checked_inst_count + 1u32;
-                    },
-                    false -> {}
-                };
+                verdict.checked_inst_count = verdict.checked_inst_count +| 1u32;
                 loop_insts(
                     program,
                     typed,
@@ -9524,9 +9519,9 @@ public machine check_lowered_program(
                     },
                     false -> {}
                 };
-                match |cverdict|::is_ok(verdict) && verdict.checked_machine_count < 4294967295u32 {
+                match |cverdict|::is_ok(verdict) {
                     true -> {
-                        verdict.checked_machine_count = verdict.checked_machine_count + 1u32;
+                        verdict.checked_machine_count = verdict.checked_machine_count +| 1u32;
                     },
                     false -> {}
                 };
@@ -9600,12 +9595,7 @@ public machine check_lowered_program(
                                         workspace.dominators[block_local_slot].effect = workspace.history.latest;
                                         snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace);
                                         workspace.block_checked[block_local_slot] = true;
-                                        match verdict.checked_block_count < 4294967295u32 {
-                                            true -> {
-                                                verdict.checked_block_count = verdict.checked_block_count + 1u32;
-                                            },
-                                            false -> {}
-                                        };
+                                        verdict.checked_block_count = verdict.checked_block_count +| 1u32;
                                     },
                                     false -> {}
                                 };
