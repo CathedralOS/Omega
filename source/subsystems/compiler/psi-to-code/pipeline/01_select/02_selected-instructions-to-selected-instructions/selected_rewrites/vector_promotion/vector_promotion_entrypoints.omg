@@ -342,3 +342,35 @@ public machine vp_can_fuse_movemask_pair(
 ) -> bool {
     |vp|::can_fuse_movemask_pair(lhs_vreg, rhs_vreg, lhs_has_mm_def, rhs_has_mm_def, any_chain_deleted, has_vec_bitwise_op)
 }
+
+public machine vp_fuse_movemask_bitwise_block_unbounded_into(
+    input_items: @[|vz|::BlockInstructionItem],
+    supports_vec_or: bool,
+    supports_vec_and: bool,
+    vreg_use_counts: @[u32],
+    multi_def_vregs: @[bool],
+    next_instruction_id: u32,
+    next_vreg_id: u32,
+    mm_defs_scratch: @mutable [|vz|::MovemaskChainNode],
+    chain_prev_scratch: @mutable [u32],
+    deleted_insts_scratch: @mutable [bool],
+    fused_sites_scratch: @mutable [|vz|::FusedRewriteSiteUnbounded],
+    out_items: @mutable [|vz|::BlockInstructionItem]
+) -> |vz|::MovemaskFusionSliceResult
+    ensures result.instruction_count <= out_items.length
+{
+    |vz|::fuse_movemask_bitwise_block_unbounded_into(
+        input_items,
+        supports_vec_or,
+        supports_vec_and,
+        vreg_use_counts,
+        multi_def_vregs,
+        next_instruction_id,
+        next_vreg_id,
+        mm_defs_scratch,
+        chain_prev_scratch,
+        deleted_insts_scratch,
+        fused_sites_scratch,
+        out_items
+    )
+}
