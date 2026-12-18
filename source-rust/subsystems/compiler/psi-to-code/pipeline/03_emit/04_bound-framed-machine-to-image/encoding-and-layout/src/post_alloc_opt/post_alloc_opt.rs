@@ -462,6 +462,9 @@ fn x86_64_row_liveness_transfer(row: &FunctionFragmentInstructionSpan) -> (u32, 
         };
         return (0, live);
     }
+    if row.alternative.family.is_external_effect_barrier() {
+        return (0, LIVE_ALL_MASK);
+    }
     if row.bytes.as_slice() == [0xc5, 0xf8, 0x77] {
         // `vzeroupper` neither reads nor writes GPRs or RFLAGS.
         return (u32::MAX, 0);
@@ -628,6 +631,7 @@ fn has_instruction_boundary(
         || row.normalized_foreign_call_fixup.is_some()
         || row.image_address_fixup.is_some()
         || !matches!(row.control, FunctionFragmentControlProvenance::None)
+        || row.alternative.family.is_external_effect_barrier()
         || (!foreign_sites.is_empty() && foreign_sites.matches_row(row))
 }
 

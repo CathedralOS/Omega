@@ -134,7 +134,8 @@ impl SelectedInstructionKind {
             | Self::InstalledInterruptCpuCheck { .. }
             | Self::InstalledInterruptTaskCommit { .. }
             | Self::InstalledInterruptTablePublication { .. }
-            | Self::PortWrite { .. } => InstructionEffect {
+            | Self::PortWrite { .. }
+            | Self::AccessorScalarAccess { .. } => InstructionEffect {
                 memory: MemoryEffect::CallOrBarrier,
                 may_trap: true,
                 touches_flags: true,
@@ -147,8 +148,7 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
-            Self::AccessorScalarAccess { .. }
-            | Self::PackedAddI16x8
+            Self::PackedAddI16x8
             | Self::PackedSubI16x8
             | Self::PackedShuffleI16x8 { .. }
             | Self::PackedShuffleGeneralI16x8 { .. }
@@ -1993,5 +1993,109 @@ mod tests {
                 "{kind:?} must not be classified as a control-flow terminator"
             );
         }
+    }
+
+    #[test]
+    fn mmio_port_io_and_hardware_barriers_are_non_pure_call_or_barriers() {
+        use crate::{AccessorScalarForm, MachineAlternativeFamily, RegisterOperation};
+
+        let service = semantic_vocabulary::ServiceId::new(1).unwrap();
+        let mmio_read = SelectedInstructionKind::AccessorScalarAccess {
+            form: AccessorScalarForm {
+                write: false,
+                bytes: 4,
+            },
+            contract: [0; 32],
+            byte_offset: 0,
+        };
+        let mmio_write = SelectedInstructionKind::AccessorScalarAccess {
+            form: AccessorScalarForm {
+                write: true,
+                bytes: 4,
+            },
+            contract: [0; 32],
+            byte_offset: 4,
+        };
+        let port_write = SelectedInstructionKind::PortWrite {
+            service,
+            port: 0x3f8,
+            value: 0x41,
+        };
+        let port_reg_read = SelectedInstructionKind::RegisterAccess {
+            operation: RegisterOperation::PortRead,
+        };
+        let port_reg_write = SelectedInstructionKind::RegisterAccess {
+            operation: RegisterOperation::PortWrite,
+        };
+        let fence = SelectedInstructionKind::RegisterAccess {
+            operation: RegisterOperation::ProcessorHalt,
+        };
+
+        for kind in [
+            mmio_read,
+            mmio_write,
+            port_write,
+            port_reg_read,
+            port_reg_write,
+            fence,
+            SelectedInstructionKind::AtomicFence,
+        ] {
+            assert_eq!(
+                kind.memory_effect(),
+                MemoryEffect::CallOrBarrier,
+                "{kind:?} must be MemoryEffect::CallOrBarrier"
+            );
+            assert!(
+                kind.is_call_or_barrier(),
+                "{kind:?} must be is_call_or_barrier()"
+            );
+            assert!(
+                !kind.preserves_external_loads(),
+                "{kind:?} must invalidate cached external loads"
+            );
+            assert!(!kind.is_licm_safe(), "{kind:?} must not be LICM-hoistable");
+            assert!(
+                !kind.is_if_convert_pure(),
+                "{kind:?} must not be if-convert pure"
+            );
+            assert!(
+                kind.is_pure_dce_eligible().is_none(),
+                "{kind:?} must not be DCE-eligible"
+            );
+        }
+
+        for kind in [
+            mmio_read,
+            mmio_write,
+            port_write,
+            port_reg_read,
+            port_reg_write,
+            fence,
+        ] {
+            assert!(kind.may_trap(), "{kind:?} must report may_trap()");
+        }
+
+        assert!(
+            MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+                write: false,
+                bytes: 4,
+            })
+            .is_external_effect_barrier()
+        );
+        assert!(
+            MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+                write: true,
+                bytes: 8,
+            })
+            .is_external_effect_barrier()
+        );
+        assert!(MachineAlternativeFamily::PortWrite.is_external_effect_barrier());
+        assert!(MachineAlternativeFamily::PortRegisterRead.is_external_effect_barrier());
+        assert!(MachineAlternativeFamily::PortRegisterWrite.is_external_effect_barrier());
+        assert!(MachineAlternativeFamily::MemoryFence.is_external_effect_barrier());
+        assert!(MachineAlternativeFamily::AtomicFence.is_external_effect_barrier());
+        assert!(!MachineAlternativeFamily::Load64.is_external_effect_barrier());
+        assert!(!MachineAlternativeFamily::Store.is_external_effect_barrier());
+        assert!(!MachineAlternativeFamily::CopyI64.is_external_effect_barrier());
     }
 }

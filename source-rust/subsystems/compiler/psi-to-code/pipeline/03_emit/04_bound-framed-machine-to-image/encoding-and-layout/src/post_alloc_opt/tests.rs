@@ -3039,3 +3039,176 @@ fn aarch64_atomics_and_fences_decode_as_barriers_and_block_scheduler_reordering(
         assert_eq!(words, before);
     }
 }
+
+#[test]
+fn x86_64_mmio_and_dma_writes_and_reads_never_reorder_fold_or_eliminate() {
+    use selected_instructions::AccessorScalarForm;
+
+    let mmio_read_u64 = MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+        write: false,
+        bytes: 8,
+    });
+    let mmio_write_u64 = MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+        write: true,
+        bytes: 8,
+    });
+
+    // 1. DMA buffer write (`mov %rax, 0(%rdi)`) followed by MMIO doorbell write
+    //    (`mov %rcx, 8(%rdi)`) sharing the same base register `%rdi`, plus a
+    //    slow load->use chain that would normally tempt the local scheduler to
+    //    reorder the second store ahead of the first.
+    let load_rax: &[u8] = &[0x48, 0x8b, 0x06]; // mov (%rsi), %rax (4-cycle load)
+    let dma_store: &[u8] = &[0x48, 0x89, 0x07]; // mov %rax, (%rdi)
+    let mmio_doorbell: &[u8] = &[0x48, 0x89, 0x4f, 0x08]; // mov %rcx, 8(%rdi)
+    let mmio_doorbell_2: &[u8] = &[0x48, 0x89, 0x57, 0x08]; // mov %rdx, 8(%rdi)
+
+    let mut fragment =
+        make_x86_single_block_fragment(&[load_rax, dma_store, mmio_doorbell, mmio_doorbell_2]);
+    fragment.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::Load64;
+    fragment.blocks[0].instructions[1].alternative.family = MachineAlternativeFamily::Store64;
+    fragment.blocks[0].instructions[2].alternative.family = mmio_write_u64;
+    fragment.blocks[0].instructions[3].alternative.family = mmio_write_u64;
+
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None)
+        .expect("x86-64 post_alloc_opt");
+    let emitted: Vec<&[u8]> = fragment.blocks[0]
+        .instructions
+        .iter()
+        .map(|row| row.bytes.as_slice())
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![load_rax, dma_store, mmio_doorbell, mmio_doorbell_2],
+        "DMA store and repeated MMIO doorbell writes must preserve exact count and program order"
+    );
+
+    // 2. Repeated MMIO reads (`mov (%rdi), %rax` x2) followed by `add %rax, %rcx`:
+    //    neither read may be CSE'd, reordered, or memory-operand-folded into `add`.
+    let mmio_load_1: &[u8] = &[0x48, 0x8b, 0x07]; // mov (%rdi), %rax
+    let mmio_load_2: &[u8] = &[0x48, 0x8b, 0x17]; // mov (%rdi), %rdx
+    let add_rax_rcx: &[u8] = &[0x48, 0x01, 0xc1]; // add %rax, %rcx
+    let mut read_fragment =
+        make_x86_single_block_fragment(&[mmio_load_1, mmio_load_2, add_rax_rcx]);
+    read_fragment.blocks[0].instructions[0].alternative.family = mmio_read_u64;
+    read_fragment.blocks[0].instructions[1].alternative.family = mmio_read_u64;
+    read_fragment.blocks[0].instructions[2].alternative.family =
+        MachineAlternativeFamily::WrappingAddI64;
+
+    optimize_function_fragment(
+        &mut read_fragment,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        None,
+    )
+    .expect("x86-64 post_alloc_opt");
+    let read_emitted: Vec<&[u8]> = read_fragment.blocks[0]
+        .instructions
+        .iter()
+        .map(|row| row.bytes.as_slice())
+        .collect();
+    assert_eq!(
+        read_emitted,
+        vec![mmio_load_1, mmio_load_2, add_rax_rcx],
+        "repeated MMIO reads must never be CSE'd, reordered, or folded into ALU ops"
+    );
+}
+
+#[test]
+fn aarch64_mmio_and_dma_accesses_never_pair_into_ldp_stp_or_reorder() {
+    use selected_instructions::AccessorScalarForm;
+
+    let mmio_read_u64 = MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+        write: false,
+        bytes: 8,
+    });
+    let mmio_write_u64 = MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+        write: true,
+        bytes: 8,
+    });
+
+    // Adjacent 64-bit stores to [x0, #0] and [x0, #8] that `aarch64_ldpstp`
+    // would pair into `stp x1, x2, [x0]` if they were ordinary RAM stores.
+    let str_x1_0 = 0xf900_0001u32.to_le_bytes(); // str x1, [x0, #0]
+    let str_x2_8 = 0xf900_0402u32.to_le_bytes(); // str x2, [x0, #8]
+    let ldr_x3_0 = 0xf940_0003u32.to_le_bytes(); // ldr x3, [x0, #0]
+    let ldr_x4_8 = 0xf940_0404u32.to_le_bytes(); // ldr x4, [x0, #8]
+
+    let mut fragment =
+        make_x86_single_block_fragment(&[&str_x1_0, &str_x2_8, &ldr_x3_0, &ldr_x4_8]);
+    // First store is a normal DMA buffer store, second is an MMIO doorbell write;
+    // the two loads are consecutive MMIO status reads.
+    fragment.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::Store64;
+    fragment.blocks[0].instructions[1].alternative.family = mmio_write_u64;
+    fragment.blocks[0].instructions[2].alternative.family = mmio_read_u64;
+    fragment.blocks[0].instructions[3].alternative.family = mmio_read_u64;
+
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None)
+        .expect("aarch64 post_alloc_opt");
+    let emitted: Vec<&[u8]> = fragment.blocks[0]
+        .instructions
+        .iter()
+        .map(|row| row.bytes.as_slice())
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![
+            str_x1_0.as_slice(),
+            str_x2_8.as_slice(),
+            ldr_x3_0.as_slice(),
+            ldr_x4_8.as_slice(),
+        ],
+        "AArch64 MMIO accesses and DMA-to-MMIO sequences must never be paired into LDP/STP"
+    );
+}
+
+#[test]
+fn spill_reload_does_not_forward_across_mmio_or_port_io_barriers() {
+    use selected_instructions::AccessorScalarForm;
+
+    let mmio_read_u64 = MachineAlternativeFamily::AccessorScalarAccess(AccessorScalarForm {
+        write: false,
+        bytes: 8,
+    });
+
+    // x86-64: load [rsp+16] -> r12, MMIO read [rdi] -> rax, reload [rsp+16] -> r12.
+    let load_rsp_r12: &[u8] = &[0x4c, 0x8b, 0x64, 0x24, 0x10]; // mov 0x10(%rsp), %r12
+    let mmio_load_rax: &[u8] = &[0x48, 0x8b, 0x07]; // mov (%rdi), %rax
+    let mut x86_frag = make_x86_single_block_fragment(&[load_rsp_r12, mmio_load_rax, load_rsp_r12]);
+    x86_frag.blocks[0].instructions[0].alternative.family = MachineAlternativeFamily::Load64Frame;
+    x86_frag.blocks[0].instructions[1].alternative.family = mmio_read_u64;
+    x86_frag.blocks[0].instructions[2].alternative.family = MachineAlternativeFamily::Load64Frame;
+
+    optimize_function_fragment(&mut x86_frag, &mut [], Architecture::X86_64, None, None)
+        .expect("x86-64 spill_reload");
+    assert_eq!(
+        x86_frag.blocks[0].instructions[2].bytes.as_slice(),
+        load_rsp_r12,
+        "x86-64 spill_reload must not elide a reload across an MMIO barrier"
+    );
+
+    // AArch64: ldr x19, [sp, #16], MMIO ldr x0, [x1], ldr x19, [sp, #16].
+    let ldr_sp_x19 = 0xf940_0bf3u32.to_le_bytes(); // ldr x19, [sp, #16]
+    let mmio_ldr_x0 = 0xf940_0020u32.to_le_bytes(); // ldr x0, [x1, #0]
+    let mut aarch64_frag =
+        make_x86_single_block_fragment(&[&ldr_sp_x19, &mmio_ldr_x0, &ldr_sp_x19]);
+    aarch64_frag.blocks[0].instructions[0].alternative.family =
+        MachineAlternativeFamily::Load64Frame;
+    aarch64_frag.blocks[0].instructions[1].alternative.family = mmio_read_u64;
+    aarch64_frag.blocks[0].instructions[2].alternative.family =
+        MachineAlternativeFamily::Load64Frame;
+
+    optimize_function_fragment(
+        &mut aarch64_frag,
+        &mut [],
+        Architecture::Aarch64,
+        None,
+        None,
+    )
+    .expect("aarch64 spill_reload");
+    assert_eq!(
+        aarch64_frag.blocks[0].instructions[2].bytes.as_slice(),
+        ldr_sp_x19.as_slice(),
+        "AArch64 spill_reload must not elide a reload across an MMIO barrier"
+    );
+}
