@@ -1,0 +1,469 @@
+// 1:1 port of `targets/isa-riscv64/selection/structural.rs`: scalar load/store
+// and sum tag access width tables, optimized word+4/2/1 `copy_bytes` and
+// `zero_bytes` emitters, single-branch sum case membership lowering, and
+// byte-sequence predicate lowering (with hoisted ASCII threshold).
+
+use encoding.omg as enc;
+use binding.omg as bnd;
+use program.omg as prog;
+use float_selection.omg as fsel;
+use call_selection.omg as csel;
+
+// Sentinel access tag returned for unsupported tag widths.
+public const ACCESS_INVALID: u8 = 255u8;
+
+// Leaf auxiliary scratch registers matching `selection.rs` (`AUX = a6`, `AUX2 = a7`).
+public const RV_SELECT_AUX: u8 = 16u8;
+public const RV_SELECT_AUX2: u8 = 17u8;
+
+// Byte-sequence predicate tags matching `ByteSequencePredicate`.
+public const BSPRED_NON_EMPTY: u8 = 0u8;
+public const BSPRED_NO_NUL: u8 = 1u8;
+public const BSPRED_ASCII_ONLY: u8 = 2u8;
+
+machine fixed_int_reg(
+    reg: u8
+) -> |bnd|::RvRegSpec {
+    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+}
+
+machine push_selected(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    inst: |bnd|::RvSelectedInst
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    transition count < out.length {
+        true -> {
+            out[count] = inst;
+            count + 1u64
+        },
+        _ -> count
+    }
+}
+
+machine make_selected(
+    op: u8,
+    dest: |bnd|::RvRegSpec,
+    left: |bnd|::RvRegSpec,
+    right: |bnd|::RvRegSpec,
+    imm: i64,
+    slot_index: u64,
+    aux0: u8,
+    aux1: u8
+) -> |bnd|::RvSelectedInst {
+    |bnd|::RvSelectedInst {
+        imm: imm,
+        slot_index: slot_index,
+        dest: dest,
+        left: left,
+        right: right,
+        third: fixed_int_reg(|enc|::RV_ZERO),
+        op: op,
+        aux0: aux0,
+        aux1: aux1,
+        aux2: 0u8
+    }
+}
+
+// 1:1 port of `selection/structural.rs::scalar_load_access`.
+public machine rv_scalar_load_access(
+    bits: u16,
+    is_signed: bool
+) -> u8 {
+    transition bits >= 1u16 && bits <= 8u16 {
+        true ->
+            match is_signed {
+                true -> |enc|::ACCESS_BYTE_SIGNED,
+                _ -> |enc|::ACCESS_BYTE
+            },
+        _ -> {
+            transition bits >= 9u16 && bits <= 16u16 {
+                true ->
+                    match is_signed {
+                        true -> |enc|::ACCESS_HALF_SIGNED,
+                        _ -> |enc|::ACCESS_HALF
+                    },
+                _ -> {
+                    transition bits >= 17u16 && bits <= 32u16 {
+                        true ->
+                            match is_signed {
+                                true -> |enc|::ACCESS_WORD_SIGNED,
+                                _ -> |enc|::ACCESS_WORD
+                            },
+                        _ -> |enc|::ACCESS_DOUBLE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `selection/structural.rs::scalar_store_access`.
+public machine rv_scalar_store_access(
+    bits: u16
+) -> u8 {
+    transition bits >= 1u16 && bits <= 8u16 {
+        true -> |enc|::ACCESS_BYTE,
+        _ -> {
+            transition bits >= 9u16 && bits <= 16u16 {
+                true -> |enc|::ACCESS_HALF,
+                _ -> {
+                    transition bits >= 17u16 && bits <= 32u16 {
+                        true -> |enc|::ACCESS_WORD,
+                        _ -> |enc|::ACCESS_DOUBLE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `selection/structural.rs::tag_access_for_bytes`.
+public machine rv_tag_access_for_bytes(
+    byte_size: u32
+) -> u8 {
+    match byte_size {
+        1u32 -> |enc|::ACCESS_BYTE,
+        2u32 -> |enc|::ACCESS_HALF,
+        4u32 -> |enc|::ACCESS_WORD,
+        8u32 -> |enc|::ACCESS_DOUBLE,
+        _ -> ACCESS_INVALID
+    }
+}
+
+machine copy_tail_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    offset: i64,
+    total: i64
+) -> u64
+    requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+    let c1: u64 = match offset + 4i64 <= total {
+        true -> {
+            let s1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, src, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, offset, 0u64, |enc|::ACCESS_WORD, 0u8))
+        },
+        _ -> count
+    };
+    let off1: i64 = match offset + 4i64 <= total {
+        true -> offset + 4i64,
+        _ -> offset
+    };
+    let c2: u64 = match off1 + 2i64 <= total {
+        true -> {
+            let s1: u64 = push_selected(out, c1, make_selected(|bnd|::OP_LOAD, third, src, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, off1, 0u64, |enc|::ACCESS_HALF, 0u8))
+        },
+        _ -> c1
+    };
+    let off2: i64 = match off1 + 2i64 <= total {
+        true -> off1 + 2i64,
+        _ -> off1
+    };
+    match off2 < total {
+        true -> {
+            let s1: u64 = push_selected(out, c2, make_selected(|bnd|::OP_LOAD, third, src, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, off2, 0u64, |enc|::ACCESS_BYTE, 0u8))
+        },
+        _ -> c2
+    }
+}
+
+machine copy_words_inline_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    offset: i64,
+    total: i64
+) -> u64
+    requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64 && offset <= total
+    ensures result <= out.length
+    terminates by total - offset
+{
+    transition offset + 8i64 <= total {
+        true -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, src, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, dst, third, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            copy_words_inline_loop(out, c2, dst, src, offset + 8i64, total)
+        },
+        _ -> copy_tail_bytes_into(out, count, dst, src, offset, total)
+    }
+}
+
+// 1:1 port of optimized `selection/structural.rs::copy_bytes`.
+// Uses labels `label_base` (loop_head) and `label_base + 1` (done) when `byte_size > 64`.
+public machine rv_select_copy_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    src: |bnd|::RvRegSpec,
+    byte_size: u32,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    transition byte_size == 0u32 {
+        true -> count,
+        _ -> {
+            transition byte_size <= 64u32 {
+                true -> copy_words_inline_loop(out, count, dst, src, 0i64, byte_size as i64),
+                _ -> {
+                    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+                    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+                    let aux: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_AUX);
+                    let aux2: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_AUX2);
+                    let tail: u32 = byte_size % 8u32;
+                    let word_bytes: i64 = (byte_size - tail) as i64;
+                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux, src, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_ADD_IMM, aux2, dst, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, word_bytes, 0u64, 0u8, 0u8));
+                    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+                    let c5: u64 = push_selected(out, c4, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, label_base + 1u64, |enc|::COND_EQ, 0u8));
+                    let c6: u64 = push_selected(out, c5, make_selected(|bnd|::OP_LOAD, temp, aux, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+                    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_STORE, zero, aux2, temp, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+                    let c8: u64 = push_selected(out, c7, make_selected(|bnd|::OP_ADD_IMM, aux, aux, zero, 8i64, 0u64, 0u8, 0u8));
+                    let c9: u64 = push_selected(out, c8, make_selected(|bnd|::OP_ADD_IMM, aux2, aux2, zero, 8i64, 0u64, 0u8, 0u8));
+                    let c10: u64 = push_selected(out, c9, make_selected(|bnd|::OP_ADD_IMM, third, third, zero, -8i64, 0u64, 0u8, 0u8));
+                    let c11: u64 = push_selected(out, c10, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, label_base, |prog|::LABEL_LOCAL, 0u8));
+                    let c12: u64 = push_selected(out, c11, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base + 1u64, 0u8, 0u8));
+                    transition tail > 0u32 {
+                        true -> copy_tail_bytes_into(out, c12, aux2, aux, 0i64, tail as i64),
+                        _ -> c12
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_tail_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    offset: i64,
+    total: i64
+) -> u64
+    requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let c1: u64 = match offset + 4i64 <= total {
+        true -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, dst, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8)),
+        _ -> count
+    };
+    let off1: i64 = match offset + 4i64 <= total {
+        true -> offset + 4i64,
+        _ -> offset
+    };
+    let c2: u64 = match off1 + 2i64 <= total {
+        true -> push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, dst, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8)),
+        _ -> c1
+    };
+    let off2: i64 = match off1 + 2i64 <= total {
+        true -> off1 + 2i64,
+        _ -> off1
+    };
+    match off2 < total {
+        true -> push_selected(out, c2, make_selected(|bnd|::OP_STORE, zero, dst, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8)),
+        _ -> c2
+    }
+}
+
+machine zero_words_inline_loop(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    offset: i64,
+    total: i64
+) -> u64
+    requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64 && offset <= total
+    ensures result <= out.length
+    terminates by total - offset
+{
+    transition offset + 8i64 <= total {
+        true -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, dst, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            zero_words_inline_loop(out, c1, dst, offset + 8i64, total)
+        },
+        _ -> zero_tail_bytes_into(out, count, dst, offset, total)
+    }
+}
+
+// 1:1 port of optimized `selection/structural.rs::zero_bytes` (8-byte word loop + 4/2/1 tail).
+public machine rv_select_zero_bytes_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dst: |bnd|::RvRegSpec,
+    byte_size: u32,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    transition byte_size == 0u32 {
+        true -> count,
+        _ -> {
+            transition byte_size <= 64u32 {
+                true -> zero_words_inline_loop(out, count, dst, 0i64, byte_size as i64),
+                _ -> {
+                    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+                    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+                    let aux2: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_AUX2);
+                    let tail: u32 = byte_size % 8u32;
+                    let word_bytes: i64 = (byte_size - tail) as i64;
+                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux2, dst, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, word_bytes, 0u64, 0u8, 0u8));
+                    let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+                    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, label_base + 1u64, |enc|::COND_EQ, 0u8));
+                    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_STORE, zero, aux2, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+                    let c6: u64 = push_selected(out, c5, make_selected(|bnd|::OP_ADD_IMM, aux2, aux2, zero, 8i64, 0u64, 0u8, 0u8));
+                    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, third, third, zero, -8i64, 0u64, 0u8, 0u8));
+                    let c8: u64 = push_selected(out, c7, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, label_base, |prog|::LABEL_LOCAL, 0u8));
+                    let c9: u64 = push_selected(out, c8, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base + 1u64, 0u8, 0u8));
+                    transition tail > 0u32 {
+                        true -> zero_tail_bytes_into(out, c9, aux2, 0i64, tail as i64),
+                        _ -> c9
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of optimized single-branch `StructuralCaseMembership` lowering.
+public machine rv_select_case_membership_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    base: |bnd|::RvRegSpec,
+    tag_byte_offset: i64,
+    tag_byte_size: u32,
+    is_zero_sentinel: bool,
+    case_tag: i64,
+    done_label_id: u64
+) -> u64
+    requires count <= out.length
+    ensures result <= out.length
+{
+    let tag_access: u8 = rv_tag_access_for_bytes(tag_byte_size);
+    transition tag_access == ACCESS_INVALID {
+        true -> count,
+        _ -> {
+            let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+            let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+            let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+            let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, second, base, zero, tag_byte_offset, 0u64, tag_access, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            let c3: u64 = match is_zero_sentinel {
+                true -> {
+                    let reject: u8 = match case_tag == 0i64 {
+                        true -> |enc|::COND_NE,
+                        _ -> |enc|::COND_EQ
+                    };
+                    push_selected(out, c2, make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, done_label_id, reject, 0u8))
+                },
+                _ ->
+                    match case_tag == 0i64 {
+                        true -> push_selected(out, c2, make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, done_label_id, |enc|::COND_NE, 0u8)),
+                        _ -> {
+                            let s1: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, case_tag, 0u64, 0u8, 0u8));
+                            push_selected(out, s1, make_selected(|fsel|::OP_BRANCH, zero, second, third, 0i64, done_label_id, |enc|::COND_NE, 0u8))
+                        }
+                    }
+            };
+            let c4: u64 = push_selected(out, c3, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 1i64, 0u64, 0u8, 0u8));
+            let c5: u64 = push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done_label_id, 0u8, 0u8));
+            push_selected(out, c5, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
+        }
+    }
+}
+
+machine emit_byte_sequence_scan_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    ptr: |bnd|::RvRegSpec,
+    len: |bnd|::RvRegSpec,
+    is_ascii_only: bool,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+    let loop_head: u64 = label_base;
+    let fail: u64 = label_base + 1u64;
+    let ok: u64 = label_base + 2u64;
+    let done: u64 = label_base + 3u64;
+    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, third, len, zero, 0i64, 0u64, 0u8, 0u8));
+    let c2: u64 = match is_ascii_only {
+        true -> push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, 128i64, 0u64, 0u8, 0u8)),
+        _ -> c1
+    };
+    let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, loop_head, 0u8, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, ok, |enc|::COND_EQ, 0u8));
+    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_LOAD, temp, ptr, zero, 0i64, 0u64, |enc|::ACCESS_BYTE, 0u8));
+    let c6: u64 = match is_ascii_only {
+        true -> push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, temp, second, 0i64, fail, |enc|::COND_GEU, 0u8)),
+        _ -> push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, fail, |enc|::COND_EQ, 0u8))
+    };
+    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, ptr, ptr, zero, 1i64, 0u64, 0u8, 0u8));
+    let c8: u64 = push_selected(out, c7, make_selected(|bnd|::OP_ADD_IMM, third, third, zero, -1i64, 0u64, 0u8, 0u8));
+    let c9: u64 = push_selected(out, c8, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, loop_head, |prog|::LABEL_LOCAL, 0u8));
+    let c10: u64 = push_selected(out, c9, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok, 0u8, 0u8));
+    let c11: u64 = push_selected(out, c10, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 1i64, 0u64, 0u8, 0u8));
+    let c12: u64 = push_selected(out, c11, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, done, |prog|::LABEL_LOCAL, 0u8));
+    let c13: u64 = push_selected(out, c12, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, fail, 0u8, 0u8));
+    let c14: u64 = push_selected(out, c13, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    let c15: u64 = push_selected(out, c14, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
+    push_selected(out, c15, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
+}
+
+// 1:1 port of optimized `selection/structural.rs::byte_sequence_predicate`.
+// Uses labels `label_base..label_base+3` as needed.
+public machine rv_select_byte_sequence_predicate_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    ptr: |bnd|::RvRegSpec,
+    len: |bnd|::RvRegSpec,
+    predicate: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && label_base <= 18446744073709551610u64
+    ensures result <= out.length
+{
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    match predicate {
+        0u8 -> {
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 0i64, 0u64, 0u8, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, len, zero, 0i64, label_base, |enc|::COND_EQ, 0u8));
+            let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 1i64, 0u64, 0u8, 0u8));
+            let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
+            push_selected(out, c4, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
+        },
+        1u8 -> emit_byte_sequence_scan_into(out, count, dest, ptr, len, false, label_base),
+        2u8 -> emit_byte_sequence_scan_into(out, count, dest, ptr, len, true, label_base),
+        _ -> count
+    }
+}

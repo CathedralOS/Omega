@@ -4,6 +4,7 @@ use program.omg as prog;
 use float_selection.omg as fsel;
 use call_selection.omg as csel;
 use integer_selection.omg as isel;
+use structural_selection.omg as ssel;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -778,4 +779,100 @@ public machine test_rv64_integer_selection_and_trapping_convert()
     require_true(tc_widen == 1u64 && sel[0u64].op == |bnd|::OP_ADD_IMM);
     let tc_narrow: u64 = |entry|::riscv64_select_trapping_convert_into(@mutable sel[..], 0u64, v2, v1, |prog|::CARRIER_I32, |prog|::CARRIER_U8, 100u64);
     require_true(tc_narrow == 8u64 && sel[1u64].op == |csel|::OP_TRAP && sel[3u64].imm == 255i64 && sel[5u64].op == |csel|::OP_TRAP);
+}
+
+public machine test_rv64_structural_selection_copy_zero_and_predicates()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. Access width tables.
+    require_true(|entry|::riscv64_scalar_load_access(8u16, true) == |enc|::ACCESS_BYTE_SIGNED);
+    require_true(|entry|::riscv64_scalar_load_access(16u16, false) == |enc|::ACCESS_HALF);
+    require_true(|entry|::riscv64_scalar_load_access(32u16, true) == |enc|::ACCESS_WORD_SIGNED);
+    require_true(|entry|::riscv64_scalar_load_access(64u16, false) == |enc|::ACCESS_DOUBLE);
+    require_true(|entry|::riscv64_scalar_store_access(16u16) == |enc|::ACCESS_HALF);
+    require_true(|entry|::riscv64_tag_access_for_bytes(4u32) == |enc|::ACCESS_WORD);
+    require_true(|entry|::riscv64_tag_access_for_bytes(3u32) == |ssel|::ACCESS_INVALID);
+
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let a0: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_A0
+    };
+    let second: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |csel|::RV_SELECT_SECOND
+    };
+    let aux: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |ssel|::RV_SELECT_AUX
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let v2: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 2u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable sel: [|bnd|::RvSelectedInst; 24] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // 2. Inline copy_bytes for 15 bytes: 8 + 4 + 2 + 1 = 4 pairs = 8 instructions (vs 16 byte-by-byte).
+    let cp15: u64 = |entry|::riscv64_select_copy_bytes_into(@mutable sel[..], 0u64, a0, second, 15u32, 10u64);
+    require_true(cp15 == 8u64 && sel[0u64].aux0 == |enc|::ACCESS_DOUBLE && sel[2u64].aux0 == |enc|::ACCESS_WORD);
+    require_true(sel[4u64].aux0 == |enc|::ACCESS_HALF && sel[6u64].aux0 == |enc|::ACCESS_BYTE && sel[6u64].imm == 14i64);
+
+    // 3. Large zero_bytes for 75 bytes: 9-inst word loop (72 bytes) + 2-byte + 1-byte inline tail = 11 insts.
+    let zr75: u64 = |entry|::riscv64_select_zero_bytes_into(@mutable sel[..], 0u64, a0, 75u32, 20u64);
+    require_true(zr75 == 11u64 && sel[1u64].imm == 72i64 && sel[4u64].aux0 == |enc|::ACCESS_DOUBLE);
+    require_true(sel[9u64].aux0 == |enc|::ACCESS_HALF && sel[10u64].aux0 == |enc|::ACCESS_BYTE && sel[10u64].imm == 2i64);
+
+    // 4. Single-branch case membership: tag 0 compares directly against ZERO (6 insts, 0 jumps).
+    let cm0: u64 = |entry|::riscv64_select_case_membership_into(@mutable sel[..], 0u64, v2, second, 0i64, 1u32, false, 0i64, 55u64);
+    require_true(cm0 == 6u64 && sel[0u64].op == |bnd|::OP_LOAD && sel[2u64].op == |fsel|::OP_BRANCH && sel[2u64].right.reg_num == |enc|::RV_ZERO);
+
+    // 5. Byte-sequence predicates: NonEmpty (5 insts, 1 label) and AsciiOnly (hoisted 128 before loop_head).
+    let ne_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(@mutable sel[..], 0u64, v2, aux, v1, |ssel|::BSPRED_NON_EMPTY, 60u64);
+    require_true(ne_len == 5u64 && sel[1u64].op == |fsel|::OP_BRANCH && sel[1u64].aux0 == |enc|::COND_EQ);
+
+    let asc_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(@mutable sel[..], 0u64, v2, aux, v1, |ssel|::BSPRED_ASCII_ONLY, 70u64);
+    require_true(asc_len == 16u64 && sel[1u64].op == |bnd|::OP_CONSTANT && sel[1u64].imm == 128i64 && sel[2u64].op == |fsel|::OP_LABEL);
 }
