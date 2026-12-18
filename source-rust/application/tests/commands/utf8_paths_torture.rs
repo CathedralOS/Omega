@@ -12,10 +12,12 @@
 mod project;
 
 use platform_custody::temporary_directory::TemporaryDirectory;
-use std::path::Path;
+use std::process::Output;
 #[cfg(windows)]
-use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
 
 const APP_BUILD: &str = r#"use main.omg as app;
 use {omega}/build/dependency.omg;

@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/external_binding.omg as native;
+use main.omg as app;
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "transfers" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::OutStream::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+}

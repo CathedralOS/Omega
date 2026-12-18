@@ -1,0 +1,85 @@
+use {system}/calling.omg as abi;
+use {system}/families/posix/byte_view_calling.omg as byte_views;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+boundary trait OutStream: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine write(
+        descriptor: i32,
+        byte: @u8,
+        count: u64
+    ) -> i64
+        reaches |process_authority|::StandardOutput;
+}
+
+machine bits_f64_to_u64(
+    value: f64
+) -> u64 {
+    let bits: @u64 = @value as @u64;
+    $bits
+}
+
+machine wrap_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let wrapped_left: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let wrapped_right: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    (wrapped_left + wrapped_right) as - |numeric_policy|::Wrapping
+}
+
+machine emit_hex_u64(
+    value: u64
+)
+    reaches |process_authority|::StandardOutput
+{
+    let hex_chars: [u8; 16] = [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102
+    ];
+    emit_loop(value, 16u64, @hex_chars[..]);
+
+    machine emit_loop(
+        current: u64,
+        remaining: u64,
+        table: @[u8]
+    )
+        requires remaining <= 16u64 && table.length == 16u64
+        reaches |process_authority|::StandardOutput
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> emit_step(current, remaining - 1u64, table)
+        }
+    }
+    machine emit_step(
+        current: u64,
+        nibble_index: u64,
+        table: @[u8]
+    )
+        requires nibble_index < 16u64 && table.length == 16u64
+        reaches |process_authority|::StandardOutput
+        terminates by nibble_index + 1u64
+    {
+        let shift_bits: u64 = nibble_index * 4u64;
+        let table_index: u64 = (current >> shift_bits) & 15u64;
+        let digit_byte: u8 = table[table_index];
+        _ = OutStream::write(1i32, @digit_byte, 1u64);
+        emit_loop(current, nibble_index, table)
+    }
+}

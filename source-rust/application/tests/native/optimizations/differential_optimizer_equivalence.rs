@@ -28,6 +28,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use target::TargetProfile;
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod million_tail_transfers;
+
 const SEEDS_PER_FAMILY: usize = 12;
 
 /// Deterministic SplitMix64 generator so every generated program is 100%
