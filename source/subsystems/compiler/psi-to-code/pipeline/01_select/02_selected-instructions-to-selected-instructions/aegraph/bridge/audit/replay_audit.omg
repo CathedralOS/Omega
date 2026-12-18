@@ -354,43 +354,36 @@ machine stage_order_is_sorted_loop(
 machine stage_order_sift_down(
     plans: @[StagePlanRecord],
     stage_order: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= stage_order.length
-    requires root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= stage_order.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < stage_order.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match stage_order_lt(plans, stage_order[left_child], stage_order[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && stage_order_lt(plans, stage_order[root_index], stage_order[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match stage_order_lt(plans, stage_order[root], stage_order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < stage_order.length {
-                        true ->
-                            match stage_order_lt(plans, stage_order[best_left], stage_order[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = stage_order[root];
-                            stage_order[root] = stage_order[best];
-                            stage_order[best] = saved;
-                            stage_order_sift_down(plans, stage_order, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_stage: u64 = stage_order[root_index];
+                    stage_order[root_index] = stage_order[largest_child];
+                    stage_order[largest_child] = saved_stage;
+                    stage_order_sift_down(plans, stage_order, heap_size, largest_child)
                 }
             }
         }
@@ -400,19 +393,19 @@ machine stage_order_sift_down(
 machine stage_order_heapify_loop(
     plans: @[StagePlanRecord],
     stage_order: @mutable [u64],
-    heap_len: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= stage_order.length
-    requires next_root <= heap_len
+    requires heap_size <= stage_order.length
+    requires next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            stage_order_sift_down(plans, stage_order, heap_len, root, 64u64);
-            stage_order_heapify_loop(plans, stage_order, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            stage_order_sift_down(plans, stage_order, heap_size, root_index);
+            stage_order_heapify_loop(plans, stage_order, heap_size, root_index)
         }
     }
 }
@@ -420,20 +413,20 @@ machine stage_order_heapify_loop(
 machine stage_order_extract_loop(
     plans: @[StagePlanRecord],
     stage_order: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= stage_order.length
-    terminates by heap_len
+    requires heap_size <= stage_order.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u64 = stage_order[0u64];
-            stage_order[0u64] = stage_order[last];
-            stage_order[last] = top;
-            stage_order_sift_down(plans, stage_order, last, 0u64, 64u64);
-            stage_order_extract_loop(plans, stage_order, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_stage: u64 = stage_order[0u64];
+            stage_order[0u64] = stage_order[last_index];
+            stage_order[last_index] = top_stage;
+            stage_order_sift_down(plans, stage_order, last_index, 0u64);
+            stage_order_extract_loop(plans, stage_order, last_index)
         }
     }
 }
@@ -1228,43 +1221,36 @@ machine contract_order_sift_down(
     contracts: @[ContractRecord],
     hops: @[InlineHop],
     order: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= order.length
-    requires root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= order.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < order.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match contract_order_lt(contracts, hops, order[left_child], order[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && contract_order_lt(contracts, hops, order[root_index], order[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match contract_order_lt(contracts, hops, order[root], order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < order.length {
-                        true ->
-                            match contract_order_lt(contracts, hops, order[best_left], order[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = order[root];
-                            order[root] = order[best];
-                            order[best] = saved;
-                            contract_order_sift_down(contracts, hops, order, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_order: u64 = order[root_index];
+                    order[root_index] = order[largest_child];
+                    order[largest_child] = saved_order;
+                    contract_order_sift_down(contracts, hops, order, heap_size, largest_child)
                 }
             }
         }
@@ -1275,19 +1261,19 @@ machine contract_order_heapify_loop(
     contracts: @[ContractRecord],
     hops: @[InlineHop],
     order: @mutable [u64],
-    heap_len: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= order.length
-    requires next_root <= heap_len
+    requires heap_size <= order.length
+    requires next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            contract_order_sift_down(contracts, hops, order, heap_len, root, 64u64);
-            contract_order_heapify_loop(contracts, hops, order, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            contract_order_sift_down(contracts, hops, order, heap_size, root_index);
+            contract_order_heapify_loop(contracts, hops, order, heap_size, root_index)
         }
     }
 }
@@ -1296,20 +1282,20 @@ machine contract_order_extract_loop(
     contracts: @[ContractRecord],
     hops: @[InlineHop],
     order: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= order.length
-    terminates by heap_len
+    requires heap_size <= order.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u64 = order[0u64];
-            order[0u64] = order[last];
-            order[last] = top;
-            contract_order_sift_down(contracts, hops, order, last, 0u64, 64u64);
-            contract_order_extract_loop(contracts, hops, order, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_order: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = top_order;
+            contract_order_sift_down(contracts, hops, order, last_index, 0u64);
+            contract_order_extract_loop(contracts, hops, order, last_index)
         }
     }
 }
@@ -1938,43 +1924,36 @@ machine pass_order_is_sorted_loop(
 machine pass_order_sift_down(
     passes: @[VisitPassRecord],
     pass_order: @mutable [u64],
-    heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= pass_order.length
-    requires root < heap_len
-    terminates by steps_remaining
+    requires heap_size <= pass_order.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < pass_order.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match pass_order_lt(passes, pass_order[left_child], pass_order[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && pass_order_lt(passes, pass_order[root_index], pass_order[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match pass_order_lt(passes, pass_order[root], pass_order[left]) {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < pass_order.length {
-                        true ->
-                            match pass_order_lt(passes, pass_order[best_left], pass_order[right]) {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u64 = pass_order[root];
-                            pass_order[root] = pass_order[best];
-                            pass_order[best] = saved;
-                            pass_order_sift_down(passes, pass_order, heap_len, best, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_pass: u64 = pass_order[root_index];
+                    pass_order[root_index] = pass_order[largest_child];
+                    pass_order[largest_child] = saved_pass;
+                    pass_order_sift_down(passes, pass_order, heap_size, largest_child)
                 }
             }
         }
@@ -1984,19 +1963,19 @@ machine pass_order_sift_down(
 machine pass_order_heapify_loop(
     passes: @[VisitPassRecord],
     pass_order: @mutable [u64],
-    heap_len: u64,
+    heap_size: u64,
     next_root: u64
 )
-    requires heap_len <= pass_order.length
-    requires next_root <= heap_len
+    requires heap_size <= pass_order.length
+    requires next_root <= heap_size
     terminates by next_root
 {
     match next_root == 0u64 {
         true -> {},
         false -> {
-            let root: u64 = next_root - 1u64;
-            pass_order_sift_down(passes, pass_order, heap_len, root, 64u64);
-            pass_order_heapify_loop(passes, pass_order, heap_len, root)
+            let root_index: u64 = next_root - 1u64;
+            pass_order_sift_down(passes, pass_order, heap_size, root_index);
+            pass_order_heapify_loop(passes, pass_order, heap_size, root_index)
         }
     }
 }
@@ -2004,20 +1983,20 @@ machine pass_order_heapify_loop(
 machine pass_order_extract_loop(
     passes: @[VisitPassRecord],
     pass_order: @mutable [u64],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= pass_order.length
-    terminates by heap_len
+    requires heap_size <= pass_order.length
+    terminates by heap_size
 {
-    match heap_len <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u64 = pass_order[0u64];
-            pass_order[0u64] = pass_order[last];
-            pass_order[last] = top;
-            pass_order_sift_down(passes, pass_order, last, 0u64, 64u64);
-            pass_order_extract_loop(passes, pass_order, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_pass: u64 = pass_order[0u64];
+            pass_order[0u64] = pass_order[last_index];
+            pass_order[last_index] = top_pass;
+            pass_order_sift_down(passes, pass_order, last_index, 0u64);
+            pass_order_extract_loop(passes, pass_order, last_index)
         }
     }
 }
