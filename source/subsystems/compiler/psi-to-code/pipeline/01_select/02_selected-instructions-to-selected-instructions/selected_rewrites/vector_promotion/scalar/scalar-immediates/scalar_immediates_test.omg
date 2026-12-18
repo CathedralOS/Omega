@@ -554,5 +554,17 @@ public machine test_fold_block_scalar_immediates_with_scratch_unbounded()
     require_true(rw2 == 1u64);
     require_true(block2[0u64].op == |si|::OP_CMP_I64 && block2[0u64].rhs == 43u32);
     require_true(block2[2u64].op == |si|::OP_CMP_ZERO && block2[2u64].lhs == 40u32);
-    require_true(!|si|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 43u32).some);
+    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 43u32).some);
+
+    // Direct facade coverage for stamp_slice_{insert,get,remove,clear} including OOB vreg.
+    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 50u32, 1234u64);
+    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 999u32, 5678u64);
+    let hit50: |cb|::OptU64 = |entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 50u32);
+    require_true(hit50.some && hit50.value == 1234u64);
+    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 999u32).some);
+    |entry|::stamp_slice_remove(@mutable consts_stamps[..], 50u32);
+    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 50u32).some);
+    |entry|::stamp_slice_insert(consts_gen, @mutable consts_stamps[..], @mutable consts_values[..], 51u32, 777u64);
+    consts_gen = |entry|::stamp_slice_clear(consts_gen, @mutable consts_stamps[..]);
+    require_true(!|entry|::stamp_slice_get(consts_gen, @consts_stamps[..], @consts_values[..], 51u32).some);
 }
