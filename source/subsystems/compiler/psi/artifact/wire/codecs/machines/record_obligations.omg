@@ -1,4 +1,4 @@
-// A construction owns its data-domain clauses and an ordered span of
+// A constructor or store owns its data-domain clauses and an ordered span of
 // declared scalar leaves. Keep the declaration identities at decode time.
 // The values of those leaves are known only after linking earlier calls.
 use codecs/layout/native_record_places.omg as homes;
@@ -19,9 +19,10 @@ public machine retain(
     locals: @|homes|::Locals,
     op: @mutable |scalar|::ScalarOperation
 ) -> bool {
+    let store: bool = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
     let tagged: bool = |scalar|::case_constructor(op.kind);
     transition {
-        !tagged && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+        !store && !tagged && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
         op.left == 0 || op.left > locals.slots.length -> false,
         _ -> {
             let home: |homes|::Place = locals.slots[op.left - 1];
@@ -36,10 +37,11 @@ public machine retain(
             let first: u64 = home.first +| offset;
             transition {
                 home.requirements.end == 0 -> true,
+                store && (op.constant >= home.count || home.case_count != 0) -> false,
                 (home.case_count != 0) != tagged || (tagged && op.right == 0) -> false,
                 offset > home.count || count > home.count - offset -> false,
                 _ -> {
-                    op.constructor = Obligation { clauses: home.requirements, first: first, count: count };
+                    op.data_domain = Obligation { clauses: home.requirements, first: first, count: count };
                     true
                 }
             }
@@ -56,7 +58,7 @@ public machine proves(
     prior: @[|scalar|::ScalarOperation],
     op: |scalar|::ScalarOperation
 ) -> bool {
-    let check: Obligation = op.constructor;
+    let check: Obligation = op.data_domain;
     let span: |homes|::Requirements = check.clauses;
     let selected: u64 = match |scalar|::case_constructor(op.kind) {
         true -> op.right,
@@ -66,11 +68,12 @@ public machine proves(
     transition {
         span.end == 0 -> true,
         span.start >= span.end || span.end > bytes.length || check.count > fields.length -> false,
-        !bind(body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
+        !bind(@bytes[span.start..span.end], body, table, arguments, params, prior, op, @mutable fields[..check.count], 0) -> false,
         _ -> |rules|::proves(@bytes[span.start..span.end], selected, @fields[..check.count])
     }
 
     machine bind(
+        clauses: @[u8],
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
         arguments: @[u64],
@@ -83,21 +86,27 @@ public machine proves(
         requires index <= fields.length
         terminates by fields.length - index
     {
-        let slot: u64 = op.constructor.first +| index;
+        let slot: u64 = op.data_domain.first +| index;
         let arg: u64 = op.argument_start +| index;
+        let store: bool = op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
         let zero: bool = op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL;
         transition {
             index == fields.length -> true,
             slot >= body.layout.field_ids.length || slot >= body.layout.fields.length || body.layout.field_ids[slot] == 0 -> false,
-            !zero && (arg >= arguments.length || index >= op.argument_count) -> false,
+            !store && !zero && (arg >= arguments.length || index >= op.argument_count) -> false,
             _ -> {
                 let ty: |scalar|::ScalarType = body.layout.fields[slot];
-                let value: |ranges|::ScalarInterval = match !zero && arg < arguments.length {
-                    true -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
-                    false -> |scalar|::literal_range(0, ty)
+                // The old requirement can constrain untouched fields only.
+                // The stored field must be proved from the new SSA value.
+                let value: |ranges|::ScalarInterval = match {
+                    store && index == op.constant -> |operand_ranges|::of_value(body, table, arguments, params, prior, op.right),
+                    store -> |rules|::field_range(clauses, |predicates|::Subject { root: 1,.. }, false, body.layout.field_ids[slot], ty),
+                    zero -> |scalar|::literal_range(0, ty),
+                    arg < arguments.length -> |operand_ranges|::of_value(body, table, arguments, params, prior, arguments[arg]),
+                    _ -> |ranges|::ScalarInterval { .. }
                 };
                 fields[index] = |predicates|::Field { id: body.layout.field_ids[slot], value: value };
-                bind(body, table, arguments, params, prior, op, fields, index + 1)
+                bind(clauses, body, table, arguments, params, prior, op, fields, index + 1)
             }
         }
     }

@@ -1,4 +1,4 @@
-use {psi_artifact_wire}/codecs/machines/record_constructors.omg as constructors;
+use {psi_artifact_wire}/codecs/machines/record_obligations.omg as obligations;
 use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
@@ -666,9 +666,9 @@ machine check_calls(
                 },
                 false -> {}
             };
-            // Constructor inputs can include earlier call results. Their
+            // Initializers and stores can use earlier call results. Their
             // intervals are available only after checking those calls.
-            transition caller_ops[operation_index].constructor.clauses.end == 0 || |constructors|::proves(
+            transition caller_ops[operation_index].data_domain.clauses.end == 0 || |obligations|::proves(
                     bytes,
                     @caller.body,
                     @summary.blocks,
