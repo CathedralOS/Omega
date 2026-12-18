@@ -128,8 +128,7 @@ public machine partition_tests_into_cohorts(
                 flags[idx] = false;
                 mark_all_singles(ids, flags, idx + 1u64)
             },
-            false -> {
-            }
+            false -> {}
         }
     }
 
