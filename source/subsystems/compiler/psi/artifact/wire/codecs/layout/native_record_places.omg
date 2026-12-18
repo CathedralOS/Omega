@@ -1501,7 +1501,7 @@ machine activate(
             };
         },
         false -> {
-            match row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && row.count != 0 && row.extent == 0 && row.case_count == 0 {
+            match row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && ((row.count != 0 && row.extent == 0 && row.case_count == 0) || row.element.tag != 0) {
                 true -> {
                     locals.copies = |sets|::set(locals.copies, id, true);
                 },
@@ -1731,6 +1731,16 @@ public machine bind_copy(
     }
 }
 
+// Array dominance tracks which backing reaches a use. A RetireHome can
+// still end the lifetime on just one of the incoming edges.
+public machine live_array(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    place > 0 && place <= locals.count && place <= locals.slots.length && locals.slots[place - 1].live && locals.slots[place - 1].element.tag != 0
+        && (!locals.closed || |sets|::contains (locals.copies, place) || |sets|::contains (locals.readable_parameters, place))
+}
+
 public machine array_index(
     locals: @Locals,
     place: u64,
@@ -1738,7 +1748,7 @@ public machine array_index(
 ) -> bool {
     transition place > 0 && place <= locals.count && place <= locals.slots.length {
         false -> false,
-        true -> locals.slots[place - 1].live && index < locals.slots[place - 1].extent
+        true -> live_array(locals, place) && index < locals.slots[place - 1].extent
     }
 }
 
@@ -1910,9 +1920,19 @@ public machine pass_array(
         borrowed_parameter(locals, place) && !permits_loan(locals, place, access) -> false,
         _ -> {
             let home: Place = locals.slots[place - 1];
-            home.live && home.element.tag != 0 && home.extent != 0 && array_access(access, home.multiplicity)
+            live_array(locals, place) && home.extent != 0 && array_access(access, home.multiplicity)
         }
     }
+}
+
+// The call and its fallthrough edge must agree on which temporary
+// can be retired. A sum carries its own path-sensitive case evidence.
+machine copyable_argument(
+    locals: @Locals,
+    place: u64
+) -> bool {
+    stable_record(locals, place) || pass_array(locals, place, |tags|::ACCESS_OWNED) || (place > 0 && place <= locals.slots.length && live_sum(locals, place)
+        && locals.slots[place - 1].multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED)
 }
 
 // Unrestricted temporaries can have a RetireHome on the next jump.
@@ -1930,10 +1950,12 @@ public machine pass_record(
         _ -> {
             let home: Place = locals.slots[place - 1];
             transition {
-                !home.live || home.referent != 0 || home.count == 0 || home.extent != 0 -> false,
+                !home.live || home.referent != 0 -> false,
+                home.element.tag != 0 && loan -> pass_array(locals, place, access),
+                home.element.tag == 0 && (home.count == 0 || home.extent != 0) -> false,
                 home.case_count != 0 && (loan || !live_sum(locals, place)) -> false,
                 borrowed_parameter(locals, place) -> permits_loan(locals, place, access),
-                stable_record(locals, place) || (home.case_count != 0 && home.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED) -> {
+                copyable_argument(locals, place) -> {
                     match !loan {
                         true -> {
                             locals.retire = |sets|::set(locals.retire, place, true);
@@ -2166,7 +2188,7 @@ public machine cleanup(
                         transition {
                             action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && |sets|::contains (roots, dest) ->
                                 walk(bytes, pos, locals, remaining - 1, allow_retire, order, |sets|::set(roots, dest, false)),
-                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && stable_record(locals, dest) -> {
+                            action.tag == |operands|::TAG_CLEANUP_RETIRE_HOME && allow_retire && |sets|::contains (locals.retire, dest) && copyable_argument(locals, dest) -> {
                                 consume(locals, dest);
                                 walk(bytes, pos, locals, remaining - 1, allow_retire, order, roots)
                             },

@@ -1487,6 +1487,7 @@ public machine read_scalar_projection(
     transition {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
         locals.slots[place - 1].byte_view || |local_records|::is_write_only(locals, place) -> false,
+        locals.slots[place - 1].element.tag != 0 && !|local_records|::live_array(locals, place) -> false,
         |places|::decode_structural_path(@mutable reader, bytes, @mutable projection) != |err|::CODEC_OK -> false,
         store || locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
@@ -1640,7 +1641,8 @@ public machine read_collection(
                     op.constant = 1;
                     true
                 },
-                op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.element.tag == 0 && home.record_element == 0) -> false,
+                op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.record_element == 0 && !|local_records|::live_array(locals, source.place)) ->
+                    false,
                 _ -> {
                     pos.offset = reader.offset;
                     op.kind = INTEGER_CONSTANT;
@@ -1758,8 +1760,6 @@ machine pass_argument(
 ) -> bool {
     let place: u64 = source.place;
     transition {
-        locals.open_reference == 0 && place > 0 && place <= locals.slots.length && locals.slots[place - 1].element.tag != 0 ->
-            source.path.len == 0 && |local_records|::pass_array(locals, place, source.access),
         locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
         locals.slots[place - 1].byte_view -> source.path.len == 0 && source.access == |tags|::ACCESS_SHARED_BORROW && locals.slots[place - 1].live,
@@ -1918,7 +1918,7 @@ machine establish_byte_view(
         _ -> {
             let array: |local_records|::Place = locals.slots[place - 1];
             transition {
-                !array.live || array.extent == 0 || array.element_storage != element.value || !same_type(admitted_type(array.element), unsigned_type(8)) ->
+                !|local_records|::live_array(locals, place) || array.extent == 0 || array.element_storage != element.value || !same_type(admitted_type(array.element), unsigned_type(8)) ->
                     false,
                 !|local_records|::establish(produced, op.id, locals).live -> false,
                 _ -> {
@@ -2075,20 +2075,29 @@ machine read_operands(
             transition {
                 source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || source_id == produced.prefix.slot_id -> false,
                 // A live slot alone can belong to a sibling branch.
-                !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) -> false,
+                !entry && !|local_records|::stable_record(locals, source_id) && !|local_records|::live_sum(locals, source_id) && !|local_records|::live_array(locals, source_id) ->
+                    false,
                 _ -> {
                     locals.ordered = locals.ordered || !entry;
                     pos.offset = reader.offset;
                     op.left = produced.prefix.slot_id;
                     op.right = source_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
-                    transition field {
-                        false -> {
+                    transition {
+                        path.len == 0 && home.element.tag != 0 -> {
+                            let fields: |inputs|::RecordResult = record_result(layout, op.left, op.left, home);
+                            op.constant = fields.count;
+                            home.live && fields.storage != 0 && source_id > 0 && source_id <= locals.slots.length && |local_records|::live_array(
+                                locals,
+                                source_id
+                            ) && locals.slots[source_id - 1].storage == fields.storage && locals.slots[source_id - 1].extent == fields.count
+                        },
+                        !field -> {
                             op.constant = home.count;
                             op.constant_high = |local_records|::record_offset(locals, source_id, @path);
                             op.constant_high < locals.scalars.length && |local_records|::bind_copy(locals, source_id, op.left, home)
                         },
-                        true -> {
+                        _ -> {
                             let member: |local_records|::Member = |local_records|::copy_member(locals, source_id, @path);
                             let fields: |inputs|::RecordResult = record_result(layout, op.left, op.left, home);
                             op.constant = fields.count;
@@ -4148,6 +4157,8 @@ machine check_array_reads(
             let ok: bool = match {
                 slot >= MAX_BLOCKS -> false,
                 call && !array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
+                operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, true) ->
+                    false,
                 construct -> {
                     let destination: u64 = match result {
                         true -> output,
