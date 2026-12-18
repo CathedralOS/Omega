@@ -304,64 +304,57 @@ public machine build_provider_operator_family_coordinates(
     machine sift_down_coords(
         coords: @mutable [ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        heap_count: u64,
-        root_index: u64,
-        steps_remaining: u64
+        heap_size: u64,
+        root_index: u64
     )
-        requires heap_count <= coords.length && root_index < heap_count
+        requires heap_size <= coords.length && root_index < heap_size
         reaches none
-        terminates by steps_remaining
+        terminates by heap_size - root_index
     {
-        transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
             true -> {
-                let left_child: u64 = root_index * 2u64 + 1u64;
-                transition left_child < heap_count && left_child < coords.length {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    false -> left_child,
                     true -> {
-                        let right_child: u64 = left_child + 1u64;
-                        let largest_with_left: u64 = match coord_less(pool, coords[root_index], coords[left_child]) {
-                            true -> left_child,
-                            _ -> root_index
-                        };
-                        let largest_index: u64 = match right_child < heap_count && right_child < coords.length {
-                            true ->
-                                match coord_less(pool, coords[largest_with_left], coords[right_child]) {
-                                    true -> right_child,
-                                    _ -> largest_with_left
-                                },
-                            _ -> largest_with_left
-                        };
-                        transition largest_index == root_index {
-                            true -> {},
-                            _ -> {
-                                let saved_root: ProviderOperatorFamilyCoordinate = coords[root_index];
-                                coords[root_index] = coords[largest_index];
-                                coords[largest_index] = saved_root;
-                                sift_down_coords(coords, pool, heap_count, largest_index, steps_remaining - 1u64)
-                            }
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match coord_less(pool, coords[left_child], coords[right_child]) {
+                            true -> right_child,
+                            _ -> left_child
                         }
-                    },
-                    _ -> {}
+                    }
+                };
+                transition heap_size - largest_child < heap_size - root_index && coord_less(pool, coords[root_index], coords[largest_child]) {
+                    false -> {},
+                    true -> {
+                        let saved_root: ProviderOperatorFamilyCoordinate = coords[root_index];
+                        coords[root_index] = coords[largest_child];
+                        coords[largest_child] = saved_root;
+                        sift_down_coords(coords, pool, heap_size, largest_child)
+                    }
                 }
-            },
-            _ -> {}
+            }
         }
     }
 
     machine build_coords_heap(
         coords: @mutable [ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        heap_count: u64,
+        heap_size: u64,
         next_root: u64
     )
-        requires heap_count <= coords.length && next_root <= heap_count
+        requires heap_size <= coords.length && next_root <= heap_size
         reaches none
         terminates by next_root
     {
         transition next_root > 0u64 {
             true -> {
                 let root_index: u64 = next_root - 1u64;
-                sift_down_coords(coords, pool, heap_count, root_index, 64u64);
-                build_coords_heap(coords, pool, heap_count, root_index)
+                sift_down_coords(coords, pool, heap_size, root_index);
+                build_coords_heap(coords, pool, heap_size, root_index)
             },
             _ -> {}
         }
@@ -370,19 +363,19 @@ public machine build_provider_operator_family_coordinates(
     machine extract_coords_heap(
         coords: @mutable [ProviderOperatorFamilyCoordinate],
         pool: @[u8],
-        heap_count: u64
+        heap_size: u64
     )
-        requires heap_count <= coords.length
+        requires heap_size <= coords.length
         reaches none
-        terminates by heap_count
+        terminates by heap_size
     {
-        transition heap_count > 1u64 {
+        transition heap_size > 1u64 {
             true -> {
-                let last_index: u64 = heap_count - 1u64;
+                let last_index: u64 = heap_size - 1u64;
                 let top_coord: ProviderOperatorFamilyCoordinate = coords[0u64];
                 coords[0u64] = coords[last_index];
                 coords[last_index] = top_coord;
-                sift_down_coords(coords, pool, last_index, 0u64, 64u64);
+                sift_down_coords(coords, pool, last_index, 0u64);
                 extract_coords_heap(coords, pool, last_index)
             },
             _ -> {}

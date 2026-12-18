@@ -627,26 +627,41 @@ public machine mcr_from_members(
 
 machine mcr_bsearch_module_slice(
     modules: @[ModuleRun],
-    lo: u64,
-    hi: u64,
-    module_key: |osr|::OwnerKey,
-    fuel: u64
+    low_index: u64,
+    high_index: u64,
+    module_key: |osr|::OwnerKey
 ) -> |osr|::OwnerRange
-    requires lo <= hi && hi <= modules.length
-    terminates by fuel
+    requires low_index <= high_index && high_index <= modules.length
+    terminates by high_index - low_index
 {
-    transition fuel > 0u64 && lo < hi {
+    transition low_index < high_index {
         false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let run: ModuleRun = modules[mid];
-            match |osr|::owner_key_eq(run.module_key, module_key) {
-                true -> |osr|::OwnerRange { start: run.start, end: run.end },
-                false ->
-                    match |osr|::owner_key_lt(run.module_key, module_key) {
-                        true -> mcr_bsearch_module_slice(modules, mid + 1u64, hi, module_key, fuel - 1u64),
-                        false -> mcr_bsearch_module_slice(modules, lo, mid, module_key, fuel - 1u64)
+            let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+            transition mid_index >= low_index && mid_index < high_index {
+                false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
+                true -> {
+                    let run: ModuleRun = modules[mid_index];
+                    match |osr|::owner_key_eq(run.module_key, module_key) {
+                        true -> |osr|::OwnerRange { start: run.start, end: run.end },
+                        false ->
+                            match |osr|::owner_key_lt(run.module_key, module_key) {
+                                true -> {
+                                    let next_low: u64 = mid_index + 1u64;
+                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                        true -> mcr_bsearch_module_slice(modules, next_low, high_index, module_key),
+                                        false -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    transition mid_index - low_index < high_index - low_index {
+                                        true -> mcr_bsearch_module_slice(modules, low_index, mid_index, module_key),
+                                        false -> |osr|::OwnerRange { start: 0u64, end: 0u64 }
+                                    }
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -662,7 +677,7 @@ public machine mcr_members_range_slice(
         true -> module_len,
         false -> modules.length
     };
-    mcr_bsearch_module_slice(modules, 0u64, lim, module_key, 64u64)
+    mcr_bsearch_module_slice(modules, 0u64, lim, module_key)
 }
 
 public machine mcr_members_range(
@@ -673,7 +688,7 @@ public machine mcr_members_range(
         true -> roster.module_len,
         _ -> MCR_MAX_MODULES
     };
-    mcr_bsearch_module_slice(@roster.modules[..], 0u64, lim, module_key, 64u64)
+    mcr_bsearch_module_slice(@roster.modules[..], 0u64, lim, module_key)
 }
 
 // Single-pass zero-allocation file import target selector matching
