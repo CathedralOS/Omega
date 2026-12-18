@@ -286,6 +286,59 @@ machine reaching_value(
     }
 }
 
+// Whole scalar arrays can arrive in a pointer parameter, in registers
+// or as constructor operands. Admission requires their backing to dominate
+// this use. Snapshot its leaves into the new home before exposing it.
+machine copy_leaves(
+    locals: @mutable LocalFields,
+    op: @|body|::ScalarOperation,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool {
+    let source: u64 = op.right;
+    let target: u64 = op.left;
+    transition {
+        source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
+        target == 0 || target == source || target > locals.layout.array_elements.length || !establish(locals, target, op.constant) -> false,
+        !locals.arrays[source - 1].live -> copy_record(locals, target, source, 0, op.constant_high, op.constant, 0),
+        op.constant_high != 0 || op.constant != (locals.arrays[source - 1].extent as u64) -> false,
+        !|body|::same_type(locals.layout.array_elements[source - 1], locals.layout.array_elements[target -1]) -> false,
+        _ -> {
+            let pointer: u64 = locals.homes[source - 1].address;
+            pointer != 0 && snapshot(locals, target, pointer, operations, cursor, 0, op.constant)
+        }
+    }
+
+    machine snapshot(
+        locals: @mutable LocalFields,
+        target: u64,
+        pointer: u64,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64,
+        index: u64,
+        count: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition index == count {
+            true -> true,
+            false -> {
+                let to: LocalField = field_at(locals, target, index);
+                // Source and destination have the same checked field layout.
+                mutable from: LocalField = to;
+                from.address = pointer;
+                from.shared = true;
+                let value: u64 = operand(locals, from, operations, cursor);
+                transition value != 0 && store_field(locals, to, value) {
+                    true -> snapshot(locals, target, pointer, operations, cursor, index + 1, count),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 // Copy the reaching scalar values now. A later store to either place
 // invalidates only that place's slot. An unwritten field stays zero.
 machine copy_record(
@@ -1667,15 +1720,13 @@ public machine lower(
             },
         op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY -> {
             mutable cursor: u64 = dest;
-            let ok: bool = unit && op.right != 0 && op.left != op.right && establish(locals, op.left, op.constant) && copy_record(
+            let ok: bool = unit && copy_leaves(locals, @op, @mutable out_input.operations[..], @mutable cursor) && materialize(
                 locals,
                 op.left,
-                op.right,
-                0,
-                op.constant_high,
                 op.constant,
-                0
-            ) && materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
+                @mutable out_input.operations[..],
+                @mutable cursor
+            );
             FieldStep { ok: ok, next_dest: cursor }
         },
         op.kind == |structural|::OP_ESTABLISH_RECORD || |body|::case_constructor(op.kind) -> {

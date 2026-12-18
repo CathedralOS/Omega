@@ -261,6 +261,62 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS);
 }
 
+public machine test_whole_array_copy_snapshots_an_incoming_pointer_into_a_new_home(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.array_elements[0] = ty;
+    locals.layout.array_elements[1] = ty;
+    locals.layout.fields[0] = ty;
+    locals.layout.fields[1] = ty;
+    locals.layout.array_storage[1] = true;
+    locals.next_register = 2;
+    mutable span: |inputs|::Span;
+    let row: |inputs|::Input = |inputs|::Input {
+        storage: 3,
+        place: 1,
+        array_extent: 2,
+        access: |selectors|::ACCESS_OWNED,
+        ..
+    };
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable span, row));
+    locals.layout.parameters.span = span;
+    mutable join: [|inputs|::BlockInputs; 0];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @join[..]));
+    let copy: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
+        left: 2,
+        right: 1,
+        constant: 2,
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+        ..
+    };
+    mutable args: [u64; 0];
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        copy,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 5 && locals.homes[0].address == 1 && locals.homes[1].address == 4);
+    let first: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    let last: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
+    require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && first.left_value_id == 1 && first.storage_byte_offset == 0);
+    require_ok(last.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && last.left_value_id == 1 && last.storage_byte_offset == 8);
+    let write: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
+    require_ok(write.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && write.left_value_id == 4 && write.right_value_id == last.result_value_id
+        && write.storage_byte_offset == 8);
+}
+
 public machine test_reference_result_returns_the_pointer_and_reads_the_declared_width(
     bufs: @mutable RecordFieldTestBufs
 )

@@ -874,6 +874,50 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
     require_true(!|homes|::record_arrival(@mutable locals, 700, |sets|::single(2)));
 }
 
+public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.closed = true;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        order: 1,
+        count: 2,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        order: 2,
+        extent: 4,
+        element: |body|::scalar_type_to_wire(|body|::unsigned_type(64)),
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.copies = |sets|::single(2);
+    require_true(|homes|::bind_sum(@mutable locals, 1));
+    let actions: @[u8] = "\x04\x02\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0";
+    mutable pos: |cursor|::Cursor;
+    require_true(|homes|::record_arrival(@mutable locals, 3, |sets|::PlaceSet { .. }));
+    require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
+    require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, false).ok);
+    pos.offset = 0;
+    require_true(|homes|::cleanup(actions, @mutable pos, @mutable locals, 2, true).ok && pos.offset == actions.length);
+    require_true(!|homes|::live_sum(@locals, 1) && !|homes|::array_index(@locals, 2, 3));
+    require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+    pos.offset = 0;
+    require_true(!|homes|::cleanup(actions, @mutable pos, @mutable locals, 1, true).ok);
+    require_true(|homes|::enter_branch(@mutable locals, 3));
+    require_true(|homes|::live_sum(@locals, 1) && |homes|::array_index(@locals, 2, 3));
+}
+
 public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
