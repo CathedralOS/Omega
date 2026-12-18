@@ -65,37 +65,34 @@ machine key_eq(
 machine sift_down_import_keys(
     items: @mutable [NormalizedImportDecl],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_count: u64
 )
     requires heap_count <= items.length && root_index < heap_count
-    terminates by steps_remaining
+    terminates by heap_count - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < items.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match key_gt(items[right_child], items[left_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_count - best_child < heap_count - root_index && key_gt(items[best_child], items[root_index]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < items.length {
-                        true ->
-                            match key_gt(items[right_child], items[left_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match key_gt(items[best_child], items[root_index]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: NormalizedImportDecl = items[root_index];
-                            items[root_index] = items[best_child];
-                            items[best_child] = saved_root;
-                            sift_down_import_keys(items, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: NormalizedImportDecl = items[root_index];
+                    items[root_index] = items[best_child];
+                    items[best_child] = saved_root;
+                    sift_down_import_keys(items, best_child, heap_count)
                 }
             }
         }
@@ -114,7 +111,7 @@ machine build_import_keys_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_import_keys(items, root_index, item_count, 64u64);
+            sift_down_import_keys(items, root_index, item_count);
             build_import_keys_heap(items, root_index, item_count)
         }
     }
@@ -134,7 +131,7 @@ machine drain_import_keys_heap(
             let top_item: NormalizedImportDecl = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = top_item;
-            sift_down_import_keys(items, 0u64, last_index, 64u64);
+            sift_down_import_keys(items, 0u64, last_index);
             drain_import_keys_heap(items, last_index)
         }
     }
