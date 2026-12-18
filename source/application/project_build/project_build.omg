@@ -2609,9 +2609,7 @@ machine accept_child(
                                 child.cursors[depth].selected in |requests|::Source::Bundled
                             );
                             match child.execution.dependencies.query_serial != 0 {
-                                true -> {
-                                    child.query.inputs.packages.requires_admission = true;
-                                },
+                                true -> |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_QUERY),
                                 false -> {}
                             };
                             transition {
@@ -2706,9 +2704,7 @@ machine finish_child(
                             @child.execution.dependencies.native,
                             @mutable child.selections
                         ) {
-                        true -> {
-                            child.query.inputs.packages.requires_admission = true;
-                        },
+                        true -> |packages|::record_admission_required(@mutable child.query.inputs.packages, |packages|::ADMISSION_CHILD_SELECTIONS_CAPTURE),
                         false -> {}
                     };
                     transition |checked|::remember(@mutable child.scopes.completed, child.cursors[depth].key, result, @child.execution.product_text[..length]) {
@@ -3297,6 +3293,12 @@ public machine prepare_application(
                 closure_status in |packages|::Status::Cycle -> fail_child(command, root_display, "cyclic package dependency"),
                 closure_status in |packages|::Status::Invalid -> fail_child(command, root_display, "invalid package dependency graph"),
                 closure_status in |packages|::Status::Capacity -> fail_child(command, root_display, "package dependencies exceed hosted storage"),
+                planned in |local|::PlanResult::NeedsPackages && !(closure_status in |packages|::Status::Closed) ->
+                    fail_child(command, root_display, "Build inputs still require package and provider admission (package closure did not close)"),
+                planned in |local|::PlanResult::NeedsPackages && execution.dependencies.query_serial != 0 ->
+                    fail_child(command, root_display, "Build inputs still require package and provider admission (pending root Build query)"),
+                planned in |local|::PlanResult::NeedsPackages && child.query.inputs.packages.requires_admission ->
+                    fail_child(command, root_display, |packages|::admission_reason_message(child.query.inputs.packages.admission_reason)),
                 child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, registered, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {

@@ -37,11 +37,26 @@ public data Location [copy] {
     text: |views|::FieldSpan;
 }
 
+public const ADMISSION_NONE: u8 = 0u8;
+public const ADMISSION_PENDING_PROVIDERS: u8 = 1u8;
+public const ADMISSION_CHILD_COMMITTED: u8 = 2u8;
+public const ADMISSION_PROVIDER_INVALID: u8 = 3u8;
+public const ADMISSION_NATIVE_INVALID: u8 = 4u8;
+public const ADMISSION_GROUP_INVALID: u8 = 5u8;
+public const ADMISSION_TICKET_MISMATCH: u8 = 6u8;
+public const ADMISSION_REFLECTED_INVALID: u8 = 7u8;
+public const ADMISSION_UNSAFE_INVALID: u8 = 8u8;
+public const ADMISSION_DEPENDENCY_COUNT: u8 = 9u8;
+public const ADMISSION_NON_ORDINARY_DEPENDENCY: u8 = 10u8;
+public const ADMISSION_CHILD_QUERY: u8 = 11u8;
+public const ADMISSION_CHILD_SELECTIONS_CAPTURE: u8 = 12u8;
+
 // A closure spans all Build invocations. The per-manifest limits apply
 // separately to each issuer, never to the transitive package graph.
 public data Closure {
     status: Status;
     requires_admission: bool;
+    admission_reason: u8;
     // Accounted root selections may enter declaration checking only.
     pending_providers: u64;
     ceilings: |ceilings|::Table;
@@ -67,6 +82,7 @@ public machine reset(
 ) {
     result.status = Status::Pending;
     result.requires_admission = false;
+    result.admission_reason = ADMISSION_NONE;
     result.pending_providers = 0;
     result.ceilings.count = 0;
     result.ceilings.used = 0;
@@ -138,17 +154,34 @@ machine retain_requests_scoped(
         true -> host.roots.enabled_unsafe_atoms.bits == 0,
         false -> bundled_child && !application && returned && host.roots.enabled_unsafe_atoms.bits != 0
     };
-    result.requires_admission = result.requires_admission || result.pending_providers != 0 || (!application && committed != 0) || (providers != 0
-        && !pending && !child_provider_ok) || (natives != 0 && !native_ok) || (groups != 0 && (!returned || groups > host.roots.groups.length))
-        || host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted
-        || (!reflected && (described != 0 || known != 0 || host.roots.option_count != 0)) || !unsafe_ok || count > host.dependencies.length || !ordinary(
-        @host.dependencies[..count],
-        reflected,
-        host.service_ids.length,
-        pending_services != 0,
-        host.deferred.length,
-        0
-    );
+    let reason: u8 = match {
+        result.requires_admission -> result.admission_reason,
+        result.pending_providers != 0 -> ADMISSION_PENDING_PROVIDERS,
+        !application && committed != 0 -> ADMISSION_CHILD_COMMITTED,
+        providers != 0 && !pending && !child_provider_ok -> ADMISSION_PROVIDER_INVALID,
+        natives != 0 && !native_ok -> ADMISSION_NATIVE_INVALID,
+        groups != 0 && (!returned || groups > host.roots.groups.length) -> ADMISSION_GROUP_INVALID,
+        host.roots.issued != consumed || consumed > host.roots.pending.length || consumed < committed || consumed_after_commit != accounted ->
+            ADMISSION_TICKET_MISMATCH,
+        !reflected && (described != 0 || known != 0 || host.roots.option_count != 0) -> ADMISSION_REFLECTED_INVALID,
+        !unsafe_ok -> ADMISSION_UNSAFE_INVALID,
+        count > host.dependencies.length -> ADMISSION_DEPENDENCY_COUNT,
+        !ordinary(@host.dependencies[..count], reflected, host.service_ids.length, pending_services != 0, host.deferred.length, 0) ->
+            ADMISSION_NON_ORDINARY_DEPENDENCY,
+        _ -> ADMISSION_NONE
+    };
+    match reason != ADMISSION_NONE {
+        true -> {
+            result.requires_admission = true;
+            match result.admission_reason == ADMISSION_NONE {
+                true -> {
+                    result.admission_reason = reason;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
 
     match !result.requires_admission {
         true -> {
@@ -193,6 +226,39 @@ machine retain_requests_scoped(
             rows[index].deferred_start > deferred_capacity || rows[index].deferred_count > deferred_capacity - rows[index].deferred_start -> false,
             _ -> ordinary(rows, reflected, capacity, allow_deferred, deferred_capacity, index + 1)
         }
+    }
+}
+
+public machine record_admission_required(
+    result: @mutable Closure,
+    reason: u8
+) {
+    result.requires_admission = true;
+    match result.admission_reason == ADMISSION_NONE {
+        true -> {
+            result.admission_reason = reason;
+        },
+        false -> {}
+    };
+}
+
+public machine admission_reason_message(
+    reason: u8
+) -> @[u8] {
+    match reason {
+        ADMISSION_PENDING_PROVIDERS -> "Build inputs still require package and provider admission (duplicate pending root providers)",
+        ADMISSION_CHILD_COMMITTED -> "Build inputs still require package and provider admission (child Build committed root bindings)",
+        ADMISSION_PROVIDER_INVALID -> "Build inputs still require package and provider admission (unaccounted provider selection)",
+        ADMISSION_NATIVE_INVALID -> "Build inputs still require package and provider admission (unaccounted native binding)",
+        ADMISSION_GROUP_INVALID -> "Build inputs still require package and provider admission (unaccounted test group)",
+        ADMISSION_TICKET_MISMATCH -> "Build inputs still require package and provider admission (Build ticket accounting mismatch)",
+        ADMISSION_REFLECTED_INVALID -> "Build inputs still require package and provider admission (unaccounted reflected service or option)",
+        ADMISSION_UNSAFE_INVALID -> "Build inputs still require package and provider admission (unadmitted unsafe atom enablement)",
+        ADMISSION_DEPENDENCY_COUNT -> "Build inputs still require package and provider admission (dependency registration overflow)",
+        ADMISSION_NON_ORDINARY_DEPENDENCY -> "Build inputs still require package and provider admission (non-ordinary dependency source or ceiling)",
+        ADMISSION_CHILD_QUERY -> "Build inputs still require package and provider admission (pending child Build query)",
+        ADMISSION_CHILD_SELECTIONS_CAPTURE -> "Build inputs still require package and provider admission (child provider or native selection capture failed)",
+        _ -> "Build inputs still require package and provider admission"
     }
 }
 
