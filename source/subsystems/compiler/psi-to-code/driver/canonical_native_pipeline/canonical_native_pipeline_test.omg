@@ -2,6 +2,8 @@
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
 
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -39,6 +41,11 @@ public trait CanonicalNativePipelineTests {
         bufs: @mutable CanonicalNativeTestBufs
     )
         crashes? Trap;
+}
+
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
 machine require_ok(
@@ -251,6 +258,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     let empty: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -268,6 +276,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
         let result: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
             @bufs.bridge_workspace.input_program,
             profile,
+            all_opt_selections(),
             @mutable bufs.bridge_workspace.pipeline_workspace,
             @mutable bufs.image_output[..]
         );
@@ -338,6 +347,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -348,6 +358,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -415,6 +426,7 @@ public machine test_full_block_span_and_capacity_refusal(
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -437,6 +449,7 @@ machine check_span(
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -491,6 +504,7 @@ public machine test_linux_dying_copy_adds_no_code(
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -509,6 +523,7 @@ public machine test_linux_dying_copy_adds_no_code(
     let copied: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -530,6 +545,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     let linux_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -547,6 +563,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     let win_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -556,6 +573,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_MACOS_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -575,6 +593,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     let linux_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -585,6 +604,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     let macos_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -594,6 +614,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     let windows_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -611,6 +632,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -629,6 +651,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     let wrong_abi: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_WINDOWS_X64,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -1358,6 +1381,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     let short: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..1]
     );
@@ -1366,6 +1390,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     let tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        all_opt_selections(),
         @mutable bufs.bridge_workspace.pipeline_workspace,
         @mutable bufs.image_output[..]
     );
@@ -1375,6 +1400,16 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     require_ok(tape.image_byte_length == tape.text_byte_length && tape.image_byte_length > 42);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.admitted && bufs.bridge_workspace.pipeline_workspace.bound_program.block_count == 3);
     require_ok(bufs.image_output[20] == 19 && bufs.image_output[21] == 31 && bufs.image_output[29] == 0);
+
+    // Empty selections also compile cleanly end-to-end.
+    let empty_tape: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP,
+        |selections|::opt_selections_empty(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(empty_tape.admitted && empty_tape.failed_stage == |driver|::STAGE_NONE);
 }
 
 public machine test_dense_value_types_are_local_to_the_compacted_machine(

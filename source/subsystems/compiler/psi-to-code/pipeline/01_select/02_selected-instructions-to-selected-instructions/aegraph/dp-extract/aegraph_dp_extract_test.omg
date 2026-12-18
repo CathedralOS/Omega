@@ -841,8 +841,24 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     let has_const: [bool; 4] = [true, false, false, false];
     let shared_prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
 
-    let res_shared: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+    let empty_res: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
         |selections|::opt_selections_empty(),
+        4u64,
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        @can_emit[..],
+        @all_priced[..],
+        @shared_prices[..],
+        @has_const[..],
+        zen4,
+        @mutable bufs.bytes_ws
+    );
+    require_true(empty_res.ok && empty_res.route_kind == |bd|::ROUTE_HEURISTIC);
+    let exact_only: [u8; 1] = [|catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION];
+    let res_shared: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
+        |selections|::opt_selections_from_tags(@exact_only[..]).selections,
         4u64,
         @topo[..],
         @classes[..],
@@ -896,7 +912,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     // Expensive literal (10 bytes): folded AddImm tiles (5 + 5 + 1 = 11 bytes) beat shared (10 + 1 + 1 + 1 = 13 bytes).
     let folded_prices: [u32; 6] = [10u32, 1u32, 5u32, 1u32, 5u32, 1u32];
     let res_folded: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
-        |selections|::opt_selections_empty(),
+        |selections|::opt_selections_from_tags(@exact_only[..]).selections,
         4u64,
         @topo[..],
         @classes[..],

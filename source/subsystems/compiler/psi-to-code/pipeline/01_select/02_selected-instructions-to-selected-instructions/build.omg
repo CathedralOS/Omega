@@ -5,6 +5,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_selected_instructions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-cse" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-fold-and-state" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-mode-fold" }));

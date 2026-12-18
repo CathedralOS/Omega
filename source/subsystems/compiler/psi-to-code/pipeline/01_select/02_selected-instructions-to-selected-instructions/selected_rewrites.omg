@@ -12,6 +12,7 @@ use progress_measure.omg as s2_prog;
 use selected_rewrites/analysis/condition_state.omg as s2_cs;
 use selected_rewrites/analysis/place_storage.omg as s2_ps;
 use selected_rewrites/analysis/window_hazards.omg as s2_wh;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as s2_pipe;
 use {selected_address_cse}/large_offset_split.omg as s2_acse;
 use {selected_address_fold_and_state}/address_fold.omg as s2_afs;
@@ -509,9 +510,10 @@ public machine validate_stage02_rewrite_envelope(
 }
 
 public machine stage02_rewrite_selected_instructions(
-    program: @mutable |selected_ir|::SelectedInstructionProgram
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    selections: |selections|::OptimizationSelections
 ) -> u32 {
-    |s2_pipe|::rewrite_selected_instructions(program)
+    |s2_pipe|::rewrite_selected_instructions(program, selections)
 }
 
 public machine stage02_eliminate_dead_pure_instructions(

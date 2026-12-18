@@ -10,6 +10,7 @@ use {bound_framed_machine}/entries.omg as bound_entries;
 use {image_emission_structural_validation}/structural_validation.omg as struct_val;
 use emit_image.omg as emit_img;
 use frame_code_emitter.omg as frame_code;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {emit_native_pipeline}/emit_pipeline.omg as emit_pipe;
 use {encoding_and_layout}/resolve_layout.omg as enc_layout;
 use {native_image}/final_image_exports_and_layout.omg as img_exports;
@@ -128,7 +129,16 @@ public machine stage04_emit_native_image(
     workspace: @mutable |emit_pipe|::EmitPipelineWorkspace,
     image_output: @mutable [u8]
 ) -> |emit_pipe|::EmittedNativeImage {
-    |emit_pipe|::emit_batch(@mutable workspace.text_bytes[..], bound, selected_profile, @mutable workspace.state, image_output, 0u64, bound.function_count)
+    |emit_pipe|::emit_batch(
+        @mutable workspace.text_bytes[..],
+        bound,
+        selected_profile,
+        |selections|::opt_selections_empty(),
+        @mutable workspace.state,
+        image_output,
+        0u64,
+        bound.function_count
+    )
 }
 
 // ---------------------------------------------------------------------------

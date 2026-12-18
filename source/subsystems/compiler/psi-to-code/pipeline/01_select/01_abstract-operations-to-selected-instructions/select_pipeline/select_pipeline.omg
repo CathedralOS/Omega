@@ -6,6 +6,8 @@
 use saturation.omg;
 use record_results.omg as record;
 use indirect_results.omg as indirect;
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/calls.omg;
@@ -31,6 +33,7 @@ const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
 data BlockSelectionState {
+    selections: |selections|::OptimizationSelections;
     entry_block: u64;
     result_pointer: u64;
     machine_id: u64;
@@ -653,7 +656,12 @@ machine select_integer_arithmetic(
     let carrier: |arithmetic|::OptSaturatingCarrier = integer_carrier(operation.result_scalar_type);
     let add_sub: bool = op == |integer|::OP_ADD || op == |integer|::OP_SUBTRACT;
     let immediate: bool = add_sub && operation.has_immediate;
-    let inline_imm: bool = immediate && immediate_fits_add_sub(
+    let allow_imm: bool = match op {
+        |integer|::OP_ADD -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE),
+        |integer|::OP_SUBTRACT -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE),
+        _ -> false
+    };
+    let inline_imm: bool = allow_imm && immediate && immediate_fits_add_sub(
         target_arch,
         |imm_fold|::ConstantInteger {
             is_negative: operation.immediate_negative,
@@ -1087,6 +1095,7 @@ machine select_single_operation(
                                                     mutable mask_width: u8 = 0u8;
                                                     mutable uses_immediate: bool = false;
                                                     mutable inline_folded: bool = false;
+                                                    let allow_imm: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                                     match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
                                                         true -> {
                                                             match has_immediate {
@@ -1099,7 +1108,7 @@ machine select_single_operation(
                                                                         true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate),
                                                                         false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                                     };
-                                                                    match mask_res.ok {
+                                                                    match allow_imm && mask_res.ok {
                                                                         true -> {
                                                                             opcode = |selected_ir|::SEL_OP_AND_MASK;
                                                                             mask_width = (mask_res.immediate & 255u64) as u8;
@@ -1109,8 +1118,8 @@ machine select_single_operation(
                                                                             inline_folded = true;
                                                                         },
                                                                         false ->
-                                                                            match a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                                                                                    && immediate <= X86_IMM32_MAX) {
+                                                                            match allow_imm && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                                                    && immediate <= X86_IMM32_MAX)) {
                                                                                 true -> {
                                                                                     opcode = |selected_ir|::SEL_OP_AND_RI;
                                                                                     logical_encoded = a64_enc.present;
@@ -1122,6 +1131,8 @@ machine select_single_operation(
                                                                                     match operation.right_value_id == 0u64 {
                                                                                         true -> {
                                                                                             opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                                            logical_encoded = a64_enc.present;
+                                                                                            logical_bits = a64_enc.value;
                                                                                             uses_immediate = true;
                                                                                         },
                                                                                         false -> {
@@ -1141,7 +1152,7 @@ machine select_single_operation(
                                                                 true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate),
                                                                 false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                             };
-                                                            let inline_imm: bool = has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                            let inline_imm: bool = allow_imm && has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
                                                                 && immediate <= X86_IMM32_MAX));
                                                             let use_imm: bool = inline_imm || (has_immediate && operation.right_value_id == 0u64);
                                                             logical_encoded = a64_enc.present;
@@ -1846,8 +1857,9 @@ machine select_block_terminator(
                                                     out_selected.blocks[block_index].conditional_bool_source = bool_src;
                                                     out_selected.blocks[block_index].branch_clone_plan = clone_plan;
                                                     // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
-                                                    transition out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_len < 63u64
-                                                            && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
+                                                    let allow_branch_fuse: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                                                    transition allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA
+                                                            && block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
                                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                 high_result_vreg: 0,
@@ -2261,16 +2273,21 @@ machine select_function_blocks_loop(
                                 true -> {
                                     let raw_len: u64 = inst_end - inst_start;
                                     let has_term_use: bool = term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH;
-                                    let after_shift_len: u64 = apply_shifted_alu_fusion_to_block(
-                                        abstract_program.target_arch,
-                                        inst_start,
-                                        raw_len,
-                                        term_entry.value_id,
-                                        has_term_use,
-                                        @state.use_counts[..],
-                                        scratch,
-                                        out_selected
-                                    );
+                                    let allow_shift_fuse: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                                    let after_shift_len: u64 = match allow_shift_fuse {
+                                        true ->
+                                            apply_shifted_alu_fusion_to_block(
+                                                abstract_program.target_arch,
+                                                inst_start,
+                                                raw_len,
+                                                term_entry.value_id,
+                                                has_term_use,
+                                                @state.use_counts[..],
+                                                scratch,
+                                                out_selected
+                                            ),
+                                        false -> raw_len
+                                    };
                                     transition after_shift_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                         true -> {
@@ -2301,7 +2318,14 @@ machine select_function_blocks_loop(
                                                         true -> {
                                                             out_selected.blocks[dest].instructions_len = final_len;
                                                             out_selected.block_count = dest + 1;
-                                                            let slp_hits: u64 = probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch);
+                                                            let allow_slp: bool = |selections|::opt_selections_contains(
+                                                                state.selections,
+                                                                |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION
+                                                            ) || |selections|::opt_selections_contains(state.selections, |catalog|::OPT_AUTO_VECTORIZE);
+                                                            let slp_hits: u64 = match allow_slp {
+                                                                true -> probe_slp_adjacent_loads(out_selected, inst_start, final_len, scratch),
+                                                                false -> 0u64
+                                                            };
                                                             out_selected.slp_lane_matches = saturating_add_u64(out_selected.slp_lane_matches, slp_hits);
                                                             match state.highest_vreg > out_selected.vreg_count {
                                                                 true -> {
@@ -2472,14 +2496,16 @@ machine select_functions_loop(
 
 public machine select_abstract_operations(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32 {
-    select_range(abstract_program, out_selected, 0, abstract_program.function_count)
+    select_range(abstract_program, selections, out_selected, 0, abstract_program.function_count)
 }
 
 // Read absolute source spans, but pack the selected rows from zero in each batch.
 public machine select_range(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    selections: |selections|::OptimizationSelections,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
     first: u64,
     limit: u64
@@ -2519,6 +2545,7 @@ public machine select_range(
                             mutable fn_table: |sel_funcs|::SelectedFunctionsTable;
                             |sel_funcs|::functions_table_init(@mutable fn_table);
                             mutable state: BlockSelectionState;
+                            state.selections = selections;
                             mutable scratch: BlockFusionScratch;
                             let status: u32 = select_functions_loop(
                                 abstract_program,

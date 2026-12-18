@@ -1,3 +1,5 @@
+use {compiler_foundation}/optimization-selections/catalog.omg;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use rewrite_pipeline.omg as stage02;
@@ -28,6 +30,11 @@ public trait RewritePipelineTests {
         bufs: @mutable RewriteTestBufs
     )
         crashes? Trap;
+}
+
+machine all_opt_selections(
+) -> |selections|::OptimizationSelections {
+    |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK }
 }
 
 machine require_ok(
@@ -152,7 +159,7 @@ public machine test_call_argument_aliases_and_last_use(
     bufs.selected_program.arguments.vregs[8] = 2;
     bufs.selected_program.arguments.vregs[9] = 3;
     bufs.selected_program.terminators[0].condition_vreg = 4;
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0].instructions_len == 3);
     require_ok(bufs.selected_program.instructions[1].destination_vreg == 3);
     let call: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[2];
@@ -167,7 +174,7 @@ public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
     crashes? Trap
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 1u64);
     require_ok(bufs.selected_program.immediate_folds == 1u64);
@@ -214,7 +221,7 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 2u64;
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
@@ -270,7 +277,7 @@ public machine test_csel_preserves_right_operand_under_dce_and_skips_flag_depend
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 4u64;
-    let status_cse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_CSEL);
 }
@@ -282,7 +289,7 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
 {
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.admitted = false;
-    let unadmitted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let unadmitted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(unadmitted == |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED);
 
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
@@ -296,7 +303,7 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
         memory_direct_offset_required: true,
         ..
     };
-    let bad_off: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let bad_off: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(bad_off == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
     require_ok(!bufs.selected_program.admitted);
 
@@ -319,7 +326,7 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 2u64;
-    let overwrite_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let overwrite_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(overwrite_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
     // `v1 = ADD_RR(v0, 8)` folds to `ADD_RI(v0, 8)` and clears constant tracking on `v1`, leaving `MUL_RR` at index 2.
@@ -337,7 +344,7 @@ public machine test_refuses_unadmitted_and_unencodable_direct_memory_offset(
         fallthrough_target_block: 1u64,
         inverted_condition_code: 0u8
     };
-    let bad_cond: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let bad_cond: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(bad_cond == |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION);
     require_ok(!bufs.selected_program.admitted);
 }
@@ -433,7 +440,7 @@ public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_z
         ..
     };
 
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Dead constants v2=256, v3=4, v4=0, dead intermediate v5=SHR_U_RI (fused with ZEXT_U8 into UBFX(v0, 3, 8)), and dead copy v9=v8 are eliminated!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
@@ -542,7 +549,7 @@ public machine test_constant_chain_folding_and_self_cancellation_identities(
         ..
     };
 
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Constant folding + copy propagation + RR->RI folding + DCE collapse the 10-instruction block down to 1 instruction:
     // `v10 = ADD_RI(v0, 42)`!
@@ -668,7 +675,7 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
         ..
     };
 
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP);
     require_ok(bufs.selected_program.terminators[0u64].taken_target_block == 2u64);
@@ -783,7 +790,7 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
         ..
     };
 
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // The saturating sum and both comparisons write the condition codes.
     require_ok(bufs.selected_program.published_flag_units == 3);
@@ -836,7 +843,7 @@ public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
         condition_vreg: 3u64,
         ..
     };
-    let chain_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let chain_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(chain_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -875,7 +882,7 @@ public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
         condition_vreg: 2u64,
         ..
     };
-    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(inv_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
@@ -897,7 +904,7 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
         operation: |arithmetic|::SAT_OP_MULTIPLY,
         carrier: |arithmetic|::SAT_U64
     };
-    let u64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let u64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(u64_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
@@ -911,7 +918,7 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
         operation: |arithmetic|::SAT_OP_MULTIPLY,
         carrier: |arithmetic|::SAT_I64
     };
-    let i64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let i64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(i64_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
@@ -943,7 +950,7 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
     };
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64].instructions_len = 3u64;
-    let sat_const_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let sat_const_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(sat_const_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
     require_ok(bufs.selected_program.instructions[2u64].saturating.carrier == |arithmetic|::SAT_U64);
@@ -989,7 +996,7 @@ public machine test_local_value_numbering_cse_commutative_and_invalidation(
         condition_vreg: 4u64,
         ..
     };
-    let cse_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let cse_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(cse_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[0u64].destination_vreg == 2u64);
@@ -1039,7 +1046,7 @@ public machine test_local_value_numbering_cse_commutative_and_invalidation(
         condition_vreg: 4u64,
         ..
     };
-    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(inv_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[2u64].destination_vreg == 3u64);
@@ -1122,7 +1129,7 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
         condition_vreg: 7u64,
         ..
     };
-    let fold_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let fold_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(fold_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551612u64);
@@ -1195,7 +1202,7 @@ public machine test_jump_threading_signed_shr_fold_and_absorbing_identities(
         condition_vreg: 0u64,
         ..
     };
-    let thread_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let thread_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(thread_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[2u64].instructions_len == 0u64);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0u64].taken_target_block == 3u64);
@@ -1243,7 +1250,7 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
         condition_vreg: 3u64,
         ..
     };
-    let mat_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let mat_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(mat_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[2u64].immediate_value == 1u64);
@@ -1308,7 +1315,7 @@ public machine test_folds_constant_cmp_mat_bool_and_fused_cmp_branch(
         ..
     };
     bufs.selected_program.published_flag_units = 17;
-    let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(fused_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.published_flag_units == 0);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64);
@@ -1372,7 +1379,7 @@ public machine test_reassociates_imm_chains_and_cancels_inverse_pairs(
         condition_vreg: 5u64,
         ..
     };
-    let chain_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let chain_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(chain_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -1412,7 +1419,7 @@ public machine test_reassociates_imm_chains_and_cancels_inverse_pairs(
         condition_vreg: 2u64,
         ..
     };
-    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(inv_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[2u64].source_left_vreg == 1u64
@@ -1495,7 +1502,7 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
         condition_vreg: 0u64,
         ..
     };
-    let prune_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let prune_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(prune_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64);
     require_ok(bufs.selected_program.blocks[1u64].instructions_len == 0u64);
@@ -1567,7 +1574,7 @@ public machine test_prunes_unreachable_blocks_and_threads_multifunc_block_ids(
         condition_vreg: 0u64,
         ..
     };
-    let multi_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let multi_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(multi_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[1u64].taken_target_block == 30u64);
     require_ok(bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT);
@@ -1615,7 +1622,7 @@ public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
         condition_vreg: 4u64,
         ..
     };
-    let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let fused_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(fused_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     let inst0: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
@@ -1650,7 +1657,7 @@ public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
         condition_vreg: 3u64,
         ..
     };
-    let sub_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let sub_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(sub_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SUB_RR);
 
@@ -1702,7 +1709,7 @@ public machine test_fuses_aarch64_shifted_alu_and_folds_base_plus_offset_memory(
         condition_vreg: 3u64,
         ..
     };
-    let mem_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let mem_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(mem_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     let load_inst: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
@@ -1777,7 +1784,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
         condition_vreg: 1u64,
         ..
     };
-    let status_direct: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_direct: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_direct == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Dead MAT_BOOL swept, CMP_RR + COND_BRANCH fused (ILT=5) and if-converted into branchless CSEL (1 block).
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
@@ -1845,7 +1852,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
         condition_vreg: 1u64,
         ..
     };
-    let status_inverted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_inverted: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_inverted == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Dead MAT_BOOL swept, CMP_RI + inverted COND_BRANCH fused (UGE=6) and if-converted into branchless CSEL (1 block).
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
@@ -1913,7 +1920,7 @@ public machine test_fuses_trailing_cmp_mat_bool_cond_branch_and_sweeps_dead_mat_
         condition_vreg: 1u64,
         ..
     };
-    let status_ile: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_ile: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_ile == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Dead MAT_BOOL swept, CMP_RI + inverted ILE COND_BRANCH fused (IGT=11) and if-converted into branchless CSEL (1 block).
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
@@ -1972,7 +1979,7 @@ public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
         condition_vreg: 5u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     let inst0: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0u64];
@@ -2018,7 +2025,7 @@ public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cm
         condition_vreg: 2u64,
         ..
     };
-    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_STORE_MEM);
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
@@ -2079,7 +2086,7 @@ public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cm
         condition_vreg: 6u64,
         ..
     };
-    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // 4 instructions remain: LOAD(v2), CALL(v4), LOAD(v5), ADD(v2, v5).
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
@@ -2110,7 +2117,7 @@ public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cm
         condition_vreg: 2u64,
         ..
     };
-    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[1u64].immediate_value == 1u64);
 }
@@ -2169,7 +2176,7 @@ public machine test_folds_signed_div_rem_identities_and_constant_shifted_alu(
         condition_vreg: 5u64,
         ..
     };
-    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551612u64);
@@ -2206,7 +2213,7 @@ public machine test_folds_signed_div_rem_identities_and_constant_shifted_alu(
         condition_vreg: 3u64,
         ..
     };
-    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_DIV_RR);
 
@@ -2243,7 +2250,7 @@ public machine test_folds_signed_div_rem_identities_and_constant_shifted_alu(
         condition_vreg: 3u64,
         ..
     };
-    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 6u64);
@@ -2307,7 +2314,7 @@ public machine test_folds_sext_constants(
         condition_vreg: 6u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK);
     // Expected: 0xFFFF_FFFF_FFFF_FF80 ^ 0xFFFF_FFFF_FFFF_8080 ^ 0xFFFF_FFFF_8000_8080 = 0xFFFF_FFFF_8000_FF80.
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
@@ -2351,7 +2358,7 @@ public machine test_reassociates_sext_and_mixed_zext_sext_chains(
         condition_vreg: 3u64,
         ..
     };
-    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SEXT_I8);
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
@@ -2387,7 +2394,7 @@ public machine test_reassociates_sext_and_mixed_zext_sext_chains(
         condition_vreg: 3u64,
         ..
     };
-    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
@@ -2440,7 +2447,7 @@ public machine test_eliminates_redundant_extensions_and_masks_via_clean_bits(
         condition_vreg: 4u64,
         ..
     };
-    let status_load: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_load: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_load == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM);
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
@@ -2470,7 +2477,7 @@ public machine test_eliminates_redundant_extensions_and_masks_via_clean_bits(
         condition_vreg: 2u64,
         ..
     };
-    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SEXT_I8);
 
@@ -2506,7 +2513,7 @@ public machine test_eliminates_redundant_extensions_and_masks_via_clean_bits(
         condition_vreg: 3u64,
         ..
     };
-    let status_shr: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_shr: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_shr == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI);
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
@@ -2541,7 +2548,7 @@ public machine test_lowers_and_folds_sel_op_neg_identities(
         condition_vreg: 3u64,
         ..
     };
-    let status_sub0: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sub0: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sub0 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_NEG
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64);
@@ -2569,7 +2576,7 @@ public machine test_lowers_and_folds_sel_op_neg_identities(
         condition_vreg: 3u64,
         ..
     };
-    let status_dbl: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_dbl: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_dbl == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
 
@@ -2605,7 +2612,7 @@ public machine test_lowers_and_folds_sel_op_neg_identities(
         condition_vreg: 4u64,
         ..
     };
-    let status_mul_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_mul_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_mul_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SUB_RR
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].source_right_vreg == 1u64);
@@ -2656,7 +2663,7 @@ public machine test_folds_and_reassociates_x86_64_sel_op_mul_ri(
         condition_vreg: 5u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].immediate_value == 77u64);
@@ -2720,7 +2727,7 @@ public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
         condition_vreg: 1u64,
         ..
     };
-    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_fuse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH && bufs.selected_program.terminators[0u64].condition_vreg == 0u64
@@ -2785,7 +2792,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
         condition_vreg: 1u64,
         ..
     };
-    let status_ri: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_ri: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_ri == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_TEST_RI && bufs.selected_program.instructions[0u64].destination_vreg == 0u64);
     // Fused TEST_RI + return diamond if-converts into branchless CSEL(EQ=3) in 1 block!
@@ -2845,7 +2852,7 @@ public machine test_fuses_dead_trailing_and_branch_to_test_rr_and_test_ri(
         condition_vreg: 1u64,
         ..
     };
-    let status_live: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_live: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_live == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_AND_RR);
     // Live-out v2 prevents TEST_RR fusion, and COND_BRANCH return diamond if-converts to CMP_ZERO(v2) + CSEL(v3, v2, v1).
@@ -2885,7 +2892,7 @@ public machine test_fuses_aarch64_bic_orn_eon_bitwise_not_in_stage02(
         condition_vreg: 3u64,
         ..
     };
-    let status_bic: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_bic: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_bic == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
         && bufs.selected_program.instructions[0u64].auxiliary_kind == 6u8 && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -2940,7 +2947,7 @@ public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
         condition_vreg: 4u64,
         ..
     };
-    let status_id: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_id: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_id == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
 
@@ -2968,7 +2975,7 @@ public machine test_folds_ri_and_zero_shift_identities_and_mul_ri_neg(
         condition_vreg: 2u64,
         ..
     };
-    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551609u64);
@@ -3004,7 +3011,7 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
         condition_vreg: 2u64,
         ..
     };
-    let status_add_self: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_add_self: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_add_self == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].shift_amount == 3u8);
@@ -3043,7 +3050,7 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
         condition_vreg: 2u64,
         ..
     };
-    let status_mul_cmp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_mul_cmp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_mul_cmp == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI && bufs.selected_program.instructions[0u64].shift_amount == 4u8);
@@ -3072,7 +3079,7 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
         condition_vreg: 1u64,
         ..
     };
-    let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sat == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
 }
@@ -3124,7 +3131,7 @@ public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
         condition_vreg: 4u64,
         ..
     };
-    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cancel == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
 
@@ -3169,7 +3176,7 @@ public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
         condition_vreg: 4u64,
         ..
     };
-    let status_chain: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_chain: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_chain == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ROR_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].shift_amount == 17u8);
@@ -3198,7 +3205,7 @@ public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
         condition_vreg: 2u64,
         ..
     };
-    let status_const: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_const: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_const == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64
         && bufs.selected_program.instructions[0u64].immediate_value == 9223372036854775808u64);
@@ -3228,7 +3235,7 @@ public machine test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits(
         condition_vreg: 1u64,
         ..
     };
-    let status_same: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_same: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_same == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
 
@@ -3281,7 +3288,7 @@ public machine test_folds_sel_op_csel_same_operand_const_flags_and_clean_bits(
         condition_vreg: 4u64,
         ..
     };
-    let status_cf: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cf: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cf == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // v4 copy-propagated to v2 (MOV_IMM64 42); CSEL eliminated!
     require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 2u64);
@@ -3347,7 +3354,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
         condition_vreg: 1u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT && bufs.selected_program.terminators[2u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
         && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
@@ -3396,7 +3403,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
         condition_vreg: 2u64,
         ..
     };
-    let status_cond: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cond: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cond == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL
@@ -3445,7 +3452,7 @@ public machine test_if_converts_fused_cmp_return_diamond_to_branchless_csel(
         condition_vreg: 1u64,
         ..
     };
-    let status_tb: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_tb: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_tb == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
         && bufs.selected_program.terminators[0u64].condition_vreg == 1u64 && bufs.selected_program.terminators[1u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_UNIT
@@ -3513,7 +3520,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         condition_vreg: 4u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].immediate_value == 4096u64);
@@ -3553,7 +3560,7 @@ public machine test_folds_x86_64_signed32_and_arm64_shifted_negated_imm12_and_no
         condition_vreg: 2u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_XOR_RI && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551615u64);
@@ -3616,7 +3623,7 @@ public machine test_folds_twos_complement_neg_not_and_complement_cancellations(
         ..
     };
     bufs.selected_program.terminators[0u64].condition_vreg = 5u64;
-    let status_twos: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_twos: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_twos == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -3707,7 +3714,7 @@ public machine test_folds_twos_complement_neg_not_and_complement_cancellations(
         condition_vreg: 9u64,
         ..
     };
-    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cancel == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 0u64,);
@@ -3743,7 +3750,7 @@ public machine test_folds_twos_complement_neg_not_and_complement_cancellations(
         condition_vreg: 4u64,
         ..
     };
-    let status_mul: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_mul: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_mul == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -3779,7 +3786,7 @@ public machine test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains(
         condition_vreg: 3u64,
         ..
     };
-    let status_neg_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg_sub == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SUB_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 1u64
@@ -3863,7 +3870,7 @@ public machine test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains(
         condition_vreg: 9u64,
         ..
     };
-    let status_chain: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_chain: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_chain == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_NEG && bufs.selected_program.instructions[0u64].source_left_vreg == 1u64,);
@@ -3901,7 +3908,7 @@ public machine test_cancels_rr_arithmetic_xor_and_bitwise_absorption_chains(
         condition_vreg: 3u64,
         ..
     };
-    let status_clobber: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_clobber: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_clobber == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
@@ -3936,7 +3943,7 @@ public machine test_fuses_and_folds_aarch64_sel_op_mneg(
         condition_vreg: 3u64,
         ..
     };
-    let status_neg_mul: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg_mul: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg_mul == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MNEG && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -3973,7 +3980,7 @@ public machine test_fuses_and_folds_aarch64_sel_op_mneg(
         condition_vreg: 4u64,
         ..
     };
-    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_cancel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_cancel == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -4010,7 +4017,7 @@ public machine test_fuses_and_folds_aarch64_sel_op_mneg(
         condition_vreg: 3u64,
         ..
     };
-    let status_const: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_const: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_const == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551574u64,);
@@ -4046,7 +4053,7 @@ public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
         condition_vreg: 3u64,
         ..
     };
-    let status_rhs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_rhs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_rhs == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -4078,7 +4085,7 @@ public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
         condition_vreg: 3u64,
         ..
     };
-    let status_lhs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_lhs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_lhs == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 1u64
@@ -4110,7 +4117,7 @@ public machine test_fuses_x86_64_scaled_index_lea_shifted_add(
         condition_vreg: 3u64,
         ..
     };
-    let status_no: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_no: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_no == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
@@ -4186,7 +4193,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
         condition_vreg: 2u64,
         ..
     };
-    let status_diff: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_diff: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_diff == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 100u64,);
@@ -4259,7 +4266,7 @@ public machine test_if_converts_constant_arm_return_diamonds_with_flag_safe_hois
         condition_vreg: 2u64,
         ..
     };
-    let status_same: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_same: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_same == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[1u64].immediate_value == 42u64,);
@@ -4314,7 +4321,7 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
         condition_vreg: 4u64,
         ..
     };
-    let status_csel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_csel: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_csel == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
@@ -4383,7 +4390,7 @@ public machine test_lowers_boolean_csel_and_zero_one_diamonds_to_mat_bool(
         condition_vreg: 2u64,
         ..
     };
-    let status_dia: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_dia: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_dia == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
@@ -4430,7 +4437,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
         condition_vreg: 3u64,
         ..
     };
-    let status_xor: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_xor: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_xor == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
@@ -4477,7 +4484,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
         condition_vreg: 3u64,
         ..
     };
-    let status_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sub == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR);
@@ -4564,7 +4571,7 @@ public machine test_folds_mat_bool_boolean_not_and_fuses_inverted_branch(
         condition_vreg: 4u64,
         ..
     };
-    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_fuse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
@@ -4625,7 +4632,7 @@ public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
         condition_vreg: 6u64,
         ..
     };
-    let status_ext: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_ext: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_ext == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // On AArch64, `SEXT_I16(v0)` fuses directly into `ADD_RR(v3, v5)` as `ADD(v3, v0, SXTH)` (aux=9, shift=40),
     // shrinking 5 instructions down to 2 (`ZEXT_U8(v0)` + `SHIFTED_ALU_RR`).
@@ -4657,7 +4664,7 @@ public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
         condition_vreg: 3,
         ..
     };
-    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_OK);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
     let narrow: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0];
     require_ok(bufs.selected_program.instruction_count == 1 && narrow.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD);
     require_ok(narrow.source_left_vreg == 0 && narrow.destination_vreg == 3 && narrow.word_extension.signed && narrow.word_extension.bits == 24);
@@ -4744,7 +4751,7 @@ public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
         condition_vreg: 10u64,
         ..
     };
-    let status_inv: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_inv: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_inv == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Remaining: v4 = SUB_RR(v1, v0), v5 = XOR_RR(v0, v1), v9 = ADD_RR(v4, v5), v10 = OR_RR(v9, v4) -> 4 insns!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
@@ -4808,7 +4815,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
         condition_vreg: 1u64,
         ..
     };
-    let status_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sub: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sub == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Fused to `CMP_RR(v0, v1)` + `FUSED_CMP_BRANCH(3)`, which unlocks branchless `CSEL` if-conversion!
     require_ok(bufs.selected_program.blocks[0u64].instructions_start == 0u64 && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
@@ -4864,7 +4871,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
         condition_vreg: 1u64,
         ..
     };
-    let status_add: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_add: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_add == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Fused to `CMP_RI(v0, -5)` (AArch64 CMN #5) + `FUSED_CMP_BRANCH(3)`, unlocking branchless `CSEL`!
     require_ok(bufs.selected_program.blocks[0u64].instructions_start == 0u64 && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
@@ -4915,7 +4922,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
         condition_vreg: 1u64,
         ..
     };
-    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64 && bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
         && bufs.selected_program.terminators[0u64].condition_vreg == 0u64);
@@ -4969,7 +4976,7 @@ public machine test_fuses_dead_trailing_sub_xor_add_neg_into_cmp_and_direct_bran
         condition_vreg: 1u64,
         ..
     };
-    let status_live: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_live: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_live == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_XOR_RR);
 }
@@ -5038,7 +5045,7 @@ public machine test_fuses_and_folds_aarch64_ubfx_and_sbfx(
         condition_vreg: 6u64,
         ..
     };
-    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_fuse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Remaining: v2 = UBFX(v0, 8, 8), v5 = SBFX(v0, 8, 8), v6 = ADD_RR(v2, v5) -> 3 insns!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
@@ -5072,7 +5079,7 @@ public machine test_fuses_and_folds_aarch64_ubfx_and_sbfx(
         condition_vreg: 2u64,
         ..
     };
-    let status_fold: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_fold: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_fold == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64
         && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551488u64);
@@ -5146,7 +5153,7 @@ public machine test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains(
         condition_vreg: 7u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // Remaining: v3 = SHIFTED_ALU_RR(v0, v1, aux=5, shift=208), v6 = UBFX(v0, 8, 8), v7 = ADD_RR(v3, v6) -> 3 insns!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
@@ -5220,7 +5227,7 @@ public machine test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift
         condition_vreg: 7u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     // All 6 instructions collapse to 1 single `BIC(v0, v1, LSL #4)`!
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
@@ -5253,7 +5260,7 @@ public machine test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift
         condition_vreg: 2u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI
         && bufs.selected_program.instructions[0u64].shift_amount == 56u8);
@@ -5335,7 +5342,7 @@ public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
         condition_vreg: 6u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
@@ -5385,7 +5392,7 @@ public machine test_fuses_aarch64_csneg_csinv_csinc_and_keeps_x64_plain(
         condition_vreg: 2u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_CSEL
         && bufs.selected_program.instructions[2u64].shift_amount == |selected_ir|::SEL_CSEL_PLAIN);
@@ -5494,7 +5501,7 @@ public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
         condition_vreg: 4u64,
         ..
     };
-    let status_not: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_not: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_not == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[0u64].source_left_vreg == 1u64
@@ -5502,7 +5509,7 @@ public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
 
     // 2. x86-64: `v1 = v0 + 1; CMP_RI(v1, 10); FUSED_CMP_BRANCH(EQ=3)` -> single `CMP_RI(v0, 9)`.
     seed_add_cmp_branch_case(bufs, 3u64);
-    let status_eq: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_eq: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_eq == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_start == 0u64 && bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
@@ -5510,7 +5517,7 @@ public machine test_cancels_double_not_cmp_rr_and_folds_eq_branch_imm_arith(
 
     // 3. Negative (x86-64): ordered signed `<` (ILT=5) must NOT fold `v1 = v0 + 1; CMP_RI(v1, 10)` (wrap edge case).
     seed_add_cmp_branch_case(bufs, 5u64);
-    let status_lt: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_lt: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_lt == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_start == 0u64 && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CMP_RI
@@ -5556,7 +5563,7 @@ public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
         condition_vreg: 3u64,
         ..
     };
-    let status_comp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_comp: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_comp == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64
         && bufs.selected_program.instructions[0u64].immediate_value == 18446744073709551615u64);
@@ -5588,7 +5595,7 @@ public machine test_folds_complement_add_sub_all_ones_and_sub_cancel_neg(
         condition_vreg: 3u64,
         ..
     };
-    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_neg: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_neg == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_NEG
         && bufs.selected_program.instructions[0u64].source_left_vreg == 1u64);
@@ -5671,7 +5678,7 @@ public machine test_fuses_aarch64_csel_xzr_zero_one_all_ones_and_dces_consts(
         condition_vreg: 6u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].shift_amount == |selected_ir|::SEL_CSEL_ZERO
@@ -5739,7 +5746,7 @@ public machine test_if_converts_aarch64_zero_one_all_ones_return_diamonds_to_xzr
         condition_vreg: 1u64,
         ..
     };
-    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_start == 0u64 && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
@@ -5814,7 +5821,7 @@ public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
         condition_vreg: 7u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == 9u8
@@ -5850,7 +5857,7 @@ public machine test_fuses_aarch64_extended_reg_add_sub_and_keeps_x64_unfused(
         condition_vreg: 3u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64 && bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
 }
@@ -5943,7 +5950,7 @@ public machine test_fuses_aarch64_shifted_extended_add_sub(
         condition_vreg: 10u64,
         ..
     };
-    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == 9u8
@@ -5988,7 +5995,7 @@ public machine test_fuses_aarch64_shifted_extended_add_sub(
         condition_vreg: 4u64,
         ..
     };
-    let status_gt4: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_gt4: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_gt4 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[1u64].auxiliary_kind == 1u8
@@ -6033,7 +6040,7 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
         condition_vreg: 3u64,
         ..
     };
-    let status_asr: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_asr: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_asr == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == |selected_ir|::SEL_CMP_RR_SHIFTED
@@ -6080,7 +6087,7 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
         condition_vreg: 4u64,
         ..
     };
-    let status_ext_shl: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_ext_shl: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_ext_shl == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == |selected_ir|::SEL_CMP_RR_EXTENDED
@@ -6120,7 +6127,7 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
         condition_vreg: 3u64,
         ..
     };
-    let status_ror: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_ror: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_ror == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN);
 
@@ -6157,7 +6164,7 @@ public machine test_fuses_aarch64_shifted_and_extended_cmp_rr(
         condition_vreg: 3u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN);
 }
@@ -6223,7 +6230,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         condition_vreg: 2u64,
         ..
     };
-    let status_abs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_abs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_abs == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].source_left_vreg == 0u64
@@ -6288,7 +6295,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         condition_vreg: 0u64,
         ..
     };
-    let status_inc: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_inc: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_inc == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_CSEL && bufs.selected_program.instructions[1u64].auxiliary_kind == 2u8
@@ -6351,7 +6358,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         condition_vreg: 0u64,
         ..
     };
-    let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sat == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
 
@@ -6410,7 +6417,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         condition_vreg: 2u64,
         ..
     };
-    let status_x64_abs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64_abs: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64_abs == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
 }
@@ -6453,7 +6460,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         condition_vreg: 3u64,
         ..
     };
-    let status_tst: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_tst: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_tst == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_TEST_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == |selected_ir|::SEL_TEST_RR_SHIFTED
@@ -6501,7 +6508,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         condition_vreg: 4u64,
         ..
     };
-    let status_bics: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_bics: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_bics == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_TEST_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == |selected_ir|::SEL_TEST_RR_BICS
@@ -6541,7 +6548,7 @@ public machine test_fuses_aarch64_shifted_tst_and_bics_in_stage02(
         condition_vreg: 3u64,
         ..
     };
-    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64 && bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_TEST_RR_PLAIN);
 }
@@ -6589,7 +6596,7 @@ machine check_unused_trapping_result(
         ..
     };
     program.terminators[0u64].condition_vreg = 0u64;
-    let status: u32 = |stage02|::rewrite_selected_instructions(program);
+    let status: u32 = |stage02|::rewrite_selected_instructions(program, all_opt_selections());
     require_ok(status == |selected_ir|::REWRITE_OK && program.admitted && program.blocks[0u64].instructions_len == 3u64);
     let left: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
     let right: |selected_ir|::SelectedInstructionEntry = program.instructions[1u64];
@@ -6678,7 +6685,7 @@ public machine test_preserves_flag_writing_ops_across_fold_and_strength_reductio
         condition_vreg: 7u64,
         ..
     };
-    let status_flags: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_flags: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_flags == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 7u64);
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[3u64].writes_flags);
@@ -6717,7 +6724,7 @@ public machine test_preserves_flag_writing_ops_across_fold_and_strength_reductio
         condition_vreg: 3u64,
         ..
     };
-    let status_nof: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_nof: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_nof == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 8u64);
@@ -6753,7 +6760,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         condition_vreg: 2u64,
         ..
     };
-    let status_x64_big: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_x64_big: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_x64_big == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_REM_RR);
@@ -6783,7 +6790,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         condition_vreg: 2u64,
         ..
     };
-    let status_a64_big: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_a64_big: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_a64_big == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_AND_RI && bufs.selected_program.instructions[0u64].immediate_value == 8589934591u64);
@@ -6818,7 +6825,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         condition_vreg: 3u64,
         ..
     };
-    let status_sat_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_sat_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_sat_sh == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[1u64].saturating.carrier == |arithmetic|::SAT_U64);
@@ -6849,7 +6856,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         condition_vreg: 3u64,
         ..
     };
-    let status_flag_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_flag_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_flag_sh == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[1u64].writes_flags);
@@ -6879,7 +6886,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         condition_vreg: 3u64,
         ..
     };
-    let status_wrap_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let status_wrap_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(status_wrap_sh == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == 1u8
@@ -6936,7 +6943,7 @@ public machine test_rewrite_packs_surviving_spans_and_rejects_aliases(
         ..
     };
     bufs.selected_program.instructions[7].opcode = |selected_ir|::SEL_OP_CALL_EXTERNAL;
-    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_OK);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.instruction_count == 5);
     require_ok(bufs.selected_program.blocks[0].instructions_start == 0 && bufs.selected_program.blocks[0].instructions_len == 2);
     require_ok(bufs.selected_program.blocks[1].instructions_start == 2 && bufs.selected_program.blocks[1].instructions_len == 3);
@@ -6946,11 +6953,11 @@ public machine test_rewrite_packs_surviving_spans_and_rejects_aliases(
     require_ok(!|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_CALL_EXTERNAL));
 
     bufs.selected_program.blocks[1].instructions_start = 1;
-    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.selected_program.admitted && bufs.selected_program.refusal_site == 1);
     bufs.selected_program.admitted = true;
     bufs.selected_program.blocks[1].instructions_start = 3;
-    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
     require_ok(!bufs.selected_program.admitted && bufs.selected_program.refusal_site == 1);
 }
 
@@ -6984,7 +6991,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
         condition_vreg: 2u64,
         ..
     };
-    let st_clz: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let st_clz: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(st_clz == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 7u64);
@@ -7013,7 +7020,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
         condition_vreg: 2u64,
         ..
     };
-    let st_ctz: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let st_ctz: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(st_ctz == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 64u64);
@@ -7042,7 +7049,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
         condition_vreg: 2u64,
         ..
     };
-    let st_bswap: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let st_bswap: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(st_bswap == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].immediate_value == 67305985u64);
@@ -7091,7 +7098,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
         condition_vreg: 4u64,
         ..
     };
-    let st_opt: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let st_opt: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(st_opt == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_BIT_OP && bufs.selected_program.instructions[0u64].destination_vreg == 2u64);
@@ -7122,7 +7129,7 @@ public machine test_rewrites_scalar_bit_ops_fold_cse_dce_and_clean_bits(
         condition_vreg: 2u64,
         ..
     };
-    let st_bad: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    let st_bad: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections());
     require_ok(st_bad == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0u64].instructions_len == 2u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_BIT_OP);
 }
@@ -7152,8 +7159,59 @@ public machine test_rewrite_pipeline_entrypoints(
     require_ok(!aliased.ok && aliased.invalid_block == 1u64);
 
     // rewrite_pipeline: unadmitted zeroed program fails closed on both rewrite and DCE
-    require_ok(|rpep|::rewrite_selected_instructions(@mutable bufs.selected_program) != 0u32);
+    require_ok(|rpep|::rewrite_selected_instructions(@mutable bufs.selected_program, all_opt_selections()) != 0u32);
     require_ok(|rpep|::eliminate_dead_pure_instructions(@mutable bufs.selected_program) != 0u32);
+}
+
+public machine test_rewrite_empty_selections_is_identity(
+    bufs: @mutable RewriteTestBufs
+)
+    crashes? Trap
+{
+    bufs.selected_program.admitted = true;
+    bufs.selected_program.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    bufs.selected_program.function_count = 1u64;
+    bufs.selected_program.block_count = 1u64;
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.selected_program.blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 99u64,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, |selections|::opt_selections_empty());
+    require_ok(status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 2u64);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 2u64);
+    require_ok(bufs.selected_program.redundant_copies_removed == 0u64);
+    require_ok(bufs.selected_program.strength_reductions == 0u64);
+    require_ok(bufs.selected_program.address_mode_folds == 0u64);
 }
 
 public machine test_rewrite_pipeline_cases(
@@ -7163,6 +7221,7 @@ public machine test_rewrite_pipeline_cases(
     crashes? Trap
 {
     test_call_argument_aliases_and_last_use(bufs);
+    run_rewrite_subtest::<test_rewrite_empty_selections_is_identity>();
     run_rewrite_subtest::<test_strength_reduces_mul_folds_mask_and_removes_self_copy>();
     run_rewrite_subtest::<test_csel_preserves_right_operand_under_dce_and_skips_flag_dependent_cse>();
     run_rewrite_subtest::<test_refuses_unadmitted_and_unencodable_direct_memory_offset>();
