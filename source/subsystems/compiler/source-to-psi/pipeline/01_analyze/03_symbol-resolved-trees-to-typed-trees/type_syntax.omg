@@ -2772,6 +2772,7 @@ machine check_call_arguments(
     }
 
     machine accepts_generic_call_argument(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         pool: @|tside|::TypePool,
         formal: u32,
         actual: u32,
@@ -2782,35 +2783,57 @@ machine check_call_arguments(
         transition {
             actual == |tside|::TYPE_NONE || formal == |tside|::TYPE_NONE -> false,
             |tside|::accepts_call_argument(pool, formal, actual) -> true,
+            accessor_reference_compatible(resolved, pool, formal, actual) -> true,
             depth == 0 -> false,
             _ -> {
-                let fk: u8 = |tside|::type_kind(pool, formal);
-                let ak: u8 = |tside|::type_kind(pool, actual);
-                transition {
-                    fk == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
-                    fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-                        transition compatible_reference_access(pool, formal, actual) {
-                            false -> false,
-                            true -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
-                        }
-                    },
-                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY -> {
-                        // intern_array gives equal extents one identity. Inferring
-                        // an element type cannot relax a fixed length.
-                        let extent: |tside|::FixedArrayLength = |tside|::array_length(pool, formal);
+                let layout_carrier: u32 = layout_storage_carrier_type(resolved, pool, formal);
+                transition layout_carrier != |tside|::TYPE_NONE {
+                    true -> accepts_generic_call_argument(resolved, pool, layout_carrier, actual, depth - 1u64),
+                    false -> {
+                        let fk: u8 = |tside|::type_kind(pool, formal);
+                        let ak: u8 = |tside|::type_kind(pool, actual);
                         transition {
-                            extent in |tside|::FixedArrayLength::Missing -> false,
-                            !(extent in |tside|::FixedArrayLength::ConstParameter) && |tside|::type_data_b(pool, formal) != |tside|::type_data_b(pool, actual) ->
-                                false,
-                            _ -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
+                            fk == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                            fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+                                transition compatible_reference_access(pool, formal, actual) {
+                                    false -> false,
+                                    true ->
+                                        accepts_generic_call_argument(
+                                            resolved,
+                                            pool,
+                                            |tside|::type_data_a(pool, formal),
+                                            |tside|::type_data_a(pool, actual),
+                                            depth - 1
+                                        )
+                                }
+                            },
+                            fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY -> {
+                                // intern_array gives equal extents one identity. Inferring
+                                // an element type cannot relax a fixed length.
+                                let extent: |tside|::FixedArrayLength = |tside|::array_length(pool, formal);
+                                transition {
+                                    extent in |tside|::FixedArrayLength::Missing -> false,
+                                    !(extent in |tside|::FixedArrayLength::ConstParameter) && |tside|::type_data_b(pool, formal) != |tside|::type_data_b(pool, actual) ->
+                                        false,
+                                    _ ->
+                                        accepts_generic_call_argument(
+                                            resolved,
+                                            pool,
+                                            |tside|::type_data_a(pool, formal),
+                                            |tside|::type_data_a(pool, actual),
+                                            depth - 1
+                                        )
+                                }
+                            },
+                            fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
+                                accepts_generic_call_argument(resolved, pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                            fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+                                compatible_application(pool, formal, actual),
+                            fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE ->
+                                |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
+                            _ -> false
                         }
-                    },
-                    fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
-                        accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
-                    fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
-                        compatible_application(pool, formal, actual),
-                    fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE -> |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
-                    _ -> false
+                    }
                 }
             }
         }
@@ -2841,6 +2864,7 @@ machine check_call_arguments(
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
                 match (declared == expected_type || expected_type == argument_type) && accepts_generic_call_argument(
+                        resolved,
                         @typed.pool,
                         expected_type,
                         argument_type,
@@ -3217,7 +3241,7 @@ machine check_struct_literal_fields(
                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, fname_span.start, fname_span.end, 0u32, 0u32),
                     false -> {
                         let actual_ty: u32 = destination_type(tables, resolved, field_init.value, info.type_id, typed);
-                        match types_compatible_with_generic(@typed.pool, info.type_id, actual_ty) {
+                        match types_compatible_with_generic(resolved, @typed.pool, info.type_id, actual_ty) {
                             true -> {},
                             false -> reject_destination(@tables.expressions, field_init.value, |tside|::TypeEvidence::Field, info.type_id, actual_ty, typed)
                         };
@@ -3328,7 +3352,12 @@ machine check_struct_literal_fields(
                 };
                 let actual_ty: u32 = destination_type(tables, resolved, field_init.value, expected_ty, typed);
                 let resolved_expected_ty: u32 = resolve_callable_type(resolved, typed, expected_ty);
-                match (declared == expected_ty || expected_ty == actual_ty) && types_compatible_with_generic(@typed.pool, resolved_expected_ty, actual_ty) {
+                match (declared == expected_ty || expected_ty == actual_ty) && types_compatible_with_generic(
+                        resolved,
+                        @typed.pool,
+                        resolved_expected_ty,
+                        actual_ty
+                    ) {
                     true -> {},
                     false -> reject_destination(@tables.expressions, field_init.value, |tside|::TypeEvidence::Field, resolved_expected_ty, actual_ty, typed)
                 };
@@ -4577,7 +4606,148 @@ machine compatible_application(
     }
 }
 
-machine types_compatible_with_generic(
+machine data_symbol_has_name(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    data_sym: u32,
+    target_name: @[u8]
+) -> bool {
+    let slot: u64 = (data_sym -| 1u32) as u64;
+    let limit: u64 = resolved.symbol_count as u64;
+    data_sym != |rside|::SYMBOL_NONE && slot < limit && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_DATA && |rside|::name_equals(
+        @resolved.names,
+        resolved.symbol_name[slot],
+        target_name
+    )
+}
+
+machine lookup_data_symbol_by_name(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    target_name: @[u8]
+) -> u32 {
+    let raw_limit: u64 = resolved.symbol_count as u64;
+    let limit: u64 = match raw_limit <= |rside|::MAX_SYMBOLS {
+        true -> raw_limit,
+        false -> |rside|::MAX_SYMBOLS
+    };
+    scan(resolved, target_name, 0u64, limit, |rside|::SYMBOL_NONE)
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        target_name: @[u8],
+        symbol_index: u64,
+        limit: u64,
+        fallback: u32
+    ) -> u32
+        requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - symbol_index
+    {
+        transition symbol_index < limit {
+            false -> fallback,
+            true -> {
+                let is_match: bool = resolved.symbol_kind[symbol_index] == |rside|::KIND_DATA && |rside|::name_equals(
+                    @resolved.names,
+                    resolved.symbol_name[symbol_index],
+                    target_name
+                );
+                let matched_sym: u32 = (symbol_index + 1u64) as u32;
+                transition {
+                    is_match && resolved.symbol_parent[symbol_index] == resolved.active_module -> matched_sym,
+                    is_match && fallback == |rside|::SYMBOL_NONE -> scan(resolved, target_name, symbol_index + 1u64, limit, matched_sym),
+                    _ -> scan(resolved, target_name, symbol_index + 1u64, limit, fallback)
+                }
+            }
+        }
+    }
+}
+
+machine layout_storage_carrier_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> u32 {
+    let type_kind_tag: u8 = |tside|::type_kind(pool, type_id);
+    let data_sym: u32 = |tside|::type_data_a(pool, type_id);
+    let args_base: u64 = |tside|::type_data_b(pool, type_id) as u64;
+    let args_len: u32 = |tside|::type_data_c(pool, type_id);
+    transition type_kind_tag == |tside|::TY_KIND_GENERIC_INSTANCE && args_len >= 1u32 && data_symbol_has_name(resolved, data_sym, "LayoutStorage")
+            && args_base < (pool.args_count as u64) && args_base < |tside|::MAX_TYPE_ARGS {
+        true -> pool.args[args_base],
+        false -> |tside|::TYPE_NONE
+    }
+}
+
+machine accessor_reference_compatible(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    let expected_kind: u8 = |tside|::type_kind(pool, expected);
+    let actual_kind: u8 = |tside|::type_kind(pool, actual);
+    transition expected_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE && compatible_reference_access(pool, expected, actual) {
+        false -> false,
+        true -> {
+            let expected_inner: u32 = |tside|::type_data_a(pool, expected);
+            let actual_inner: u32 = |tside|::type_data_a(pool, actual);
+            let inner_kind: u8 = |tside|::type_kind(pool, expected_inner);
+            let inner_sym: u32 = |tside|::type_data_a(pool, expected_inner);
+            let args_base: u64 = |tside|::type_data_b(pool, expected_inner) as u64;
+            let args_len: u32 = |tside|::type_data_c(pool, expected_inner);
+            transition inner_kind == |tside|::TY_KIND_GENERIC_INSTANCE && args_len == 1u32 && data_symbol_has_name(resolved, inner_sym, "Accessor")
+                    && args_base < (pool.args_count as u64) && args_base < |tside|::MAX_TYPE_ARGS {
+                true -> |tside|::types_compatible(pool, pool.args[args_base], actual_inner),
+                false -> false
+            }
+        }
+    }
+}
+
+machine builtin_function_call_return_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    value: |exprs|::TableCallExpression,
+    callee_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let sym_slot: u64 = (callee_sym -| 1u32) as u64;
+    let limit: u64 = resolved.symbol_count as u64;
+    transition callee_sym == |rside|::SYMBOL_NONE || sym_slot >= limit || sym_slot >= |rside|::MAX_SYMBOLS {
+        true -> |tside|::TYPE_U64,
+        false -> {
+            let name_id: u32 = resolved.symbol_name[sym_slot];
+            match {
+                |rside|::name_equals(@resolved.names, name_id, "code_layout") -> {
+                    let layout_sym: u32 = lookup_data_symbol_by_name(resolved, "CodeLayout");
+                    match layout_sym != |rside|::SYMBOL_NONE {
+                        true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, layout_sym, 0u32, 0u32),
+                        false -> |tside|::TYPE_UNIT
+                    }
+                },
+                |rside|::name_equals(@resolved.names, name_id, "address_of") -> |tside|::TYPE_ADDRESS,
+                |rside|::name_equals(@resolved.names, name_id, "size_of") || |rside|::name_equals(@resolved.names, name_id, "align_of") -> |tside|::TYPE_U64,
+                |rside|::name_equals(@resolved.names, name_id, "Identity") || |rside|::name_equals(@resolved.names, name_id, "ensures") || |rside|::name_equals(@resolved.names, name_id, "requires") || |rside|::name_equals(@resolved.names, name_id, "holds") ->
+                    |tside|::TYPE_BOOL,
+                |rside|::name_equals(@resolved.names, name_id, "old") || |rside|::name_equals(@resolved.names, name_id, "separate") -> {
+                    let first_index: u64 = value.arguments.start.arena_index as u64;
+                    match value.arguments.count > 0u32 && first_index > 0u64 && first_index <= (tables.expressions.handle_count as u64) && first_index <= tables.expressions.expression_handles.length {
+                        true -> {
+                            let first_arg_ty: u32 = get_expr_type(typed, tables.expressions.expression_handles[first_index - 1u64]);
+                            match first_arg_ty != |tside|::TYPE_NONE {
+                                true -> first_arg_ty,
+                                false -> |tside|::TYPE_UNIT
+                            }
+                        },
+                        false -> |tside|::TYPE_UNIT
+                    }
+                },
+                |rside|::name_equals(@resolved.names, name_id, "embed") -> |tside|::TYPE_UNTYPED_INT,
+                _ -> |tside|::TYPE_U64
+            }
+        }
+    }
+}
+
+machine types_compatible_with_generic_core(
     pool: @|tside|::TypePool,
     expected: u32,
     actual: u32
@@ -4597,6 +4767,22 @@ machine types_compatible_with_generic(
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
             compatible_application(pool, expected, actual),
         _ -> false
+    }
+}
+
+machine types_compatible_with_generic(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    expected: u32,
+    actual: u32
+) -> bool {
+    match {
+        types_compatible_with_generic_core(pool, expected, actual) -> true,
+        accessor_reference_compatible(resolved, pool, expected, actual) -> true,
+        _ -> {
+            let layout_carrier: u32 = layout_storage_carrier_type(resolved, pool, expected);
+            layout_carrier != |tside|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)
+        }
     }
 }
 
@@ -4969,7 +5155,7 @@ machine finish_expression_type(
                                     |tside|::TYPE_U64
                                 },
                                 |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
-                                    |tside|::TYPE_U64,
+                                    builtin_function_call_return_type(resolved, tables, value, resolved.expr_syms[slot], typed),
                                 atomic_call_return_type(source, tables, value.callee, typed) != |tside|::TYPE_NONE ->
                                     atomic_call_return_type(source, tables, value.callee, typed),
                                 _ -> {
@@ -5101,7 +5287,12 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Member { value } -> {
                             let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
-                            let recv_ty: u32 = |tside|::reference_carrier(@typed.pool, raw_recv_ty);
+                            let base_recv_ty: u32 = |tside|::reference_carrier(@typed.pool, raw_recv_ty);
+                            let storage_carrier: u32 = layout_storage_carrier_type(resolved, @typed.pool, base_recv_ty);
+                            let recv_ty: u32 = match storage_carrier != |tside|::TYPE_NONE {
+                                true -> |tside|::reference_carrier(@typed.pool, storage_carrier),
+                                false -> base_recv_ty
+                            };
                             let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
                             match {
                                 (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(source, @tables.expressions.path_text, value.member) ->
@@ -5635,7 +5826,7 @@ machine drain_expr_worklist(
                             let ann_ty: u32 = work.expected_type;
                             let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                 true -> {
-                                    match types_compatible_with_generic(@typed.pool, ann_ty, init_ty) {
+                                    match types_compatible_with_generic(resolved, @typed.pool, ann_ty, init_ty) {
                                         true -> ann_ty,
                                         false -> {
                                             reject_destination(@tables.expressions, work.handle, |tside|::TypeEvidence::Local, ann_ty, init_ty, typed);
@@ -5674,7 +5865,9 @@ machine drain_expr_worklist(
                                                     let target_ty: u32 = get_expr_type(typed, value.target);
                                                     |input_indices|::invalidate(resolved, value.target, typed);
                                                     let rhs_ty: u32 = destination_type(tables, resolved, value.value, target_ty, typed);
-                                                    match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
+                                                    let layout_carrier: u32 = layout_storage_carrier_type(resolved, @typed.pool, target_ty);
+                                                    match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) || (layout_carrier != |tside|::TYPE_NONE
+                                                            && |tside|::types_compatible(@typed.pool, layout_carrier, rhs_ty)) {
                                                         true -> {
                                                             let at: u64 = value.target.arena_index as u64;
                                                             match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
@@ -5728,7 +5921,7 @@ machine drain_expr_worklist(
                                 false -> |tside|::TypeEvidence::None
                             };
                             let actual_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
-                            match types_compatible_with_generic(@typed.pool, work.expected_type, actual_ty) {
+                            match types_compatible_with_generic(resolved, @typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
                                 false -> reject_destination(@tables.expressions, work.handle, position, work.expected_type, actual_ty, typed)
                             };
