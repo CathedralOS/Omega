@@ -1042,6 +1042,15 @@ impl ResolvedSideTable {
         }
     }
 
+    pub fn static_machine_symbols(&self) -> impl Iterator<Item = SymbolId> + '_ {
+        self.static_descriptors
+            .iter()
+            .filter_map(|(_, descriptor)| match *descriptor {
+                StaticDescriptor::Machine(symbol) => Some(symbol),
+                _ => None,
+            })
+    }
+
     pub fn static_conformance_argument(&self, span: SourceSpan) -> Option<(SymbolId, SymbolId)> {
         match self.static_descriptor(span)? {
             StaticDescriptor::Conformance {

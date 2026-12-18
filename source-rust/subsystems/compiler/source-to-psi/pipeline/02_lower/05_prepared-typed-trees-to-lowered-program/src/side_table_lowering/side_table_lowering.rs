@@ -552,17 +552,58 @@ pub fn attach_side_table_program_entry_contracts(
         }
         // The service surface and calling storage describe the same arrivals.
         // A shared physical/semantic requirement has only one declaration.
-        let arrivals = std::iter::once((
-            entry.semantic_arrival_requirement,
-            &["Extent", "Extent"][..],
-            None,
-        ))
-        .chain(
-            entry
-                .physical_arrival_requirement
-                .filter(|&name| name != entry.semantic_arrival_requirement)
-                .map(|name| (name, entry.physical_parameters, entry.physical_result)),
-        );
+        let is_linux_cli = entry
+            .semantic_arrival_requirement
+            .ends_with("CliEntry::enter");
+        let existing_cli_type = is_linux_cli
+            .then(|| {
+                elaboration
+                    .module
+                    .types
+                    .structural_types
+                    .iter()
+                    .find_map(|decl| {
+                        let terminal_psi::StructuralTypeShape::ElementView {
+                            element,
+                            access: None | Some(terminal_psi::StructuralAccess::SharedBorrow),
+                        } = decl.shape
+                        else {
+                            return None;
+                        };
+                        let elem = elaboration
+                            .module
+                            .types
+                            .structural_types
+                            .iter()
+                            .find(|row| row.id == element)?;
+                        if elem.shape.is_shared_readable_byte_view() {
+                            let text = identities.text(decl.identity)?.to_owned();
+                            Some((decl.id, text))
+                        } else {
+                            None
+                        }
+                    })
+            })
+            .flatten();
+        let cli_arg_type = is_linux_cli.then(|| {
+            existing_cli_type
+                .as_ref()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_else(|| "@[@[u8]]".to_owned())
+        });
+        let cli_params = [cli_arg_type.as_deref().unwrap_or("")];
+        let semantic_params: &[&str] = if is_linux_cli {
+            &cli_params
+        } else {
+            &["Extent", "Extent"]
+        };
+        let arrivals = std::iter::once((entry.semantic_arrival_requirement, semantic_params, None))
+            .chain(
+                entry
+                    .physical_arrival_requirement
+                    .filter(|&name| name != entry.semantic_arrival_requirement)
+                    .map(|name| (name, entry.physical_parameters, entry.physical_result)),
+            );
         let declaration_id = identities.intern(entry.boundary_schema);
         let application_id = identities.intern(entry.boundary_schema);
         if !elaboration
@@ -591,12 +632,29 @@ pub fn attach_side_table_program_entry_contracts(
                 {
                     continue;
                 }
-                let parameter_type_identities: Vec<_> = params
+                let is_physical_hosted = entry.physical_arrival_requirement == Some(requirement)
+                    && requirement != entry.semantic_arrival_requirement;
+                let format_surface_type = |raw: &str| -> String {
+                    if is_physical_hosted
+                        && matches!(raw, "address" | "i32" | "u32" | "u64" | "i64")
+                    {
+                        format!("named(name({raw}))")
+                    } else {
+                        raw.to_owned()
+                    }
+                };
+                let formatted_params: Vec<String> =
+                    params.iter().map(|p| format_surface_type(p)).collect();
+                let formatted_result = result.map(&format_surface_type);
+                let parameter_type_identities: Vec<_> = formatted_params
                     .iter()
                     .map(|param| surface.identities.intern(param))
                     .collect();
-                let declared_type_signature = declared_service_signature(params, result)?;
-                let result_type_identity = result
+                let param_refs: Vec<&str> = formatted_params.iter().map(String::as_str).collect();
+                let declared_type_signature =
+                    declared_service_signature(&param_refs, formatted_result.as_deref())?;
+                let result_type_identity = formatted_result
+                    .as_deref()
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
                 surface.methods.push(service_surface::ServiceMethod {
@@ -653,6 +711,68 @@ pub fn attach_side_table_program_entry_contracts(
                 let declaring_application_id = identities.intern(declaring_owner);
                 let mut storage_type = |name: &str| {
                     use semantic_vocabulary::{IntegerSign, ScalarType};
+                    if Some(name) == cli_arg_type.as_deref() {
+                        if let Some((existing_id, _)) = existing_cli_type {
+                            return existing_id;
+                        }
+                        let byte_ty = ensure_side_table_structural_scalar(
+                            &mut elaboration.module,
+                            &mut identities,
+                            ScalarType::Integer(
+                                IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                            ),
+                            "u8",
+                        );
+                        let inner_id = semantic_vocabulary::StructuralTypeId::new(
+                            (elaboration.module.types.structural_types.len() as u64) + 1,
+                        )
+                        .expect("non-zero structural type id");
+                        elaboration.module.types.structural_types.push(
+                            terminal_psi::StructuralTypeDeclaration {
+                                declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                                quotient_carrier: None,
+                                id: inner_id,
+                                identity: identities.intern("@[u8]"),
+                                owns_linear_claim: false,
+                                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                                no_code_affine_cleanup: true,
+                                descriptor_cleanup: true,
+                                has_erased_lifetimes: false,
+                                nominal_cleanup: None,
+                                shape: terminal_psi::StructuralTypeShape::ElementView {
+                                    element: byte_ty,
+                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                                },
+                                scalar_restriction: None,
+                                requires: Vec::new(),
+                            },
+                        );
+                        let outer_id = semantic_vocabulary::StructuralTypeId::new(
+                            (elaboration.module.types.structural_types.len() as u64) + 1,
+                        )
+                        .expect("non-zero structural type id");
+                        elaboration.module.types.structural_types.push(
+                            terminal_psi::StructuralTypeDeclaration {
+                                declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+                                quotient_carrier: None,
+                                id: outer_id,
+                                identity: identities.intern(name),
+                                owns_linear_claim: false,
+                                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                                no_code_affine_cleanup: true,
+                                descriptor_cleanup: true,
+                                has_erased_lifetimes: false,
+                                nominal_cleanup: None,
+                                shape: terminal_psi::StructuralTypeShape::ElementView {
+                                    element: inner_id,
+                                    access: Some(terminal_psi::StructuralAccess::SharedBorrow),
+                                },
+                                scalar_restriction: None,
+                                requires: Vec::new(),
+                            },
+                        );
+                        return outer_id;
+                    }
                     let integer = match name {
                         "Extent" => {
                             return ensure_side_table_extent_structural_type(
@@ -680,10 +800,15 @@ pub fn attach_side_table_program_entry_contracts(
                 let mut formals = Vec::with_capacity(names.len());
                 for (idx, &name) in names.iter().enumerate() {
                     let structural_type = storage_type(name);
+                    let access = if Some(name) == cli_arg_type.as_deref() {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    } else {
+                        terminal_psi::StructuralAccess::Owned
+                    };
                     parameters.push(terminal_psi::CallingAbiParameter {
                         structural_type,
                         callback_backing: Some(structural_type),
-                        access: terminal_psi::StructuralAccess::Owned,
+                        access,
                     });
                     formals.push(terminal_psi::CallingRuntimeFormal {
                         identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
@@ -988,6 +1113,11 @@ fn attach_provider_contracts(
                         .iter()
                         .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
                 };
+                if matched_boundary.is_none()
+                    && selection.methods.iter().any(|m| m.boundary_id.is_some())
+                {
+                    continue;
+                }
                 let domain_memberships = matched_boundary
                     .and_then(|boundary| {
                         boundary_memberships
@@ -1719,8 +1849,36 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
     SideTableLoweredRoots,
     Vec<LoweredRequirement>,
 )> {
+    let (elaboration, mathematics, extra_roots, requirements, _) =
+        lower_from_side_tables_with_extra_roots_conformances_and_calls(
+            input,
+            sources,
+            extra_root_symbols,
+            provider_conformance_symbols,
+            calling_policy_specs,
+            prepared_provider_selections,
+            target,
+        )?;
+    Ok((elaboration, mathematics, extra_roots, requirements))
+}
+
+pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
+    input: SideTableLoweringInput<'_>,
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[SideTableCallingPolicySpec],
+    prepared_provider_selections: &[PreparedProviderSelection],
+    target: SideTableTarget<'_>,
+) -> Checked<(
+    Elaboration,
+    MathematicalSignature,
+    SideTableLoweredRoots,
+    Vec<LoweredRequirement>,
+    Vec<SideTableCallSite>,
+)> {
     let mut mathematics = MathematicalSignature::default();
-    let (elaboration, _, _, extra_roots, requirements) = lower_from_side_tables_internal(
+    let (elaboration, calls, _, extra_roots, requirements) = lower_from_side_tables_internal(
         input,
         Some(sources),
         target,
@@ -1732,7 +1890,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
         Some(&mut mathematics),
         EntryScope::PrimaryFile,
     )?;
-    Ok((elaboration, mathematics, extra_roots, requirements))
+    Ok((elaboration, mathematics, extra_roots, requirements, calls))
 }
 
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
@@ -3750,17 +3908,23 @@ fn lower_from_side_tables_internal(
                                     .type_references
                                     .type_reference_handles(definition.parents)
                                     .to_vec();
-                                Some((name, revision, parent_refs))
+                                let package_owner = context
+                                    .sources
+                                    .and_then(|sources| {
+                                        sources.get(definition.name.source_span().source_id)
+                                    })
+                                    .and_then(|file| file.package_identity);
+                                Some((name, revision, parent_refs, package_owner))
                             }
                             _ => None,
                         }
                     }
                     context::ServiceKey::Intrinsic(service) => {
-                        Some((service.name().to_owned(), None, Vec::new()))
+                        Some((service.name().to_owned(), None, Vec::new(), None))
                     }
                     context::ServiceKey::Unresolved(_) => None,
                 });
-            if let Some((ref name, Some(revision), ref parent_refs)) = service_decl_info {
+            if let Some((ref name, Some(revision), ref parent_refs, _)) = service_decl_info {
                 use application_identity::type_identity::encoding::{
                     CoordinateTag, atom, byte_atom, compound,
                 };
@@ -3851,7 +4015,10 @@ fn lower_from_side_tables_internal(
                     );
                 }
             } else {
-                let service_name = service_decl_info.as_ref().map(|(name, _, _)| name.as_str());
+                let service_name = service_decl_info
+                    .as_ref()
+                    .map(|(name, _, _, _)| name.as_str());
+                let package_owner = service_decl_info.as_ref().and_then(|(_, _, _, pkg)| *pkg);
                 let identity = service_name
                     .map(|name| identities.intern(name))
                     .filter(|&candidate| {
@@ -3865,6 +4032,22 @@ fn lower_from_side_tables_internal(
                     .unwrap_or_else(|| {
                         identities.intern(&format!("side_table::service#{}", service_id.get()))
                     });
+                let mut parents = Vec::new();
+                if let Some((_, _, ref parent_refs, _)) = service_decl_info {
+                    for &parent_ref in parent_refs {
+                        if let Some(parent_sym) = context
+                            .resolved
+                            .type_symbol(context.dense_index, parent_ref)
+                        {
+                            let parent_id = context
+                                .intern_service_key(context::ServiceKey::Declaration(parent_sym));
+                            parents.push(parent_id);
+                            if !service_queue.contains(&parent_id) {
+                                service_queue.push(parent_id);
+                            }
+                        }
+                    }
+                }
                 elaboration
                     .module
                     .interfaces
@@ -3872,8 +4055,53 @@ fn lower_from_side_tables_internal(
                     .push(terminal_psi::ServiceDeclaration {
                         id: service_id,
                         identity,
-                        parents: Vec::new(),
+                        parents,
                     });
+                if let (Some(name), Some(pkg)) = (service_name, package_owner) {
+                    use application_identity::type_identity::encoding::{
+                        CoordinateTag, atom, byte_atom, compound,
+                    };
+                    use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
+                    let decl_str = compound(
+                        NameForm::Nominal,
+                        [
+                            byte_atom(OwnerForm::Package, &pkg.digest()),
+                            atom(CoordinateTag::Path, name),
+                        ],
+                    );
+                    let declaration_id = identities.intern(&decl_str);
+                    let app_text = identities.text(identity).unwrap_or(name).to_owned();
+                    if !elaboration
+                        .module
+                        .interfaces
+                        .service_schemas
+                        .iter()
+                        .any(|s| s.declaration == declaration_id && s.application == identity)
+                    {
+                        let mut surface = service_surface::ServiceSurface::default();
+                        let app_surface_id = surface.identities.intern(&app_text);
+                        let trait_name_id = surface.identities.intern(name);
+                        surface.trait_name = trait_name_id;
+                        surface.trait_package_identity = Some(pkg);
+                        surface.receiver_applications.push(
+                            service_surface::ServiceReceiverApplication {
+                                application: app_surface_id,
+                                trait_name: trait_name_id,
+                                trait_package_identity: Some(pkg),
+                                argument_identities: Vec::new(),
+                                lifetime_argument_identities: Vec::new(),
+                                requirement_identities: Vec::new(),
+                            },
+                        );
+                        elaboration.module.interfaces.service_schemas.push(
+                            terminal_psi::TerminalServiceSchema {
+                                declaration: declaration_id,
+                                application: identity,
+                                surface: std::sync::Arc::new(surface),
+                            },
+                        );
+                    }
+                }
             }
         }
     }

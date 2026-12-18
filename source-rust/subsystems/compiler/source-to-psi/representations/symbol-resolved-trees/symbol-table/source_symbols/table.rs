@@ -398,6 +398,13 @@ impl SourceScopedTopLevelBinding {
             _ => None,
         }
     }
+
+    /// Returns `(dependency_alias, package_key)` when this import crosses a package edge.
+    pub fn dependency(&self) -> Option<(&str, PackageKeyIdentity)> {
+        self.dependency
+            .as_ref()
+            .map(|(alias, package)| (alias.as_ref(), *package))
+    }
 }
 
 /// A file-qualified declaration reference at a designated product operand.

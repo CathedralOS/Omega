@@ -10,25 +10,36 @@ use {system}/families/posix/filesystem_host.omg as posix;
 use {system}/families/windows/filesystem_host.omg as windows;
 
 public boundary trait WavOutput {
-    machine write_wav(path: @[u8] in |paths|::Path, bytes: @[u8]) -> i64
+    machine write_wav(
+        path: @[u8] in |paths|::Path,
+        bytes: @[u8]
+    ) -> i64
         reaches WavOutput + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks?
-        invokes |posix|::PosixFilesystemHost
-        invokes |windows|::WindowsFilesystemHost;
+        blocks?;
 }
 
 PosixWavOutput satisfies WavOutput {
-    machine write_wav(path: @[u8] in |paths|::Path, bytes: @[u8]) -> i64
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    invokes |posix|::PosixFilesystemHost
+    machine write_wav(
+        path: @[u8] in |paths|::Path,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         let fd: i32 = |posix|::PosixFilesystemHost::create(path, 420);
-        transition fd >= 0 { true -> write(fd, bytes), _ -> (|numeric|::widen_i32_to_i64(fd)) }
+        transition fd >= 0 {
+            true -> write(fd, bytes),
+            _ -> (|numeric|::widen_i32_to_i64(fd))
+        }
 
-        machine write(fd: i32, bytes: @[u8]) -> i64 {
+        machine write(
+            fd: i32,
+            bytes: @[u8]
+        ) -> i64 {
             let n: i64 = |posix|::PosixFilesystemHost::write(fd, bytes);
             let rc: i32 = |posix|::PosixFilesystemHost::close(fd);
-            transition { _ -> (n) }
+            transition {
+                _ -> (n)
+            }
         }
     }
 }
@@ -36,22 +47,37 @@ PosixWavOutput satisfies WavOutput {
 WindowsWavOutput satisfies WavOutput {
     // GENERIC_WRITE, share 0, CREATE_ALWAYS and FILE_ATTRIBUTE_NORMAL.
     // A failed create reports the same negated Win32 error as the raw family.
-    machine write_wav(path: @[u8] in |paths|::Path, bytes: @[u8]) -> i64
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    invokes |windows|::WindowsFilesystemHost
-    blocks?
+    machine write_wav(
+        path: @[u8] in |paths|::Path,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?
     {
         let handle: u64 = blocks? |windows|::WindowsFilesystemHost::create_file(path, 1073741824, 0, 2, 128);
-        transition handle != 0 { true -> blocks? write(handle, bytes), _ -> failed() }
+        transition handle != 0 {
+            true -> blocks? write(handle, bytes),
+            _ -> failed()
+        }
 
-        machine write(handle: u64, bytes: @[u8]) -> i64 blocks? {
+        machine write(
+            handle: u64,
+            bytes: @[u8]
+        ) -> i64
+            blocks?
+        {
             let n: i64 = blocks? |windows|::WindowsFilesystemHost::write_file(handle, bytes);
             let rc: i32 = blocks? |windows|::WindowsFilesystemHost::close_handle(handle);
-            transition { _ -> (n) }
+            transition {
+                _ -> (n)
+            }
         }
-        machine failed() -> i64 {
+        machine failed(
+        ) -> i64 {
             let code: u32 = |windows|::WindowsFilesystemHost::last_error();
-            transition { _ -> (0 - |numeric|::widen_u32_to_i64(code)) }
+            transition {
+                _ -> (0 - |numeric|::widen_u32_to_i64(code))
+            }
         }
     }
 }

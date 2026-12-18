@@ -54,8 +54,9 @@ with its suspension site and plan and records local transfers as tag
 plans remain outside this profile.
 
 Other clock operations, process
-launching, GUI/network adapters, and external native sponsors remain
-unsupported by the serial check (fact `252`). The host contract requires descriptor waits to be external and
+launching, and GUI/network adapters remain
+unsupported by the serial check (fact `252`). Admitted in-memory command-line
+readers and explicitly delegated no-reentry native sponsors earn fact `11`. The host contract requires descriptor waits to be external and
 forbids reentry. A numeric slot must be bound to the checked arithmetic
 adapter that returns a result, traps or rejects the operation. The gate
 refuses conflicting classifications.

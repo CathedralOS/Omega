@@ -144,7 +144,7 @@ machine hosted_entry_arm_extent_value(
     value
 }
 
-machine hosted_entry_register_extent_value(
+public machine hosted_entry_register_extent_value(
     first: |abi|::MachineRegister,
     second: |abi|::MachineRegister
 ) -> |abi|::ValuePlacement {
@@ -184,8 +184,7 @@ public machine hosted_entry_aarch64_platform_clobbers(
                 };
                 fill_registers(registers, ordinal)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

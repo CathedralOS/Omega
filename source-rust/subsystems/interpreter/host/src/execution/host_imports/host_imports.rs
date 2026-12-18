@@ -852,13 +852,16 @@ pub(super) fn bind<'host>(
                     }
                     continue;
                 }
-                bind_admitted!(process::MacosCommandLineImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                    &context.guest_arguments,
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    process::MacosCommandLineImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                        &context.guest_arguments,
+                    )
+                );
                 bind_admitted!(topology::SystemTopologyImport::admit(
                     program,
                     declaration,
@@ -1075,13 +1078,16 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
-                bind_admitted!(process::WindowsCommandLineImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    layouts,
-                    &context.guest_arguments,
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    process::WindowsCommandLineImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        layouts,
+                        &context.guest_arguments,
+                    )
+                );
                 if let Some(adapter) = wasm::WasmImportAdapter::admit(
                     declaration,
                     binding,
@@ -1096,16 +1102,19 @@ pub(super) fn bind<'host>(
                     }
                     continue;
                 }
-                bind_admitted!(native_provider::NativeImport::admit(
-                    program,
-                    declaration,
-                    binding,
-                    provisions,
-                    &context.native,
-                    filesystem,
-                    input.as_ref().cloned(),
-                    output.clone(),
-                ));
+                bind_reviewed!(
+                    synchronous,
+                    native_provider::NativeImport::admit(
+                        program,
+                        declaration,
+                        binding,
+                        provisions,
+                        &context.native,
+                        filesystem,
+                        input.as_ref().cloned(),
+                        output.clone(),
+                    )
+                );
                 let qualification = if context.filesystem.is_mapped() {
                     " under the granted directories"
                 } else {
