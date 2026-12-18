@@ -54,13 +54,13 @@ public machine lookup_plan_range(
     type_id: u32,
     app_id: u32
 ) -> PlanRange {
-    let first: u64 = lower_bound(plans, type_id, app_id, 0, plans.length, plans.length);
+    let first: u64 = lower_bound(plans, type_id, app_id, 0u64, plans.length, 64u64);
     match first <= plans.length {
         true -> {
-            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length, plans.length);
+            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length, 64u64);
             PlanRange { start: first, end: last }
         },
-        _ -> PlanRange { start: 0, end: 0 }
+        _ -> PlanRange { start: 0u64, end: 0u64 }
     }
 
     machine lower_bound(
@@ -75,12 +75,18 @@ public machine lookup_plan_range(
         requires hi <= ps.length
         terminates by remaining
     {
-        transition lo < hi && remaining > 0 {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
-                    true -> lower_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
-                    _ -> lower_bound(ps, tid, aid, lo, mid, remaining - 1)
+                let half: u64 = (hi - lo) / 2u64;
+                match half < hi - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
+                            true -> lower_bound(ps, tid, aid, mid + 1u64, hi, remaining - 1u64),
+                            _ -> lower_bound(ps, tid, aid, lo, mid, remaining - 1u64)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
@@ -99,33 +105,22 @@ public machine lookup_plan_range(
         requires hi <= ps.length
         terminates by remaining
     {
-        transition lo < hi && remaining > 0 {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
-                match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
-                    true -> upper_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
-                    _ -> upper_bound(ps, tid, aid, lo, mid, remaining - 1)
+                let half: u64 = (hi - lo) / 2u64;
+                match half < hi - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
+                            true -> upper_bound(ps, tid, aid, mid + 1u64, hi, remaining - 1u64),
+                            _ -> upper_bound(ps, tid, aid, lo, mid, remaining - 1u64)
+                        }
+                    },
+                    _ -> lo
                 }
             },
             _ -> lo
         }
-    }
-}
-
-machine plans_non_decreasing(
-    ps: @[SelectedPlanKey],
-    idx: u64
-) -> bool
-    requires 1u64 <= idx && idx <= ps.length
-    terminates by ps.length - idx
-{
-    transition idx < ps.length {
-        false -> true,
-        true ->
-            match cmp_plan_key(ps[idx - 1u64], ps[idx].provider_type_id, ps[idx].application_id) > 0i8 {
-                true -> false,
-                _ -> plans_non_decreasing(ps, idx + 1u64)
-            }
     }
 }
 
@@ -134,28 +129,57 @@ data LinearPlanScan [copy] {
     first_idx: u64;
 }
 
-machine linear_scan_plans(
+data DualPlanScan [copy] {
+    primary_count: u64;
+    primary_first: u64;
+    fallback_count: u64;
+    fallback_first: u64;
+}
+
+machine scan_plans_primary_and_fallback(
     ps: @[SelectedPlanKey],
-    type_id: u32,
+    decl_id: u32,
+    primary_app: u32,
+    has_app: bool,
     app_id: u32,
     idx: u64,
-    count: u64,
-    first_idx: u64
-) -> LinearPlanScan
-    requires idx <= ps.length && count <= idx
+    acc: DualPlanScan
+) -> DualPlanScan
+    requires idx <= ps.length && acc.primary_count <= idx && acc.fallback_count <= idx
     terminates by ps.length - idx
 {
     transition idx < ps.length {
-        false -> LinearPlanScan { count: count, first_idx: first_idx },
-        true ->
-            match ps[idx].provider_type_id == type_id && ps[idx].application_id == app_id {
+        false -> acc,
+        true -> {
+            let p: SelectedPlanKey = ps[idx];
+            let next: DualPlanScan = match p.provider_type_id == decl_id && p.application_id == primary_app {
                 true ->
-                    match count == 0u64 {
-                        true -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, 1u64, idx),
-                        _ -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, count + 1u64, first_idx)
+                    DualPlanScan {
+                        primary_count: acc.primary_count + 1u64,
+                        primary_first: match acc.primary_count == 0u64 {
+                            true -> idx,
+                            _ -> acc.primary_first
+                        },
+                        fallback_count: acc.fallback_count,
+                        fallback_first: acc.fallback_first
                     },
-                _ -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, count, first_idx)
-            }
+                _ ->
+                    match has_app && p.provider_type_id == app_id && p.application_id == app_id {
+                        true ->
+                            DualPlanScan {
+                                primary_count: acc.primary_count,
+                                primary_first: acc.primary_first,
+                                fallback_count: acc.fallback_count + 1u64,
+                                fallback_first: match acc.fallback_count == 0u64 {
+                                    true -> idx,
+                                    _ -> acc.fallback_first
+                                }
+                            },
+                        _ -> acc
+                    }
+            };
+            scan_plans_primary_and_fallback(ps, decl_id, primary_app, has_app, app_id, idx + 1u64, next)
+        }
     }
 }
 
@@ -173,30 +197,27 @@ public machine match_provider_grant(
         true -> app_id,
         _ -> 0u32
     };
-    let is_sorted: bool = match plans.length <= 1u64 {
-        true -> true,
-        _ -> plans_non_decreasing(plans, 1u64)
-    };
-    let scan: LinearPlanScan = match is_sorted {
-        true -> {
-            let r1: PlanRange = lookup_plan_range(plans, decl_id, primary_app);
-            let range: PlanRange = match r1.start == r1.end && has_app {
-                true -> lookup_plan_range(plans, app_id, app_id),
-                _ -> r1
-            };
-            let cnt: u64 = match range.end >= range.start {
-                true -> range.end - range.start,
-                _ -> 0u64
-            };
-            LinearPlanScan { count: cnt, first_idx: range.start }
-        },
-        _ -> {
-            let s1: LinearPlanScan = linear_scan_plans(plans, decl_id, primary_app, 0u64, 0u64, 0u64);
-            match s1.count == 0u64 && has_app {
-                true -> linear_scan_plans(plans, app_id, app_id, 0u64, 0u64, 0u64),
-                _ -> s1
-            }
+    let dual: DualPlanScan = scan_plans_primary_and_fallback(
+        plans,
+        decl_id,
+        primary_app,
+        has_app,
+        app_id,
+        0u64,
+        DualPlanScan {
+            primary_count: 0u64,
+            primary_first: 0u64,
+            fallback_count: 0u64,
+            fallback_first: 0u64
         }
+    );
+    let scan: LinearPlanScan = match dual.primary_count > 0u64 {
+        true -> LinearPlanScan { count: dual.primary_count, first_idx: dual.primary_first },
+        _ ->
+            match has_app {
+                true -> LinearPlanScan { count: dual.fallback_count, first_idx: dual.fallback_first },
+                _ -> LinearPlanScan { count: 0u64, first_idx: 0u64 }
+            }
     };
     match scan.count == 0 && has_target_filter && !target_matches {
         true -> GrantMatchResult { status: GRANT_SKIPPED_TARGET, plan_index: 0, match_count: 0 },

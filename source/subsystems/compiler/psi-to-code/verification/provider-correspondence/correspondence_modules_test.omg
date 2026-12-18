@@ -567,3 +567,164 @@ public machine test_visit_selected_intrinsics(
     require_true(bad.diagnostics_len == 1u64);
     require_true(bufs.out_isel_diags[0u64] == |isel|::IDIAG_MISSING_CHECKED_CALLABLE)
 }
+
+machine fill_reversed_registrations(
+    regs: @mutable [|cbr|::InstalledInterruptRegistration],
+    i: u64
+)
+    requires i <= regs.length && regs.length == 48u64
+    terminates by regs.length - i
+{
+    transition i < 48u64 {
+        true -> {
+            // Reversed keys with duplicate pairs at i = 10 and i = 30.
+            let raw_m: u32 = (48u64 - i) as u32;
+            let m_id: u32 = match i == 30u64 {
+                true -> 38u32,
+                _ -> raw_m
+            };
+            regs[i] = |cbr|::InstalledInterruptRegistration { machine_id: m_id, operation_id: 100u32 };
+            fill_reversed_registrations(regs, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine check_sorted_helper_entries(
+    entries: @[|cbr|::InstalledHelperRootsEntry],
+    len: u64,
+    i: u64
+)
+    requires len <= entries.length && i <= len
+    terminates by len - i
+    crashes? Trap
+{
+    transition i < len {
+        true -> {
+            match i > 0u64 {
+                true -> require_true(entries[i - 1u64].machine_id < entries[i].machine_id),
+                _ -> {}
+            };
+            check_sorted_helper_entries(entries, len, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Test 5: 48-element unsorted installed_helper_roots heapsort + duplicate marking + ordinal error precedence.
+public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
+    bufs: @mutable CorrespondenceModulesBufs
+)
+    satisfies CorrespondenceModulesTests::run
+    crashes? Trap
+{
+    mutable regs: [|cbr|::InstalledInterruptRegistration; 48];
+    mutable out: [|cbr|::InstalledHelperRootsEntry; 48];
+    fill_reversed_registrations(@mutable regs[..], 0u64);
+
+    // Register unique helper apps + bodies for machine 38 (duplicated) and machine 48 (unique).
+    let b1: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 1u32,
+        contract_digest: 11u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    let b2: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 2u32,
+        contract_digest: 22u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    let b3: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 3u32,
+        contract_digest: 33u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    mutable apps: [|cb|::CallbackApplicationRecord; 6];
+    apps[0u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 48u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 1u32,
+        body_identity: b1
+    };
+    apps[1u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 48u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 2u32,
+        body_identity: b2
+    };
+    apps[2u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 48u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 3u32,
+        body_identity: b3
+    };
+    apps[3u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 38u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 1u32,
+        body_identity: b1
+    };
+    apps[4u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 38u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 2u32,
+        body_identity: b2
+    };
+    apps[5u64] = |cb|::CallbackApplicationRecord {
+        registrar_machine_id: 38u32,
+        registrar_operation_id: 100u32,
+        static_machine_ordinal: 3u32,
+        body_identity: b3
+    };
+    mutable machs: [|cb|::CallbackMachineRecord; 3];
+    machs[0u64] = |cb|::CallbackMachineRecord {
+        machine_id: 501u32,
+        has_declaration: true,
+        declaration: b1,
+        ops_start: 0u64,
+        ops_len: 0u64
+    };
+    machs[1u64] = |cb|::CallbackMachineRecord {
+        machine_id: 502u32,
+        has_declaration: true,
+        declaration: b2,
+        ops_start: 0u64,
+        ops_len: 0u64
+    };
+    machs[2u64] = |cb|::CallbackMachineRecord {
+        machine_id: 503u32,
+        has_declaration: true,
+        declaration: b3,
+        ops_start: 0u64,
+        ops_len: 0u64
+    };
+
+    let res: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(@regs[..], @apps[..], @machs[..], @mutable out[..]);
+    require_true(res.status == |cbr|::CBROOT_OK);
+    require_true(res.count == 47u64);
+    check_sorted_helper_entries(@out[..], 47u64, 0u64);
+    // Machine 48 is at index 46 (last) and resolved cleanly.
+    require_true(out[46u64].machine_id == 48u32);
+    require_true(out[46u64].status == |cbr|::CBROOT_OK);
+    require_true(out[46u64].helper_1 == 501u32 && out[46u64].helper_2 == 502u32 && out[46u64].helper_3 == 503u32);
+    // Machine 38 (duplicated at i=10 and i=30; missing machine 18) sits at index 36 and is marked duplicate.
+    require_true(out[36u64].machine_id == 38u32);
+    require_true(out[36u64].status == |cbr|::CBROOT_ERR_DUPLICATE_REGISTRATION);
+
+    // Ordinal 1 missing body must take precedence over ordinal 2 missing application.
+    mutable single_reg: [|cbr|::InstalledInterruptRegistration; 1];
+    single_reg[0u64] = |cbr|::InstalledInterruptRegistration { machine_id: 48u32, operation_id: 100u32 };
+    mutable apps_no_ord2: [|cb|::CallbackApplicationRecord; 2];
+    apps_no_ord2[0u64] = apps[0u64];
+    apps_no_ord2[1u64] = apps[2u64];
+    mutable machs_no_b1: [|cb|::CallbackMachineRecord; 2];
+    machs_no_b1[0u64] = machs[1u64];
+    machs_no_b1[1u64] = machs[2u64];
+    let prec: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(@single_reg[..], @apps_no_ord2[..], @machs_no_b1[..], @mutable out[0u64..1u64]);
+    require_true(prec.status == |cbr|::CBROOT_OK);
+    require_true(prec.count == 1u64);
+    require_true(out[0u64].status == |cbr|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
+    let _touch: u64 = bufs.plans.length;
+}

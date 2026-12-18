@@ -233,3 +233,52 @@ fn equal_local_installation_operations_in_different_machines_keep_distinct_helpe
         );
     }
 }
+
+#[test]
+fn single_registration_preserves_ordinal_error_precedence() {
+    // Missing body at ordinal 1 must still win over a missing application at ordinal 2.
+    let mut module = installed_module();
+    module.machines[0].declaration = None;
+    module.interfaces.callback_applications.remove(1);
+    let roots = CallbackProviderDeclarations::installed_helper_roots(&module);
+    assert_eq!(roots.len(), 1);
+    let message = roots[0].1.as_ref().unwrap_err();
+    assert!(
+        message.contains("helper 1 has no unique retained body"),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn unsorted_multi_registrations_compact_duplicates_and_keep_unique_entries() {
+    let mut module = installed_module();
+    let base = module.interfaces.installed_interrupt_registrations[0].clone();
+    let mut reg4 = base.clone();
+    reg4.machine = machine_id(4);
+    let mut reg2 = base.clone();
+    reg2.machine = machine_id(2);
+    // Unsorted order: machine 4, machine 2 (dup), machine 1, machine 2 (dup)
+    module.interfaces.installed_interrupt_registrations = vec![reg4, reg2.clone(), base, reg2];
+    let base_apps = module.interfaces.callback_applications.clone();
+    for owner in [machine_id(2), machine_id(4)] {
+        for mut app in base_apps.clone() {
+            app.registrar_machine = owner;
+            app.application_index += owner.get() as u32 * 10;
+            module.interfaces.callback_applications.push(app);
+        }
+    }
+    let roots = CallbackProviderDeclarations::installed_helper_roots(&module);
+    assert_eq!(roots.len(), 3);
+    assert_eq!(roots[0].0, (machine_id(1), OperationId::new(10).unwrap()));
+    assert!(roots[0].1.is_ok());
+    assert_eq!(roots[1].0, (machine_id(2), OperationId::new(10).unwrap()));
+    assert!(
+        roots[1]
+            .1
+            .as_ref()
+            .unwrap_err()
+            .contains("duplicate retained registrations")
+    );
+    assert_eq!(roots[2].0, (machine_id(4), OperationId::new(10).unwrap()));
+    assert!(roots[2].1.is_ok());
+}

@@ -131,3 +131,64 @@ fn reviewed_provider_grants_require_the_selected_application_and_physical_owner(
     arm.selected_targets.clear();
     assert!(refusal(&arm).contains("0 selected plans"));
 }
+
+#[test]
+fn direct_scan_and_indexed_provider_grants_agree_with_fallback_and_many_plans() {
+    use build_providers::plans::{ProviderPlan, ServiceReceiverApplication};
+    use build_providers::selections::SelectedProviderPlanFacts;
+    use semantic_vocabulary::PackageKeyIdentity;
+    let owner = PackageKeyIdentity::from_digest([42; 32]).unwrap();
+    let mut plans = Vec::new();
+    // 12 unsorted plans (> 8 threshold) to exercise both direct-scan (1 grant) and indexed (>1 grants).
+    for idx in (0u32..12).rev() {
+        let mut plan = ProviderPlan {
+            name: format!("Plan{idx}"),
+            provider_type: if idx == 7 {
+                format!("App{idx}")
+            } else {
+                format!("Decl{idx}")
+            },
+            target: "linux_x86_64".into(),
+            provider_type_package_identity: Some(owner),
+            ..Default::default()
+        };
+        plan.provider_application = plan.identities.intern(&format!("App{idx}"));
+        let service = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+        service.trait_name = service.identities.intern(&format!("Trait{idx}"));
+        service
+            .receiver_applications
+            .push(ServiceReceiverApplication {
+                application: service.trait_name,
+                trait_name: service.trait_name,
+                trait_package_identity: None,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: Vec::new(),
+            });
+        plans.push(plan);
+    }
+    let selected = SelectedProviderPlanFacts::from_selected_plans(plans).unwrap();
+    let mut g_primary = claim(1, "g_primary");
+    g_primary.subject_package = Some(owner);
+    g_primary.subject = RootGrantSubject::Provider {
+        declaration: "Decl3".into(),
+        application: Some("App3".into()),
+    };
+    let mut g_fallback = claim(2, "g_fallback");
+    g_fallback.subject_package = Some(owner);
+    g_fallback.subject = RootGrantSubject::Provider {
+        declaration: "DifferentDecl".into(),
+        application: Some("App7".into()),
+    };
+    let grants = [g_primary, g_fallback];
+    // Direct-scan fast path (1 grant, 12 plans)
+    let r_primary = review_grants(&selected, &grants[0..1]).unwrap();
+    let r_fallback = review_grants(&selected, &grants[1..2]).unwrap();
+    // Indexed path (2 grants, 12 plans)
+    let r_both = review_grants(&selected, &grants).unwrap();
+    assert_eq!(r_both, vec![r_primary[0], r_fallback[0]]);
+    assert_eq!(r_both[0].1, Some("App3"));
+    assert_eq!(selected.plans()[r_both[0].0].name, "Plan3");
+    assert_eq!(r_both[1].1, Some("App7"));
+    assert_eq!(selected.plans()[r_both[1].0].name, "Plan7");
+}
