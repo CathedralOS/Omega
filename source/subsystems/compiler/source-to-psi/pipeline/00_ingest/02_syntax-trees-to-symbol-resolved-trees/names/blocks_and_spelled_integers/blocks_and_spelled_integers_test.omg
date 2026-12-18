@@ -201,3 +201,68 @@ public machine test_wired_all_blocks_and_spelled_integers_entrypoints()
     let m: |spelled_integer_carriers|::SpelledIntegerMatch = |entrypoints|::blocks_spelled_classify_integer_name(@name_u64[..]);
     assert_equal_u32(m.bit_width, 64u32);
 }
+
+// 5. Caller-supplied visited bitmap lifts the legacy 1024-node cap in direct block discovery.
+public machine test_direct_block_discovery_with_visited_above_1024_nodes()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+{
+    mutable expressions: [|block_scope_routing|::BlockExpressionNode; 1100];
+    expressions[0u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_ORDINARY,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    expressions[1099u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_BLOCK,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 1];
+    child_indices[0u64] = 1099u32;
+
+    mutable statements: [|block_scope_routing|::StatementOperandRange; 1];
+    statements[0u64] = |block_scope_routing|::StatementOperandRange { operand_start: 0u32, operand_count: 1u32 };
+    mutable operands: [u32; 1];
+    operands[0u64] = 0u32;
+    mutable work_stack: [u32; 8];
+    mutable output_blocks: [|block_scope_routing|::DiscoveredStatementBlock; 4];
+
+    // Legacy 16-word (1024-node) wrapper skips node index 1099.
+    let capped_count: u32 = |block_scope_routing|::discover_outer_statement_blocks(
+        @statements[..],
+        @operands[..],
+        @expressions[..],
+        @child_indices[..],
+        @mutable work_stack[..],
+        @mutable output_blocks[..]
+    );
+    assert_equal_u32(capped_count, 0u32);
+
+    // Caller-supplied 18-word (1152-node) visited bitmap discovers expression 1099.
+    mutable visited: [u64; 18];
+    let found_count: u32 = |block_scope_routing|::discover_outer_statement_blocks_with_visited(
+        @statements[..],
+        @operands[..],
+        @expressions[..],
+        @child_indices[..],
+        @mutable work_stack[..],
+        @mutable visited[..],
+        @mutable output_blocks[..]
+    );
+    assert_equal_u32(found_count, 1u32);
+    assert_equal_u32(output_blocks[0u64].statement_ordinal, 0u32);
+    assert_equal_u32(output_blocks[0u64].block_expression, 1099u32);
+
+    // Empty visited bitmap fails closed (returns 0 without touching out-of-bounds slots).
+    let empty_count: u32 = |block_scope_routing|::discover_outer_statement_blocks_with_visited(
+        @statements[..],
+        @operands[..],
+        @expressions[..],
+        @child_indices[..],
+        @mutable work_stack[..],
+        @mutable visited[0u64..0u64],
+        @mutable output_blocks[..]
+    );
+    assert_equal_u32(empty_count, 0u32);
+}

@@ -468,3 +468,81 @@ public machine test_wired_namespace_validation_entrypoints()
     mutable collisions: [|member_and_public_namespaces|::MemberCollisionDiagnostic; 1];
     assert_equal_u32(|ep|::namespace_validation_reject_member_collisions(@mutable members[0u64..0u64], @mutable collisions[..]), 0u32);
 }
+
+// 7. Caller-supplied visited bitmap lifts the legacy 1024-node cap in public-interface private exposure checks.
+public machine test_private_exposure_with_visited_above_1024_nodes()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+{
+    mutable custody: [|member_and_public_namespaces|::PublicInterfaceSymbolCustody; 4];
+    custody[2u64] = |member_and_public_namespaces|::PublicInterfaceSymbolCustody { has_source: true, package_id: 1u32 };
+
+    mutable nodes: [|member_and_public_namespaces|::PublicInterfaceTypeNode; 1100];
+    nodes[0u64] = |member_and_public_namespaces|::PublicInterfaceTypeNode {
+        node_kind: |member_and_public_namespaces|::INTERFACE_TYPE_REFERENCE,
+        symbol: 0u32,
+        primary_child_node: 1099u32,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    nodes[1099u64] = |member_and_public_namespaces|::PublicInterfaceTypeNode {
+        node_kind: |member_and_public_namespaces|::INTERFACE_TYPE_NAMED,
+        symbol: 2u32,
+        primary_child_node: |member_and_public_namespaces|::NAMESPACE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    mutable child_arguments: [u32; 1];
+    mutable roots: [|member_and_public_namespaces|::PublicInterfaceRootRow; 1];
+    roots[0u64] = |member_and_public_namespaces|::PublicInterfaceRootRow {
+        owner_symbol: 91u32,
+        owner_package_id: 1u32,
+        root_type_node: 0u32
+    };
+    mutable private_bitmap: [u64; 1];
+    private_bitmap[0u64] = 1u64 << 2u64;
+    mutable work_stack: [u32; 8];
+    mutable exposures: [|member_and_public_namespaces|::PrivateExposureDiagnostic; 4];
+
+    // Legacy 16-word (1024-node) wrapper fails closed on node index 1099.
+    let capped: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+        @private_bitmap[..],
+        @custody[..],
+        @nodes[..],
+        @child_arguments[..],
+        @roots[..],
+        @mutable work_stack[..],
+        @mutable exposures[..]
+    );
+    assert_equal_bool(capped.overflow, true);
+
+    // Caller-supplied 18-word (1152-node) visited bitmap detects the exposure at node 1099.
+    mutable visited: [u64; 18];
+    let found: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
+        @private_bitmap[..],
+        @custody[..],
+        @nodes[..],
+        @child_arguments[..],
+        @roots[..],
+        @mutable work_stack[..],
+        @mutable visited[..],
+        @mutable exposures[..]
+    );
+    assert_equal_bool(found.overflow, false);
+    assert_equal_u32(found.count, 1u32);
+    assert_equal_u32(exposures[0u64].owner_symbol, 91u32);
+    assert_equal_u32(exposures[0u64].exposed_private_symbol, 2u32);
+
+    // Empty visited bitmap fails closed with overflow=true.
+    let empty_visited: |member_and_public_namespaces|::PrivateExposureResult = |member_and_public_namespaces|::reject_private_types_in_public_signatures_with_visited(
+        @private_bitmap[..],
+        @custody[..],
+        @nodes[..],
+        @child_arguments[..],
+        @roots[..],
+        @mutable work_stack[..],
+        @mutable visited[0u64..0u64],
+        @mutable exposures[..]
+    );
+    assert_equal_bool(empty_visited.overflow, true);
+}
