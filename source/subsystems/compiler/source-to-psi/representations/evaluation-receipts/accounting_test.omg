@@ -336,3 +336,223 @@ public machine test_constant_tables_promote_past_inline_threshold(
         }
     };
 }
+
+machine fill_unbounded_inputs_and_reaches(
+    tokens: @mutable [u64],
+    token_slots: @mutable [u32],
+    input_cursor: @mutable |acc|::ConstantInputCursor,
+    reach_keys: @mutable [|acc|::SymbolKey],
+    reach_starts: @mutable [u64],
+    reach_lens: @mutable [u64],
+    reach_slots: @mutable [u32],
+    reach_pool: @mutable [|acc|::SymbolKey],
+    reach_cursor: @mutable |acc|::ConstantReachCursor,
+    idx: u64,
+    count: u64
+)
+    requires input_cursor.count <= tokens.length
+        && reach_cursor.count <= reach_keys.length
+        && reach_cursor.count <= reach_starts.length
+        && reach_cursor.count <= reach_lens.length
+        && reach_cursor.pool_len <= reach_pool.length
+        && idx <= count
+        && count <= 128u64
+    ensures input_cursor.count <= tokens.length
+        && reach_cursor.count <= reach_keys.length
+        && reach_cursor.count <= reach_starts.length
+        && reach_cursor.count <= reach_lens.length
+        && reach_cursor.pool_len <= reach_pool.length
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            require_ok(|acc|::accounting_record_constant_input_into(tokens, token_slots, input_cursor, 1000u64 + idx));
+            let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
+            let target_rows: [|acc|::SymbolKey; 2] = [
+                |acc|::SymbolKey { arena_index: (200u64 + idx) as u32, generation: 1u32 },
+                |acc|::SymbolKey { arena_index: (400u64 + idx) as u32, generation: 2u32 }
+            ];
+            require_ok(|acc|::accounting_record_constant_reach_into(
+                reach_keys,
+                reach_starts,
+                reach_lens,
+                reach_slots,
+                reach_pool,
+                reach_cursor,
+                key,
+                @target_rows[..]
+            ));
+            fill_unbounded_inputs_and_reaches(
+                tokens,
+                token_slots,
+                input_cursor,
+                reach_keys,
+                reach_starts,
+                reach_lens,
+                reach_slots,
+                reach_pool,
+                reach_cursor,
+                idx + 1u64,
+                count
+            )
+        }
+    }
+}
+
+machine fill_unbounded_receipts(
+    receipts: @mutable [|acc|::PureEvaluationReceipt],
+    cursor: @mutable |acc|::ReceiptCursor,
+    idx: u64,
+    count: u64
+)
+    requires cursor.count <= receipts.length && idx <= count && count <= 128u64
+    ensures cursor.count <= receipts.length
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            mutable rec: |acc|::PureEvaluationReceipt;
+            rec.record_kind = |acc|::REC_KIND_CANONICAL_SCALAR;
+            rec.occurrence_id = idx + 1u64;
+            rec.outcome_kind = |acc|::OUTCOME_RETURNED;
+            rec.usage_schedule_marker = |c|::CURRENT_WORK_SCHEDULE_MARKER;
+            rec.usage_total_units = 10u64;
+            rec.attr_count = 1u64;
+            rec.attr_units[0u64] = 10u64;
+            require_ok(|acc|::accounting_push_receipt_into(receipts, cursor, rec));
+            fill_unbounded_receipts(receipts, cursor, idx + 1u64, count)
+        }
+    }
+}
+
+machine fill_attr_ones(
+    attrs: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= attrs.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            attrs[idx] = 1u64;
+            fill_attr_ones(attrs, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_accounting_slices_over_64(
+    bufs: @mutable AccountingTestBufs
+)
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap
+{
+    // 1. Validate a receipt with 70 attribution rows (exceeding legacy MAX_ATTR_ROWS = 16).
+    mutable attrs: [u64; 70];
+    fill_attr_ones(@mutable attrs[..], 0u64, 70u64);
+    mutable big_rec: |acc|::PureEvaluationReceipt;
+    big_rec.record_kind = |acc|::REC_KIND_CANONICAL_SCALAR;
+    big_rec.outcome_kind = |acc|::OUTCOME_RETURNED;
+    big_rec.usage_schedule_marker = |c|::CURRENT_WORK_SCHEDULE_MARKER;
+    big_rec.usage_total_units = 70u64;
+    require_ok(|acc|::receipt_validate_charge_with_attrs(@big_rec, @attrs[..], 70u64) == |acc|::CHARGE_OK);
+    require_ok(|acc|::receipt_validate_charge_with_attrs(@big_rec, @attrs[..], 69u64) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+
+    // 2. Record 70 constant inputs (>32), 70 constant reaches (>32, 140 pool items >128), and 70 receipts (>64).
+    mutable tokens: [u64; 70];
+    mutable token_slots: [u32; 128];
+    mutable input_cursor: |acc|::ConstantInputCursor = |acc|::constant_input_cursor_init();
+    mutable reach_keys: [|acc|::SymbolKey; 70];
+    mutable reach_starts: [u64; 70];
+    mutable reach_lens: [u64; 70];
+    mutable reach_slots: [u32; 128];
+    mutable reach_pool: [|acc|::SymbolKey; 140];
+    mutable reach_cursor: |acc|::ConstantReachCursor = |acc|::constant_reach_cursor_init();
+    mutable receipts: [|acc|::PureEvaluationReceipt; 70];
+    mutable receipt_cursor: |acc|::ReceiptCursor = |acc|::receipt_cursor_init();
+
+    fill_unbounded_inputs_and_reaches(
+        @mutable tokens[..],
+        @mutable token_slots[..],
+        @mutable input_cursor,
+        @mutable reach_keys[..],
+        @mutable reach_starts[..],
+        @mutable reach_lens[..],
+        @mutable reach_slots[..],
+        @mutable reach_pool[..],
+        @mutable reach_cursor,
+        0u64,
+        70u64
+    );
+    fill_unbounded_receipts(@mutable receipts[..], @mutable receipt_cursor, 0u64, 70u64);
+    require_ok(input_cursor.promoted && input_cursor.count == 70u64);
+    require_ok(reach_cursor.promoted && reach_cursor.count == 70u64 && reach_cursor.pool_len == 140u64);
+    require_ok(receipt_cursor.count == 70u64);
+
+    // Positive lookups past legacy caps (index 69 -> token 1069, key arena_index 70).
+    require_ok(|acc|::accounting_has_constant_input_from(@tokens[..], input_cursor.count, @token_slots[..], input_cursor.promoted, 1069u64));
+    require_ok(!|acc|::accounting_has_constant_input_from(@tokens[..], input_cursor.count, @token_slots[..], input_cursor.promoted, 9999u64));
+    let k70: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 70u32, generation: 1u32 };
+    let hit70: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
+        @reach_keys[..],
+        @reach_starts[..],
+        @reach_lens[..],
+        reach_cursor.count,
+        @reach_slots[..],
+        reach_cursor.promoted,
+        k70
+    );
+    require_ok(hit70.found && hit70.len == 2u64 && hit70.start == 138u64 && reach_pool[139u64].arena_index == 469u32);
+    require_ok(|acc|::accounting_has_complete_usage_from(@receipts[..], receipt_cursor.count));
+    require_ok(|acc|::accounting_validate_charges_from(@receipts[..], receipt_cursor.count) == |acc|::CHARGE_OK);
+
+    // Negative twin: 71st distinct input into a full 70-slot slice fails closed.
+    require_ok(!|acc|::accounting_record_constant_input_into(@mutable tokens[..], @mutable token_slots[..], @mutable input_cursor, 9999u64));
+    require_ok(input_cursor.count == 70u64);
+
+    // 3. Append into a fresh 72-slot destination slice, deduplicating overlapping receipts.
+    mutable dst_tokens: [u64; 72];
+    mutable dst_token_slots: [u32; 128];
+    mutable dst_input_cursor: |acc|::ConstantInputCursor = |acc|::constant_input_cursor_init();
+    mutable dst_reach_keys: [|acc|::SymbolKey; 72];
+    mutable dst_reach_starts: [u64; 72];
+    mutable dst_reach_lens: [u64; 72];
+    mutable dst_reach_slots: [u32; 128];
+    mutable dst_reach_pool: [|acc|::SymbolKey; 150];
+    mutable dst_reach_cursor: |acc|::ConstantReachCursor = |acc|::constant_reach_cursor_init();
+    mutable dst_receipts: [|acc|::PureEvaluationReceipt; 72];
+    mutable dst_receipt_cursor: |acc|::ReceiptCursor = |acc|::receipt_cursor_init();
+
+    // Seed occurrence_id 1 so append deduplicates it and yields exactly 70 receipts total.
+    require_ok(|acc|::accounting_push_receipt_into(@mutable dst_receipts[..], @mutable dst_receipt_cursor, receipts[0u64]));
+    require_ok(|acc|::accounting_append_into(
+        @mutable dst_receipts[..],
+        @mutable dst_receipt_cursor,
+        @mutable dst_tokens[..],
+        @mutable dst_token_slots[..],
+        @mutable dst_input_cursor,
+        @mutable dst_reach_keys[..],
+        @mutable dst_reach_starts[..],
+        @mutable dst_reach_lens[..],
+        @mutable dst_reach_slots[..],
+        @mutable dst_reach_pool[..],
+        @mutable dst_reach_cursor,
+        @receipts[..],
+        receipt_cursor.count,
+        @tokens[..],
+        input_cursor.count,
+        @reach_keys[..],
+        @reach_starts[..],
+        @reach_lens[..],
+        reach_cursor.count,
+        @reach_pool[..],
+        reach_cursor.pool_len
+    ));
+    require_ok(dst_receipt_cursor.count == 70u64 && dst_input_cursor.count == 70u64 && dst_reach_cursor.count == 70u64);
+    |acc|::accounting_init(@mutable bufs.acc_a);
+}
