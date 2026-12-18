@@ -79,106 +79,106 @@ public data Payload {
 }
 
 machine tag(
-    w: @mutable Payload,
-    n: u8
+    writer: @mutable Payload,
+    item_count: u8
 ) {
-    match w.cursor.ok {
+    match writer.cursor.ok {
         true -> {
-            w.cursor = |bytes|::write_byte(@mutable w.bytes[..], w.cursor.next_pos, n);
+            writer.cursor = |bytes|::write_byte(@mutable writer.bytes[..], writer.cursor.next_pos, item_count);
         },
         false -> {}
     };
 }
 machine count(
-    w: @mutable Payload,
-    n: u32
+    writer: @mutable Payload,
+    item_count: u32
 ) {
-    match w.cursor.ok {
+    match writer.cursor.ok {
         true -> {
-            w.cursor = |bytes|::write_u32(@mutable w.bytes[..], w.cursor.next_pos, n);
+            writer.cursor = |bytes|::write_u32(@mutable writer.bytes[..], writer.cursor.next_pos, item_count);
         },
         false -> {}
     };
 }
 machine word(
-    w: @mutable Payload,
-    n: u64
+    writer: @mutable Payload,
+    item_count: u64
 ) {
-    match w.cursor.ok {
+    match writer.cursor.ok {
         true -> {
-            w.cursor = |bytes|::write_u64(@mutable w.bytes[..], w.cursor.next_pos, n);
+            writer.cursor = |bytes|::write_u64(@mutable writer.bytes[..], writer.cursor.next_pos, item_count);
         },
         false -> {}
     };
 }
 machine short(
-    w: @mutable Payload,
-    n: u16
+    writer: @mutable Payload,
+    item_count: u16
 ) {
-    match w.cursor.ok {
+    match writer.cursor.ok {
         true -> {
-            w.cursor = |bytes|::write_u16(@mutable w.bytes[..], w.cursor.next_pos, n);
+            writer.cursor = |bytes|::write_u16(@mutable writer.bytes[..], writer.cursor.next_pos, item_count);
         },
         false -> {}
     };
 }
 
 machine carrier(
-    w: @mutable Payload
+    writer: @mutable Payload
 ) {
-    let ty: |scalar|::ScalarType = w.carrier;
-    let sign: u8 = match ty.signed {
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    let sign: u8 = match scalar_type.signed {
         true -> |places|::INT_WIRE_SIGNED,
         false -> |places|::INT_WIRE_UNSIGNED
     };
-    tag(w, sign);
-    short(w, ty.width);
+    tag(writer, sign);
+    short(writer, scalar_type.width);
 }
 
 machine value_term(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     id: u64
 ) {
-    tag(w, 1);
-    word(w, id);
-    tag(w, |places|::SCALAR_INTEGER);
-    carrier(w);
+    tag(writer, 1);
+    word(writer, id);
+    tag(writer, |places|::SCALAR_INTEGER);
+    carrier(writer);
 }
 
 machine term(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     id: u64,
     value: i128
 ) {
-    count(w, 1);
-    scalar_leaf(w, id, value);
+    count(writer, 1);
+    scalar_leaf(writer, id, value);
 }
 
 machine scalar_leaf(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     id: u64,
     value: i128
 ) {
     match id == 0 {
         true -> {
-            tag(w, 3);
-            carrier(w);
+            tag(writer, 3);
+            carrier(writer);
         },
-        false -> value_term(w, id)
+        false -> value_term(writer, id)
     };
-    let ty: |scalar|::ScalarType = w.carrier;
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
     match id == 0 {
         true -> {
             tag(
-                w,
-                match ty.signed {
+                writer,
+                match scalar_type.signed {
                     true -> 1,
                     false -> 2
                 }
             );
-            word(w, (value & 18446744073709551615i128) as u64);
+            word(writer, (value & 18446744073709551615i128) as u64);
             word(
-                w,
+                writer,
                 match value < 0 {
                     true -> 18446744073709551615u64,
                     false -> 0
@@ -190,18 +190,18 @@ machine scalar_leaf(
 }
 
 machine relation(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     bound: |goal|::ScalarBound,
     closed: bool,
     endpoint: i128
 ) {
     let id: u64 = match {
         closed -> 0,
-        bound.left -> w.left,
-        _ -> w.right
+        bound.left -> writer.left,
+        _ -> writer.right
     };
     tag(
-        w,
+        writer,
         match bound.strict {
             true -> 5, // LessThan
             false -> 6 // LessOrEqual
@@ -209,69 +209,69 @@ machine relation(
     );
     match bound.upper {
         true -> {
-            term(w, id, endpoint);
-            term(w, 0, bound.limit);
+            term(writer, id, endpoint);
+            term(writer, 0, bound.limit);
         },
         false -> {
-            term(w, 0, bound.limit);
-            term(w, id, endpoint);
+            term(writer, 0, bound.limit);
+            term(writer, id, endpoint);
         }
     };
 }
 
 machine clause(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     part: |goal|::ScalarClause,
     base: u32
 ) {
-    relation(w, part.first, false, 0);
+    relation(writer, part.first, false, 0);
     match part.pair {
         true -> {
-            relation(w, part.second, false, 0);
-            tag(w, 7);
-            count(w, 2);
-            count(w, base);
-            count(w, base +% 1);
+            relation(writer, part.second, false, 0);
+            tag(writer, 7);
+            count(writer, 2);
+            count(writer, base);
+            count(writer, base +% 1);
         },
         false -> {}
     };
 }
 
 machine question(
-    w: @mutable Payload,
-    q: |goal|::DivisionGoal
+    writer: @mutable Payload,
+    goal_question: |goal|::DivisionGoal
 ) {
-    match q.alternatives {
+    match goal_question.alternatives {
         1 -> {
             count(
-                w,
-                match q.first.pair {
+                writer,
+                match goal_question.first.pair {
                     true -> 3,
                     false -> 1
                 }
             );
-            clause(w, q.first, 0);
+            clause(writer, goal_question.first, 0);
         },
         _ -> {
             count(
-                w,
-                match q.alternatives == 3 {
+                writer,
+                match goal_question.alternatives == 3 {
                     true -> 6,
                     false -> 3
                 }
             );
-            clause(w, q.first, 0);
-            clause(w, q.positive, 1);
-            match q.alternatives == 3 {
-                true -> clause(w, q.exceptional, 2),
+            clause(writer, goal_question.first, 0);
+            clause(writer, goal_question.positive, 1);
+            match goal_question.alternatives == 3 {
+                true -> clause(writer, goal_question.exceptional, 2),
                 false -> {}
             };
-            tag(w, 10);
-            count(w, q.alternatives);
-            count(w, 0);
-            count(w, 1);
-            match q.alternatives == 3 {
-                true -> count(w, 4),
+            tag(writer, 10);
+            count(writer, goal_question.alternatives);
+            count(writer, 0);
+            count(writer, 1);
+            match goal_question.alternatives == 3 {
+                true -> count(writer, 4),
                 false -> {}
             };
         }
@@ -279,50 +279,50 @@ machine question(
 }
 
 machine definition(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     id: u64,
     value: i128
 ) {
-    count(w, 1);
-    tag(w, 4);
-    term(w, id, 0);
-    term(w, 0, value);
+    count(writer, 1);
+    tag(writer, 4);
+    term(writer, id, 0);
+    term(writer, 0, value);
 }
 
 machine hypothesis(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     bound: |goal|::ScalarBound,
     fact: Witness
 ) {
     match fact.constant {
         true -> {
             let id: u64 = match bound.left {
-                true -> w.left,
-                false -> w.right
+                true -> writer.left,
+                false -> writer.right
             };
-            definition(w, id, fact.endpoint);
+            definition(writer, id, fact.endpoint);
         },
         false -> {
-            count(w, 1);
+            count(writer, 1);
             mutable premise: |goal|::ScalarBound = bound;
             premise.limit = fact.endpoint;
             premise.strict = false;
-            relation(w, premise, false, 0);
+            relation(writer, premise, false, 0);
         }
     };
 }
 
 machine premises(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     part: |goal|::ScalarClause,
-    a: Witness,
-    b: Witness,
+    arithmetic_spec: Witness,
+    bounds_spec: Witness,
     constants: bool
 ) {
-    let first: bool = a.constant == constants;
-    let second: bool = part.pair && b.constant == constants;
+    let first: bool = arithmetic_spec.constant == constants;
+    let second: bool = part.pair && bounds_spec.constant == constants;
     count(
-        w,
+        writer,
         match {
             first && second -> 2,
             first || second -> 1,
@@ -330,11 +330,11 @@ machine premises(
         }
     );
     match first {
-        true -> hypothesis(w, part.first, a),
+        true -> hypothesis(writer, part.first, arithmetic_spec),
         false -> {}
     };
     match second {
-        true -> hypothesis(w, part.second, b),
+        true -> hypothesis(writer, part.second, bounds_spec),
         false -> {}
     };
 }
@@ -342,7 +342,7 @@ machine premises(
 // A constant provides a definition axiom. A bound provides an ordered
 // premise. Use equality transport or transitivity to reach the exact limit.
 machine begin_bound_proof(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     bound: |goal|::ScalarBound,
     fact: Witness,
     index: u64
@@ -350,70 +350,70 @@ machine begin_bound_proof(
     let upper_first: bool = bound.upper && !fact.constant;
     match upper_first {
         true -> {
-            tag(w, 4);
-            word(w, index);
-            hypothesis(w, bound, fact);
+            tag(writer, 4);
+            word(writer, index);
+            hypothesis(writer, bound, fact);
         },
         false -> {}
     };
-    tag(w, 2);
-    tag(w, 2); // Primitive ClosedIntegerRelation
-    count(w, 1);
-    relation(w, bound, true, fact.endpoint);
+    tag(writer, 2);
+    tag(writer, 2); // Primitive ClosedIntegerRelation
+    count(writer, 1);
+    relation(writer, bound, true, fact.endpoint);
     match !upper_first {
         true -> {
             tag(
-                w,
+                writer,
                 match fact.constant {
                     true -> 3,
                     false -> 4
                 }
             );
-            word(w, index);
-            hypothesis(w, bound, fact);
+            word(writer, index);
+            hypothesis(writer, bound, fact);
         },
         false -> {}
     };
     match fact.constant {
         true -> {
-            tag(w, 0);
-            count(w, 1);
+            tag(writer, 0);
+            count(writer, 1);
         },
         false ->
             tag(
-                w,
+                writer,
                 match bound.strict {
                     true -> 21,
                     false -> 20
                 }
             )
     };
-    count(w, 1);
+    count(writer, 1);
 }
 
 machine prove(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     bound: |goal|::ScalarBound,
     fact: Witness,
     index: u64,
     base: u32
 ) {
-    begin_bound_proof(w, bound, fact, index);
-    relation(w, bound, false, 0);
-    count(w, base);
-    count(w, base +% 1);
+    begin_bound_proof(writer, bound, fact, index);
+    relation(writer, bound, false, 0);
+    count(writer, base);
+    count(writer, base +% 1);
 }
 
 machine fixed_type(
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> |goal|::IntegerTypeMeta {
     |goal|::IntegerTypeMeta {
         carrier: |goal|::CARRIER_FIXED,
-        sign: match ty.signed {
+        sign: match scalar_type.signed {
             true -> |goal|::SIGN_SIGNED,
             false -> |goal|::SIGN_UNSIGNED
         },
-        bits: ty.width as u64
+        bits: scalar_type.width as u64
     }
 }
 
@@ -429,24 +429,24 @@ machine math_operation(
 }
 
 machine arithmetic_shape(
-    ty: |goal|::IntegerTypeMeta,
-    op: u8,
+    scalar_type: |goal|::IntegerTypeMeta,
+    operation_kind: u8,
     same: bool
 ) -> u8 {
-    match op {
-        3 -> |goal|::exact_add_goal_shape(ty, true, true, false, false),
-        4 -> |goal|::exact_sub_goal_shape(ty, true, false, same),
-        _ -> |goal|::exact_mul_goal_shape(ty, false, false, false)
+    match operation_kind {
+        3 -> |goal|::exact_add_goal_shape(scalar_type, true, true, false, false),
+        4 -> |goal|::exact_sub_goal_shape(scalar_type, true, false, same),
+        _ -> |goal|::exact_mul_goal_shape(scalar_type, false, false, false)
     }
 }
 
 machine division(
-    ty: |goal|::IntegerTypeMeta,
+    scalar_type: |goal|::IntegerTypeMeta,
     operation: u8
 ) -> |goal|::DivisionGoal {
     let exact: bool = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
     match operation >= |wire|::OP_EXACT_INTEGER_DIVIDE && operation <= |wire|::OP_SATURATING_INTEGER_REMAINDER {
-        true -> |goal|::fixed_division_goal(ty, exact),
+        true -> |goal|::fixed_division_goal(scalar_type, exact),
         false -> |goal|::DivisionGoal { .. }
     }
 }
@@ -465,19 +465,19 @@ machine integer_type(
 // A reader checks the canonical question independently of the producer's
 // chosen witnesses. In particular a proof may use different hypotheses.
 public machine encode_goal(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     site: |evidence|::IntegerSite
 ) -> bool {
-    let ty: |scalar|::ScalarType = integer_type(site.sign, site.width);
+    let scalar_type: |scalar|::ScalarType = integer_type(site.sign, site.width);
     let source: |scalar|::ScalarType = integer_type(site.input_sign, site.input_width);
-    let meta: |goal|::IntegerTypeMeta = fixed_type(ty);
-    let op: u8 = math_operation(site.operation);
-    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-    w.carrier = ty;
-    w.left = site.left;
-    w.right = site.right;
+    let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
+    let operation_kind: u8 = math_operation(site.operation);
+    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    writer.carrier = scalar_type;
+    writer.left = site.left;
+    writer.right = site.right;
     transition {
-        ty.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
+        scalar_type.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
         site.operation == |wire|::OP_INTEGER_EXACT_CAST -> {
             let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
             let input: |goal|::IntegerTypeMeta = fixed_type(source);
@@ -485,41 +485,41 @@ public machine encode_goal(
             transition bounds.valid && |goal|::fixed_bounds(input).valid && shape != |goal|::PROP_ERR {
                 false -> false,
                 true -> {
-                    w.carrier = source;
-                    arithmetic_goal(w, Arithmetic { shape: shape, bounds: bounds,.. });
-                    w.cursor.ok
+                    writer.carrier = source;
+                    arithmetic_goal(writer, Arithmetic { shape: shape, bounds: bounds,.. });
+                    writer.cursor.ok
                 }
             }
         },
         site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT || site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
-            let q: RangeGoal = shift_range(site.operation, ty, source);
-            transition q.formed {
+            let goal_question: RangeGoal = shift_range(site.operation, scalar_type, source);
+            transition goal_question.formed {
                 false -> false,
                 true -> {
-                    w.carrier = source;
-                    range_question(w, q);
-                    w.cursor.ok
+                    writer.carrier = source;
+                    range_question(writer, goal_question);
+                    writer.cursor.ok
                 }
             }
         },
-        op != 0 -> {
+        operation_kind != 0 -> {
             let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
-            let shape: u8 = arithmetic_shape(meta, op, site.left == site.right);
+            let shape: u8 = arithmetic_shape(meta, operation_kind, site.left == site.right);
             transition bounds.valid && shape != |goal|::PROP_ERR {
                 false -> false,
                 true -> {
-                    arithmetic_goal(w, Arithmetic { shape: shape, op: op, bounds: bounds, right_type: ty,.. });
-                    w.cursor.ok
+                    arithmetic_goal(writer, Arithmetic { shape: shape, op: operation_kind, bounds: bounds, right_type: scalar_type,.. });
+                    writer.cursor.ok
                 }
             }
         },
         _ -> {
-            let q: |goal|::DivisionGoal = division(meta, site.operation);
-            transition q.alternatives > 0 {
+            let goal_question: |goal|::DivisionGoal = division(meta, site.operation);
+            transition goal_question.alternatives > 0 {
                 false -> false,
                 true -> {
-                    question(w, q);
-                    w.cursor.ok
+                    question(writer, goal_question);
+                    writer.cursor.ok
                 }
             }
         }
@@ -527,101 +527,101 @@ public machine encode_goal(
 }
 
 public machine encode(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
     operation: u8,
-    ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
     left: u64,
     right: u64,
-    lhs: OperandFact,
-    rhs: OperandFact
+    left_side: OperandFact,
+    right_side: OperandFact
 ) -> bool {
-    let meta: |goal|::IntegerTypeMeta = fixed_type(ty);
+    let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let math: u8 = math_operation(operation);
-    w.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
-    w.carrier = ty;
-    w.left = left;
-    w.right = right;
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    writer.carrier = scalar_type;
+    writer.left = left;
+    writer.right = right;
     transition {
-        identity == 0 || left == 0 || right == 0 || ty.tag != |places|::SCALAR_INTEGER -> false,
-        math != 0 -> arithmetic(w, identity, math, meta, lhs, rhs),
+        identity == 0 || left == 0 || right == 0 || scalar_type.tag != |places|::SCALAR_INTEGER -> false,
+        math != 0 -> arithmetic(writer, identity, math, meta, left_side, right_side),
         _ -> {
-            let q: |goal|::DivisionGoal = division(meta, operation);
-            attempt(w, identity, lhs, rhs, q, 0)
+            let goal_question: |goal|::DivisionGoal = division(meta, operation);
+            attempt(writer, identity, left_side, right_side, goal_question, 0)
         }
     }
 
     machine attempt(
-        w: @mutable Payload,
+        writer: @mutable Payload,
         identity: u64,
         dividend: OperandFact,
         divisor: OperandFact,
-        q: |goal|::DivisionGoal,
+        goal_question: |goal|::DivisionGoal,
         index: u64
     ) -> bool
         requires index <= 3
         terminates by 3 - index
     {
         let part: |goal|::ScalarClause = match index {
-            0 -> q.first,
-            1 -> q.positive,
-            _ -> q.exceptional
+            0 -> goal_question.first,
+            1 -> goal_question.positive,
+            _ -> goal_question.exceptional
         };
-        let a: Witness = witness(divisor, part.first, q.minimum, q.maximum);
-        let b: Witness = witness(dividend, part.second, q.minimum, q.maximum);
+        let arithmetic_spec: Witness = witness(divisor, part.first, goal_question.minimum, goal_question.maximum);
+        let bounds_spec: Witness = witness(dividend, part.second, goal_question.minimum, goal_question.maximum);
         transition {
-            index >= 3 || index >= q.alternatives as u64 -> false,
-            !a.known || (part.pair && !b.known) -> attempt(w, identity, dividend, divisor, q, index + 1),
+            index >= 3 || index >= goal_question.alternatives as u64 -> false,
+            !arithmetic_spec.known || (part.pair && !bounds_spec.known) -> attempt(writer, identity, dividend, divisor, goal_question, index + 1),
             _ -> {
-                w.cursor.ok = true;
-                question(w, q);
-                premises(w, part, a, b, false);
-                premises(w, part, a, b, true);
-                word(w, identity);
-                short(w, 11);
+                writer.cursor.ok = true;
+                question(writer, goal_question);
+                premises(writer, part, arithmetic_spec, bounds_spec, false);
+                premises(writer, part, arithmetic_spec, bounds_spec, true);
+                word(writer, identity);
+                short(writer, 11);
                 let root: u32 = match part.pair {
                     true -> 6,
                     false -> 2
                 };
                 count(
-                    w,
-                    match q.alternatives > 1 {
+                    writer,
+                    match goal_question.alternatives > 1 {
                         true -> root +% 2,
                         false -> root +% 1
                     }
                 );
-                prove(w, part.first, a, 0, 0);
+                prove(writer, part.first, arithmetic_spec, 0, 0);
                 match part.pair {
                     true -> {
                         prove(
-                            w,
+                            writer,
                             part.second,
-                            b,
-                            match a.constant == b.constant {
+                            bounds_spec,
+                            match arithmetic_spec.constant == bounds_spec.constant {
                                 true -> 1,
                                 false -> 0
                             },
                             3
                         );
-                        tag(w, 5);
-                        count(w, 2);
-                        count(w, 3);
-                        clause(w, part, 0);
-                        count(w, 2);
-                        count(w, 5);
+                        tag(writer, 5);
+                        count(writer, 2);
+                        count(writer, 3);
+                        clause(writer, part, 0);
+                        count(writer, 2);
+                        count(writer, 5);
                     },
                     false -> {}
                 };
-                match q.alternatives > 1 {
+                match goal_question.alternatives > 1 {
                     true -> {
-                        tag(w, 7);
-                        word(w, index);
-                        question(w, q);
-                        count(w, root);
+                        tag(writer, 7);
+                        word(writer, index);
+                        question(writer, goal_question);
+                        count(writer, root);
                     },
                     false -> {}
                 };
-                w.cursor.ok
+                writer.cursor.ok
             }
         }
     }
@@ -640,180 +640,180 @@ data Arithmetic [copy] {
 }
 
 machine literal(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     value: i128
 ) {
-    tag(w, 1);
+    tag(writer, 1);
     let negative: bool = value < 0;
     let magnitude: i128 = match negative {
         true -> 0i128 -% value,
         false -> value
     };
     tag(
-        w,
+        writer,
         match negative {
             true -> 1,
             false -> 0
         }
     );
-    word(w, (magnitude & 18446744073709551615i128) as u64);
-    word(w, 0);
+    word(writer, (magnitude & 18446744073709551615i128) as u64);
+    word(writer, 0);
 }
 
 machine operand(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     id: u64,
     value: i128,
     closed: bool
 ) {
     match closed {
-        true -> literal(w, value),
+        true -> literal(writer, value),
         false -> {
-            tag(w, 2); // IntegerMathTerm::Value
-            carrier(w);
-            word(w, id);
+            tag(writer, 2); // IntegerMathTerm::Value
+            carrier(writer);
+            word(writer, id);
         }
     };
 }
 
 machine comparison(
-    w: @mutable Payload,
-    a: Arithmetic,
+    writer: @mutable Payload,
+    arithmetic_spec: Arithmetic,
     upper: bool,
     closed: bool
 ) {
-    tag(w, 16); // IntegerMathLessOrEqual
+    tag(writer, 16); // IntegerMathLessOrEqual
     match upper {
         false -> {
-            count(w, 1);
-            literal(w, a.bounds.minimum);
+            count(writer, 1);
+            literal(writer, arithmetic_spec.bounds.minimum);
         },
         true -> {}
     };
     // Casts bound the source value itself. Binary operations append
     // the other operand and expression node to the same math stream.
-    let left: u64 = w.left;
-    let right: u64 = w.right;
+    let left: u64 = writer.left;
+    let right: u64 = writer.right;
     match right == 0 {
         true -> {
-            count(w, 1);
-            operand(w, left, a.left, closed);
+            count(writer, 1);
+            operand(writer, left, arithmetic_spec.left, closed);
         },
         false -> {
-            count(w, 3);
-            operand(w, left, a.left, closed);
-            let previous: |scalar|::ScalarType = w.carrier;
-            w.carrier = a.right_type;
-            operand(w, right, a.right, closed);
-            w.carrier = previous;
-            tag(w, a.op);
-            count(w, 0);
-            count(w, 1);
+            count(writer, 3);
+            operand(writer, left, arithmetic_spec.left, closed);
+            let previous: |scalar|::ScalarType = writer.carrier;
+            writer.carrier = arithmetic_spec.right_type;
+            operand(writer, right, arithmetic_spec.right, closed);
+            writer.carrier = previous;
+            tag(writer, arithmetic_spec.op);
+            count(writer, 0);
+            count(writer, 1);
         }
     };
     match upper {
         true -> {
-            count(w, 1);
-            literal(w, a.bounds.maximum);
+            count(writer, 1);
+            literal(writer, arithmetic_spec.bounds.maximum);
         },
         false -> {}
     };
 }
 
 machine arithmetic_goal(
-    w: @mutable Payload,
-    a: Arithmetic
+    writer: @mutable Payload,
+    arithmetic_spec: Arithmetic
 ) {
-    match a.shape {
+    match arithmetic_spec.shape {
         |goal|::PROP_TRUTH -> {
-            count(w, 1);
-            tag(w, 1);
+            count(writer, 1);
+            tag(writer, 1);
         },
         |goal|::PROP_BOTH_BOUNDS -> {
-            count(w, 3);
-            comparison(w, a, false, false);
-            comparison(w, a, true, false);
-            tag(w, 7);
-            count(w, 2);
-            count(w, 0);
-            count(w, 1);
+            count(writer, 3);
+            comparison(writer, arithmetic_spec, false, false);
+            comparison(writer, arithmetic_spec, true, false);
+            tag(writer, 7);
+            count(writer, 2);
+            count(writer, 0);
+            count(writer, 1);
         },
         _ -> {
-            count(w, 1);
-            comparison(w, a, a.shape == |goal|::PROP_UPPER_ONLY, false);
+            count(writer, 1);
+            comparison(writer, arithmetic_spec, arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY, false);
         }
     };
 }
 
 machine definitions(
-    w: @mutable Payload,
-    a: Arithmetic,
+    writer: @mutable Payload,
+    arithmetic_spec: Arithmetic,
     indexed: bool
 ) {
-    let left: u64 = w.left;
-    let right: u64 = w.right;
+    let left: u64 = writer.left;
+    let right: u64 = writer.right;
     let first_left: bool = right == 0 || left <= right;
-    let ty: |scalar|::ScalarType = w.carrier;
-    emit(w, indexed, 0, first_left, ty, a);
-    match a.definitions == 2 {
-        true -> emit(w, indexed, 1, !first_left, ty, a),
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    emit(writer, indexed, 0, first_left, scalar_type, arithmetic_spec);
+    match arithmetic_spec.definitions == 2 {
+        true -> emit(writer, indexed, 1, !first_left, scalar_type, arithmetic_spec),
         false -> {}
     };
-    w.carrier = ty;
+    writer.carrier = scalar_type;
 
     machine emit(
-        w: @mutable Payload,
+        writer: @mutable Payload,
         indexed: bool,
         index: u64,
         left: bool,
-        ty: |scalar|::ScalarType,
-        a: Arithmetic
+        scalar_type: |scalar|::ScalarType,
+        arithmetic_spec: Arithmetic
     ) {
         match indexed {
             true -> {
-                tag(w, 3);
-                word(w, index);
+                tag(writer, 3);
+                word(writer, index);
             },
             false -> {}
         };
         let id: u64 = match left {
-            true -> w.left,
-            false -> w.right
+            true -> writer.left,
+            false -> writer.right
         };
-        w.carrier = match left {
-            true -> ty,
-            false -> a.right_type
+        writer.carrier = match left {
+            true -> scalar_type,
+            false -> arithmetic_spec.right_type
         };
         definition(
-            w,
+            writer,
             id,
             match left {
-                true -> a.left,
-                false -> a.right
+                true -> arithmetic_spec.left,
+                false -> arithmetic_spec.right
             }
         );
     }
 }
 
 machine prove_bound(
-    w: @mutable Payload,
-    a: Arithmetic,
+    writer: @mutable Payload,
+    arithmetic_spec: Arithmetic,
     upper: bool,
     base: u32
 ) {
-    tag(w, 2);
-    tag(w, 2);
-    count(w, 1);
-    comparison(w, a, upper, true);
-    definitions(w, a, true);
-    tag(w, 0); // Equality transport
-    count(w, a.definitions);
-    count(w, 1);
-    comparison(w, a, upper, false);
-    count(w, base);
-    count(w, base +% 1);
-    match a.definitions == 2 {
-        true -> count(w, base +% 2),
+    tag(writer, 2);
+    tag(writer, 2);
+    count(writer, 1);
+    comparison(writer, arithmetic_spec, upper, true);
+    definitions(writer, arithmetic_spec, true);
+    tag(writer, 0); // Equality transport
+    count(writer, arithmetic_spec.definitions);
+    count(writer, 1);
+    comparison(writer, arithmetic_spec, upper, false);
+    count(writer, base);
+    count(writer, base +% 1);
+    match arithmetic_spec.definitions == 2 {
+        true -> count(writer, base +% 2),
         false -> {}
     };
 }
@@ -831,52 +831,58 @@ data ArithmeticBounds [copy] {
 }
 
 machine arithmetic_bounds(
-    op: u8,
-    x: i128,
-    xx: i128,
-    y: i128,
-    yy: i128
+    operation_kind: u8,
+    left_min: i128,
+    left_max: i128,
+    right_min: i128,
+    right_max: i128
 ) -> ArithmeticBounds {
-    mutable b: ArithmeticBounds = ArithmeticBounds { lo_left: x, hi_left: xx, lo_right: y, hi_right: yy, .. };
-    match op {
+    mutable result_bounds: ArithmeticBounds = ArithmeticBounds {
+        lo_left: left_min,
+        hi_left: left_max,
+        lo_right: right_min,
+        hi_right: right_max,
+        ..
+    };
+    match operation_kind {
         3 -> {
-            b.minimum = x +% y;
-            b.maximum = xx +% yy;
+            result_bounds.minimum = left_min +% right_min;
+            result_bounds.maximum = left_max +% right_max;
         },
         4 -> {
-            b.minimum = x -% yy;
-            b.maximum = xx -% y;
+            result_bounds.minimum = left_min -% right_max;
+            result_bounds.maximum = left_max -% right_min;
         },
         _ -> {
             // For unsigned operands any product with bit 127 set is
             // negative here, and fails the unsigned minimum check.
-            let a: i128 = x *% y;
-            let c: i128 = x *% yy;
-            let d: i128 = xx *% y;
-            let e: i128 = xx *% yy;
-            b.minimum = lesser(lesser(a, c), lesser(d, e));
-            b.maximum = greater(greater(a, c), greater(d, e));
+            let product_min_min: i128 = left_min *% right_min;
+            let product_min_max: i128 = left_min *% right_max;
+            let product_max_min: i128 = left_max *% right_min;
+            let product_max_max: i128 = left_max *% right_max;
+            result_bounds.minimum = lesser(lesser(product_min_min, product_min_max), lesser(product_max_min, product_max_max));
+            result_bounds.maximum = greater(greater(product_min_min, product_min_max), greater(product_max_min, product_max_max));
         }
     };
-    b
+    result_bounds
 
     machine lesser(
-        a: i128,
-        b: i128
+        left_value: i128,
+        right_value: i128
     ) -> i128 {
-        match a < b {
-            true -> a,
-            false -> b
+        match left_value < right_value {
+            true -> left_value,
+            false -> right_value
         }
     }
 
     machine greater(
-        a: i128,
-        b: i128
+        left_value: i128,
+        right_value: i128
     ) -> i128 {
-        match a > b {
-            true -> a,
-            false -> b
+        match left_value > right_value {
+            true -> left_value,
+            false -> right_value
         }
     }
 }
@@ -884,21 +890,21 @@ machine arithmetic_bounds(
 // The ordered premise list is shared by the context, its proof leaves
 // and the conjunction consumed by the affine step.
 machine operand_bound(
-    w: @mutable Payload,
-    b: ArithmeticBounds,
-    op: u8,
+    writer: @mutable Payload,
+    bounds_spec: ArithmeticBounds,
+    operation_kind: u8,
     upper: bool,
-    i: u32
+    item_index: u32
 ) {
-    let left: bool = i == 0 || (op == 5 && i == 1);
-    let high: bool = upper != ((op == 4 && !left) || (op == 5 && (i == 1 || i == 3)));
+    let left: bool = item_index == 0 || (operation_kind == 5 && item_index == 1);
+    let high: bool = upper != ((operation_kind == 4 && !left) || (operation_kind == 5 && (item_index == 1 || item_index == 3)));
     let value: i128 = match {
-        left && high -> b.hi_left,
-        left -> b.lo_left,
-        high -> b.hi_right,
-        _ -> b.lo_right
+        left && high -> bounds_spec.hi_left,
+        left -> bounds_spec.lo_left,
+        high -> bounds_spec.hi_right,
+        _ -> bounds_spec.lo_right
     };
-    relation(w, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0);
+    relation(writer, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0);
 }
 
 data BoundUse [copy] {
@@ -908,35 +914,35 @@ data BoundUse [copy] {
 }
 
 machine operand_bounds(
-    w: @mutable Payload,
-    b: ArithmeticBounds,
-    op: u8,
+    writer: @mutable Payload,
+    bounds_spec: ArithmeticBounds,
+    operation_kind: u8,
     upper: bool,
-    n: u32,
+    premise_count: u32,
     use_as: BoundUse,
-    i: u32
+    item_index: u32
 )
-    requires i <= n
-    terminates by n - i
+    requires item_index <= premise_count
+    terminates by premise_count - item_index
 {
-    transition i < n {
+    transition item_index < premise_count {
         false -> {},
         true -> {
             match use_as {
                 BoundUse::Proof { start } -> {
-                    tag(w, 4); // Assumption
-                    let slot: u32 = match op == 5 && upper {
-                        true -> i ^ 1u32,
-                        false -> start +% i
+                    tag(writer, 4); // Assumption
+                    let slot: u32 = match operation_kind == 5 && upper {
+                        true -> item_index ^ 1u32,
+                        false -> start +% item_index
                     };
-                    word(w, slot as u64);
-                    count(w, 1);
+                    word(writer, slot as u64);
+                    count(writer, 1);
                 },
-                BoundUse::Context -> count(w, 1),
+                BoundUse::Context -> count(writer, 1),
                 BoundUse::Conjunction -> {}
             };
-            operand_bound(w, b, op, upper, i);
-            operand_bounds(w, b, op, upper, n, use_as, i + 1)
+            operand_bound(writer, bounds_spec, operation_kind, upper, item_index);
+            operand_bounds(writer, bounds_spec, operation_kind, upper, premise_count, use_as, item_index + 1)
         }
     }
 }
@@ -944,102 +950,102 @@ machine operand_bounds(
 // CorrelatedAdd checks left <= MAX - right. Its root is the exact
 // subtraction term in the premise, with no extra executable instruction.
 machine sum_limit(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     maximum: i128
 ) {
-    let right: u64 = w.right;
-    count(w, 3);
-    scalar_leaf(w, 0, maximum);
-    value_term(w, right);
-    tag(w, 26); // ExactIntegerSubtract
-    carrier(w);
-    count(w, 0);
-    count(w, 1);
+    let right: u64 = writer.right;
+    count(writer, 3);
+    scalar_leaf(writer, 0, maximum);
+    value_term(writer, right);
+    tag(writer, 26); // ExactIntegerSubtract
+    carrier(writer);
+    count(writer, 0);
+    count(writer, 1);
 }
 
 machine direct_witness(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     root: u64,
     target: Arithmetic,
     upper: bool,
     premise: u32
 ) {
     // A zero root selects the sum limit. Other roots are Psi values.
-    let left: u64 = w.left;
-    let right: u64 = w.right;
-    tag(w, 23);
+    let left: u64 = writer.left;
+    let right: u64 = writer.right;
+    tag(writer, 23);
     match root == 0 {
-        true -> sum_limit(w, target.bounds.maximum),
-        false -> term(w, root, 0)
+        true -> sum_limit(writer, target.bounds.maximum),
+        false -> term(writer, root, 0)
     };
-    count(w, 3);
-    value_term(w, left);
-    value_term(w, right);
+    count(writer, 3);
+    value_term(writer, left);
+    value_term(writer, right);
     // Math terms 3..5 correspond to scalar term tags 25..27.
-    tag(w, target.op +% 22u8);
-    carrier(w);
-    count(w, 0);
-    count(w, 1);
-    count(w, 0); // no definition chain
-    count(w, 0); // no literal chain
-    count(w, 1);
-    comparison(w, target, upper, false);
-    count(w, premise);
+    tag(writer, target.op +% 22u8);
+    carrier(writer);
+    count(writer, 0);
+    count(writer, 1);
+    count(writer, 0); // no definition chain
+    count(writer, 0); // no literal chain
+    count(writer, 1);
+    comparison(writer, target, upper, false);
+    count(writer, premise);
 }
 
 // CorrelatedUnsignedSubtract uses right <= left. CorrelatedAdd
 // uses left <= MAX - right. Both preserve the goal's operand order.
 machine correlated_arithmetic(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    a: Arithmetic
+    arithmetic_spec: Arithmetic
 ) -> bool {
-    let sum: bool = a.op == 3;
+    let sum: bool = arithmetic_spec.op == 3;
     let root: u64 = match sum {
         true -> 0,
-        false -> w.right
+        false -> writer.right
     };
-    w.cursor.ok = true;
-    arithmetic_goal(w, a);
-    count(w, 1);
-    premise(w, a);
-    count(w, 0);
-    word(w, identity);
-    short(w, 11);
-    count(w, 2);
-    tag(w, 4); // Assumption
-    word(w, 0);
-    premise(w, a);
-    direct_witness(w, root, a, sum, 0);
-    w.cursor.ok
+    writer.cursor.ok = true;
+    arithmetic_goal(writer, arithmetic_spec);
+    count(writer, 1);
+    premise(writer, arithmetic_spec);
+    count(writer, 0);
+    word(writer, identity);
+    short(writer, 11);
+    count(writer, 2);
+    tag(writer, 4); // Assumption
+    word(writer, 0);
+    premise(writer, arithmetic_spec);
+    direct_witness(writer, root, arithmetic_spec, sum, 0);
+    writer.cursor.ok
 
     machine premise(
-        out: @mutable Payload,
+        output_writer: @mutable Payload,
         target: Arithmetic
     ) {
-        let left: u64 = out.left;
-        let right: u64 = out.right;
-        count(out, 1);
-        tag(out, 6); // LessOrEqual
+        let left: u64 = output_writer.left;
+        let right: u64 = output_writer.right;
+        count(output_writer, 1);
+        tag(output_writer, 6); // LessOrEqual
         match target.op == 3 {
             true -> {
-                term(out, left, 0);
-                sum_limit(out, target.bounds.maximum);
+                term(output_writer, left, 0);
+                sum_limit(output_writer, target.bounds.maximum);
             },
             false -> {
-                term(out, right, 0);
-                term(out, left, 0);
+                term(output_writer, right, 0);
+                term(output_writer, left, 0);
             }
         };
     }
 }
 
 machine affine_bound(
-    w: @mutable Payload,
-    a: Arithmetic,
-    b: ArithmeticBounds,
+    writer: @mutable Payload,
+    arithmetic_spec: Arithmetic,
+    bounds_spec: ArithmeticBounds,
     upper: bool,
-    n: u32,
+    premise_count: u32,
     base: u32
 ) {
     // Canonical postorder follows transitivity from left to right.
@@ -1047,222 +1053,229 @@ machine affine_bound(
     let first: u32 = match upper {
         true -> base,
         false -> {
-            closed_limit(w, a.bounds.minimum, b.minimum);
+            closed_limit(writer, arithmetic_spec.bounds.minimum, bounds_spec.minimum);
             base +% 1
         }
     };
-    let start: u32 = match base != 0 && a.op != 5 {
-        true -> n,
+    let start: u32 = match base != 0 && arithmetic_spec.op != 5 {
+        true -> premise_count,
         false -> 0
     };
-    operand_bounds(w, b, a.op, upper, n, BoundUse::Proof { start: start }, 0);
-    tag(w, 5); // Conjunction introduction
-    count(w, n);
-    count(w, n +% 1);
-    operand_bounds(w, b, a.op, upper, n, BoundUse::Conjunction, 0);
-    tag(w, 7);
-    count(w, n);
-    indices(w, 0, n, 0);
-    indices(w, first, n, 0);
+    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper, premise_count, BoundUse::Proof { start: start }, 0);
+    tag(writer, 5); // Conjunction introduction
+    count(writer, premise_count);
+    count(writer, premise_count +% 1);
+    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper, premise_count, BoundUse::Conjunction, 0);
+    tag(writer, 7);
+    count(writer, premise_count);
+    indices(writer, 0, premise_count, 0);
+    indices(writer, first, premise_count, 0);
 
-    let root: u64 = w.left;
-    mutable mapped: Arithmetic = a;
-    mapped.bounds.minimum = b.minimum;
-    mapped.bounds.maximum = b.maximum;
-    direct_witness(w, root, mapped, upper, first +% n);
+    let root: u64 = writer.left;
+    mutable mapped: Arithmetic = arithmetic_spec;
+    mapped.bounds.minimum = bounds_spec.minimum;
+    mapped.bounds.maximum = bounds_spec.maximum;
+    direct_witness(writer, root, mapped, upper, first +% premise_count);
 
     match upper {
-        true -> closed_limit(w, b.maximum, a.bounds.maximum),
+        true -> closed_limit(writer, bounds_spec.maximum, arithmetic_spec.bounds.maximum),
         false -> {}
     };
-    tag(w, 20); // <= transitivity
-    count(w, 1);
-    comparison(w, a, upper, false);
+    tag(writer, 20); // <= transitivity
+    count(writer, 1);
+    comparison(writer, arithmetic_spec, upper, false);
     count(
-        w,
+        writer,
         match upper {
-            true -> base +% n +% 1,
+            true -> base +% premise_count +% 1,
             false -> base
         }
     );
-    count(w, base +% n +% 2);
+    count(writer, base +% premise_count +% 2);
 
     machine closed_limit(
-        out: @mutable Payload,
+        output_writer: @mutable Payload,
         left_limit: i128,
         right_limit: i128
     ) {
-        tag(out, 2);
-        tag(out, 2);
-        count(out, 1);
-        tag(out, 16);
-        count(out, 1);
-        literal(out, left_limit);
-        count(out, 1);
-        literal(out, right_limit);
+        tag(output_writer, 2);
+        tag(output_writer, 2);
+        count(output_writer, 1);
+        tag(output_writer, 16);
+        count(output_writer, 1);
+        literal(output_writer, left_limit);
+        count(output_writer, 1);
+        literal(output_writer, right_limit);
     }
 
     machine indices(
-        out: @mutable Payload,
+        output_writer: @mutable Payload,
         first: u32,
         size: u32,
-        i: u32
+        offset_index: u32
     )
-        requires i <= size
-        terminates by size - i
+        requires offset_index <= size
+        terminates by size - offset_index
     {
-        transition i < size {
+        transition offset_index < size {
             false -> {},
             true -> {
-                count(out, first +% i);
-                indices(out, first, size, i + 1)
+                count(output_writer, first +% offset_index);
+                indices(output_writer, first, size, offset_index + 1)
             }
         }
     }
 }
 
 machine bounded_arithmetic(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    a: Arithmetic,
-    b: ArithmeticBounds
+    arithmetic_spec: Arithmetic,
+    bounds_spec: ArithmeticBounds
 ) -> bool {
-    let both: bool = a.shape == |goal|::PROP_BOTH_BOUNDS;
-    let upper: bool = a.shape == |goal|::PROP_UPPER_ONLY;
-    let n: u32 = match a.op == 5 {
+    let both: bool = arithmetic_spec.shape == |goal|::PROP_BOTH_BOUNDS;
+    let upper: bool = arithmetic_spec.shape == |goal|::PROP_UPPER_ONLY;
+    let premise_count: u32 = match arithmetic_spec.op == 5 {
         true -> 4,
         false -> 2
     };
-    let stride: u32 = n +% 4;
-    let second: bool = both && a.op != 5;
-    w.cursor.ok = true;
-    arithmetic_goal(w, a);
+    let stride: u32 = premise_count +% 4;
+    let second: bool = both && arithmetic_spec.op != 5;
+    writer.cursor.ok = true;
+    arithmetic_goal(writer, arithmetic_spec);
     count(
-        w,
+        writer,
         match second {
-            true -> n +% n,
-            false -> n
+            true -> premise_count +% premise_count,
+            false -> premise_count
         }
     );
     // Product bounds share one context ordered low, high per operand.
-    operand_bounds(w, b, a.op, upper && a.op != 5, n, BoundUse::Context, 0);
+    operand_bounds(writer, bounds_spec, arithmetic_spec.op, upper && arithmetic_spec.op != 5, premise_count, BoundUse::Context, 0);
     match second {
-        true -> operand_bounds(w, b, a.op, true, n, BoundUse::Context, 0),
+        true -> operand_bounds(writer, bounds_spec, arithmetic_spec.op, true, premise_count, BoundUse::Context, 0),
         false -> {}
     };
-    count(w, 0);
-    word(w, identity);
-    short(w, 11);
+    count(writer, 0);
+    word(writer, identity);
+    short(writer, 11);
     count(
-        w,
+        writer,
         match both {
             true -> stride +% stride +% 1,
             false -> stride
         }
     );
-    affine_bound(w, a, b, upper, n, 0);
+    affine_bound(writer, arithmetic_spec, bounds_spec, upper, premise_count, 0);
     match both {
         true -> {
-            affine_bound(w, a, b, true, n, stride);
-            tag(w, 5);
-            count(w, 2);
-            arithmetic_goal(w, a);
-            count(w, stride -% 1);
-            count(w, stride +% stride -% 1);
+            affine_bound(writer, arithmetic_spec, bounds_spec, true, premise_count, stride);
+            tag(writer, 5);
+            count(writer, 2);
+            arithmetic_goal(writer, arithmetic_spec);
+            count(writer, stride -% 1);
+            count(writer, stride +% stride -% 1);
         },
         false -> {}
     };
-    w.cursor.ok
+    writer.cursor.ok
 }
 
 machine arithmetic(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    op: u8,
-    ty: |goal|::IntegerTypeMeta,
+    operation_kind: u8,
+    scalar_type: |goal|::IntegerTypeMeta,
     left: OperandFact,
     right: OperandFact
 ) -> bool {
-    let same: bool = w.left == w.right;
-    let shape: u8 = arithmetic_shape(ty, op, same);
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(ty);
-    let x: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
-    let y: Witness = checked_endpoint(right, false, bounds.minimum, bounds.maximum);
-    let xx: Witness = checked_endpoint(left, true, bounds.minimum, bounds.maximum);
-    let yy: Witness = checked_endpoint(right, true, bounds.minimum, bounds.maximum);
-    let result: ArithmeticBounds = arithmetic_bounds(op, x.endpoint, xx.endpoint, y.endpoint, yy.endpoint);
+    let same: bool = writer.left == writer.right;
+    let shape: u8 = arithmetic_shape(scalar_type, operation_kind, same);
+    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(scalar_type);
+    let left_min_witness: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
+    let right_min_witness: Witness = checked_endpoint(right, false, bounds.minimum, bounds.maximum);
+    let left_max_witness: Witness = checked_endpoint(left, true, bounds.minimum, bounds.maximum);
+    let right_max_witness: Witness = checked_endpoint(right, true, bounds.minimum, bounds.maximum);
+    let result: ArithmeticBounds = arithmetic_bounds(
+        operation_kind,
+        left_min_witness.endpoint,
+        left_max_witness.endpoint,
+        right_min_witness.endpoint,
+        right_max_witness.endpoint
+    );
     let open_goal: Arithmetic = Arithmetic {
         shape: shape,
-        op: op,
+        op: operation_kind,
         bounds: bounds,
-        right_type: w.carrier,
+        right_type: writer.carrier,
         ..
     };
     transition {
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
-            w.cursor.ok = true;
-            arithmetic_goal(w, Arithmetic { shape: shape,.. });
-            count(w, 0);
-            count(w, 0);
-            word(w, identity);
-            short(w, 11);
-            count(w, 1);
-            tag(w, 2);
-            tag(w, 0);
-            count(w, 1);
-            tag(w, 1);
-            w.cursor.ok
+            writer.cursor.ok = true;
+            arithmetic_goal(writer, Arithmetic { shape: shape,.. });
+            count(writer, 0);
+            count(writer, 0);
+            word(writer, identity);
+            short(writer, 11);
+            count(writer, 1);
+            tag(writer, 2);
+            tag(writer, 0);
+            count(writer, 1);
+            tag(writer, 1);
+            writer.cursor.ok
         },
-        !x.known || !y.known || (same && (x.endpoint != y.endpoint || xx.endpoint != yy.endpoint)) -> false,
-        op == 4 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0 && right.at_most_value == w.left && y.endpoint <= xx.endpoint ->
-            correlated_arithmetic(w, identity, open_goal),
-        op == 3 && shape == |goal|::PROP_UPPER_ONLY && !w.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == w.left && w.left != 0 ->
-            correlated_arithmetic(w, identity, open_goal),
+        !left_min_witness.known || !right_min_witness.known || (same && (left_min_witness.endpoint != right_min_witness.endpoint || left_max_witness.endpoint != right_max_witness.endpoint)) ->
+            false,
+        operation_kind == 4 && shape == |goal|::PROP_LOWER_ONLY && result.minimum < 0 && right.at_most_value == writer.left && right_min_witness.endpoint <= left_max_witness.endpoint ->
+            correlated_arithmetic(writer, identity, open_goal),
+        operation_kind == 3 && shape == |goal|::PROP_UPPER_ONLY && !writer.carrier.signed && result.maximum > bounds.maximum && result.minimum <= bounds.maximum && right.fits_with == writer.left && writer.left != 0 ->
+            correlated_arithmetic(writer, identity, open_goal),
         result.minimum < bounds.minimum || result.maximum > bounds.maximum -> false,
-        !x.constant || !y.constant -> bounded_arithmetic(w, identity, open_goal, result),
+        !left_min_witness.constant || !right_min_witness.constant -> bounded_arithmetic(writer, identity, open_goal, result),
         _ -> {
-            w.cursor.ok = true;
-            let a: Arithmetic = Arithmetic {
+            writer.cursor.ok = true;
+            let arithmetic_spec: Arithmetic = Arithmetic {
                 shape: shape,
-                op: op,
-                left: x.endpoint,
-                right: y.endpoint,
+                op: operation_kind,
+                left: left_min_witness.endpoint,
+                right: right_min_witness.endpoint,
                 bounds: bounds,
-                right_type: w.carrier,
+                right_type: writer.carrier,
                 definitions: match same {
                     true -> 1,
                     false -> 2
                 }
             };
-            arithmetic_goal(w, a);
-            count(w, 0);
-            count(w, a.definitions);
-            definitions(w, a, false);
-            word(w, identity);
-            short(w, 11);
-            let stride: u32 = a.definitions +% 2;
+            arithmetic_goal(writer, arithmetic_spec);
+            count(writer, 0);
+            count(writer, arithmetic_spec.definitions);
+            definitions(writer, arithmetic_spec, false);
+            word(writer, identity);
+            short(writer, 11);
+            let stride: u32 = arithmetic_spec.definitions +% 2;
             let both: bool = shape == |goal|::PROP_BOTH_BOUNDS;
             count(
-                w,
+                writer,
                 match both {
                     true -> stride +% stride +% 1,
                     false -> stride
                 }
             );
-            prove_bound(w, a, shape == |goal|::PROP_UPPER_ONLY, 0);
+            prove_bound(writer, arithmetic_spec, shape == |goal|::PROP_UPPER_ONLY, 0);
             match both {
                 true -> {
-                    prove_bound(w, a, true, stride);
-                    tag(w, 5);
-                    count(w, 2);
-                    arithmetic_goal(w, a);
-                    count(w, stride -% 1);
-                    count(w, stride +% stride -% 1);
+                    prove_bound(writer, arithmetic_spec, true, stride);
+                    tag(writer, 5);
+                    count(writer, 2);
+                    arithmetic_goal(writer, arithmetic_spec);
+                    count(writer, stride -% 1);
+                    count(writer, stride +% stride -% 1);
                 },
                 false -> {}
             };
-            w.cursor.ok
+            writer.cursor.ok
         }
     }
 }
@@ -1315,11 +1328,11 @@ machine scalar_range(
 }
 
 machine index_range(
-    ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
     index: u64,
     extent: u64
 ) -> RangeGoal {
-    let checks: |projections|::FixedIndexChecks = |projections|::fixed_index_checks(index, ty.signed, ty.width, extent);
+    let checks: |projections|::FixedIndexChecks = |projections|::fixed_index_checks(index, scalar_type.signed, scalar_type.width, extent);
     let shape: u8 = match {
         !checks.valid -> |goal|::PROP_ERR,
         checks.nonnegative && checks.below_extent -> |goal|::PROP_BOTH_BOUNDS,
@@ -1328,118 +1341,119 @@ machine index_range(
         _ -> |goal|::PROP_TRUTH
     };
     transition {
-        shape == |goal|::PROP_ERR || ty.tag != |places|::SCALAR_INTEGER || extent == 0 -> RangeGoal { .. },
+        shape == |goal|::PROP_ERR || scalar_type.tag != |places|::SCALAR_INTEGER || extent == 0 -> RangeGoal { .. },
         _ -> scalar_range(shape, extent as i128, true)
     }
 }
 
 public machine encode_index_goal(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     index: |scalar|::RuntimeIndex
 ) -> bool {
-    let q: RangeGoal = index_range(index.carrier, index.value, index.extent);
-    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-    w.carrier = index.carrier;
-    w.right = index.value;
-    transition q.formed {
+    let question_spec: RangeGoal = index_range(index.carrier, index.value, index.extent);
+    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    writer.carrier = index.carrier;
+    writer.right = index.value;
+    transition question_spec.formed {
         false -> false,
         true -> {
-            range_question(w, q);
-            w.cursor.ok
+            range_question(writer, question_spec);
+            writer.cursor.ok
         }
     }
 }
 
 public machine encode_index(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
     index: u64,
     extent: u64,
     fact: OperandFact
 ) -> bool {
-    w.cursor = |bytes|::WriteResult { .. };
-    w.carrier = ty;
-    w.right = index;
-    encode_range(w, identity, index_range(ty, index, extent), fact)
+    writer.cursor = |bytes|::WriteResult { .. };
+    writer.carrier = scalar_type;
+    writer.right = index;
+    encode_range(writer, identity, index_range(scalar_type, index, extent), fact)
 }
 
 // The decoder has only declarations. The producer additionally has
 // witnesses. Both ask exactly the same question of the two carriers.
 machine shift_range(
     operation: u8,
-    ty: |scalar|::ScalarType,
-    count_ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType,
+    count_type: |scalar|::ScalarType
 ) -> RangeGoal {
-    let value: |goal|::IntegerTypeMeta = fixed_type(ty);
-    let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
+    let value: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
+    let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
     let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0);
-    mutable q: RangeGoal = scalar_range(shape, (ty.width as i128) -% 1, false);
+    mutable question_spec: RangeGoal = scalar_range(shape, (scalar_type.width as i128) -% 1, false);
     transition {
-        !bounds.valid || !|goal|::fixed_bounds(amount).valid || !q.formed -> RangeGoal { .. },
-        operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> q,
+        !bounds.valid || !|goal|::fixed_bounds(amount).valid || !question_spec.formed -> RangeGoal { .. },
+        operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> question_spec,
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> {
-            q.value_type = ty;
-            q.math_count = match ty.signed {
+            question_spec.value_type = scalar_type;
+            question_spec.math_count = match scalar_type.signed {
                 true -> 2,
                 false -> 1
             };
-            q.shifted = Arithmetic { op: 6, bounds: bounds, right_type: count_ty, .. };
-            q
+            question_spec.shifted = Arithmetic { op: 6, bounds: bounds, right_type: count_type, .. };
+            question_spec
         },
         _ -> RangeGoal { .. }
     }
 }
 
 public machine encode_shift(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
     operation: u8,
-    ty: |scalar|::ScalarType,
-    count_ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
+    count_type: |scalar|::ScalarType,
     left: u64,
     right: u64,
-    lhs: OperandFact,
-    rhs: OperandFact
+    left_side: OperandFact,
+    right_side: OperandFact
 ) -> bool {
-    w.cursor = |bytes|::WriteResult { .. };
-    w.carrier = count_ty;
-    w.left = left;
-    w.right = right;
-    mutable q: RangeGoal = shift_range(operation, ty, count_ty);
+    writer.cursor = |bytes|::WriteResult { .. };
+    writer.carrier = count_type;
+    writer.left = left;
+    writer.right = right;
+    mutable question_spec: RangeGoal = shift_range(operation, scalar_type, count_type);
     transition {
-        !q.formed || left == 0 || right == 0 -> false,
-        ty.tag != |places|::SCALAR_INTEGER || count_ty.tag != |places|::SCALAR_INTEGER -> false,
-        left == right && !|scalar|::same_type(ty, count_ty) -> false,
-        q.math_count == 0 -> encode_range(w, identity, q, rhs),
+        !question_spec.formed || left == 0 || right == 0 -> false,
+        scalar_type.tag != |places|::SCALAR_INTEGER || count_type.tag != |places|::SCALAR_INTEGER -> false,
+        left == right && !|scalar|::same_type(scalar_type, count_type) -> false,
+        question_spec.math_count == 0 -> encode_range(writer, identity, question_spec, right_side),
         _ -> {
-            let bounds: |goal|::FixedBounds = q.shifted.bounds;
-            let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
-            let cb: |goal|::FixedBounds = |goal|::fixed_bounds(amount);
-            let x_low: Witness = checked_endpoint(lhs, false, bounds.minimum, bounds.maximum);
-            let x_high: Witness = checked_endpoint(lhs, true, bounds.minimum, bounds.maximum);
-            let y_low: Witness = checked_endpoint(rhs, false, cb.minimum, cb.maximum);
-            let y_high: Witness = checked_endpoint(rhs, true, cb.minimum, cb.maximum);
+            let bounds: |goal|::FixedBounds = question_spec.shifted.bounds;
+            let amount: |goal|::IntegerTypeMeta = fixed_type(count_type);
+            let count_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(amount);
+            let left_lower: Witness = checked_endpoint(left_side, false, bounds.minimum, bounds.maximum);
+            let left_upper: Witness = checked_endpoint(left_side, true, bounds.minimum, bounds.maximum);
+            let right_lower: Witness = checked_endpoint(right_side, false, count_bounds.minimum, count_bounds.maximum);
+            let right_upper: Witness = checked_endpoint(right_side, true, count_bounds.minimum, count_bounds.maximum);
             transition {
-                !cb.valid || !x_low.known || !x_high.known || !y_low.known || !y_high.known -> false,
-                left == right && (x_low.endpoint != y_low.endpoint || x_high.endpoint != y_high.endpoint) -> false,
-                y_low.endpoint < 0 || y_high.endpoint < y_low.endpoint || y_high.endpoint >= (ty.width as i128) || y_high.endpoint >= 64i128 -> false,
-                x_low.constant && y_low.constant -> {
-                    let shift: u64 = rhs.lo_mag;
+                !count_bounds.valid || !left_lower.known || !left_upper.known || !right_lower.known || !right_upper.known -> false,
+                left == right && (left_lower.endpoint != right_lower.endpoint || left_upper.endpoint != right_upper.endpoint) -> false,
+                right_lower.endpoint < 0 || right_upper.endpoint < right_lower.endpoint || right_upper.endpoint >= (scalar_type.width as i128) || right_upper.endpoint >= 64i128 ->
+                    false,
+                left_lower.constant && right_lower.constant -> {
+                    let shift: u64 = right_side.lo_mag;
                     transition shift >= 64 {
                         true -> false,
                         false -> {
                             // At most a 64-bit operand times 2^63, within i128.
-                            let result: i128 = x_low.endpoint *% ((1u64 << shift) as i128);
-                            q.shifted.left = x_low.endpoint;
-                            q.shifted.right = y_low.endpoint;
-                            q.shifted.definitions = match left == right {
+                            let result: i128 = left_lower.endpoint *% ((1u64 << shift) as i128);
+                            question_spec.shifted.left = left_lower.endpoint;
+                            question_spec.shifted.right = right_lower.endpoint;
+                            question_spec.shifted.definitions = match left == right {
                                 true -> 1,
                                 false -> 2
                             };
                             transition result >= bounds.minimum && result <= bounds.maximum {
-                                true -> encode_range(w, identity, q, rhs),
+                                true -> encode_range(writer, identity, question_spec, right_side),
                                 false -> false
                             }
                         }
@@ -1447,21 +1461,31 @@ public machine encode_shift(
                 },
                 left == right -> false,
                 _ -> {
-                    let shift_min: u64 = (y_low.endpoint & 63i128) as u64;
-                    let shift_max: u64 = (y_high.endpoint & 63i128) as u64;
-                    let lower_shift: u64 = match x_low.endpoint < 0 {
+                    let shift_min: u64 = (right_lower.endpoint & 63i128) as u64;
+                    let shift_max: u64 = (right_upper.endpoint & 63i128) as u64;
+                    let lower_shift: u64 = match left_lower.endpoint < 0 {
                         true -> shift_max,
                         false -> shift_min
                     };
-                    let upper_shift: u64 = match x_high.endpoint < 0 {
+                    let upper_shift: u64 = match left_upper.endpoint < 0 {
                         true -> shift_min,
                         false -> shift_max
                     };
-                    let min_result: i128 = x_low.endpoint *% ((1u64 << lower_shift) as i128);
-                    let max_result: i128 = x_high.endpoint *% ((1u64 << upper_shift) as i128);
+                    let min_result: i128 = left_lower.endpoint *% ((1u64 << lower_shift) as i128);
+                    let max_result: i128 = left_upper.endpoint *% ((1u64 << upper_shift) as i128);
                     transition min_result >= bounds.minimum && max_result <= bounds.maximum {
                         true ->
-                            encode_bounded_shift_left(w, identity, q, x_low.endpoint, x_high.endpoint, y_low.endpoint, y_high.endpoint, min_result, max_result),
+                            encode_bounded_shift_left(
+                                writer,
+                                identity,
+                                question_spec,
+                                left_lower.endpoint,
+                                left_upper.endpoint,
+                                right_lower.endpoint,
+                                right_upper.endpoint,
+                                min_result,
+                                max_result
+                            ),
                         false -> false
                     }
                 }
@@ -1471,122 +1495,122 @@ public machine encode_shift(
 }
 
 machine encode_bounded_shift_left(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    q: RangeGoal,
-    x_low: i128,
-    x_high: i128,
-    y_low: i128,
-    y_high: i128,
+    question_spec: RangeGoal,
+    left_lower: i128,
+    left_upper: i128,
+    right_lower: i128,
+    right_upper: i128,
     min_result: i128,
     max_result: i128
 ) -> bool {
-    let count_type: |scalar|::ScalarType = w.carrier;
-    let value_type: |scalar|::ScalarType = q.value_type;
-    let conjunct_count: u32 = q.scalar_count +% q.math_count;
-    let base: u32 = q.scalar_count *% 3;
+    let count_type: |scalar|::ScalarType = writer.carrier;
+    let value_type: |scalar|::ScalarType = question_spec.value_type;
+    let conjunct_count: u32 = question_spec.scalar_count +% question_spec.math_count;
+    let base: u32 = question_spec.scalar_count *% 3;
     let stride: u32 = 7;
-    let rows: u32 = base +% stride *% q.math_count;
+    let rows: u32 = base +% stride *% question_spec.math_count;
     transition {
-        !q.formed || identity == 0 || q.math_count == 0 -> false,
+        !question_spec.formed || identity == 0 || question_spec.math_count == 0 -> false,
         _ -> {
-            w.cursor.ok = true;
-            range_question(w, q);
+            writer.cursor.ok = true;
+            range_question(writer, question_spec);
             // Context premises:
             //   0: right <= y_high (count_type)
             //   1: y_low <= right  (count_type)
             //   2: left <= x_high  (value_type)
             //   3: x_low <= left   (value_type, only when q.math_count == 2)
-            count(w, 2 +% q.math_count);
-            count(w, 1);
-            relation(w, |goal|::ScalarBound { left: false, upper: true, limit: y_high,.. }, false, 0);
-            count(w, 1);
-            relation(w, |goal|::ScalarBound { left: false, upper: false, limit: y_low,.. }, false, 0);
-            w.carrier = value_type;
-            count(w, 1);
-            relation(w, |goal|::ScalarBound { left: true, upper: true, limit: x_high,.. }, false, 0);
-            match q.math_count == 2 {
+            count(writer, 2 +% question_spec.math_count);
+            count(writer, 1);
+            relation(writer, |goal|::ScalarBound { left: false, upper: true, limit: right_upper,.. }, false, 0);
+            count(writer, 1);
+            relation(writer, |goal|::ScalarBound { left: false, upper: false, limit: right_lower,.. }, false, 0);
+            writer.carrier = value_type;
+            count(writer, 1);
+            relation(writer, |goal|::ScalarBound { left: true, upper: true, limit: left_upper,.. }, false, 0);
+            match question_spec.math_count == 2 {
                 true -> {
-                    count(w, 1);
-                    relation(w, |goal|::ScalarBound { left: true, upper: false, limit: x_low,.. }, false, 0);
+                    count(writer, 1);
+                    relation(writer, |goal|::ScalarBound { left: true, upper: false, limit: left_lower,.. }, false, 0);
                 },
                 false -> {}
             };
-            w.carrier = count_type;
-            count(w, 0);
-            word(w, identity);
-            short(w, 11);
+            writer.carrier = count_type;
+            count(writer, 0);
+            word(writer, identity);
+            short(writer, 11);
             count(
-                w,
+                writer,
                 match conjunct_count == 1 {
                     true -> rows,
                     false -> rows +% 1
                 }
             );
-            let upper_count_witness: Witness = Witness { known: true, constant: false, endpoint: y_high };
-            let lower_count_witness: Witness = Witness { known: true, constant: false, endpoint: y_low };
-            match q.scalar_count > 0 {
+            let upper_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_upper };
+            let lower_count_witness: Witness = Witness { known: true, constant: false, endpoint: right_lower };
+            match question_spec.scalar_count > 0 {
                 true ->
-                    match q.first.upper {
-                        true -> prove(w, q.first, upper_count_witness, 0, 0),
-                        false -> prove(w, q.first, lower_count_witness, 1, 0)
+                    match question_spec.first.upper {
+                        true -> prove(writer, question_spec.first, upper_count_witness, 0, 0),
+                        false -> prove(writer, question_spec.first, lower_count_witness, 1, 0)
                     },
                 false -> {}
             };
-            match q.scalar_count == 2 {
-                true -> prove(w, q.second, lower_count_witness, 1, 3),
+            match question_spec.scalar_count == 2 {
+                true -> prove(writer, question_spec.second, lower_count_witness, 1, 3),
                 false -> {}
             };
-            match q.math_count == 2 {
+            match question_spec.math_count == 2 {
                 true -> {
-                    shift_bound_proof(w, q, count_type, x_low, y_low, y_high, min_result, max_result, false, base);
-                    shift_bound_proof(w, q, count_type, x_high, y_low, y_high, min_result, max_result, true, base +% stride);
+                    shift_bound_proof(writer, question_spec, count_type, left_lower, right_lower, right_upper, min_result, max_result, false, base);
+                    shift_bound_proof(writer, question_spec, count_type, left_upper, right_lower, right_upper, min_result, max_result, true, base +% stride);
                 },
-                false -> shift_bound_proof(w, q, count_type, x_high, y_low, y_high, min_result, max_result, true, base)
+                false -> shift_bound_proof(writer, question_spec, count_type, left_upper, right_lower, right_upper, min_result, max_result, true, base)
             };
-            w.carrier = count_type;
+            writer.carrier = count_type;
             match conjunct_count > 1 {
                 true -> {
-                    tag(w, 5);
-                    count(w, conjunct_count);
-                    range_question(w, q);
-                    match q.scalar_count > 0 {
-                        true -> count(w, 2),
+                    tag(writer, 5);
+                    count(writer, conjunct_count);
+                    range_question(writer, question_spec);
+                    match question_spec.scalar_count > 0 {
+                        true -> count(writer, 2),
                         false -> {}
                     };
-                    match q.scalar_count == 2 {
-                        true -> count(w, 5),
+                    match question_spec.scalar_count == 2 {
+                        true -> count(writer, 5),
                         false -> {}
                     };
-                    count(w, base +% stride -% 1);
-                    match q.math_count == 2 {
-                        true -> count(w, rows -% 1),
+                    count(writer, base +% stride -% 1);
+                    match question_spec.math_count == 2 {
+                        true -> count(writer, rows -% 1),
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            w.cursor.ok
+            writer.cursor.ok
         }
     }
 
     machine shift_bound_proof(
-        out: @mutable Payload,
+        output_writer: @mutable Payload,
         goal_range: RangeGoal,
-        count_ty: |scalar|::ScalarType,
+        count_type: |scalar|::ScalarType,
         value_limit: i128,
         count_low: i128,
         count_high: i128,
-        min_res: i128,
-        max_res: i128,
+        min_result: i128,
+        max_result: i128,
         upper: bool,
         start: u32
     ) {
-        let val_ty: |scalar|::ScalarType = goal_range.value_type;
+        let value_type: |scalar|::ScalarType = goal_range.value_type;
         let first: u32 = match upper {
             true -> start,
             false -> {
-                closed_limit(out, goal_range.shifted.bounds.minimum, min_res);
+                closed_limit(output_writer, goal_range.shifted.bounds.minimum, min_result);
                 start +% 1
             }
         };
@@ -1594,156 +1618,156 @@ machine encode_bounded_shift_left(
             true -> 2,
             false -> 3
         };
-        out.carrier = val_ty;
-        tag(out, 4); // Assumption: left <= x_high or x_low <= left
-        word(out, value_slot);
-        count(out, 1);
-        relation(out, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
-        out.carrier = count_ty;
-        tag(out, 4); // Assumption: right <= y_high
-        word(out, 0);
-        count(out, 1);
-        relation(out, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
-        tag(out, 4); // Assumption: y_low <= right
-        word(out, 1);
-        count(out, 1);
-        relation(out, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
+        output_writer.carrier = value_type;
+        tag(output_writer, 4); // Assumption: left <= x_high or x_low <= left
+        word(output_writer, value_slot);
+        count(output_writer, 1);
+        relation(output_writer, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
+        output_writer.carrier = count_type;
+        tag(output_writer, 4); // Assumption: right <= y_high
+        word(output_writer, 0);
+        count(output_writer, 1);
+        relation(output_writer, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
+        tag(output_writer, 4); // Assumption: y_low <= right
+        word(output_writer, 1);
+        count(output_writer, 1);
+        relation(output_writer, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
 
-        tag(out, 5); // ConjunctionIntroduction(3)
-        count(out, 3);
-        count(out, 4);
-        out.carrier = val_ty;
-        relation(out, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
-        out.carrier = count_ty;
-        relation(out, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
-        relation(out, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
-        tag(out, 7); // Proposition::Conjunction
-        count(out, 3);
-        count(out, 0);
-        count(out, 1);
-        count(out, 2);
-        count(out, first);
-        count(out, first +% 1);
-        count(out, first +% 2);
+        tag(output_writer, 5); // ConjunctionIntroduction(3)
+        count(output_writer, 3);
+        count(output_writer, 4);
+        output_writer.carrier = value_type;
+        relation(output_writer, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
+        output_writer.carrier = count_type;
+        relation(output_writer, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
+        relation(output_writer, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
+        tag(output_writer, 7); // Proposition::Conjunction
+        count(output_writer, 3);
+        count(output_writer, 0);
+        count(output_writer, 1);
+        count(output_writer, 2);
+        count(output_writer, first);
+        count(output_writer, first +% 1);
+        count(output_writer, first +% 2);
 
-        out.carrier = val_ty;
+        output_writer.carrier = value_type;
         mutable mapped: Arithmetic = goal_range.shifted;
-        mapped.bounds.minimum = min_res;
-        mapped.bounds.maximum = max_res;
-        direct_shift_witness(out, count_ty, mapped, upper, first +% 3);
+        mapped.bounds.minimum = min_result;
+        mapped.bounds.maximum = max_result;
+        direct_shift_witness(output_writer, count_type, mapped, upper, first +% 3);
 
         match upper {
-            true -> closed_limit(out, max_res, goal_range.shifted.bounds.maximum),
+            true -> closed_limit(output_writer, max_result, goal_range.shifted.bounds.maximum),
             false -> {}
         };
-        tag(out, 20); // IntegerMathLessOrEqualTransitivity
-        count(out, 1);
-        comparison(out, goal_range.shifted, upper, false);
+        tag(output_writer, 20); // IntegerMathLessOrEqualTransitivity
+        count(output_writer, 1);
+        comparison(output_writer, goal_range.shifted, upper, false);
         count(
-            out,
+            output_writer,
             match upper {
                 true -> start +% 4,
                 false -> start
             }
         );
-        count(out, start +% 5);
+        count(output_writer, start +% 5);
     }
 
     machine direct_shift_witness(
-        out: @mutable Payload,
-        count_ty: |scalar|::ScalarType,
+        output_writer: @mutable Payload,
+        count_type: |scalar|::ScalarType,
         target: Arithmetic,
         upper: bool,
         premise: u32
     ) {
-        let val_ty: |scalar|::ScalarType = out.carrier;
-        let left: u64 = out.left;
-        let right: u64 = out.right;
-        tag(out, 23); // ProofRule::IntegerAffineBound
-        term(out, left, 0);
-        count(out, 3);
-        value_term(out, left);
-        out.carrier = count_ty;
-        value_term(out, right);
-        out.carrier = val_ty;
-        tag(out, 24); // ScalarTerm::ExactIntegerShiftLeft
-        carrier(out);
-        out.carrier = count_ty;
-        carrier(out);
-        out.carrier = val_ty;
-        count(out, 0);
-        count(out, 1);
-        count(out, 0); // no definition chain
-        count(out, 0); // no literal chain
-        count(out, 1);
-        comparison(out, target, upper, false);
-        count(out, premise);
+        let value_type: |scalar|::ScalarType = output_writer.carrier;
+        let left: u64 = output_writer.left;
+        let right: u64 = output_writer.right;
+        tag(output_writer, 23); // ProofRule::IntegerAffineBound
+        term(output_writer, left, 0);
+        count(output_writer, 3);
+        value_term(output_writer, left);
+        output_writer.carrier = count_type;
+        value_term(output_writer, right);
+        output_writer.carrier = value_type;
+        tag(output_writer, 24); // ScalarTerm::ExactIntegerShiftLeft
+        carrier(output_writer);
+        output_writer.carrier = count_type;
+        carrier(output_writer);
+        output_writer.carrier = value_type;
+        count(output_writer, 0);
+        count(output_writer, 1);
+        count(output_writer, 0); // no definition chain
+        count(output_writer, 0); // no literal chain
+        count(output_writer, 1);
+        comparison(output_writer, target, upper, false);
+        count(output_writer, premise);
     }
 
     machine closed_limit(
-        out: @mutable Payload,
+        output_writer: @mutable Payload,
         left_limit: i128,
         right_limit: i128
     ) {
-        tag(out, 2);
-        tag(out, 2);
-        count(out, 1);
-        tag(out, 16);
-        count(out, 1);
-        literal(out, left_limit);
-        count(out, 1);
-        literal(out, right_limit);
+        tag(output_writer, 2);
+        tag(output_writer, 2);
+        count(output_writer, 1);
+        tag(output_writer, 16);
+        count(output_writer, 1);
+        literal(output_writer, left_limit);
+        count(output_writer, 1);
+        literal(output_writer, right_limit);
     }
 }
 
 machine range_question(
-    w: @mutable Payload,
-    q: RangeGoal
+    writer: @mutable Payload,
+    range_spec: RangeGoal
 ) {
-    let n: u32 = q.scalar_count +% q.math_count;
+    let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
     count(
-        w,
+        writer,
         match {
-            n == 0 -> 1,
-            n == 1 -> 1,
-            _ -> n +% 1
+            item_count == 0 -> 1,
+            item_count == 1 -> 1,
+            _ -> item_count +% 1
         }
     );
-    match n == 0 {
-        true -> tag(w, 1),
+    match item_count == 0 {
+        true -> tag(writer, 1),
         false -> {}
     };
-    match q.scalar_count > 0 {
-        true -> relation(w, q.first, false, 0),
+    match range_spec.scalar_count > 0 {
+        true -> relation(writer, range_spec.first, false, 0),
         false -> {}
     };
-    match q.scalar_count == 2 {
-        true -> relation(w, q.second, false, 0),
+    match range_spec.scalar_count == 2 {
+        true -> relation(writer, range_spec.second, false, 0),
         false -> {}
     };
-    let ty: |scalar|::ScalarType = w.carrier;
-    w.carrier = q.value_type;
-    match q.math_count == 2 {
-        true -> comparison(w, q.shifted, false, false),
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    writer.carrier = range_spec.value_type;
+    match range_spec.math_count == 2 {
+        true -> comparison(writer, range_spec.shifted, false, false),
         false -> {}
     };
-    match q.math_count > 0 {
-        true -> comparison(w, q.shifted, true, false),
+    match range_spec.math_count > 0 {
+        true -> comparison(writer, range_spec.shifted, true, false),
         false -> {}
     };
-    w.carrier = ty;
-    match n > 1 {
+    writer.carrier = scalar_type;
+    match item_count > 1 {
         true -> {
-            tag(w, 7);
-            count(w, n);
-            count(w, 0);
-            count(w, 1);
-            match n >= 3 {
-                true -> count(w, 2),
+            tag(writer, 7);
+            count(writer, item_count);
+            count(writer, 0);
+            count(writer, 1);
+            match item_count >= 3 {
+                true -> count(writer, 2),
                 false -> {}
             };
-            match n == 4 {
-                true -> count(w, 3),
+            match item_count == 4 {
+                true -> count(writer, 3),
                 false -> {}
             };
         },
@@ -1752,83 +1776,84 @@ machine range_question(
 }
 
 machine encode_range(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
-    q: RangeGoal,
+    range_spec: RangeGoal,
     fact: OperandFact
 ) -> bool {
-    let ty: |scalar|::ScalarType = w.carrier;
-    let b: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(ty));
-    let a: Witness = witness(fact, q.first, b.minimum, b.maximum);
-    let z: Witness = witness(fact, q.second, b.minimum, b.maximum);
-    let n: u32 = q.scalar_count +% q.math_count;
+    let scalar_type: |scalar|::ScalarType = writer.carrier;
+    let target_bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
+    let first_witness: Witness = witness(fact, range_spec.first, target_bounds.minimum, target_bounds.maximum);
+    let second_witness: Witness = witness(fact, range_spec.second, target_bounds.minimum, target_bounds.maximum);
+    let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
     transition {
-        !q.formed || !b.valid || identity == 0 || (q.scalar_count > 0 && !a.known) || (q.scalar_count == 2 && !z.known) -> false,
+        !range_spec.formed || !target_bounds.valid || identity == 0 || (range_spec.scalar_count > 0 && !first_witness.known) || (range_spec.scalar_count == 2 && !second_witness.known) ->
+            false,
         _ -> {
-            w.cursor.ok = true;
-            range_question(w, q);
+            writer.cursor.ok = true;
+            range_question(writer, range_spec);
             match {
-                q.math_count > 0 -> {
-                    count(w, 0);
-                    count(w, q.shifted.definitions);
-                    w.carrier = q.value_type;
-                    definitions(w, q.shifted, false);
-                    w.carrier = ty;
+                range_spec.math_count > 0 -> {
+                    count(writer, 0);
+                    count(writer, range_spec.shifted.definitions);
+                    writer.carrier = range_spec.value_type;
+                    definitions(writer, range_spec.shifted, false);
+                    writer.carrier = scalar_type;
                 },
-                q.scalar_count == 0 -> {
-                    count(w, 0);
-                    count(w, 0);
+                range_spec.scalar_count == 0 -> {
+                    count(writer, 0);
+                    count(writer, 0);
                 },
-                a.constant -> {
-                    count(w, 0);
-                    count(w, 1);
-                    hypothesis(w, q.first, a);
+                first_witness.constant -> {
+                    count(writer, 0);
+                    count(writer, 1);
+                    hypothesis(writer, range_spec.first, first_witness);
                 },
                 _ -> {
-                    count(w, q.scalar_count);
-                    hypothesis(w, q.first, a);
-                    match q.scalar_count == 2 {
-                        true -> hypothesis(w, q.second, z),
+                    count(writer, range_spec.scalar_count);
+                    hypothesis(writer, range_spec.first, first_witness);
+                    match range_spec.scalar_count == 2 {
+                        true -> hypothesis(writer, range_spec.second, second_witness),
                         false -> {}
                     };
-                    count(w, 0);
+                    count(writer, 0);
                 }
             };
-            word(w, identity);
-            short(w, 11);
-            let base: u32 = q.scalar_count *% 3;
-            let stride: u32 = 2 +% q.shifted.definitions;
-            let rows: u32 = base +% stride *% q.math_count;
+            word(writer, identity);
+            short(writer, 11);
+            let base: u32 = range_spec.scalar_count *% 3;
+            let stride: u32 = 2 +% range_spec.shifted.definitions;
+            let rows: u32 = base +% stride *% range_spec.math_count;
             count(
-                w,
-                match n == 1 {
+                writer,
+                match item_count == 1 {
                     true -> rows,
                     false -> rows +% 1
                 }
             );
-            match n == 0 {
+            match item_count == 0 {
                 true -> {
-                    tag(w, 2);
-                    tag(w, 0);
-                    range_question(w, q);
+                    tag(writer, 2);
+                    tag(writer, 0);
+                    range_question(writer, range_spec);
                 },
                 false -> {}
             };
-            let axiom: u64 = match q.math_count != 0 && w.left < w.right {
+            let axiom: u64 = match range_spec.math_count != 0 && writer.left < writer.right {
                 true -> 1,
                 false -> 0
             };
-            match q.scalar_count > 0 {
-                true -> prove(w, q.first, a, axiom, 0),
+            match range_spec.scalar_count > 0 {
+                true -> prove(writer, range_spec.first, first_witness, axiom, 0),
                 false -> {}
             };
-            match q.scalar_count == 2 {
+            match range_spec.scalar_count == 2 {
                 true ->
                     prove(
-                        w,
-                        q.second,
-                        z,
-                        match a.constant {
+                        writer,
+                        range_spec.second,
+                        second_witness,
+                        match first_witness.constant {
                             true -> axiom,
                             false -> 1
                         },
@@ -1836,41 +1861,41 @@ machine encode_range(
                     ),
                 false -> {}
             };
-            w.carrier = q.value_type;
-            match q.math_count > 0 {
-                true -> prove_bound(w, q.shifted, q.math_count == 1, base),
+            writer.carrier = range_spec.value_type;
+            match range_spec.math_count > 0 {
+                true -> prove_bound(writer, range_spec.shifted, range_spec.math_count == 1, base),
                 false -> {}
             };
-            match q.math_count == 2 {
-                true -> prove_bound(w, q.shifted, true, base +% stride),
+            match range_spec.math_count == 2 {
+                true -> prove_bound(writer, range_spec.shifted, true, base +% stride),
                 false -> {}
             };
-            w.carrier = ty;
-            match n > 1 {
+            writer.carrier = scalar_type;
+            match item_count > 1 {
                 true -> {
-                    tag(w, 5);
-                    count(w, n);
-                    range_question(w, q);
-                    match q.scalar_count > 0 {
-                        true -> count(w, 2),
+                    tag(writer, 5);
+                    count(writer, item_count);
+                    range_question(writer, range_spec);
+                    match range_spec.scalar_count > 0 {
+                        true -> count(writer, 2),
                         false -> {}
                     };
-                    match q.scalar_count == 2 {
-                        true -> count(w, 5),
+                    match range_spec.scalar_count == 2 {
+                        true -> count(writer, 5),
                         false -> {}
                     };
-                    match q.math_count > 0 {
-                        true -> count(w, base +% stride -% 1),
+                    match range_spec.math_count > 0 {
+                        true -> count(writer, base +% stride -% 1),
                         false -> {}
                     };
-                    match q.math_count == 2 {
-                        true -> count(w, rows -% 1),
+                    match range_spec.math_count == 2 {
+                        true -> count(writer, rows -% 1),
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            w.cursor.ok
+            writer.cursor.ok
         }
     }
 }
@@ -1879,17 +1904,17 @@ machine encode_range(
 // A literal defines the value once. For an interval, each source-typed
 // premise is lifted by transitivity to its corresponding target limit.
 public machine encode_cast(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     identity: u64,
     source: |scalar|::ScalarType,
     target: |scalar|::ScalarType,
     operand: u64,
     fact: OperandFact
 ) -> bool {
-    w.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
-    w.carrier = source;
-    w.left = operand;
-    w.right = 0;
+    writer.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    writer.carrier = source;
+    writer.left = operand;
+    writer.right = 0;
     let input: |goal|::IntegerTypeMeta = fixed_type(source);
     let output: |goal|::IntegerTypeMeta = fixed_type(target);
     let domain: |goal|::FixedBounds = |goal|::fixed_bounds(input);
@@ -1907,74 +1932,74 @@ public machine encode_cast(
         ..
     };
     let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
-    let a: Witness = witness(fact, first, domain.minimum, domain.maximum);
-    let b: Witness = witness(fact, second, domain.minimum, domain.maximum);
+    let source_bounds: Witness = witness(fact, first, domain.minimum, domain.maximum);
+    let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
     transition {
         identity == 0 || operand == 0 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
-        !domain.valid || !bounds.valid || !a.known || (both && !b.known) -> false,
+        !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
         // Total conversions belong to IntegerWiden or reuse their operand.
         !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
         _ -> {
-            w.cursor.ok = true;
-            let q: Arithmetic = Arithmetic {
+            writer.cursor.ok = true;
+            let question_spec: Arithmetic = Arithmetic {
                 shape: shape,
-                left: a.endpoint,
+                left: source_bounds.endpoint,
                 bounds: bounds,
                 definitions: 1,
                 ..
             };
-            arithmetic_goal(w, q);
-            match a.constant {
+            arithmetic_goal(writer, question_spec);
+            match source_bounds.constant {
                 true -> {
-                    count(w, 0);
-                    count(w, 1);
-                    definitions(w, q, false);
+                    count(writer, 0);
+                    count(writer, 1);
+                    definitions(writer, question_spec, false);
                 },
                 false -> {
-                    premises(w, |goal|::ScalarClause { first: first, second: second, pair: both }, a, b, false);
-                    count(w, 0);
+                    premises(writer, |goal|::ScalarClause { first: first, second: second, pair: both }, source_bounds, target_bounds, false);
+                    count(writer, 0);
                 }
             };
-            word(w, identity);
-            short(w, 11);
+            word(writer, identity);
+            short(writer, 11);
             count(
-                w,
+                writer,
                 match both {
                     true -> 7,
                     false -> 3
                 }
             );
-            prove_cast_bound(w, q, first, a, 0, 0);
+            prove_cast_bound(writer, question_spec, first, source_bounds, 0, 0);
             match both {
                 true -> {
-                    prove_cast_bound(w, q, second, b, 1, 3);
-                    tag(w, 5);
-                    count(w, 2);
-                    arithmetic_goal(w, q);
-                    count(w, 2);
-                    count(w, 5);
+                    prove_cast_bound(writer, question_spec, second, target_bounds, 1, 3);
+                    tag(writer, 5);
+                    count(writer, 2);
+                    arithmetic_goal(writer, question_spec);
+                    count(writer, 2);
+                    count(writer, 5);
                 },
                 false -> {}
             };
-            w.cursor.ok
+            writer.cursor.ok
         }
     }
 
     machine prove_cast_bound(
-        w: @mutable Payload,
-        q: Arithmetic,
+        writer: @mutable Payload,
+        question_spec: Arithmetic,
         bound: |goal|::ScalarBound,
         fact: Witness,
         index: u64,
         base: u32
     ) {
         match fact.constant {
-            true -> prove_bound(w, q, bound.upper, base),
+            true -> prove_bound(writer, question_spec, bound.upper, base),
             false -> {
-                begin_bound_proof(w, bound, fact, index);
-                comparison(w, q, bound.upper, false);
-                count(w, base);
-                count(w, base +% 1);
+                begin_bound_proof(writer, bound, fact, index);
+                comparison(writer, question_spec, bound.upper, false);
+                count(writer, base);
+                count(writer, base +% 1);
             }
         };
     }
@@ -1982,7 +2007,7 @@ public machine encode_cast(
 
 // MachineContract::ensures followed by the empty outcome-specific list.
 public machine write_guarantee(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     result: |scalar|::ScalarValue,
     literal: u64,
@@ -1990,26 +2015,26 @@ public machine write_guarantee(
     strict: bool,
     equal: bool
 ) -> |bytes|::WriteResult {
-    mutable w: Payload;
-    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-    w.carrier = result.scalar_type;
-    w.left = result.id;
-    count(@mutable w, 1);
-    word(@mutable w, 1);
-    count(@mutable w, 1);
+    mutable writer: Payload;
+    writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    writer.carrier = result.scalar_type;
+    writer.left = result.id;
+    count(@mutable writer, 1);
+    word(@mutable writer, 1);
+    count(@mutable writer, 1);
     match equal {
         true -> {
             // canonical::equal orders Value before IntegerLiteral by wire key.
-            tag(@mutable w, 4);
-            term(@mutable w, result.id, 0);
-            term(@mutable w, 0, literal as i128);
+            tag(@mutable writer, 4);
+            term(@mutable writer, result.id, 0);
+            term(@mutable writer, 0, literal as i128);
         },
-        false -> relation(@mutable w, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0)
+        false -> relation(@mutable writer, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0)
     };
-    count(@mutable w, 0);
-    let size: u64 = w.cursor.next_pos;
-    transition (!equal || (upper && !strict)) && w.cursor.ok && size <= w.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
-        true -> |bytes|::write_bytes(out, offset, @w.bytes[..size]),
+    count(@mutable writer, 0);
+    let size: u64 = writer.cursor.next_pos;
+    transition (!equal || (upper && !strict)) && writer.cursor.ok && size <= writer.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
+        true -> |bytes|::write_bytes(output_writer, offset, @writer.bytes[..size]),
         false -> |bytes|::WriteResult { ok: false, next_pos: offset }
     }
 }
@@ -2035,20 +2060,20 @@ public data CarrierRange [copy] {
 }
 
 public machine scalar_carrier_range(
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> CarrierRange {
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(ty));
+    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(scalar_type));
     CarrierRange {
-        valid: ty.tag == |places|::SCALAR_INTEGER && bounds.valid,
+        valid: scalar_type.tag == |places|::SCALAR_INTEGER && bounds.valid,
         minimum: bounds.minimum,
         maximum: bounds.maximum
     }
 }
 
 public machine scalar_carrier_bounds(
-    ty: |scalar|::ScalarType
+    scalar_type: |scalar|::ScalarType
 ) -> |goal|::FixedBounds {
-    |goal|::fixed_bounds(fixed_type(ty))
+    |goal|::fixed_bounds(fixed_type(scalar_type))
 }
 
 machine u64_le_less_at(
@@ -2075,7 +2100,7 @@ machine u64_le_less_at(
 }
 
 public machine encode_scalar_contract_prop(
-    w: @mutable Payload,
+    writer: @mutable Payload,
     prop: ScalarContractProp
 ) -> bool {
     let bounds: |goal|::FixedBounds = scalar_carrier_bounds(prop.carrier);
@@ -2091,28 +2116,28 @@ public machine encode_scalar_contract_prop(
             // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
             let swap_eq: bool = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
                 && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
-            let lhs_id: u64 = match swap_eq {
+            let left_value_id: u64 = match swap_eq {
                 true -> prop.right_value_id,
                 false -> prop.left_value_id
             };
-            let rhs_id: u64 = match swap_eq {
+            let right_value_id: u64 = match swap_eq {
                 true -> prop.left_value_id,
                 false -> prop.right_value_id
             };
-            let lhs_lit: i128 = match swap_eq {
+            let left_literal: i128 = match swap_eq {
                 true -> prop.right_literal,
                 false -> prop.left_literal
             };
-            let rhs_lit: i128 = match swap_eq {
+            let right_literal: i128 = match swap_eq {
                 true -> prop.left_literal,
                 false -> prop.right_literal
             };
-            w.carrier = prop.carrier;
-            count(w, 1);
-            tag(w, prop.relation_tag);
-            term(w, lhs_id, lhs_lit);
-            term(w, rhs_id, rhs_lit);
-            w.cursor.ok
+            writer.carrier = prop.carrier;
+            count(writer, 1);
+            tag(writer, prop.relation_tag);
+            term(writer, left_value_id, left_literal);
+            term(writer, right_value_id, right_literal);
+            writer.cursor.ok
         }
     }
 }
@@ -2142,21 +2167,21 @@ const PROP_ORDER_UNSORTED: u8 = 2u8;
 machine compare_prop_slots(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
-    a: u64,
-    b: u64
+    lengths: @[u64],
+    left_slot: u64,
+    right_slot: u64
 ) -> i8
-    requires a < starts.length && a < lens.length && b < starts.length && b < lens.length
+    requires left_slot < starts.length && left_slot < lengths.length && right_slot < starts.length && right_slot < lengths.length
 {
-    let a_start: u64 = starts[a];
-    let a_len: u64 = lens[a];
-    let b_start: u64 = starts[b];
-    let b_len: u64 = lens[b];
-    let a_end: u64 = a_start +| a_len;
-    let b_end: u64 = b_start +| b_len;
-    match a_end >= a_start && a_end <= pool.length && b_end >= b_start && b_end <= pool.length {
+    let left_start: u64 = starts[left_slot];
+    let left_length: u64 = lengths[left_slot];
+    let right_start: u64 = starts[right_slot];
+    let right_length: u64 = lengths[right_slot];
+    let left_end: u64 = left_start +| left_length;
+    let right_end: u64 = right_start +| right_length;
+    match left_end >= left_start && left_end <= pool.length && right_end >= right_start && right_end <= pool.length {
         false -> 0i8,
-        true -> lex_compare_slices_at(@pool[a_start..a_end], @pool[b_start..b_end], 0u64)
+        true -> lex_compare_slices_at(@pool[left_start..left_end], @pool[right_start..right_end], 0u64)
     }
 }
 
@@ -2164,14 +2189,14 @@ machine encode_props_into_pool(
     props: @[ScalarContractProp],
     scratch: @mutable Payload,
     pool: @mutable [u8],
-    pool_pos: u64,
+    pool_position: u64,
     starts: @mutable [u64],
-    lens: @mutable [u64],
+    lengths: @mutable [u64],
     order: @mutable [u64],
     index: u64
 ) -> bool
-    requires props.length <= starts.length && props.length <= lens.length && props.length <= order.length
-    requires index <= props.length && pool_pos <= pool.length
+    requires props.length <= starts.length && props.length <= lengths.length && props.length <= order.length
+    requires index <= props.length && pool_position <= pool.length
     terminates by props.length - index
 {
     transition index < props.length {
@@ -2180,17 +2205,17 @@ machine encode_props_into_pool(
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
             let encoded: bool = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
-            match encoded && size > 0u64 && size <= scratch.bytes.length && size <= pool.length - pool_pos {
+            match encoded && size > 0u64 && size <= scratch.bytes.length && size <= pool.length - pool_position {
                 false -> false,
                 true -> {
-                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(pool, pool_pos, @scratch.bytes[..size]);
-                    match copied.ok && copied.next_pos == pool_pos + size {
+                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(pool, pool_position, @scratch.bytes[..size]);
+                    match copied.ok && copied.next_pos == pool_position + size {
                         false -> false,
                         true -> {
-                            starts[index] = pool_pos;
-                            lens[index] = size;
+                            starts[index] = pool_position;
+                            lengths[index] = size;
                             order[index] = index;
-                            encode_props_into_pool(props, scratch, pool, pool_pos + size, starts, lens, order, index + 1u64)
+                            encode_props_into_pool(props, scratch, pool, pool_position + size, starts, lengths, order, index + 1u64)
                         }
                     }
                 }
@@ -2202,27 +2227,27 @@ machine encode_props_into_pool(
 machine classify_prop_order(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @[u64],
-    n: u64,
+    item_count: u64,
     index: u64
 ) -> u8
-    requires n <= starts.length && n <= lens.length && n <= order.length && n > 1u64 && index <= n - 1u64
-    terminates by n - 1u64 - index
+    requires item_count <= starts.length && item_count <= lengths.length && item_count <= order.length && item_count > 1u64 && index <= item_count - 1u64
+    terminates by item_count - 1u64 - index
 {
-    transition index < n - 1u64 {
+    transition index < item_count - 1u64 {
         false -> PROP_ORDER_STRICTLY_ASCENDING,
         true -> {
             let left_slot: u64 = order[index];
             let right_slot: u64 = order[index + 1u64];
-            match left_slot < n && right_slot < n {
+            match left_slot < item_count && right_slot < item_count {
                 false -> PROP_ORDER_DUPLICATE,
                 true -> {
-                    let cmp: i8 = compare_prop_slots(pool, starts, lens, left_slot, right_slot);
-                    match cmp < 0i8 {
-                        true -> classify_prop_order(pool, starts, lens, order, n, index + 1u64),
+                    let comparison_result: i8 = compare_prop_slots(pool, starts, lengths, left_slot, right_slot);
+                    match comparison_result < 0i8 {
+                        true -> classify_prop_order(pool, starts, lengths, order, item_count, index + 1u64),
                         false ->
-                            match cmp == 0i8 {
+                            match comparison_result == 0i8 {
                                 true -> PROP_ORDER_DUPLICATE,
                                 false -> PROP_ORDER_UNSORTED
                             }
@@ -2236,28 +2261,28 @@ machine classify_prop_order(
 machine sift_down_prop_order(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @mutable [u64],
-    n: u64,
-    heap_len: u64,
+    proposition_count: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires n <= starts.length && n <= lens.length && n <= order.length
-    requires heap_len <= n && root_index < heap_len
-    terminates by heap_len - root_index
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
+    requires heap_length <= proposition_count && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
             let left_slot: u64 = order[left_child];
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 false -> left_child,
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     let right_slot: u64 = order[right_child];
-                    match left_slot < n && right_slot < n && compare_prop_slots(pool, starts, lens, left_slot, right_slot) < 0i8 {
+                    match left_slot < proposition_count && right_slot < proposition_count && compare_prop_slots(pool, starts, lengths, left_slot, right_slot) < 0i8 {
                         true -> right_child,
                         false -> left_child
                     }
@@ -2265,17 +2290,12 @@ machine sift_down_prop_order(
             };
             let root_slot: u64 = order[root_index];
             let child_slot: u64 = order[largest_child];
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && root_slot < n && child_slot < n && compare_prop_slots(
-                    pool,
-                    starts,
-                    lens,
-                    root_slot,
-                    child_slot
-                ) < 0i8 {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && root_slot < proposition_count && child_slot < proposition_count
+                    && compare_prop_slots(pool, starts, lengths, root_slot, child_slot) < 0i8 {
                 true -> {
                     order[root_index] = child_slot;
                     order[largest_child] = root_slot;
-                    sift_down_prop_order(pool, starts, lens, order, n, heap_len, largest_child)
+                    sift_down_prop_order(pool, starts, lengths, order, proposition_count, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -2287,20 +2307,20 @@ machine sift_down_prop_order(
 machine build_prop_heap(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @mutable [u64],
-    n: u64,
+    proposition_count: u64,
     remaining: u64
 )
-    requires n <= starts.length && n <= lens.length && n <= order.length && remaining <= n
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && remaining <= proposition_count
     terminates by remaining
 {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_prop_order(pool, starts, lens, order, n, n, node_index);
-            build_prop_heap(pool, starts, lens, order, n, node_index)
+            sift_down_prop_order(pool, starts, lengths, order, proposition_count, proposition_count, node_index);
+            build_prop_heap(pool, starts, lengths, order, proposition_count, node_index)
         }
     }
 }
@@ -2308,23 +2328,23 @@ machine build_prop_heap(
 machine extract_prop_heap(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @mutable [u64],
-    n: u64,
-    heap_len: u64
+    proposition_count: u64,
+    heap_length: u64
 )
-    requires n <= starts.length && n <= lens.length && n <= order.length && heap_len <= n
-    terminates by heap_len
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && heap_length <= proposition_count
+    terminates by heap_length
 {
-    transition heap_len > 1u64 {
+    transition heap_length > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_slot: u64 = order[0u64];
             order[0u64] = order[last_index];
             order[last_index] = top_slot;
-            sift_down_prop_order(pool, starts, lens, order, n, last_index, 0u64);
-            extract_prop_heap(pool, starts, lens, order, n, last_index)
+            sift_down_prop_order(pool, starts, lengths, order, proposition_count, last_index, 0u64);
+            extract_prop_heap(pool, starts, lengths, order, proposition_count, last_index)
         }
     }
 }
@@ -2332,17 +2352,17 @@ machine extract_prop_heap(
 machine sort_prop_order_heapsort(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @mutable [u64],
-    n: u64
+    proposition_count: u64
 )
-    requires n <= starts.length && n <= lens.length && n <= order.length
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
 {
-    match n <= 1u64 {
+    match proposition_count <= 1u64 {
         true -> {},
         false -> {
-            build_prop_heap(pool, starts, lens, order, n, n / 2u64);
-            extract_prop_heap(pool, starts, lens, order, n, n)
+            build_prop_heap(pool, starts, lengths, order, proposition_count, proposition_count / 2u64);
+            extract_prop_heap(pool, starts, lengths, order, proposition_count, proposition_count)
         }
     }
 }
@@ -2350,25 +2370,29 @@ machine sort_prop_order_heapsort(
 machine has_duplicate_prop_order(
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @[u64],
-    n: u64,
+    proposition_count: u64,
     index: u64
 ) -> bool
-    requires n <= starts.length && n <= lens.length && n <= order.length && n > 1u64 && index <= n - 1u64
-    terminates by n - 1u64 - index
+    requires proposition_count <= starts.length
+        && proposition_count <= lengths.length
+        && proposition_count <= order.length
+        && proposition_count > 1u64
+        && index <= proposition_count - 1u64
+    terminates by proposition_count - 1u64 - index
 {
-    transition index < n - 1u64 {
+    transition index < proposition_count - 1u64 {
         false -> false,
         true -> {
             let left_slot: u64 = order[index];
             let right_slot: u64 = order[index + 1u64];
-            match left_slot < n && right_slot < n {
+            match left_slot < proposition_count && right_slot < proposition_count {
                 false -> true,
                 true ->
-                    match compare_prop_slots(pool, starts, lens, left_slot, right_slot) == 0i8 {
+                    match compare_prop_slots(pool, starts, lengths, left_slot, right_slot) == 0i8 {
                         true -> true,
-                        false -> has_duplicate_prop_order(pool, starts, lens, order, n, index + 1u64)
+                        false -> has_duplicate_prop_order(pool, starts, lengths, order, proposition_count, index + 1u64)
                     }
             }
         }
@@ -2376,16 +2400,16 @@ machine has_duplicate_prop_order(
 }
 
 machine write_sorted_props_slice_loop(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     pool: @[u8],
     starts: @[u64],
-    lens: @[u64],
+    lengths: @[u64],
     order: @[u64],
     count: u64,
     index: u64
 ) -> |bytes|::WriteResult
-    requires count <= starts.length && count <= lens.length && count <= order.length && index <= count
+    requires count <= starts.length && count <= lengths.length && count <= order.length && index <= count
     terminates by count - index
 {
     transition index < count {
@@ -2396,14 +2420,14 @@ machine write_sorted_props_slice_loop(
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let start: u64 = starts[slot];
-                    let length: u64 = lens[slot];
+                    let length: u64 = lengths[slot];
                     let end: u64 = start +| length;
                     match end >= start && end <= pool.length {
                         false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
-                            let step: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, @pool[start..end]);
+                            let step: |bytes|::WriteResult = |bytes|::write_bytes(output_writer, offset, @pool[start..end]);
                             match step.ok {
-                                true -> write_sorted_props_slice_loop(out, step.next_pos, pool, starts, lens, order, count, index + 1u64),
+                                true -> write_sorted_props_slice_loop(output_writer, step.next_pos, pool, starts, lengths, order, count, index + 1u64),
                                 false -> step
                             }
                         }
@@ -2419,36 +2443,37 @@ machine write_sorted_props_slice_loop(
 // Lifts both `MAX_MACHINE_CONTRACT_PROPS = 32` and the fixed 2048-byte pool cap
 // while rejecting duplicate encoded propositions and undersized scratch buffers.
 public machine write_contract_requires_list_with_scratch(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp],
     pool: @mutable [u8],
     starts: @mutable [u64],
-    lens: @mutable [u64],
+    lengths: @mutable [u64],
     order: @mutable [u64]
 ) -> |bytes|::WriteResult {
-    let n: u64 = props.length;
+    let proposition_count: u64 = props.length;
     transition {
-        n == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
-        n > 4294967295u64 || n > starts.length || n > lens.length || n > order.length -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        proposition_count == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
+        proposition_count > 4294967295u64 || proposition_count > starts.length || proposition_count > lengths.length || proposition_count > order.length ->
+            |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable scratch: Payload;
-            let encoded_ok: bool = encode_props_into_pool(props, @mutable scratch, pool, 0u64, starts, lens, order, 0u64);
+            let encoded_ok: bool = encode_props_into_pool(props, @mutable scratch, pool, 0u64, starts, lengths, order, 0u64);
             match !encoded_ok {
                 true -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 false -> {
-                    let order_ok: bool = match n <= 1u64 {
+                    let order_ok: bool = match proposition_count <= 1u64 {
                         true -> true,
                         false -> {
-                            let state: u8 = classify_prop_order(@pool[..], @starts[..], @lens[..], @order[..], n, 0u64);
+                            let state: u8 = classify_prop_order(@pool[..], @starts[..], @lengths[..], @order[..], proposition_count, 0u64);
                             match state == PROP_ORDER_STRICTLY_ASCENDING {
                                 true -> true,
                                 false ->
                                     match state == PROP_ORDER_DUPLICATE {
                                         true -> false,
                                         false -> {
-                                            sort_prop_order_heapsort(@pool[..], @starts[..], @lens[..], order, n);
-                                            !has_duplicate_prop_order(@pool[..], @starts[..], @lens[..], @order[..], n, 0u64)
+                                            sort_prop_order_heapsort(@pool[..], @starts[..], @lengths[..], order, proposition_count);
+                                            !has_duplicate_prop_order(@pool[..], @starts[..], @lengths[..], @order[..], proposition_count, 0u64)
                                         }
                                     }
                             }
@@ -2457,10 +2482,20 @@ public machine write_contract_requires_list_with_scratch(
                     match !order_ok {
                         true -> |bytes|::WriteResult { ok: false, next_pos: offset },
                         false -> {
-                            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, n as u32);
-                            match hdr.ok {
-                                true -> write_sorted_props_slice_loop(out, hdr.next_pos, @pool[..], @starts[..], @lens[..], @order[..], n, 0u64),
-                                false -> hdr
+                            let header: |bytes|::WriteResult = |bytes|::write_u32(output_writer, offset, proposition_count as u32);
+                            match header.ok {
+                                true ->
+                                    write_sorted_props_slice_loop(
+                                        output_writer,
+                                        header.next_pos,
+                                        @pool[..],
+                                        @starts[..],
+                                        @lengths[..],
+                                        @order[..],
+                                        proposition_count,
+                                        0u64
+                                    ),
+                                false -> header
                             }
                         }
                     }
@@ -2471,25 +2506,33 @@ public machine write_contract_requires_list_with_scratch(
 }
 
 public machine write_contract_requires_list(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
     transition {
-        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
         props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable pool: [u8; 2048];
             mutable starts: [u64; 32];
-            mutable lens: [u64; 32];
+            mutable lengths: [u64; 32];
             mutable order: [u64; 32];
-            write_contract_requires_list_with_scratch(out, offset, props, @mutable pool[..], @mutable starts[..], @mutable lens[..], @mutable order[..])
+            write_contract_requires_list_with_scratch(
+                output_writer,
+                offset,
+                props,
+                @mutable pool[..],
+                @mutable starts[..],
+                @mutable lengths[..],
+                @mutable order[..]
+            )
         }
     }
 }
 
 machine write_contract_ensures_loop(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp],
     scratch: @mutable Payload,
@@ -2507,13 +2550,13 @@ machine write_contract_ensures_loop(
             transition encoded && size > 0u64 && size <= scratch.bytes.length {
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
-                    let ob_id: |bytes|::WriteResult = |bytes|::write_u64(out, offset, index + 1u64);
-                    transition ob_id.ok {
-                        false -> ob_id,
+                    let obligation_id: |bytes|::WriteResult = |bytes|::write_u64(output_writer, offset, index + 1u64);
+                    transition obligation_id.ok {
+                        false -> obligation_id,
                         true -> {
-                            let body: |bytes|::WriteResult = |bytes|::write_bytes(out, ob_id.next_pos, @scratch.bytes[..size]);
+                            let body: |bytes|::WriteResult = |bytes|::write_bytes(output_writer, obligation_id.next_pos, @scratch.bytes[..size]);
                             transition body.ok {
-                                true -> write_contract_ensures_loop(out, body.next_pos, props, scratch, index + 1u64),
+                                true -> write_contract_ensures_loop(output_writer, body.next_pos, props, scratch, index + 1u64),
                                 false -> body
                             }
                         }
@@ -2527,20 +2570,20 @@ machine write_contract_ensures_loop(
 // Unbounded canonical contract-ensures writer, lifting `MAX_MACHINE_CONTRACT_PROPS = 32`
 // up to `u32::MAX` while reusing a single stack `Payload` scratch buffer across propositions.
 public machine write_contract_ensures_list_unbounded(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
     transition {
-        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
         props.length > 4294967295u64 -> |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
-            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
-            match hdr.ok {
-                false -> hdr,
+            let header: |bytes|::WriteResult = |bytes|::write_u32(output_writer, offset, props.length as u32);
+            match header.ok {
+                false -> header,
                 true -> {
                     mutable scratch: Payload;
-                    write_contract_ensures_loop(out, hdr.next_pos, props, @mutable scratch, 0u64)
+                    write_contract_ensures_loop(output_writer, header.next_pos, props, @mutable scratch, 0u64)
                 }
             }
         }
@@ -2548,12 +2591,12 @@ public machine write_contract_ensures_list_unbounded(
 }
 
 public machine write_contract_ensures_list(
-    out: @mutable [u8],
+    output_writer: @mutable [u8],
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
     transition {
         props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
-        _ -> write_contract_ensures_list_unbounded(out, offset, props)
+        _ -> write_contract_ensures_list_unbounded(output_writer, offset, props)
     }
 }
