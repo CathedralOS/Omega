@@ -233,6 +233,7 @@ fn new_typer<'input>(
     let counts = compute_side_table_counts(dense_index, resolved);
     SideTableTyper {
         refusal_messages: Vec::new(),
+        receiving: refusals::ReceivingContext::default(),
         ast,
         dense_index,
         resolved,
@@ -445,6 +446,7 @@ struct CaseTypeEquationEntry {
 
 struct SideTableTyper<'input> {
     refusal_messages: Vec<String>,
+    receiving: refusals::ReceivingContext<'input>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -559,7 +561,8 @@ impl<'input> SideTableTyper<'input> {
         expected_type: Option<TypeId>,
         found_type: Option<TypeId>,
     ) {
-        let message = self.refusal_message(kind, expected_type, found_type, Destination::Value);
+        let message =
+            self.refusal_message(kind, expected_type, found_type, Destination::Value, None);
         self.record_diagnostic(kind, span, expected_type, found_type, message);
     }
 
@@ -4837,7 +4840,7 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn type_machine_body(&mut self, machine: &Machine, symbol: Option<SymbolId>) {
+    fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
         let attached_owner = symbol
             .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
             .map(SymbolId::raw);
@@ -4911,7 +4914,13 @@ impl<'input> SideTableTyper<'input> {
 
         for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
+            self.receiving = refusals::ReceivingContext {
+                machine: machine.name.as_str(self.ast),
+                state: state.name.as_str(self.ast),
+                local: None,
+            };
             self.type_state_body(state);
+            self.receiving = refusals::ReceivingContext::default();
         }
 
         // Type machine-level contracts and ranking clauses in the entry state's parameter scope.
@@ -5860,7 +5869,14 @@ impl<'input> SideTableTyper<'input> {
                     None
                 };
                 let initializer_type = if local.initial_value.is_valid() {
-                    self.type_expression_with_expected(local.initial_value, annotated_type)
+                    let outer = self.receiving.local.replace(local.name.as_str(self.ast));
+                    let ty = self.type_at_destination(
+                        local.initial_value,
+                        annotated_type,
+                        Destination::Local,
+                    );
+                    self.receiving.local = outer;
+                    ty
                 } else {
                     None
                 };
@@ -6779,6 +6795,7 @@ impl<'input> SideTableTyper<'input> {
             Some(expected),
             Some(actual),
             destination,
+            Some(expression),
         );
         self.record_diagnostic(
             TypeRefusalKind::TypeMismatch,
@@ -7556,9 +7573,11 @@ impl<'input> SideTableTyper<'input> {
                     .and_then(|row| TypeId::new(row.data_first));
                 let mut unified_element = expected_element;
                 for &element_handle in element_handles {
-                    if let Some(element_type) =
-                        self.type_expression_with_expected(element_handle, unified_element)
-                    {
+                    if let Some(element_type) = self.type_at_destination(
+                        element_handle,
+                        unified_element,
+                        Destination::ArrayElement,
+                    ) {
                         unified_element = match unified_element {
                             None => Some(element_type),
                             Some(current) => {
