@@ -206,6 +206,23 @@ public machine leaf_matches_any_requirement(
     }
 }
 
+public machine leaf_matches_any_sorted_requirement(
+    leaf: DirectBoundaryLeafSpec,
+    sorted_unbound: @[u64],
+    unbound_len: u64
+) -> bool
+    requires unbound_len <= sorted_unbound.length
+{
+    transition leaf.row_count == 0u64 || unbound_len == 0u64 {
+        true -> false,
+        _ ->
+            match unbound_len > 8u64 {
+                true -> |sch|::binary_search_u64_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity, 64u64),
+                _ -> u64_in_slice_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity, 0u64)
+            }
+    }
+}
+
 machine find_boundary_by_id_loop(
     boundaries: @[|sch|::BoundaryDeclInput],
     id: u64,
@@ -241,6 +258,30 @@ machine find_abi_by_boundary_loop(
             }
         },
         _ -> abis.length
+    }
+}
+
+machine mark_ordinal_mask_loop(
+    arr: @[u64],
+    start: u64,
+    len: u64,
+    limit: u64,
+    i: u64,
+    mask: u64
+) -> u64
+    requires start <= arr.length && len <= arr.length - start && i <= len && limit <= 64u64
+    terminates by len - i
+{
+    transition i < len {
+        true -> {
+            let ord: u64 = arr[start + i];
+            let next_mask: u64 = match ord < limit {
+                true -> mask | (1u64 << ord),
+                _ -> mask
+            };
+            mark_ordinal_mask_loop(arr, start, len, limit, i + 1u64, next_mask)
+        },
+        _ -> mask
     }
 }
 
@@ -310,16 +351,43 @@ public machine declared_calling_abi(
                                             transition op_l > abi_operands.length - op_s || cb_l > abi_cb_formals.length - cb_s {
                                                 true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
                                                 _ -> {
-                                                    let ops_ok: bool = check_abi_operands_loop(
-                                                        b.method_argument_count,
-                                                        abi_operands,
-                                                        op_s,
-                                                        op_l,
-                                                        abi_cb_formals,
-                                                        cb_s,
-                                                        cb_l,
-                                                        0u64
-                                                    );
+                                                    let ops_ok: bool = match b.method_argument_count == 0u64 {
+                                                        true -> true,
+                                                        _ ->
+                                                            match b.method_argument_count <= 64u64 {
+                                                                true -> {
+                                                                    let mask_ops: u64 = mark_ordinal_mask_loop(
+                                                                        abi_operands,
+                                                                        op_s,
+                                                                        op_l,
+                                                                        b.method_argument_count,
+                                                                        0u64,
+                                                                        0u64
+                                                                    );
+                                                                    let mask_all: u64 = mark_ordinal_mask_loop(
+                                                                        abi_cb_formals,
+                                                                        cb_s,
+                                                                        cb_l,
+                                                                        b.method_argument_count,
+                                                                        0u64,
+                                                                        mask_ops
+                                                                    );
+                                                                    let expected_mask: u64 = 18446744073709551615u64 >>(64u64 - b.method_argument_count);
+                                                                    mask_all == expected_mask
+                                                                },
+                                                                _ ->
+                                                                    check_abi_operands_loop(
+                                                                        b.method_argument_count,
+                                                                        abi_operands,
+                                                                        op_s,
+                                                                        op_l,
+                                                                        abi_cb_formals,
+                                                                        cb_s,
+                                                                        cb_l,
+                                                                        0u64
+                                                                    )
+                                                            }
+                                                    };
                                                     transition !ops_ok {
                                                         true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
                                                         _ -> LookupResult { status: DB_OK, index: aidx }
