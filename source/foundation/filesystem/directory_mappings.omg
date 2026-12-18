@@ -24,6 +24,11 @@ public data MountEntry [copy] {
     access: u8;
 }
 
+public data DirectoryMappingsHeader [copy] {
+    count: u64;
+    pool_used: u64;
+}
+
 public data DirectoryMappings [copy] {
     count: u64;
     pool_used: u64;
@@ -37,6 +42,21 @@ public data ResolveResult [copy] {
     access: u8;
     rel_start: u64;
     rel_len: u64;
+}
+
+public machine mappings_empty_header(
+) -> DirectoryMappingsHeader
+    reaches none
+{
+    DirectoryMappingsHeader { count: 0u64, pool_used: 0u64 }
+}
+
+public machine mappings_header_of(
+    m: @DirectoryMappings
+) -> DirectoryMappingsHeader
+    reaches none
+{
+    DirectoryMappingsHeader { count: m.count, pool_used: m.pool_used }
 }
 
 public machine mappings_empty(
@@ -183,23 +203,24 @@ data FindMountResult [copy] {
     index: u64;
 }
 
-// Binary search over sorted `m.entries[0..upper_bound]` for exact guest path `key`.
-machine find_mount_bounded(
-    m: @DirectoryMappings,
+// Binary search over sorted `entries[0..upper_bound]` for exact guest path `key`.
+machine find_mount_bounded_slice(
+    entries: @[MountEntry],
+    pool: @[u8],
     key: @[u8],
     upper_bound: u64
 ) -> FindMountResult
-    requires upper_bound <= MAX_MOUNTS
+    requires upper_bound <= entries.length
     reaches none
 {
     transition upper_bound == 0u64 {
         true -> FindMountResult { found: false, index: 0u64 },
         false -> {
-            let first: MountEntry = m.entries[0u64];
-            match first.guest_start <= PATH_POOL_CAP && first.guest_len <= PATH_POOL_CAP - first.guest_start {
+            let first: MountEntry = entries[0u64];
+            match first.guest_start <= pool.length && first.guest_len <= pool.length - first.guest_start {
                 false -> FindMountResult { found: false, index: 0u64 },
                 true -> {
-                    let first_cmp: i8 = cmp_bytes(@m.pool[first.guest_start..first.guest_start + first.guest_len], key);
+                    let first_cmp: i8 = cmp_bytes(@pool[first.guest_start..first.guest_start + first.guest_len], key);
                     match first_cmp == 0i8 {
                         true -> FindMountResult { found: true, index: 0u64 },
                         false ->
@@ -210,11 +231,11 @@ machine find_mount_bounded(
                                     transition last_idx == 0u64 {
                                         true -> FindMountResult { found: false, index: 1u64 },
                                         false -> {
-                                            let last: MountEntry = m.entries[last_idx];
-                                            match last.guest_start <= PATH_POOL_CAP && last.guest_len <= PATH_POOL_CAP - last.guest_start {
+                                            let last: MountEntry = entries[last_idx];
+                                            match last.guest_start <= pool.length && last.guest_len <= pool.length - last.guest_start {
                                                 false -> FindMountResult { found: false, index: 0u64 },
                                                 true -> {
-                                                    let last_cmp: i8 = cmp_bytes(@m.pool[last.guest_start..last.guest_start + last.guest_len], key);
+                                                    let last_cmp: i8 = cmp_bytes(@pool[last.guest_start..last.guest_start + last.guest_len], key);
                                                     match last_cmp == 0i8 {
                                                         true -> FindMountResult { found: true, index: last_idx },
                                                         false ->
@@ -223,7 +244,7 @@ machine find_mount_bounded(
                                                                 false -> {
                                                                     transition last_idx == 1u64 {
                                                                         true -> FindMountResult { found: false, index: 1u64 },
-                                                                        false -> bsearch(m, key, 1u64, last_idx - 1u64)
+                                                                        false -> bsearch(entries, pool, key, 1u64, last_idx, 64u64)
                                                                     }
                                                                 }
                                                             }
@@ -241,37 +262,33 @@ machine find_mount_bounded(
     }
 
     machine bsearch(
-        m: @DirectoryMappings,
+        entries: @[MountEntry],
+        pool: @[u8],
         key: @[u8],
         lo: u64,
-        span: u64
+        hi: u64,
+        fuel: u64
     ) -> FindMountResult
-        requires lo <= MAX_MOUNTS && span <= MAX_MOUNTS
-        terminates by span
+        requires lo <= hi && hi <= entries.length
+        reaches none
+        terminates by fuel
     {
-        transition span > 0u64 {
+        transition fuel > 0u64 && lo < hi {
             false -> FindMountResult { found: false, index: lo },
             true -> {
-                let span_minus_one: u64 = span - 1u64;
-                let half: u64 = span / 2u64;
-                let mid: u64 = lo + half;
-                match half <= span_minus_one && mid < MAX_MOUNTS {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let e: MountEntry = entries[mid];
+                match e.guest_start <= pool.length && e.guest_len <= pool.length - e.guest_start {
                     false -> FindMountResult { found: false, index: lo },
                     true -> {
-                        let e: MountEntry = m.entries[mid];
-                        match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
-                            false -> FindMountResult { found: false, index: lo },
-                            true -> {
-                                let c: i8 = cmp_bytes(@m.pool[e.guest_start..e.guest_start + e.guest_len], key);
-                                match c == 0i8 {
-                                    true -> FindMountResult { found: true, index: mid },
-                                    false ->
-                                        match c < 0i8 {
-                                            true -> bsearch(m, key, mid + 1u64, span_minus_one - half),
-                                            false -> bsearch(m, key, lo, half)
-                                        }
+                        let c: i8 = cmp_bytes(@pool[e.guest_start..e.guest_start + e.guest_len], key);
+                        match c == 0i8 {
+                            true -> FindMountResult { found: true, index: mid },
+                            false ->
+                                match c < 0i8 {
+                                    true -> bsearch(entries, pool, key, mid + 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(entries, pool, key, lo, mid, fuel - 1u64)
                                 }
-                            }
                         }
                     }
                 }
@@ -280,18 +297,105 @@ machine find_mount_bounded(
     }
 }
 
-// Binary search over sorted `m.entries[0..m.count]` for exact guest path `key`.
-machine find_mount(
-    m: @DirectoryMappings,
+// Binary search over sorted `entries[0..count]` for exact guest path `key`.
+machine find_mount_slice(
+    entries: @[MountEntry],
+    pool: @[u8],
+    count: u64,
     key: @[u8]
 ) -> FindMountResult
     reaches none
 {
-    let n: u64 = match m.count <= MAX_MOUNTS {
-        true -> m.count,
-        false -> MAX_MOUNTS
+    let n: u64 = match count <= entries.length {
+        true -> count,
+        false -> entries.length
     };
-    find_mount_bounded(m, key, n)
+    find_mount_bounded_slice(entries, pool, key, n)
+}
+
+// Unbounded caller-slice mirror of `DirectoryMappings::insert`: validates canonical
+// absolute guest path, rejects duplicates, and keeps mounts sorted in canonical byte order.
+public machine mappings_insert_slice(
+    h: @mutable DirectoryMappingsHeader,
+    entries: @mutable [MountEntry],
+    pool: @mutable [u8],
+    guest: @[u8],
+    backing_id: u64,
+    access: u8,
+    reject_colon: bool
+) -> u8
+    reaches none
+{
+    match !is_canonical_guest_path(guest, reject_colon) || (access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE) {
+        true -> MAP_ERR_INVALID_INPUT,
+        false ->
+            match h.count >= entries.length || h.count >= 18446744073709551615u64 || h.pool_used > pool.length || guest.length > pool.length - h.pool_used {
+                true -> MAP_ERR_CAPACITY,
+                false -> {
+                    let pos: FindMountResult = find_mount_slice(@entries[..], @pool[..], h.count, guest);
+                    match pos.found {
+                        true -> MAP_ERR_ALREADY_EXISTS,
+                        false -> {
+                            let start: u64 = h.pool_used;
+                            copy_into_pool_slice(pool, start, guest, 0u64);
+                            h.pool_used = start + guest.length;
+                            let count: u64 = h.count;
+                            match pos.index <= count && count < entries.length && count < 18446744073709551615u64 {
+                                false -> MAP_ERR_CAPACITY,
+                                true -> {
+                                    shift_right_slice(entries, pos.index, count);
+                                    entries[pos.index] = MountEntry {
+                                        guest_start: start,
+                                        guest_len: guest.length,
+                                        backing_id: backing_id,
+                                        access: access
+                                    };
+                                    h.count = count + 1u64;
+                                    MAP_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine copy_into_pool_slice(
+        pool: @mutable [u8],
+        base: u64,
+        src: @[u8],
+        i: u64
+    )
+        requires i <= src.length && base <= pool.length && src.length <= pool.length - base
+        reaches none
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            false -> {},
+            true -> {
+                pool[base + i] = src[i];
+                copy_into_pool_slice(pool, base, src, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_right_slice(
+        entries: @mutable [MountEntry],
+        insert_at: u64,
+        k: u64
+    )
+        requires insert_at <= k && k < entries.length
+        reaches none
+        terminates by k - insert_at
+    {
+        transition k > insert_at {
+            false -> {},
+            true -> {
+                entries[k] = entries[k - 1u64];
+                shift_right_slice(entries, insert_at, k - 1u64)
+            }
+        }
+    }
 }
 
 // Mirrors `DirectoryMappings::insert`: validates canonical absolute guest path,
@@ -305,79 +409,18 @@ public machine mappings_insert(
 ) -> u8
     reaches none
 {
-    match !is_canonical_guest_path(guest, reject_colon) || (access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE) {
-        true -> MAP_ERR_INVALID_INPUT,
-        false ->
-            match m.count >= MAX_MOUNTS || m.pool_used > PATH_POOL_CAP || guest.length > PATH_POOL_CAP - m.pool_used {
-                true -> MAP_ERR_CAPACITY,
-                false -> {
-                    let pos: FindMountResult = find_mount(m, guest);
-                    match pos.found {
-                        true -> MAP_ERR_ALREADY_EXISTS,
-                        false -> {
-                            let start: u64 = m.pool_used;
-                            copy_into_pool(@mutable m.pool, start, guest, 0u64);
-                            m.pool_used = start + guest.length;
-                            let count: u64 = m.count;
-                            match pos.index <= count && count < MAX_MOUNTS {
-                                false -> MAP_ERR_CAPACITY,
-                                true -> {
-                                    shift_right(@mutable m.entries, pos.index, count);
-                                    m.entries[pos.index] = MountEntry {
-                                        guest_start: start,
-                                        guest_len: guest.length,
-                                        backing_id: backing_id,
-                                        access: access
-                                    };
-                                    m.count = count + 1u64;
-                                    MAP_OK
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-
-    machine copy_into_pool(
-        pool: @mutable [u8; 512],
-        base: u64,
-        src: @[u8],
-        i: u64
-    )
-        requires i <= src.length && base <= 512u64 && src.length <= 512u64 - base
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            false -> {},
-            true -> {
-                pool[base + i] = src[i];
-                copy_into_pool(pool, base, src, i + 1u64)
-            }
-        }
-    }
-
-    machine shift_right(
-        entries: @mutable [MountEntry; 16],
-        insert_at: u64,
-        k: u64
-    )
-        requires insert_at <= k && k < 16u64
-        terminates by k - insert_at
-    {
-        transition k > insert_at {
-            false -> {},
-            true -> {
-                entries[k] = entries[k - 1u64];
-                shift_right(entries, insert_at, k - 1u64)
-            }
-        }
-    }
+    mutable h: DirectoryMappingsHeader = mappings_header_of(m);
+    let st: u8 = mappings_insert_slice(@mutable h, @mutable m.entries[..], @mutable m.pool[..], guest, backing_id, access, reject_colon);
+    m.count = h.count;
+    m.pool_used = h.pool_used;
+    st
 }
 
-// Mirrors `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
-public machine mappings_resolve_entry(
-    m: @DirectoryMappings,
+// Unbounded caller-slice mirror of `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
+public machine mappings_resolve_entry_slice(
+    h: @DirectoryMappingsHeader,
+    entries: @[MountEntry],
+    pool: @[u8],
     path: @[u8],
     reject_colon: bool
 ) -> ResolveResult
@@ -400,10 +443,10 @@ public machine mappings_resolve_entry(
     match !is_canonical_guest_path(path, reject_colon) {
         true -> fail_invalid,
         false -> {
-            let exact: FindMountResult = find_mount(m, path);
-            match exact.found && exact.index < MAX_MOUNTS {
+            let exact: FindMountResult = find_mount_slice(entries, pool, h.count, path);
+            match exact.found && exact.index < entries.length {
                 true -> {
-                    let e: MountEntry = m.entries[exact.index];
+                    let e: MountEntry = entries[exact.index];
                     ResolveResult {
                         status: MAP_OK,
                         backing_id: e.backing_id,
@@ -413,18 +456,18 @@ public machine mappings_resolve_entry(
                     }
                 },
                 false ->
-                    match exact.index == 0u64 || exact.index > MAX_MOUNTS {
+                    match exact.index == 0u64 || exact.index > entries.length {
                         true -> fail_denied,
                         false -> {
                             // O(1) immediate-predecessor fast path mirroring Rust `resolve_entry`:
                             // the greatest mount < `path` is guaranteed to be the longest matching
                             // prefix whenever it prefixes `path` at a `/` boundary.
                             let pred_idx: u64 = exact.index - 1u64;
-                            let pred: MountEntry = m.entries[pred_idx];
-                            match pred.guest_start <= PATH_POOL_CAP && pred.guest_len <= PATH_POOL_CAP - pred.guest_start {
+                            let pred: MountEntry = entries[pred_idx];
+                            match pred.guest_start <= pool.length && pred.guest_len <= pool.length - pred.guest_start {
                                 false -> fail_denied,
                                 true -> {
-                                    let pred_path: @[u8] = @m.pool[pred.guest_start..pred.guest_start + pred.guest_len];
+                                    let pred_path: @[u8] = @pool[pred.guest_start..pred.guest_start + pred.guest_len];
                                     let is_root: bool = pred_path.length == 1u64 && pred_path[0] == 47u8;
                                     match is_root && path.length >= 1u64 {
                                         true ->
@@ -450,7 +493,7 @@ public machine mappings_resolve_entry(
                                                 false ->
                                                     match pred_idx == 0u64 {
                                                         true -> fail_denied,
-                                                        false -> scan_parents(m, path, path.length, pred_idx, fail_denied)
+                                                        false -> scan_parents_slice(entries, pool, path, path.length, pred_idx, fail_denied)
                                                     }
                                             }
                                     }
@@ -462,14 +505,16 @@ public machine mappings_resolve_entry(
         }
     }
 
-    machine scan_parents(
-        m: @DirectoryMappings,
+    machine scan_parents_slice(
+        entries: @[MountEntry],
+        pool: @[u8],
         p: @[u8],
         pos: u64,
         upper_bound: u64,
         denied: ResolveResult
     ) -> ResolveResult
-        requires pos <= p.length && upper_bound <= MAX_MOUNTS
+        requires pos <= p.length && upper_bound <= entries.length
+        reaches none
         terminates by pos
     {
         transition pos > 0u64 && upper_bound > 0u64 {
@@ -477,16 +522,16 @@ public machine mappings_resolve_entry(
             true -> {
                 let idx: u64 = pos - 1u64;
                 match p[idx] != 47u8 {
-                    true -> scan_parents(m, p, idx, upper_bound, denied),
+                    true -> scan_parents_slice(entries, pool, p, idx, upper_bound, denied),
                     false -> {
                         let mount_end: u64 = match idx == 0u64 {
                             true -> 1u64,
                             false -> idx
                         };
-                        let lk: FindMountResult = find_mount_bounded(m, @p[0..mount_end], upper_bound);
-                        match lk.found && lk.index < MAX_MOUNTS {
+                        let lk: FindMountResult = find_mount_bounded_slice(entries, pool, @p[0..mount_end], upper_bound);
+                        match lk.found && lk.index < entries.length {
                             true -> {
-                                let e: MountEntry = m.entries[lk.index];
+                                let e: MountEntry = entries[lk.index];
                                 let rel_start: u64 = idx + 1u64;
                                 ResolveResult {
                                     status: MAP_OK,
@@ -498,8 +543,8 @@ public machine mappings_resolve_entry(
                             },
                             false ->
                                 match lk.index <= upper_bound {
-                                    true -> scan_parents(m, p, idx, lk.index, denied),
-                                    false -> scan_parents(m, p, idx, upper_bound, denied)
+                                    true -> scan_parents_slice(entries, pool, p, idx, lk.index, denied),
+                                    false -> scan_parents_slice(entries, pool, p, idx, upper_bound, denied)
                                 }
                         }
                     }
@@ -509,15 +554,29 @@ public machine mappings_resolve_entry(
     }
 }
 
-// Mirrors `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
-public machine mappings_resolve_file(
+// Mirrors `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
+public machine mappings_resolve_entry(
     m: @DirectoryMappings,
     path: @[u8],
     reject_colon: bool
 ) -> ResolveResult
     reaches none
 {
-    let res: ResolveResult = mappings_resolve_entry(m, path, reject_colon);
+    let h: DirectoryMappingsHeader = mappings_header_of(m);
+    mappings_resolve_entry_slice(@h, @m.entries[..], @m.pool[..], path, reject_colon)
+}
+
+// Unbounded caller-slice mirror of `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
+public machine mappings_resolve_file_slice(
+    h: @DirectoryMappingsHeader,
+    entries: @[MountEntry],
+    pool: @[u8],
+    path: @[u8],
+    reject_colon: bool
+) -> ResolveResult
+    reaches none
+{
+    let res: ResolveResult = mappings_resolve_entry_slice(h, entries, pool, path, reject_colon);
     match res.status != MAP_OK {
         true -> res,
         false ->
@@ -532,6 +591,18 @@ public machine mappings_resolve_file(
                 false -> res
             }
     }
+}
+
+// Mirrors `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
+public machine mappings_resolve_file(
+    m: @DirectoryMappings,
+    path: @[u8],
+    reject_colon: bool
+) -> ResolveResult
+    reaches none
+{
+    let h: DirectoryMappingsHeader = mappings_header_of(m);
+    mappings_resolve_file_slice(@h, @m.entries[..], @m.pool[..], path, reject_colon)
 }
 
 machine trim_trailing_slashes(
@@ -569,6 +640,207 @@ machine has_prefix_bytes(
     }
 }
 
+// Unbounded caller-slice mirror of `DirectoryMappings::remount`: re-roots `from` at `to`
+// with `new_root_backing_id`, refuses ReadWrite escalation over ReadOnly, preserves all
+// descendant mounts with read-only attenuation, and only publishes `dst_h` on `MAP_OK`.
+public machine mappings_remount_slice(
+    src_h: @DirectoryMappingsHeader,
+    src_entries: @[MountEntry],
+    src_pool: @[u8],
+    from: @[u8],
+    to: @[u8],
+    access: u8,
+    new_root_backing_id: u64,
+    reject_colon: bool,
+    dst_h: @mutable DirectoryMappingsHeader,
+    dst_entries: @mutable [MountEntry],
+    dst_pool: @mutable [u8],
+    scratch_path: @mutable [u8]
+) -> u8
+    reaches none
+{
+    match access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE {
+        true -> MAP_ERR_INVALID_INPUT,
+        false ->
+            match src_h.count > src_entries.length {
+                true -> MAP_ERR_INVALID_INPUT,
+                false -> {
+                    let root: ResolveResult = mappings_resolve_entry_slice(src_h, src_entries, src_pool, from, reject_colon);
+                    match root.status != MAP_OK {
+                        true -> root.status,
+                        false ->
+                            match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
+                                true -> MAP_ERR_PERMISSION_DENIED,
+                                false -> {
+                                    mutable staged_h: DirectoryMappingsHeader = mappings_empty_header();
+                                    let ins: u8 = mappings_insert_slice(@mutable staged_h, dst_entries, dst_pool, to, new_root_backing_id, access, reject_colon);
+                                    match ins != MAP_OK {
+                                        true -> ins,
+                                        false -> {
+                                            let from_pref_len: u64 = trim_trailing_slashes(from);
+                                            let to_pref_len: u64 = trim_trailing_slashes(to);
+                                            let st: u8 = copy_descendants_slice(
+                                                src_entries,
+                                                src_pool,
+                                                @from[0..from_pref_len],
+                                                @to[0..to_pref_len],
+                                                access,
+                                                reject_colon,
+                                                @mutable staged_h,
+                                                dst_entries,
+                                                dst_pool,
+                                                scratch_path,
+                                                0u64,
+                                                src_h.count
+                                            );
+                                            match st != MAP_OK {
+                                                true -> st,
+                                                false -> {
+                                                    dst_h.count = staged_h.count;
+                                                    dst_h.pool_used = staged_h.pool_used;
+                                                    MAP_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine copy_slice_buf(
+        out: @mutable [u8],
+        base: u64,
+        s: @[u8],
+        i: u64
+    )
+        requires i <= s.length && base <= out.length && s.length <= out.length - base
+        reaches none
+        terminates by s.length - i
+    {
+        transition i < s.length {
+            false -> {},
+            true -> {
+                out[base + i] = s[i];
+                copy_slice_buf(out, base, s, i + 1u64)
+            }
+        }
+    }
+
+    machine copy_descendants_slice(
+        src_entries: @[MountEntry],
+        src_pool: @[u8],
+        from_pref: @[u8],
+        to_pref: @[u8],
+        parent_access: u8,
+        reject_colon: bool,
+        dst_h: @mutable DirectoryMappingsHeader,
+        dst_entries: @mutable [MountEntry],
+        dst_pool: @mutable [u8],
+        scratch_path: @mutable [u8],
+        idx: u64,
+        n: u64
+    ) -> u8
+        requires idx <= n && n <= src_entries.length
+        reaches none
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> MAP_OK,
+            true -> {
+                let e: MountEntry = src_entries[idx];
+                match e.guest_start <= src_pool.length && e.guest_len <= src_pool.length - e.guest_start {
+                    false -> MAP_ERR_INVALID_INPUT,
+                    true -> {
+                        let name: @[u8] = @src_pool[e.guest_start..e.guest_start + e.guest_len];
+                        let is_desc: bool = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
+                            && name[from_pref.length] == 47u8;
+                        match !is_desc {
+                            true ->
+                                copy_descendants_slice(
+                                    src_entries,
+                                    src_pool,
+                                    from_pref,
+                                    to_pref,
+                                    parent_access,
+                                    reject_colon,
+                                    dst_h,
+                                    dst_entries,
+                                    dst_pool,
+                                    scratch_path,
+                                    idx + 1u64,
+                                    n
+                                ),
+                            false -> {
+                                let suf_start: u64 = from_pref.length + 1u64;
+                                let suf: @[u8] = @name[suf_start..name.length];
+                                let scratch_len: u64 = scratch_path.length;
+                                transition scratch_len > 0u64 && scratch_len <= 9223372036854775807u64 {
+                                    false -> MAP_ERR_CAPACITY,
+                                    true -> {
+                                        let max_path: u64 = scratch_len - 1u64;
+                                        let to_len: u64 = to_pref.length;
+                                        transition to_len <= max_path {
+                                            false -> MAP_ERR_CAPACITY,
+                                            true -> {
+                                                let sep_end: u64 = to_len + 1u64;
+                                                let suf_len: u64 = suf.length;
+                                                let rem: u64 = scratch_len - sep_end;
+                                                transition suf_len <= rem && sep_end <= 4611686018427387903u64 && suf_len <= 4611686018427387903u64 {
+                                                    false -> MAP_ERR_CAPACITY,
+                                                    true -> {
+                                                        let total_len: u64 = sep_end + suf_len;
+                                                        copy_slice_buf(scratch_path, 0u64, to_pref, 0u64);
+                                                        scratch_path[to_len] = 47u8;
+                                                        copy_slice_buf(scratch_path, sep_end, suf, 0u64);
+                                                        let child_access: u8 = match parent_access == ACCESS_READ_ONLY {
+                                                            true -> ACCESS_READ_ONLY,
+                                                            false -> e.access
+                                                        };
+                                                        let st: u8 = mappings_insert_slice(
+                                                            dst_h,
+                                                            dst_entries,
+                                                            dst_pool,
+                                                            @scratch_path[0u64..total_len],
+                                                            e.backing_id,
+                                                            child_access,
+                                                            reject_colon
+                                                        );
+                                                        match st != MAP_OK {
+                                                            true -> st,
+                                                            false ->
+                                                                copy_descendants_slice(
+                                                                    src_entries,
+                                                                    src_pool,
+                                                                    from_pref,
+                                                                    to_pref,
+                                                                    parent_access,
+                                                                    reject_colon,
+                                                                    dst_h,
+                                                                    dst_entries,
+                                                                    dst_pool,
+                                                                    scratch_path,
+                                                                    idx + 1u64,
+                                                                    n
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `DirectoryMappings::remount`: re-roots `from` at `to` with `new_root_backing_id`,
 // refuses ReadWrite escalation over ReadOnly, and preserves all descendant mounts with
 // read-only attenuation when `access == ACCESS_READ_ONLY`.
@@ -583,125 +855,32 @@ public machine mappings_remount(
 ) -> u8
     reaches none
 {
-    match access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE {
-        true -> MAP_ERR_INVALID_INPUT,
-        false ->
-            match src.count > MAX_MOUNTS {
-                true -> MAP_ERR_INVALID_INPUT,
-                false -> {
-                    let root: ResolveResult = mappings_resolve_entry(src, from, reject_colon);
-                    match root.status != MAP_OK {
-                        true -> root.status,
-                        false ->
-                            match access == ACCESS_READ_WRITE && root.access == ACCESS_READ_ONLY {
-                                true -> MAP_ERR_PERMISSION_DENIED,
-                                false -> {
-                                    mutable staged: DirectoryMappings = mappings_empty();
-                                    let ins: u8 = mappings_insert(@mutable staged, to, new_root_backing_id, access, reject_colon);
-                                    match ins != MAP_OK {
-                                        true -> ins,
-                                        false -> {
-                                            let from_pref_len: u64 = trim_trailing_slashes(from);
-                                            let to_pref_len: u64 = trim_trailing_slashes(to);
-                                            let st: u8 = copy_descendants(
-                                                src,
-                                                @from[0..from_pref_len],
-                                                @to[0..to_pref_len],
-                                                access,
-                                                reject_colon,
-                                                @mutable staged,
-                                                0u64,
-                                                src.count
-                                            );
-                                            match st != MAP_OK {
-                                                true -> st,
-                                                false -> {
-                                                    dst.count = staged.count;
-                                                    dst.pool_used = staged.pool_used;
-                                                    dst.entries = staged.entries;
-                                                    dst.pool = staged.pool;
-                                                    MAP_OK
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-    }
-
-    machine copy_slice(
-        out: @mutable [u8; 512],
-        base: u64,
-        s: @[u8],
-        i: u64
-    )
-        requires i <= s.length && base <= 512u64 && s.length <= 512u64 - base
-        terminates by s.length - i
-    {
-        transition i < s.length {
-            false -> {},
-            true -> {
-                out[base + i] = s[i];
-                copy_slice(out, base, s, i + 1u64)
-            }
-        }
-    }
-
-    machine copy_descendants(
-        src: @DirectoryMappings,
-        from_pref: @[u8],
-        to_pref: @[u8],
-        parent_access: u8,
-        reject_colon: bool,
-        dst: @mutable DirectoryMappings,
-        idx: u64,
-        n: u64
-    ) -> u8
-        requires idx <= n && n <= MAX_MOUNTS
-        terminates by n - idx
-    {
-        transition idx < n {
-            false -> MAP_OK,
-            true -> {
-                let e: MountEntry = src.entries[idx];
-                match e.guest_start <= PATH_POOL_CAP && e.guest_len <= PATH_POOL_CAP - e.guest_start {
-                    false -> MAP_ERR_INVALID_INPUT,
-                    true -> {
-                        let name: @[u8] = @src.pool[e.guest_start..e.guest_start + e.guest_len];
-                        let is_desc: bool = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
-                            && name[from_pref.length] == 47u8;
-                        match !is_desc {
-                            true -> copy_descendants(src, from_pref, to_pref, parent_access, reject_colon, dst, idx + 1u64, n),
-                            false -> {
-                                let suf_start: u64 = from_pref.length + 1u64;
-                                let suf: @[u8] = @name[suf_start..name.length];
-                                match to_pref.length > 511u64 || suf.length > 511u64 - to_pref.length {
-                                    true -> MAP_ERR_CAPACITY,
-                                    false -> {
-                                        mutable buf: [u8; 512];
-                                        copy_slice(@mutable buf, 0u64, to_pref, 0u64);
-                                        buf[to_pref.length] = 47u8;
-                                        copy_slice(@mutable buf, to_pref.length + 1u64, suf, 0u64);
-                                        let total_len: u64 = to_pref.length + 1u64 + suf.length;
-                                        let child_access: u8 = match parent_access == ACCESS_READ_ONLY {
-                                            true -> ACCESS_READ_ONLY,
-                                            false -> e.access
-                                        };
-                                        let st: u8 = mappings_insert(dst, @buf[0..total_len], e.backing_id, child_access, reject_colon);
-                                        match st != MAP_OK {
-                                            true -> st,
-                                            false -> copy_descendants(src, from_pref, to_pref, parent_access, reject_colon, dst, idx + 1u64, n)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let src_h: DirectoryMappingsHeader = mappings_header_of(src);
+    mutable staged: DirectoryMappings = mappings_empty();
+    mutable staged_h: DirectoryMappingsHeader = mappings_empty_header();
+    mutable scratch_path: [u8; 512];
+    let st: u8 = mappings_remount_slice(
+        @src_h,
+        @src.entries[..],
+        @src.pool[..],
+        from,
+        to,
+        access,
+        new_root_backing_id,
+        reject_colon,
+        @mutable staged_h,
+        @mutable staged.entries[..],
+        @mutable staged.pool[..],
+        @mutable scratch_path[..]
+    );
+    match st != MAP_OK {
+        true -> st,
+        false -> {
+            dst.count = staged_h.count;
+            dst.pool_used = staged_h.pool_used;
+            dst.entries = staged.entries;
+            dst.pool = staged.pool;
+            MAP_OK
         }
     }
 }
