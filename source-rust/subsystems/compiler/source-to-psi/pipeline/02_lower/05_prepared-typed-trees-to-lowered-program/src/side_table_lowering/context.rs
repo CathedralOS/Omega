@@ -229,6 +229,171 @@ enum CanonicalGenericArg {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+struct DataInstanceEntry {
+    owner: u32,
+    args_start: u32,
+    args_len: u32,
+    record: StructuralTypeId,
+}
+
+/// Flat CSR storage for materialized generic data instances.
+#[derive(Debug, Default)]
+struct DataInstanceTable {
+    entries: Vec<DataInstanceEntry>,
+    args: Vec<CanonicalGenericArg>,
+}
+
+impl DataInstanceTable {
+    fn push(
+        &mut self,
+        owner: u32,
+        args: impl IntoIterator<Item = CanonicalGenericArg>,
+        record: StructuralTypeId,
+    ) {
+        let start = u32::try_from(self.args.len()).expect("data instance arg pool overflow");
+        self.args.extend(args);
+        let len = u32::try_from(self.args.len() - start as usize)
+            .expect("data instance arg span overflow");
+        self.entries.push(DataInstanceEntry {
+            owner,
+            args_start: start,
+            args_len: len,
+            record,
+        });
+    }
+
+    fn entry_args(&self, entry: &DataInstanceEntry) -> &[CanonicalGenericArg] {
+        let start = entry.args_start as usize;
+        &self.args[start..start + entry.args_len as usize]
+    }
+
+    fn find_by_owner_args(
+        &self,
+        owner: u32,
+        args: &[CanonicalGenericArg],
+    ) -> Option<StructuralTypeId> {
+        self.entries
+            .iter()
+            .find(|entry| entry.owner == owner && self.entry_args(entry) == args)
+            .map(|entry| entry.record)
+    }
+
+    fn find_by_record(&self, record: StructuralTypeId) -> Option<(u32, &[CanonicalGenericArg])> {
+        self.entries
+            .iter()
+            .find(|entry| entry.record == record)
+            .map(|entry| (entry.owner, self.entry_args(entry)))
+    }
+
+    fn iter_owner_records(&self) -> impl Iterator<Item = (u32, StructuralTypeId)> + '_ {
+        self.entries.iter().map(|entry| (entry.owner, entry.record))
+    }
+}
+
+/// Flat CSR storage for nominal domain application index arguments.
+#[derive(Debug, Default)]
+struct NominalIndexTable {
+    spans: Vec<(u32, u32)>,
+    args: Vec<CanonicalGenericArg>,
+}
+
+impl NominalIndexTable {
+    fn push(&mut self, args: Vec<CanonicalGenericArg>) {
+        let start = u32::try_from(self.args.len()).expect("nominal index arg pool overflow");
+        let len = u32::try_from(args.len()).expect("nominal index arg span overflow");
+        self.args.extend(args);
+        self.spans.push((start, len));
+    }
+
+    fn get(&self, position: usize) -> &[CanonicalGenericArg] {
+        let (start, len) = self.spans[position];
+        let start = start as usize;
+        &self.args[start..start + len as usize]
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveLayoutFrame {
+    owner: u32,
+    args_start: u32,
+    args_len: u32,
+}
+
+/// Flat segmented stack of in-progress data layout materializations.
+#[derive(Debug, Default)]
+struct ActiveLayoutStack {
+    frames: Vec<ActiveLayoutFrame>,
+    args: Vec<CanonicalGenericArg>,
+}
+
+impl ActiveLayoutStack {
+    fn contains(&self, owner: u32, args: &[CanonicalGenericArg]) -> bool {
+        self.frames.iter().any(|frame| {
+            let start = frame.args_start as usize;
+            frame.owner == owner && &self.args[start..start + frame.args_len as usize] == args
+        })
+    }
+
+    fn push(&mut self, owner: u32, args: Vec<CanonicalGenericArg>) {
+        let start = u32::try_from(self.args.len()).expect("active layout arg pool overflow");
+        let len = u32::try_from(args.len()).expect("active layout arg span overflow");
+        self.args.extend(args);
+        self.frames.push(ActiveLayoutFrame {
+            owner,
+            args_start: start,
+            args_len: len,
+        });
+    }
+
+    fn pop_into(&mut self, table: &mut DataInstanceTable, record: Option<StructuralTypeId>) {
+        let frame = self.frames.pop().expect("active data layout");
+        let start = frame.args_start as usize;
+        if let Some(record_id) = record
+            && frame.args_len > 0
+        {
+            table.push(frame.owner, self.args.drain(start..), record_id);
+        } else {
+            self.args.truncate(start);
+        }
+    }
+}
+
+/// Flat segmented stack of enclosing specialization type arguments.
+#[derive(Debug, Default)]
+struct OuterSpecTypeArgsStack {
+    spans: Vec<(u32, u32)>,
+    values: Vec<u32>,
+}
+
+impl OuterSpecTypeArgsStack {
+    fn push(&mut self, spec_type_args: &[u32]) {
+        let start = u32::try_from(self.values.len()).expect("outer spec arg pool overflow");
+        let len = u32::try_from(spec_type_args.len()).expect("outer spec arg span overflow");
+        self.values.extend_from_slice(spec_type_args);
+        self.spans.push((start, len));
+    }
+
+    fn pop(&mut self) {
+        if let Some((start, _)) = self.spans.pop() {
+            self.values.truncate(start as usize);
+        }
+    }
+
+    fn pop_frame_span(&mut self) -> Option<(u32, u32)> {
+        self.spans.pop()
+    }
+
+    fn restore_frame_span(&mut self, span: (u32, u32)) {
+        self.spans.push(span);
+    }
+
+    fn slice(&self, span: (u32, u32)) -> &[u32] {
+        let start = span.0 as usize;
+        &self.values[start..start + span.1 as usize]
+    }
+}
+
 /// Shared lowering context spanning frozen syntax trees, Stage 02–04 side-tables,
 /// and Stage 05 dense declaration/specialization/type index maps.
 #[derive(Debug, Clone)]
@@ -308,7 +473,7 @@ pub(crate) struct SideTableContext<'a> {
     /// (for arrays, slices, strings, tuples, and generic data instances).
     type_to_record: Vec<Option<StructuralTypeId>>,
     /// Concrete applications, including substitutions that have no dedicated TypeId.
-    data_instances: Vec<(u32, Vec<CanonicalGenericArg>, StructuralTypeId)>,
+    data_instances: DataInstanceTable,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
@@ -316,7 +481,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
     pub(super) domain_items: Vec<(u32, String, ItemHandle)>,
     pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
-    nominal_indices: Vec<Vec<CanonicalGenericArg>>,
+    nominal_indices: NominalIndexTable,
     pub(super) boundary_method: Option<syntax_trees::item::StateSignatureHandle>,
     pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
     /// Deferred `size_of::<T>()` / `align_of::<T>()` layout observations emitted as
@@ -331,10 +496,10 @@ pub(crate) struct SideTableContext<'a> {
     /// Flat lookup from `Item::Const` name to `ItemHandle` (fallback when symbol_const_value is absent).
     const_items: Vec<(String, ItemHandle)>,
     /// Active data applications use the same keys as completed layouts.
-    active_layouts: Vec<(u32, Vec<CanonicalGenericArg>)>,
+    active_layouts: ActiveLayoutStack,
     /// Enclosing specialization type arguments for each active data materialization,
     /// so compound arguments like `Outer<@T>` resolve `T` in their lexical scope.
-    outer_spec_type_args: Vec<Vec<u32>>,
+    outer_spec_type_args: OuterSpecTypeArgsStack,
     expanding_aliases: Vec<u32>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
@@ -439,12 +604,12 @@ impl<'a> SideTableContext<'a> {
             symbol_to_item: vec![None; initial_symbol_capacity],
             symbol_to_conformance_member: vec![None; initial_symbol_capacity],
             type_to_record: vec![None; initial_type_capacity],
-            data_instances: Vec::new(),
+            data_instances: DataInstanceTable::default(),
             scalar_element_records: Vec::new(),
             shared_byte_view_record: None,
             domain_items: Vec::new(),
             nominal: Vec::new(),
-            nominal_indices: Vec::new(),
+            nominal_indices: NominalIndexTable::default(),
             boundary_method: None,
             scalar_applications: Vec::new(),
             layout_observations: Vec::new(),
@@ -453,8 +618,8 @@ impl<'a> SideTableContext<'a> {
             sources: None,
             views: Vec::new(),
             const_items: Vec::new(),
-            active_layouts: Vec::new(),
-            outer_spec_type_args: Vec::new(),
+            active_layouts: ActiveLayoutStack::default(),
+            outer_spec_type_args: OuterSpecTypeArgsStack::default(),
             expanding_aliases: Vec::new(),
             type_to_callable_signature: Vec::new(),
             next_field_id: 1,
@@ -2518,7 +2683,7 @@ impl<'a> SideTableContext<'a> {
         if let Some(position) = self.nominal.iter().enumerate().position(|(position, row)| {
             row.instance.declaration == declaration
                 && row.carrier == carrier
-                && self.nominal_indices[position] == arguments
+                && self.nominal_indices.get(position) == arguments.as_slice()
         }) {
             return Ok(Some(self.nominal[position].instance));
         }
@@ -4467,13 +4632,25 @@ impl<'a> SideTableContext<'a> {
                         {
                             return Ok(Some(ValueType::record(witness_id)));
                         }
-                        let outer_args = self.outer_spec_type_args.pop();
-                        let lowered = match outer_args.as_deref() {
-                            Some(enclosing) => self.lower_type(machine_id, arg_type, enclosing),
+                        const INLINE_OUTER_SPEC_ARGS: usize = 8;
+                        let saved_span = self.outer_spec_type_args.pop_frame_span();
+                        let lowered = match saved_span {
+                            Some(span) => {
+                                let len = span.1 as usize;
+                                if len <= INLINE_OUTER_SPEC_ARGS {
+                                    let mut inline = [0u32; INLINE_OUTER_SPEC_ARGS];
+                                    inline[..len]
+                                        .copy_from_slice(self.outer_spec_type_args.slice(span));
+                                    self.lower_type(machine_id, arg_type, &inline[..len])
+                                } else {
+                                    let enclosing = self.outer_spec_type_args.slice(span).to_vec();
+                                    self.lower_type(machine_id, arg_type, &enclosing)
+                                }
+                            }
                             None => self.lower_type(machine_id, arg_type, &[]),
                         };
-                        if let Some(enclosing) = outer_args {
-                            self.outer_spec_type_args.push(enclosing);
+                        if let Some(span) = saved_span {
+                            self.outer_spec_type_args.restore_frame_span(span);
                         }
                         return lowered;
                     }
@@ -5529,18 +5706,25 @@ impl<'a> SideTableContext<'a> {
         source: StructuralTypeId,
         destination: StructuralTypeId,
     ) -> bool {
-        if self.data_instances.iter().any(|(owner, _, record)| {
-            *record == destination && self.record_for_symbol(*owner) == Some(source)
-        }) {
+        if self
+            .data_instances
+            .iter_owner_records()
+            .any(|(owner, record)| {
+                record == destination && self.record_for_symbol(owner) == Some(source)
+            })
+        {
             return true;
         }
         self.layout_storage_records.iter().any(|row| {
             row.record_id == destination
                 && (row.schema_record_id == source
-                    || self.data_instances.iter().any(|(owner, _, record)| {
-                        *record == row.schema_record_id
-                            && self.record_for_symbol(*owner) == Some(source)
-                    }))
+                    || self
+                        .data_instances
+                        .iter_owner_records()
+                        .any(|(owner, record)| {
+                            record == row.schema_record_id
+                                && self.record_for_symbol(owner) == Some(source)
+                        }))
         })
     }
 
@@ -5549,13 +5733,14 @@ impl<'a> SideTableContext<'a> {
         actual: StructuralTypeId,
         expected: StructuralTypeId,
     ) -> bool {
-        let instance = |id| {
-            self.data_instances
-                .iter()
-                .find(|(_, _, record)| *record == id)
-        };
-        matches!((instance(actual), instance(expected)),
-            (Some((left, arguments, _)), Some((right, parameters, _))) if left == right && arguments != parameters)
+        matches!(
+            (
+                self.data_instances.find_by_record(actual),
+                self.data_instances.find_by_record(expected),
+            ),
+            (Some((left, arguments)), Some((right, parameters)))
+                if left == right && arguments != parameters
+        )
     }
 
     pub(super) fn materialize_data_record(
@@ -5583,10 +5768,9 @@ impl<'a> SideTableContext<'a> {
             }
         }
         if !canonical_args.is_empty()
-            && let Some(&(_, _, id)) = self
+            && let Some(id) = self
                 .data_instances
-                .iter()
-                .find(|(owner, args, _)| *owner == owner_symbol && *args == canonical_args)
+                .find_by_owner_args(owner_symbol, &canonical_args)
         {
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, id);
@@ -5595,11 +5779,7 @@ impl<'a> SideTableContext<'a> {
         }
         // A field of T can use the same wrapper with an unrelated argument.
         // Only a return to the same unfinished layout closes a cycle.
-        if self
-            .active_layouts
-            .iter()
-            .any(|(owner, args)| *owner == owner_symbol && *args == canonical_args)
-        {
+        if self.active_layouts.contains(owner_symbol, &canonical_args) {
             let reason = if canonical_args.is_empty() {
                 "recursive data declaration cannot be lowered to RecordType"
             } else {
@@ -5611,8 +5791,8 @@ impl<'a> SideTableContext<'a> {
                 Unserved::Type(reason),
             ));
         }
-        self.active_layouts.push((owner_symbol, canonical_args));
-        self.outer_spec_type_args.push(spec_type_args.to_vec());
+        self.active_layouts.push(owner_symbol, canonical_args);
+        self.outer_spec_type_args.push(spec_type_args);
         let result: Checked<_> = (|| {
             let record_id = self.declare_data_record(
                 machine_id,
@@ -5662,13 +5842,17 @@ impl<'a> SideTableContext<'a> {
             Ok(record_id)
         })();
         self.outer_spec_type_args.pop();
-        let (_, canonical_args) = self.active_layouts.pop().expect("active data layout");
-        let record_id = result?;
-        if !canonical_args.is_empty() {
-            self.data_instances
-                .push((owner_symbol, canonical_args, record_id));
+        match result {
+            Ok(record_id) => {
+                self.active_layouts
+                    .pop_into(&mut self.data_instances, Some(record_id));
+                Ok(record_id)
+            }
+            Err(error) => {
+                self.active_layouts.pop_into(&mut self.data_instances, None);
+                Err(error)
+            }
         }
-        Ok(record_id)
     }
 
     pub(crate) fn materialize_trait_record(
@@ -6359,8 +6543,111 @@ fn literal_specialization_requires_the_declared_owner() {
     context.bind_symbol_record(2, unrelated);
     context
         .data_instances
-        .push((1, vec![CanonicalGenericArg::Raw(42)], application));
+        .push(1, [CanonicalGenericArg::Raw(42)], application);
     assert!(context.specializes_literal(source, application));
     assert!(!context.specializes_literal(unrelated, application));
     assert!(!context.specializes_literal(application, source));
+}
+
+#[test]
+fn flat_context_pools_preserve_spans_and_nested_scopes() {
+    let mut instances = DataInstanceTable::default();
+    let rec_a = StructuralTypeId::new(10).unwrap();
+    let rec_b = StructuralTypeId::new(11).unwrap();
+    let rec_c = StructuralTypeId::new(12).unwrap();
+
+    let mut active = ActiveLayoutStack::default();
+    active.push(
+        1,
+        vec![
+            CanonicalGenericArg::Raw(5),
+            CanonicalGenericArg::ConstU64(8),
+        ],
+    );
+    assert!(active.contains(
+        1,
+        &[
+            CanonicalGenericArg::Raw(5),
+            CanonicalGenericArg::ConstU64(8)
+        ]
+    ));
+    assert!(!active.contains(1, &[CanonicalGenericArg::Raw(5)]));
+
+    // Nested push followed by error rollback truncates without recording.
+    active.push(2, vec![CanonicalGenericArg::Raw(9)]);
+    assert!(active.contains(2, &[CanonicalGenericArg::Raw(9)]));
+    active.pop_into(&mut instances, None);
+    assert!(!active.contains(2, &[CanonicalGenericArg::Raw(9)]));
+    assert_eq!(instances.find_by_record(rec_b), None);
+
+    // Successful pop transfers args directly into DataInstanceTable.
+    active.pop_into(&mut instances, Some(rec_a));
+    assert!(active.frames.is_empty());
+    assert!(active.args.is_empty());
+    assert_eq!(
+        instances.find_by_owner_args(
+            1,
+            &[
+                CanonicalGenericArg::Raw(5),
+                CanonicalGenericArg::ConstU64(8)
+            ]
+        ),
+        Some(rec_a)
+    );
+    assert_eq!(
+        instances.find_by_record(rec_a),
+        Some((
+            1,
+            &[
+                CanonicalGenericArg::Raw(5),
+                CanonicalGenericArg::ConstU64(8)
+            ][..]
+        ))
+    );
+
+    // Empty active layout does not record into DataInstanceTable.
+    active.push(3, Vec::new());
+    active.pop_into(&mut instances, Some(rec_c));
+    assert_eq!(instances.find_by_record(rec_c), None);
+
+    // NominalIndexTable preserves distinct spans.
+    let mut nominal = NominalIndexTable::default();
+    nominal.push(vec![CanonicalGenericArg::Raw(1)]);
+    nominal.push(vec![
+        CanonicalGenericArg::Raw(2),
+        CanonicalGenericArg::ConstU64(3),
+    ]);
+    assert_eq!(nominal.get(0), &[CanonicalGenericArg::Raw(1)]);
+    assert_eq!(
+        nominal.get(1),
+        &[
+            CanonicalGenericArg::Raw(2),
+            CanonicalGenericArg::ConstU64(3)
+        ]
+    );
+
+    // OuterSpecTypeArgsStack preserves masked frame slices across nested pushes/pops.
+    let mut outer = OuterSpecTypeArgsStack::default();
+    outer.push(&[10, 20]);
+    outer.push(&[30, 40, 50]);
+    let saved = outer.pop_frame_span().unwrap();
+    assert_eq!(outer.slice(saved), &[30, 40, 50]);
+    // Nested push/pop while `saved` is masked must leave `saved` intact.
+    outer.push(&[60, 70, 80, 90, 100, 110, 120, 130, 140]);
+    let inner = outer.pop_frame_span().unwrap();
+    assert_eq!(
+        outer.slice(inner),
+        &[60, 70, 80, 90, 100, 110, 120, 130, 140]
+    );
+    outer.restore_frame_span(inner);
+    outer.pop();
+    assert_eq!(outer.slice(saved), &[30, 40, 50]);
+    outer.restore_frame_span(saved);
+    outer.pop();
+    let base = outer.pop_frame_span().unwrap();
+    assert_eq!(outer.slice(base), &[10, 20]);
+    outer.restore_frame_span(base);
+    outer.pop();
+    assert!(outer.spans.is_empty());
+    assert!(outer.values.is_empty());
 }
