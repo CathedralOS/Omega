@@ -80,6 +80,24 @@ public machine prepare_change_decisions(
     |trs|::prepare_change_decisions(rows, count, resume, byte_limit)
 }
 
+public machine prepare_change_decisions_in_slice(
+    rows: @[|trs|::TargetReviewRow],
+    count: u64,
+    resume: bool,
+    byte_limit: u64
+) -> |trs|::DecisionsOutcome {
+    |trs|::prepare_change_decisions_in_slice(rows, count, resume, byte_limit)
+}
+
+public machine budget_source_diff_document_in_slice(
+    header_bytes: u64,
+    rows: @[|trs|::SourceDiffPatchRow],
+    count: u64,
+    byte_limit: u64
+) -> |trs|::SourceDiffBudgetOutcome {
+    |trs|::budget_source_diff_document_in_slice(header_bytes, rows, count, byte_limit)
+}
+
 public machine plan_old_source_recovery(
     input: |trs|::OldSourceRecoveryInput
 ) -> |trs|::OldSourceRecoveryResult {

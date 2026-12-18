@@ -81,8 +81,8 @@ machine select_u64(
     }
 }
 
-machine prepare_decisions_loop(
-    rows: @[TargetReviewRow; 8],
+machine prepare_decisions_slice_loop(
+    rows: @[TargetReviewRow],
     count: u64,
     idx: u64,
     resume: bool,
@@ -92,14 +92,14 @@ machine prepare_decisions_loop(
     resolutions: u64,
     reads: u64
 ) -> DecisionsOutcome
-    requires count <= 8u64
+    requires count <= rows.length
     requires idx <= count
     requires total_bytes <= byte_limit
     requires resolutions <= idx
     requires reads <= idx
     terminates by count - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> DecisionsOutcome {
                 status: STATUS_OK,
                 blocked: blocked,
@@ -158,7 +158,7 @@ machine prepare_decisions_loop(
                                                 true -> resolutions,
                                                 false -> resolutions + 1u64
                                             };
-                                            prepare_decisions_loop(
+                                            prepare_decisions_slice_loop(
                                                 rows,
                                                 count,
                                                 idx + 1u64,
@@ -182,13 +182,13 @@ machine prepare_decisions_loop(
 }
 
 // Mirrors `change_decisions.rs::prepare`.
-public machine prepare_change_decisions(
-    rows: @[TargetReviewRow; 8],
+public machine prepare_change_decisions_in_slice(
+    rows: @[TargetReviewRow],
     count: u64,
     resume: bool,
     byte_limit: u64
 ) -> DecisionsOutcome {
-    transition (count > 8u64) {
+    transition (count > rows.length) {
         true -> DecisionsOutcome {
                 status: ERR_INVALID_INPUT,
                 blocked: false,
@@ -196,12 +196,21 @@ public machine prepare_change_decisions(
                 resolutions_count: 0u64,
                 reads_count: 0u64
             },
-        false -> prepare_decisions_loop(rows, count, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64)
+        false -> prepare_decisions_slice_loop(rows, count, 0u64, resume, byte_limit, 0u64, false, 0u64, 0u64)
     }
 }
 
-machine source_diff_budget_loop(
-    rows: @[SourceDiffPatchRow; 8],
+public machine prepare_change_decisions(
+    rows: @[TargetReviewRow; 8],
+    count: u64,
+    resume: bool,
+    byte_limit: u64
+) -> DecisionsOutcome {
+    prepare_change_decisions_in_slice(@rows[..], count, resume, byte_limit)
+}
+
+machine source_diff_budget_slice_loop(
+    rows: @[SourceDiffPatchRow],
     count: u64,
     idx: u64,
     byte_limit: u64,
@@ -209,13 +218,13 @@ machine source_diff_budget_loop(
     appended: u64,
     fallbacks: u64
 ) -> SourceDiffBudgetOutcome
-    requires count <= 8u64
+    requires count <= rows.length
     requires idx <= count
     requires appended <= idx
     requires fallbacks <= idx
     terminates by count - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> SourceDiffBudgetOutcome {
                 status: STATUS_OK,
                 document_bytes: doc_bytes,
@@ -225,13 +234,13 @@ machine source_diff_budget_loop(
         false -> {
             let row: SourceDiffPatchRow = rows[idx];
             transition (row.patch_ok && doc_bytes <= byte_limit && row.patch_bytes <= byte_limit - doc_bytes) {
-                true -> source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
+                true -> source_diff_budget_slice_loop(rows, count, idx + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
                 false -> {
                     let next_doc: u64 = match (doc_bytes <= byte_limit && row.fallback_bytes <= byte_limit - doc_bytes) {
                         true -> doc_bytes + row.fallback_bytes,
                         false -> doc_bytes
                     };
-                    source_diff_budget_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, fallbacks + 1u64)
+                    source_diff_budget_slice_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, fallbacks + 1u64)
                 }
             }
         }
@@ -239,21 +248,30 @@ machine source_diff_budget_loop(
 }
 
 // Mirrors `source_review.rs::prepare` bounded `source-diff.txt` assembly.
-public machine budget_source_diff_document(
+public machine budget_source_diff_document_in_slice(
     header_bytes: u64,
-    rows: @[SourceDiffPatchRow; 8],
+    rows: @[SourceDiffPatchRow],
     count: u64,
     byte_limit: u64
 ) -> SourceDiffBudgetOutcome {
-    transition (count > 8u64) {
+    transition (count > rows.length) {
         true -> SourceDiffBudgetOutcome {
                 status: ERR_INVALID_INPUT,
                 document_bytes: header_bytes,
                 appended_patches: 0u64,
                 fallback_count: 0u64
             },
-        false -> source_diff_budget_loop(rows, count, 0u64, byte_limit, header_bytes, 0u64, 0u64)
+        false -> source_diff_budget_slice_loop(rows, count, 0u64, byte_limit, header_bytes, 0u64, 0u64)
     }
+}
+
+public machine budget_source_diff_document(
+    header_bytes: u64,
+    rows: @[SourceDiffPatchRow; 8],
+    count: u64,
+    byte_limit: u64
+) -> SourceDiffBudgetOutcome {
+    budget_source_diff_document_in_slice(header_bytes, @rows[..], count, byte_limit)
 }
 
 // Mirrors `old_sources.rs::recover` baseline custody routing and post-check.

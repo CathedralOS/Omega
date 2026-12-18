@@ -829,3 +829,78 @@ public machine test_unified_review_and_state_entrypoints()
     assert_eq_u64(|entry|::plan_old_source_recovery(ok_rec).status, |trs|::STATUS_OK);
     assert_eq_bool(|entry|::plan_old_source_recovery(bad_rec).status != |trs|::STATUS_OK, true);
 }
+
+machine fill_review_rows_40_loop(
+    rows: @mutable [|trs|::TargetReviewRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            rows[idx] = |trs|::TargetReviewRow {
+                rendered_bytes: 100u64,
+                disk_present: true,
+                disk_bytes: 80u64,
+                recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+            };
+            fill_review_rows_40_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+machine fill_diff_rows_40_loop(
+    rows: @mutable [|trs|::SourceDiffPatchRow],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> {},
+        false -> {
+            rows[idx] = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
+            fill_diff_rows_40_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    // 40 targets (5x legacy 8-row cap): fresh prepare sums 40 * 100 = 4000 bytes
+    mutable rrows: [|trs|::TargetReviewRow; 40];
+    fill_review_rows_40_loop(@mutable rrows[..], 40u64, 0u64);
+    let ok_dec: |trs|::DecisionsOutcome = |entry|::prepare_change_decisions_in_slice(@rrows[..], 40u64, false, 8192u64);
+    assert_eq_u64(ok_dec.status, |trs|::STATUS_OK);
+    assert_eq_bool(ok_dec.blocked, false);
+    assert_eq_u64(ok_dec.total_bytes, 4000u64);
+    assert_eq_u64(ok_dec.resolutions_count, 40u64);
+    assert_eq_u64(ok_dec.reads_count, 40u64);
+
+    // Budget exceeded at target 39 fails closed
+    let cap_dec: |trs|::DecisionsOutcome = |entry|::prepare_change_decisions_in_slice(@rrows[..], 40u64, false, 3950u64);
+    assert_eq_u64(cap_dec.status, |trs|::ERR_BYTE_LIMIT_EXCEEDED);
+    assert_eq_u64(cap_dec.reads_count, 39u64);
+
+    // Count exceeding slice length fails closed with ERR_INVALID_INPUT
+    assert_eq_u64(|entry|::prepare_change_decisions_in_slice(@rrows[..], 41u64, false, 8192u64).status, |trs|::ERR_INVALID_INPUT);
+
+    // 40 patch rows (5x legacy 8-row cap) with byte limit 5000 (header 1000):
+    // first 20 patches fit (20 * 200 = 4000 -> total 5000), remaining 20 fall back (0 bytes left -> 5000)
+    mutable drows: [|trs|::SourceDiffPatchRow; 40];
+    fill_diff_rows_40_loop(@mutable drows[..], 40u64, 0u64);
+    let diff_res: |trs|::SourceDiffBudgetOutcome = |entry|::budget_source_diff_document_in_slice(1000u64, @drows[..], 40u64, 5000u64);
+    assert_eq_u64(diff_res.status, |trs|::STATUS_OK);
+    assert_eq_u64(diff_res.document_bytes, 5000u64);
+    assert_eq_u64(diff_res.appended_patches, 20u64);
+    assert_eq_u64(diff_res.fallback_count, 20u64);
+
+    // Count exceeding slice length fails closed
+    assert_eq_u64(|entry|::budget_source_diff_document_in_slice(1000u64, @drows[..], 41u64, 5000u64).status, |trs|::ERR_INVALID_INPUT);
+}
