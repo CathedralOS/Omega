@@ -138,6 +138,38 @@ impl DenseOrdinalSet {
     }
 }
 
+fn collect_helper_boundary_ids(
+    boundaries: &[terminal_psi::BoundaryMachineDeclaration],
+) -> Vec<BoundaryMachineId> {
+    let mut ids = Vec::new();
+    for boundary in boundaries {
+        if boundary
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.execution.static_interrupt_operation())
+            .is_some_and(|kind| kind != StaticInterruptOperation::Install)
+        {
+            ids.push(boundary.id);
+        }
+    }
+    if ids.len() > 1 {
+        if !ids.is_sorted() {
+            ids.sort_unstable();
+        }
+        ids.dedup();
+    }
+    ids
+}
+
+#[inline]
+fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
+    if ids.len() <= 8 {
+        ids.contains(&target)
+    } else {
+        ids.binary_search(&target).is_ok()
+    }
+}
+
 fn require_helper_associations(
     reached: &[OperationSite],
     input: &AdmissionSource<'_>,
@@ -175,20 +207,12 @@ fn require_helper_associations(
             },
         )?
     };
-    let has_helper_boundary = !reached.is_empty()
-        && input
-            .module()
-            .interfaces
-            .boundary_machines
-            .iter()
-            .any(|boundary| {
-                boundary
-                    .declaration
-                    .as_ref()
-                    .and_then(|declaration| declaration.execution.static_interrupt_operation())
-                    .is_some_and(|kind| kind != StaticInterruptOperation::Install)
-            });
-    if !has_helper_boundary {
+    if reached.is_empty() {
+        return Ok(uses);
+    }
+    let helper_boundaries =
+        collect_helper_boundary_ids(&input.module().interfaces.boundary_machines);
+    if helper_boundaries.is_empty() {
         return Ok(uses);
     }
     let mut covered: Vec<_> = uses
@@ -201,32 +225,42 @@ fn require_helper_associations(
         }
         covered.dedup();
     }
-    for (machine, operation) in input
-        .module()
-        .machines
-        .iter()
-        .flat_map(|machine| {
-            machine
-                .operations()
-                .map(move |operation| (machine.id, operation))
-        })
-        .filter(|(machine, operation)| reached.binary_search(&(*machine, operation.id)).is_ok())
-    {
-        let OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+    let module = input.module();
+    for machine in &module.machines {
+        let start = reached.partition_point(|(machine_id, _)| *machine_id < machine.id);
+        if start == reached.len() || reached[start].0 != machine.id {
             continue;
-        };
-        let kind = input
-            .module()
-            .boundary_machine(boundary)
-            .and_then(|boundary| boundary.declaration.as_ref())
-            .and_then(|declaration| declaration.execution.static_interrupt_operation());
-        if kind.is_some_and(|kind| kind != StaticInterruptOperation::Install)
-            && covered.binary_search(&(machine, operation.id)).is_err()
-        {
-            return Err(vec![Diagnostic::error(format!(
-                "installed interrupt arrival: helper {:?} has no exact registered arrival association",
-                operation.id
-            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
+        }
+        let mut end = start + 1;
+        while end < reached.len() && reached[end].0 == machine.id {
+            end += 1;
+        }
+        let machine_reached = &reached[start..end];
+        for operation in machine.operations() {
+            let OperationKind::BoundaryCall { boundary, .. } = operation.kind else {
+                continue;
+            };
+            if !contains_sorted_boundary_id(&helper_boundaries, boundary) {
+                continue;
+            }
+            if machine_reached
+                .binary_search_by_key(&operation.id, |(_, op)| *op)
+                .is_err()
+            {
+                continue;
+            }
+            let kind = module
+                .boundary_machine(boundary)
+                .and_then(|boundary| boundary.declaration.as_ref())
+                .and_then(|declaration| declaration.execution.static_interrupt_operation());
+            if kind.is_some_and(|kind| kind != StaticInterruptOperation::Install)
+                && covered.binary_search(&(machine.id, operation.id)).is_err()
+            {
+                return Err(vec![Diagnostic::error(format!(
+                    "installed interrupt arrival: helper {:?} has no exact registered arrival association",
+                    operation.id
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
+            }
         }
     }
     Ok(uses)
@@ -501,6 +535,166 @@ pub(crate) fn admit(
     ))
 }
 
+enum SortedUniqueIndex<'a, K, T> {
+    Direct(&'a [T]),
+    Owned(Vec<(K, &'a T)>),
+}
+
+impl<'a, K: Ord + Copy, T> SortedUniqueIndex<'a, K, T> {
+    fn build(
+        items: &'a [T],
+        key: impl Fn(&T) -> K,
+        duplicate_error: &'static str,
+    ) -> Result<Self, &'static str> {
+        let mut strictly_sorted = true;
+        for window in items.windows(2) {
+            if key(&window[0]) >= key(&window[1]) {
+                strictly_sorted = false;
+                break;
+            }
+        }
+        if strictly_sorted {
+            return Ok(Self::Direct(items));
+        }
+        let mut owned: Vec<(K, &'a T)> = items.iter().map(|item| (key(item), item)).collect();
+        owned.sort_unstable_by_key(|(item_key, _)| *item_key);
+        if owned.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(duplicate_error);
+        }
+        Ok(Self::Owned(owned))
+    }
+
+    fn get(&self, target: K, key: impl Fn(&T) -> K) -> Option<&'a T> {
+        match self {
+            Self::Direct(items) => items
+                .binary_search_by_key(&target, key)
+                .ok()
+                .map(|position| &items[position]),
+            Self::Owned(items) => items
+                .binary_search_by_key(&target, |(item_key, _)| *item_key)
+                .ok()
+                .map(|position| items[position].1),
+        }
+    }
+}
+
+enum SortedHelperIndex<'a> {
+    Direct(&'a [crate::AdmittedInstalledInterruptHelper]),
+    Owned(Vec<(OperationSite, StaticInterruptOperation)>),
+}
+
+impl<'a> SortedHelperIndex<'a> {
+    fn build(items: &'a [crate::AdmittedInstalledInterruptHelper]) -> Result<Self, &'static str> {
+        let mut strictly_sorted = true;
+        for window in items.windows(2) {
+            let left = (window[0].machine(), window[0].operation());
+            let right = (window[1].machine(), window[1].operation());
+            if left >= right {
+                strictly_sorted = false;
+                break;
+            }
+        }
+        if strictly_sorted {
+            return Ok(Self::Direct(items));
+        }
+        let mut owned: Vec<(OperationSite, StaticInterruptOperation)> = items
+            .iter()
+            .map(|helper| ((helper.machine(), helper.operation()), helper.kind()))
+            .collect();
+        owned.sort_unstable();
+        if owned
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
+        {
+            return Err("arrival helper has conflicting operation kinds");
+        }
+        owned.dedup();
+        Ok(Self::Owned(owned))
+    }
+
+    fn get(&self, target: OperationSite) -> Option<StaticInterruptOperation> {
+        match self {
+            Self::Direct(items) => items
+                .binary_search_by_key(&target, |helper| (helper.machine(), helper.operation()))
+                .ok()
+                .map(|position| items[position].kind()),
+            Self::Owned(items) => items
+                .binary_search_by_key(&target, |(site, _)| *site)
+                .ok()
+                .map(|position| items[position].1),
+        }
+    }
+}
+
+fn collect_static_interrupt_boundaries<T>(
+    items: &[T],
+    id_of: impl Fn(&T) -> BoundaryMachineId,
+    kind_of: impl Fn(&T) -> Option<StaticInterruptOperation>,
+) -> Result<Vec<(BoundaryMachineId, StaticInterruptOperation)>, &'static str> {
+    let mut strictly_sorted = true;
+    let mut interrupt_count = 0usize;
+    let mut previous: Option<BoundaryMachineId> = None;
+    for item in items {
+        let id = id_of(item);
+        if let Some(prev) = previous
+            && prev >= id
+        {
+            strictly_sorted = false;
+        }
+        previous = Some(id);
+        if kind_of(item).is_some() {
+            interrupt_count += 1;
+        }
+    }
+    if strictly_sorted {
+        if interrupt_count == 0 {
+            return Ok(Vec::new());
+        }
+        let mut interrupt_boundaries = Vec::with_capacity(interrupt_count);
+        for item in items {
+            if let Some(kind) = kind_of(item) {
+                interrupt_boundaries.push((id_of(item), kind));
+            }
+        }
+        return Ok(interrupt_boundaries);
+    }
+    let mut entries: Vec<(BoundaryMachineId, Option<StaticInterruptOperation>)> = items
+        .iter()
+        .map(|item| (id_of(item), kind_of(item)))
+        .collect();
+    entries.sort_unstable_by_key(|(id, _)| *id);
+    if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("boundary declaration is duplicated");
+    }
+    if interrupt_count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut interrupt_boundaries = Vec::with_capacity(interrupt_count);
+    for (id, kind) in entries {
+        if let Some(kind) = kind {
+            interrupt_boundaries.push((id, kind));
+        }
+    }
+    Ok(interrupt_boundaries)
+}
+
+#[inline]
+fn lookup_static_interrupt_boundary(
+    interrupt_boundaries: &[(BoundaryMachineId, StaticInterruptOperation)],
+    target: BoundaryMachineId,
+) -> Option<StaticInterruptOperation> {
+    if interrupt_boundaries.len() <= 8 {
+        interrupt_boundaries
+            .iter()
+            .find_map(|&(id, kind)| (id == target).then_some(kind))
+    } else {
+        interrupt_boundaries
+            .binary_search_by_key(&target, |(id, _)| *id)
+            .ok()
+            .map(|position| interrupt_boundaries[position].1)
+    }
+}
+
 pub(crate) fn settle<'execution>(
     input: &AdmissionSource<'_>,
     cohort: &AdmittedInstalledInterruptCohort,
@@ -521,62 +715,25 @@ pub(crate) fn settle<'execution>(
     if cohort.psi() != input.plan().psi {
         return Err(fail("cohort belongs to another Terminal program"));
     }
-    let mut scopes = cohort
-        .scopes()
-        .iter()
-        .map(|scope| ((scope.machine(), scope.operation()), scope))
-        .collect::<Vec<_>>();
-    if scopes.len() > 1 {
-        if !scopes.is_sorted_by_key(|(operation, _)| *operation) {
-            scopes.sort_unstable_by_key(|(operation, _)| *operation);
-        }
-        if scopes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(fail("installation operation has duplicate scopes"));
-        }
-    }
-    let mut helpers = cohort
-        .helpers()
-        .iter()
-        .map(|helper| ((helper.machine(), helper.operation()), helper.kind()))
-        .collect::<Vec<_>>();
-    if helpers.len() > 1 {
-        if !helpers.is_sorted() {
-            helpers.sort_unstable();
-        }
-        if helpers
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
-        {
-            return Err(fail("arrival helper has conflicting operation kinds"));
-        }
-        helpers.dedup();
-    }
-    let mut has_static_interrupt_boundary = false;
-    let mut boundaries = input
-        .plan()
-        .boundary_machines
-        .iter()
-        .map(|boundary| {
-            if boundary
+    let scopes = SortedUniqueIndex::build(
+        cohort.scopes(),
+        |scope| (scope.machine(), scope.operation()),
+        "installation operation has duplicate scopes",
+    )
+    .map_err(fail)?;
+    let helpers = SortedHelperIndex::build(cohort.helpers()).map_err(fail)?;
+    let interrupt_boundaries = collect_static_interrupt_boundaries(
+        &input.plan().boundary_machines,
+        |boundary| boundary.id,
+        |boundary| {
+            boundary
                 .declaration
                 .as_ref()
                 .and_then(|declaration| declaration.execution.static_interrupt_operation())
-                .is_some()
-            {
-                has_static_interrupt_boundary = true;
-            }
-            (boundary.id, boundary)
-        })
-        .collect::<Vec<_>>();
-    if boundaries.len() > 1 {
-        if !boundaries.is_sorted_by_key(|(boundary, _)| *boundary) {
-            boundaries.sort_unstable_by_key(|(boundary, _)| *boundary);
-        }
-        if boundaries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(fail("boundary declaration is duplicated"));
-        }
-    }
-    if !has_static_interrupt_boundary {
+        },
+    )
+    .map_err(fail)?;
+    if interrupt_boundaries.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
     let mut executions: Vec<(BoundaryMachineId, StaticInterruptOperation)> = Vec::new();
@@ -593,31 +750,25 @@ pub(crate) fn settle<'execution>(
         else {
             continue;
         };
-        let declaration = boundaries
-            .binary_search_by_key(boundary, |(id, _)| *id)
-            .ok()
-            .and_then(|position| boundaries[position].1.declaration.as_ref());
-        let Some(kind) =
-            declaration.and_then(|declaration| declaration.execution.static_interrupt_operation())
-        else {
+        let Some(kind) = lookup_static_interrupt_boundary(&interrupt_boundaries, *boundary) else {
             continue;
         };
         match kind {
             StaticInterruptOperation::Install => {
                 let scope = scopes
-                    .binary_search_by_key(&(machine, *psi_operation), |(operation, _)| *operation)
-                    .ok()
-                    .map(|position| scopes[position].1)
+                    .get((machine, *psi_operation), |scope| {
+                        (scope.machine(), scope.operation())
+                    })
                     .ok_or_else(|| fail("reached installation has no exact admitted scope"))?;
                 if scope.boundary() != *boundary {
                     return Err(fail("installation changed its admitted boundary"));
                 }
             }
             _ => {
-                let position = helpers
-                    .binary_search_by_key(&(machine, *psi_operation), |(operation, _)| *operation)
-                    .map_err(|_| fail("reached helper has no admitted arrival association"))?;
-                if helpers[position].1 != kind {
+                let admitted_kind = helpers
+                    .get((machine, *psi_operation))
+                    .ok_or_else(|| fail("reached helper has no admitted arrival association"))?;
+                if admitted_kind != kind {
                     return Err(fail("helper changed its admitted kind"));
                 }
             }
@@ -692,5 +843,63 @@ mod tests {
             assert!(set.contains(300 + step * 7));
         }
         assert!(!set.contains(9999));
+    }
+
+    #[test]
+    fn sorted_unique_index_handles_direct_owned_and_duplicates() {
+        let sorted = [(1u32, "a"), (3u32, "b"), (7u32, "c")];
+        let direct = SortedUniqueIndex::build(&sorted, |row| row.0, "dup").unwrap();
+        assert!(matches!(direct, SortedUniqueIndex::Direct(_)));
+        assert_eq!(direct.get(3, |row| row.0).map(|row| row.1), Some("b"));
+        assert_eq!(direct.get(4, |row| row.0), None);
+
+        let unsorted = [(7u32, "c"), (1u32, "a"), (3u32, "b")];
+        let owned = SortedUniqueIndex::build(&unsorted, |row| row.0, "dup").unwrap();
+        assert!(matches!(owned, SortedUniqueIndex::Owned(_)));
+        assert_eq!(owned.get(1, |row| row.0).map(|row| row.1), Some("a"));
+        assert_eq!(owned.get(7, |row| row.0).map(|row| row.1), Some("c"));
+
+        let duplicated = [(2u32, "x"), (5u32, "y"), (2u32, "z")];
+        assert_eq!(
+            SortedUniqueIndex::build(&duplicated, |row| row.0, "dup").err(),
+            Some("dup")
+        );
+    }
+
+    #[test]
+    fn collect_static_interrupt_boundaries_handles_sorted_unsorted_and_duplicates() {
+        let bid = |value: u64| BoundaryMachineId::new(value).unwrap();
+        let sorted_none = [(bid(1), None), (bid(2), None), (bid(5), None)];
+        assert!(
+            collect_static_interrupt_boundaries(&sorted_none, |row| row.0, |row| row.1)
+                .unwrap()
+                .is_empty()
+        );
+
+        let unsorted_mixed = [
+            (bid(20), Some(StaticInterruptOperation::ArrivalFrame)),
+            (bid(5), None),
+            (bid(10), Some(StaticInterruptOperation::Install)),
+        ];
+        let collected =
+            collect_static_interrupt_boundaries(&unsorted_mixed, |row| row.0, |row| row.1).unwrap();
+        assert_eq!(
+            collected,
+            vec![
+                (bid(10), StaticInterruptOperation::Install),
+                (bid(20), StaticInterruptOperation::ArrivalFrame),
+            ]
+        );
+        assert_eq!(
+            lookup_static_interrupt_boundary(&collected, bid(10)),
+            Some(StaticInterruptOperation::Install)
+        );
+        assert_eq!(lookup_static_interrupt_boundary(&collected, bid(5)), None);
+
+        let duplicated_none = [(bid(3), None), (bid(1), None), (bid(3), None)];
+        assert_eq!(
+            collect_static_interrupt_boundaries(&duplicated_none, |row| row.0, |row| row.1).err(),
+            Some("boundary declaration is duplicated")
+        );
     }
 }

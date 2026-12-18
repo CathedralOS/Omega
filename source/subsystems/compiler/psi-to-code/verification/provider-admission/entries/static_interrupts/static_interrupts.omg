@@ -2754,3 +2754,1729 @@ public machine compute_pre_install_reachability_csr(
         }
     }
 }
+
+// =========================================================================
+// Unbounded O(n log n) flat-slice static interrupt verification & CSR BFS
+// Lifts all fixed MAX_* / CFG_MAX_* ceilings with zero-scratch sorted fast
+// paths, compact key-index heapsorts, and caller-supplied slices.
+// =========================================================================
+
+public data SiKeyIndex [copy] {
+    key: u64;
+    row_index: u64;
+}
+
+public data SiSiteIndex [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    row_index: u64;
+}
+
+public data UnboundedSettleSummary [copy] {
+    status: u64;
+    settlement_count: u64;
+    fast_path_skipped_ops: bool;
+}
+
+machine si_site_lt(
+    a_m: u64,
+    a_op: u64,
+    b_m: u64,
+    b_op: u64
+) -> bool {
+    a_m < b_m || (a_m == b_m && a_op < b_op)
+}
+
+machine si_bounds_strictly_sorted(
+    arr: @[BoundaryDecl],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i - 1].boundary_id >= arr[i].boundary_id {
+                true -> false,
+                _ -> si_bounds_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine si_scopes_strictly_sorted(
+    arr: @[AdmittedScopeRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && !si_site_lt(arr[i - 1].machine_id, arr[i - 1].operation_id, arr[i].machine_id, arr[i].operation_id) {
+                true -> false,
+                _ -> si_scopes_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine si_helpers_strictly_sorted_sites(
+    arr: @[AdmittedHelperRow],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && !si_site_lt(arr[i - 1].machine_id, arr[i - 1].operation_id, arr[i].machine_id, arr[i].operation_id) {
+                true -> false,
+                _ -> si_helpers_strictly_sorted_sites(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
+machine si_fill_bound_idx(
+    bounds: @[BoundaryDecl],
+    idx: @mutable [SiKeyIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= bounds.length && n <= idx.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            idx[i] = SiKeyIndex { key: bounds[i].boundary_id, row_index: i };
+            si_fill_bound_idx(bounds, idx, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_key_idx_sift_down(
+    arr: @mutable [SiKeyIndex],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let largest_child: u64 = match right < end && arr[left].key < arr[right].key {
+                        true -> right,
+                        _ -> left
+                    };
+                    match largest_child > root && largest_child < end && end - largest_child < end - root && arr[root].key < arr[largest_child].key {
+                        true -> {
+                            let tmp: SiKeyIndex = arr[root];
+                            arr[root] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            si_key_idx_sift_down(arr, largest_child, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_key_idx_heapify(
+    arr: @mutable [SiKeyIndex],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let idx: u64 = remaining - 1;
+            si_key_idx_sift_down(arr, idx, n);
+            si_key_idx_heapify(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_key_idx_drain(
+    arr: @mutable [SiKeyIndex],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: SiKeyIndex = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            si_key_idx_sift_down(arr, 0, last);
+            si_key_idx_drain(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_key_idx(
+    arr: @mutable [SiKeyIndex],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1 {
+        true -> {
+            si_key_idx_heapify(arr, n / 2, n);
+            si_key_idx_drain(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_key_idx_has_dup(
+    arr: @[SiKeyIndex],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].key == arr[i - 1].key {
+                true -> true,
+                _ -> si_key_idx_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine si_bsearch_key_idx(
+    arr: @[SiKeyIndex],
+    lo: u64,
+    hi: u64,
+    target: u64
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true ->
+                    match arr[mid].key == target {
+                        true -> mid,
+                        _ ->
+                            match arr[mid].key < target {
+                                true -> si_bsearch_key_idx(arr, mid + 1, hi, target),
+                                _ -> si_bsearch_key_idx(arr, lo, mid, target)
+                            }
+                    },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine si_lookup_bound_row(
+    bounds: @[BoundaryDecl],
+    bounds_direct: bool,
+    bound_idx: @[SiKeyIndex],
+    target: u64
+) -> u64
+    requires bounds_direct || bounds.length <= bound_idx.length
+    ensures result <= bounds.length
+{
+    match bounds_direct {
+        true -> bsearch_bound(bounds, 0, bounds.length, target),
+        _ -> {
+            let pos: u64 = si_bsearch_key_idx(bound_idx, 0, bounds.length, target);
+            match pos < bounds.length {
+                true -> {
+                    let row: u64 = bound_idx[pos].row_index;
+                    match row < bounds.length {
+                        true -> row,
+                        _ -> bounds.length
+                    }
+                },
+                _ -> bounds.length
+            }
+        }
+    }
+}
+
+machine si_copy_sites(
+    src: @[OperationSite],
+    dst: @mutable [OperationSite],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            si_copy_sites(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_sift_down(
+    arr: @mutable [OperationSite],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let largest_child: u64 = match right < end && site_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match largest_child > root && largest_child < end && end - largest_child < end - root && site_lt(arr[root], arr[largest_child]) {
+                        true -> {
+                            let tmp: OperationSite = arr[root];
+                            arr[root] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            si_site_sift_down(arr, largest_child, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_heapify(
+    arr: @mutable [OperationSite],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let idx: u64 = remaining - 1;
+            si_site_sift_down(arr, idx, n);
+            si_site_heapify(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_drain(
+    arr: @mutable [OperationSite],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: OperationSite = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            si_site_sift_down(arr, 0, last);
+            si_site_drain(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_sites(
+    arr: @mutable [OperationSite],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1 {
+        true -> {
+            si_site_heapify(arr, n / 2, n);
+            si_site_drain(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_fill_scope_idx(
+    scopes: @[AdmittedScopeRow],
+    idx: @mutable [SiSiteIndex],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= scopes.length && n <= idx.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            idx[i] = SiSiteIndex {
+                machine_id: scopes[i].machine_id,
+                operation_id: scopes[i].operation_id,
+                row_index: i
+            };
+            si_fill_scope_idx(scopes, idx, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_idx_sift_down(
+    arr: @mutable [SiSiteIndex],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let largest_child: u64 = match right < end && si_site_lt(
+                            arr[left].machine_id,
+                            arr[left].operation_id,
+                            arr[right].machine_id,
+                            arr[right].operation_id
+                        ) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match largest_child > root && largest_child < end && end - largest_child < end - root && si_site_lt(
+                            arr[root].machine_id,
+                            arr[root].operation_id,
+                            arr[largest_child].machine_id,
+                            arr[largest_child].operation_id
+                        ) {
+                        true -> {
+                            let tmp: SiSiteIndex = arr[root];
+                            arr[root] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            si_site_idx_sift_down(arr, largest_child, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_idx_heapify(
+    arr: @mutable [SiSiteIndex],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let idx: u64 = remaining - 1;
+            si_site_idx_sift_down(arr, idx, n);
+            si_site_idx_heapify(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_idx_drain(
+    arr: @mutable [SiSiteIndex],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: SiSiteIndex = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            si_site_idx_sift_down(arr, 0, last);
+            si_site_idx_drain(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_site_idx(
+    arr: @mutable [SiSiteIndex],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1 {
+        true -> {
+            si_site_idx_heapify(arr, n / 2, n);
+            si_site_idx_drain(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_site_idx_has_dup(
+    arr: @[SiSiteIndex],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= arr.length
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id && arr[i].operation_id == arr[i - 1].operation_id {
+                true -> true,
+                _ -> si_site_idx_has_dup(arr, i + 1, n)
+            },
+        _ -> false
+    }
+}
+
+machine si_bsearch_site_idx(
+    arr: @[SiSiteIndex],
+    lo: u64,
+    hi: u64,
+    target: OperationSite
+) -> u64
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
+    terminates by hi - lo
+{
+    transition lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
+                true -> {
+                    let ms: OperationSite = OperationSite {
+                        machine_id: arr[mid].machine_id,
+                        operation_id: arr[mid].operation_id
+                    };
+                    match site_eq(ms, target) {
+                        true -> mid,
+                        _ ->
+                            match site_lt(ms, target) {
+                                true -> si_bsearch_site_idx(arr, mid + 1, hi, target),
+                                _ -> si_bsearch_site_idx(arr, lo, mid, target)
+                            }
+                    }
+                },
+                _ -> arr.length
+            }
+        },
+        _ -> arr.length
+    }
+}
+
+machine si_copy_helpers(
+    src: @[AdmittedHelperRow],
+    dst: @mutable [AdmittedHelperRow],
+    i: u64,
+    n: u64
+)
+    requires i <= n && n <= src.length && n <= dst.length
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            dst[i] = src[i];
+            si_copy_helpers(src, dst, i + 1, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_helper_sift_down(
+    arr: @mutable [AdmittedHelperRow],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let largest_child: u64 = match right < end && helper_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match largest_child > root && largest_child < end && end - largest_child < end - root && helper_lt(arr[root], arr[largest_child]) {
+                        true -> {
+                            let tmp: AdmittedHelperRow = arr[root];
+                            arr[root] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            si_helper_sift_down(arr, largest_child, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_helper_heapify(
+    arr: @mutable [AdmittedHelperRow],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let idx: u64 = remaining - 1;
+            si_helper_sift_down(arr, idx, n);
+            si_helper_heapify(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_helper_drain(
+    arr: @mutable [AdmittedHelperRow],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: AdmittedHelperRow = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            si_helper_sift_down(arr, 0, last);
+            si_helper_drain(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_helpers(
+    arr: @mutable [AdmittedHelperRow],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1 {
+        true -> {
+            si_helper_heapify(arr, n / 2, n);
+            si_helper_drain(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_exec_sift_down(
+    arr: @mutable [ExecutionPair],
+    root: u64,
+    end: u64
+)
+    requires root <= end && end <= arr.length
+    terminates by end - root
+{
+    transition root < end && root < 4611686018427387903 {
+        true -> {
+            let left: u64 = root * 2 + 1;
+            match left < end {
+                true -> {
+                    let right: u64 = left + 1;
+                    let largest_child: u64 = match right < end && exec_lt(arr[left], arr[right]) {
+                        true -> right,
+                        _ -> left
+                    };
+                    match largest_child > root && largest_child < end && end - largest_child < end - root && exec_lt(arr[root], arr[largest_child]) {
+                        true -> {
+                            let tmp: ExecutionPair = arr[root];
+                            arr[root] = arr[largest_child];
+                            arr[largest_child] = tmp;
+                            si_exec_sift_down(arr, largest_child, end)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine si_exec_heapify(
+    arr: @mutable [ExecutionPair],
+    remaining: u64,
+    n: u64
+)
+    requires remaining <= n && n <= arr.length
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            let idx: u64 = remaining - 1;
+            si_exec_sift_down(arr, idx, n);
+            si_exec_heapify(arr, idx, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_exec_drain(
+    arr: @mutable [ExecutionPair],
+    end: u64
+)
+    requires end <= arr.length
+    terminates by end
+{
+    transition end > 1 {
+        true -> {
+            let last: u64 = end - 1;
+            let tmp: ExecutionPair = arr[0];
+            arr[0] = arr[last];
+            arr[last] = tmp;
+            si_exec_sift_down(arr, 0, last);
+            si_exec_drain(arr, last)
+        },
+        _ -> {}
+    }
+}
+
+machine si_heapsort_execs(
+    arr: @mutable [ExecutionPair],
+    n: u64
+)
+    requires n <= arr.length
+{
+    match n > 1 {
+        true -> {
+            si_exec_heapify(arr, n / 2, n);
+            si_exec_drain(arr, n)
+        },
+        _ -> {}
+    }
+}
+
+machine si_check_reached_helpers_unbounded(
+    operations: @[ModuleOperation],
+    i: u64,
+    reached: @[OperationSite],
+    reached_direct: bool,
+    reached_sorted: @[OperationSite],
+    boundaries: @[BoundaryDecl],
+    bounds_direct: bool,
+    bound_idx: @[SiKeyIndex],
+    helpers: @[AdmittedHelperRow],
+    helpers_direct: bool,
+    covered_sorted: @[OperationSite],
+    covered_len: u64
+) -> u64
+    requires i <= operations.length
+        && (reached_direct || reached.length <= reached_sorted.length)
+        && (bounds_direct || boundaries.length <= bound_idx.length)
+        && covered_len <= covered_sorted.length
+    terminates by operations.length - i
+{
+    transition i < operations.length {
+        true -> {
+            let op: ModuleOperation = operations[i];
+            match op.kind > OP_KIND_BOUNDARY_CALL {
+                true -> SI_ERR_INVALID_KIND,
+                _ ->
+                    match op.kind != OP_KIND_BOUNDARY_CALL {
+                        true ->
+                            si_check_reached_helpers_unbounded(
+                                operations,
+                                i + 1,
+                                reached,
+                                reached_direct,
+                                reached_sorted,
+                                boundaries,
+                                bounds_direct,
+                                bound_idx,
+                                helpers,
+                                helpers_direct,
+                                covered_sorted,
+                                covered_len
+                            ),
+                        _ -> {
+                            let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.operation_id };
+                            let is_reached: bool = match reached_direct {
+                                true -> bsearch_site(reached, 0, reached.length, site),
+                                _ -> bsearch_site(reached_sorted, 0, reached.length, site)
+                            };
+                            match !is_reached {
+                                true ->
+                                    si_check_reached_helpers_unbounded(
+                                        operations,
+                                        i + 1,
+                                        reached,
+                                        reached_direct,
+                                        reached_sorted,
+                                        boundaries,
+                                        bounds_direct,
+                                        bound_idx,
+                                        helpers,
+                                        helpers_direct,
+                                        covered_sorted,
+                                        covered_len
+                                    ),
+                                _ -> {
+                                    let b_row: u64 = si_lookup_bound_row(boundaries, bounds_direct, bound_idx, op.boundary_id);
+                                    match b_row >= boundaries.length {
+                                        true ->
+                                            si_check_reached_helpers_unbounded(
+                                                operations,
+                                                i + 1,
+                                                reached,
+                                                reached_direct,
+                                                reached_sorted,
+                                                boundaries,
+                                                bounds_direct,
+                                                bound_idx,
+                                                helpers,
+                                                helpers_direct,
+                                                covered_sorted,
+                                                covered_len
+                                            ),
+                                        _ -> {
+                                            let sk: u64 = boundaries[b_row].static_interrupt_op;
+                                            match sk > SI_OP_ENABLE {
+                                                true -> SI_ERR_INVALID_KIND,
+                                                _ ->
+                                                    match sk == SI_OP_NONE || sk == SI_OP_INSTALL {
+                                                        true ->
+                                                            si_check_reached_helpers_unbounded(
+                                                                operations,
+                                                                i + 1,
+                                                                reached,
+                                                                reached_direct,
+                                                                reached_sorted,
+                                                                boundaries,
+                                                                bounds_direct,
+                                                                bound_idx,
+                                                                helpers,
+                                                                helpers_direct,
+                                                                covered_sorted,
+                                                                covered_len
+                                                            ),
+                                                        _ -> {
+                                                            let is_covered: bool = match helpers_direct {
+                                                                true -> bsearch_helper(helpers, 0, helpers.length, site) < helpers.length,
+                                                                _ -> bsearch_site(covered_sorted, 0, covered_len, site)
+                                                            };
+                                                            match !is_covered {
+                                                                true -> SI_ERR_HELPER_UNCOVERED,
+                                                                _ ->
+                                                                    si_check_reached_helpers_unbounded(
+                                                                        operations,
+                                                                        i + 1,
+                                                                        reached,
+                                                                        reached_direct,
+                                                                        reached_sorted,
+                                                                        boundaries,
+                                                                        bounds_direct,
+                                                                        bound_idx,
+                                                                        helpers,
+                                                                        helpers_direct,
+                                                                        covered_sorted,
+                                                                        covered_len
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine require_helper_associations_unbounded(
+    reached: @[OperationSite],
+    boundaries: @[BoundaryDecl],
+    operations: @[ModuleOperation],
+    helpers: @[AdmittedHelperRow],
+    bound_idx_scratch: @mutable [SiKeyIndex],
+    reached_scratch: @mutable [OperationSite],
+    covered_scratch: @mutable [OperationSite]
+) -> u64 {
+    let b_n: u64 = boundaries.length;
+    let h_n: u64 = helpers.length;
+    let r_n: u64 = reached.length;
+    transition !all_boundaries_valid_si_op(boundaries, 0, b_n) || !all_helpers_valid_si_op(helpers, 0, h_n) {
+        true -> SI_ERR_INVALID_KIND,
+        _ -> {
+            let bounds_direct: bool = si_bounds_strictly_sorted(boundaries, 0, b_n);
+            let bounds_status: u64 = match bounds_direct {
+                true -> SI_OK,
+                _ ->
+                    match bound_idx_scratch.length < b_n {
+                        true -> SI_ERR_CAPACITY,
+                        _ -> {
+                            si_fill_bound_idx(boundaries, bound_idx_scratch, 0, b_n);
+                            si_heapsort_key_idx(bound_idx_scratch, b_n);
+                            match si_key_idx_has_dup(bound_idx_scratch, 0, b_n) {
+                                true -> SI_ERR_DUPLICATE_BOUNDARY,
+                                _ -> SI_OK
+                            }
+                        }
+                    }
+            };
+            match bounds_status != SI_OK {
+                true -> bounds_status,
+                _ ->
+                    match r_n == 0 || !has_non_install_si_boundary(boundaries, 0, b_n) {
+                        true -> SI_OK,
+                        _ -> {
+                            let reached_direct: bool = sites_is_sorted(reached, 0, r_n);
+                            let reached_ok: bool = match reached_direct {
+                                true -> true,
+                                _ ->
+                                    match reached_scratch.length < r_n {
+                                        true -> false,
+                                        _ -> {
+                                            si_copy_sites(reached, reached_scratch, 0, r_n);
+                                            si_heapsort_sites(reached_scratch, r_n);
+                                            true
+                                        }
+                                    }
+                            };
+                            match !reached_ok {
+                                true -> SI_ERR_CAPACITY,
+                                _ -> {
+                                    let helpers_direct: bool = si_helpers_strictly_sorted_sites(helpers, 0, h_n);
+                                    mutable covered_len: u64 = 0;
+                                    let covered_ok: bool = match helpers_direct {
+                                        true -> true,
+                                        _ ->
+                                            match covered_scratch.length < h_n {
+                                                true -> false,
+                                                _ -> {
+                                                    fill_covered_loop(helpers, covered_scratch, 0, h_n);
+                                                    si_heapsort_sites(covered_scratch, h_n);
+                                                    covered_len = dedup_sites_loop(covered_scratch, 0, 0, h_n);
+                                                    true
+                                                }
+                                            }
+                                    };
+                                    let final_covered_n: u64 = covered_len;
+                                    match !covered_ok || final_covered_n > covered_scratch.length || (!bounds_direct && b_n > bound_idx_scratch.length)
+                                            || (!reached_direct && r_n > reached_scratch.length) {
+                                        true -> SI_ERR_CAPACITY,
+                                        _ ->
+                                            si_check_reached_helpers_unbounded(
+                                                operations,
+                                                0,
+                                                reached,
+                                                reached_direct,
+                                                reached_scratch,
+                                                boundaries,
+                                                bounds_direct,
+                                                bound_idx_scratch,
+                                                helpers,
+                                                helpers_direct,
+                                                covered_scratch,
+                                                final_covered_n
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine si_collect_settle_executions_unbounded(
+    plan_ops: @[PlanOperation],
+    i: u64,
+    boundaries: @[BoundaryDecl],
+    bounds_direct: bool,
+    bound_idx: @[SiKeyIndex],
+    scopes: @[AdmittedScopeRow],
+    scopes_direct: bool,
+    scope_idx: @[SiSiteIndex],
+    helpers: @[AdmittedHelperRow],
+    helpers_direct: bool,
+    helpers_sorted: @[AdmittedHelperRow],
+    helpers_sorted_n: u64,
+    execs_out: @mutable [ExecutionPair],
+    execs_len: @mutable u64
+) -> u64
+    requires i <= plan_ops.length
+        && (bounds_direct || boundaries.length <= bound_idx.length)
+        && (scopes_direct || scopes.length <= scope_idx.length)
+        && helpers_sorted_n <= helpers_sorted.length
+    terminates by plan_ops.length - i
+{
+    transition i < plan_ops.length {
+        true -> {
+            let op: PlanOperation = plan_ops[i];
+            match op.kind > OP_KIND_BOUNDARY_CALL {
+                true -> SI_ERR_INVALID_KIND,
+                _ ->
+                    match op.kind != OP_KIND_BOUNDARY_CALL {
+                        true ->
+                            si_collect_settle_executions_unbounded(
+                                plan_ops,
+                                i + 1,
+                                boundaries,
+                                bounds_direct,
+                                bound_idx,
+                                scopes,
+                                scopes_direct,
+                                scope_idx,
+                                helpers,
+                                helpers_direct,
+                                helpers_sorted,
+                                helpers_sorted_n,
+                                execs_out,
+                                execs_len
+                            ),
+                        _ -> {
+                            let b_row: u64 = si_lookup_bound_row(boundaries, bounds_direct, bound_idx, op.boundary_id);
+                            match b_row >= boundaries.length {
+                                true ->
+                                    si_collect_settle_executions_unbounded(
+                                        plan_ops,
+                                        i + 1,
+                                        boundaries,
+                                        bounds_direct,
+                                        bound_idx,
+                                        scopes,
+                                        scopes_direct,
+                                        scope_idx,
+                                        helpers,
+                                        helpers_direct,
+                                        helpers_sorted,
+                                        helpers_sorted_n,
+                                        execs_out,
+                                        execs_len
+                                    ),
+                                _ -> {
+                                    let sk: u64 = boundaries[b_row].static_interrupt_op;
+                                    match sk > SI_OP_ENABLE {
+                                        true -> SI_ERR_INVALID_KIND,
+                                        _ ->
+                                            match sk == SI_OP_NONE {
+                                                true ->
+                                                    si_collect_settle_executions_unbounded(
+                                                        plan_ops,
+                                                        i + 1,
+                                                        boundaries,
+                                                        bounds_direct,
+                                                        bound_idx,
+                                                        scopes,
+                                                        scopes_direct,
+                                                        scope_idx,
+                                                        helpers,
+                                                        helpers_direct,
+                                                        helpers_sorted,
+                                                        helpers_sorted_n,
+                                                        execs_out,
+                                                        execs_len
+                                                    ),
+                                                _ -> {
+                                                    let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.psi_operation };
+                                                    let check_status: u64 = match sk == SI_OP_INSTALL {
+                                                        true ->
+                                                            match scopes_direct {
+                                                                true -> {
+                                                                    let s_pos: u64 = bsearch_scope(scopes, 0, scopes.length, site);
+                                                                    match s_pos >= scopes.length {
+                                                                        true -> SI_ERR_NO_ADMITTED_SCOPE,
+                                                                        _ ->
+                                                                            match scopes[s_pos].boundary_id != op.boundary_id {
+                                                                                true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
+                                                                                _ -> SI_OK
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ -> {
+                                                                    let idx_pos: u64 = si_bsearch_site_idx(scope_idx, 0, scopes.length, site);
+                                                                    match idx_pos >= scopes.length {
+                                                                        true -> SI_ERR_NO_ADMITTED_SCOPE,
+                                                                        _ -> {
+                                                                            let s_row: u64 = scope_idx[idx_pos].row_index;
+                                                                            match s_row >= scopes.length {
+                                                                                true -> SI_ERR_NO_ADMITTED_SCOPE,
+                                                                                _ ->
+                                                                                    match scopes[s_row].boundary_id != op.boundary_id {
+                                                                                        true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
+                                                                                        _ -> SI_OK
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                        _ ->
+                                                            match helpers_direct {
+                                                                true -> {
+                                                                    let h_pos: u64 = bsearch_helper(helpers, 0, helpers.length, site);
+                                                                    match h_pos >= helpers.length {
+                                                                        true -> SI_ERR_NO_ADMITTED_HELPER,
+                                                                        _ ->
+                                                                            match helpers[h_pos].kind != sk {
+                                                                                true -> SI_ERR_HELPER_KIND_CHANGED,
+                                                                                _ -> SI_OK
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ -> {
+                                                                    let h_pos: u64 = bsearch_helper(helpers_sorted, 0, helpers_sorted_n, site);
+                                                                    match h_pos >= helpers_sorted_n {
+                                                                        true -> SI_ERR_NO_ADMITTED_HELPER,
+                                                                        _ ->
+                                                                            match helpers_sorted[h_pos].kind != sk {
+                                                                                true -> SI_ERR_HELPER_KIND_CHANGED,
+                                                                                _ -> SI_OK
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    };
+                                                    match check_status != SI_OK {
+                                                        true -> check_status,
+                                                        _ ->
+                                                            match $execs_len >= execs_out.length {
+                                                                true -> SI_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    let cur_n: u64 = $execs_len;
+                                                                    execs_out[cur_n] = ExecutionPair { boundary_id: op.boundary_id, operation_kind: sk };
+                                                                    $execs_len = cur_n + 1;
+                                                                    si_collect_settle_executions_unbounded(
+                                                                        plan_ops,
+                                                                        i + 1,
+                                                                        boundaries,
+                                                                        bounds_direct,
+                                                                        bound_idx,
+                                                                        scopes,
+                                                                        scopes_direct,
+                                                                        scope_idx,
+                                                                        helpers,
+                                                                        helpers_direct,
+                                                                        helpers_sorted,
+                                                                        helpers_sorted_n,
+                                                                        execs_out,
+                                                                        execs_len
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+machine si_classify_executions_unbounded(
+    execs: @[ExecutionPair],
+    i: u64,
+    n: u64,
+    boundaries: @[BoundaryDecl],
+    bounds_direct: bool,
+    bound_idx: @[SiKeyIndex]
+) -> u64
+    requires i <= n && n <= execs.length && (bounds_direct || boundaries.length <= bound_idx.length)
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            let b_row: u64 = si_lookup_bound_row(boundaries, bounds_direct, bound_idx, execs[i].boundary_id);
+            match b_row >= boundaries.length || !boundaries[b_row].policy_allowed {
+                true -> SI_ERR_POLICY_REFUSED,
+                _ ->
+                    match !boundaries[b_row].in_catalog {
+                        true -> SI_ERR_CATALOG_ABSENT,
+                        _ -> si_classify_executions_unbounded(execs, i + 1, n, boundaries, bounds_direct, bound_idx)
+                    }
+            }
+        },
+        _ -> SI_OK
+    }
+}
+
+public machine settle_static_interrupts_unbounded(
+    plan_psi: u64,
+    cohort_psi: u64,
+    scopes: @[AdmittedScopeRow],
+    helpers: @[AdmittedHelperRow],
+    boundaries: @[BoundaryDecl],
+    plan_ops: @[PlanOperation],
+    scope_idx_scratch: @mutable [SiSiteIndex],
+    helper_scratch: @mutable [AdmittedHelperRow],
+    bound_idx_scratch: @mutable [SiKeyIndex],
+    execs_out: @mutable [ExecutionPair]
+) -> UnboundedSettleSummary {
+    mutable out: UnboundedSettleSummary;
+    transition cohort_psi != plan_psi {
+        true -> {
+            out.status = SI_ERR_COHORT_PSI_MISMATCH;
+            out
+        },
+        _ -> {
+            let s_n: u64 = scopes.length;
+            let h_n: u64 = helpers.length;
+            let b_n: u64 = boundaries.length;
+            match !all_boundaries_valid_si_op(boundaries, 0, b_n) || !all_helpers_valid_si_op(helpers, 0, h_n) {
+                true -> {
+                    out.status = SI_ERR_INVALID_KIND;
+                    out
+                },
+                _ -> {
+                    let scopes_direct: bool = si_scopes_strictly_sorted(scopes, 0, s_n);
+                    let scopes_status: u64 = match scopes_direct {
+                        true -> SI_OK,
+                        _ ->
+                            match scope_idx_scratch.length < s_n {
+                                true -> SI_ERR_CAPACITY,
+                                _ -> {
+                                    si_fill_scope_idx(scopes, scope_idx_scratch, 0, s_n);
+                                    si_heapsort_site_idx(scope_idx_scratch, s_n);
+                                    match si_site_idx_has_dup(scope_idx_scratch, 0, s_n) {
+                                        true -> SI_ERR_DUPLICATE_SCOPE,
+                                        _ -> SI_OK
+                                    }
+                                }
+                            }
+                    };
+                    match scopes_status != SI_OK {
+                        true -> {
+                            out.status = scopes_status;
+                            out
+                        },
+                        _ -> {
+                            let helpers_direct: bool = si_helpers_strictly_sorted_sites(helpers, 0, h_n);
+                            mutable helpers_sorted_n: u64 = 0;
+                            let helpers_status: u64 = match helpers_direct {
+                                true -> SI_OK,
+                                _ ->
+                                    match helper_scratch.length < h_n {
+                                        true -> SI_ERR_CAPACITY,
+                                        _ -> {
+                                            si_copy_helpers(helpers, helper_scratch, 0, h_n);
+                                            si_heapsort_helpers(helper_scratch, h_n);
+                                            match helpers_has_conflict(helper_scratch, 0, h_n) {
+                                                true -> SI_ERR_CONFLICTING_HELPER_KIND,
+                                                _ -> {
+                                                    helpers_sorted_n = dedup_helpers_loop(helper_scratch, 0, 0, h_n);
+                                                    SI_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                            };
+                            match helpers_status != SI_OK {
+                                true -> {
+                                    out.status = helpers_status;
+                                    out
+                                },
+                                _ -> {
+                                    let bounds_direct: bool = si_bounds_strictly_sorted(boundaries, 0, b_n);
+                                    let bounds_status: u64 = match bounds_direct {
+                                        true -> SI_OK,
+                                        _ ->
+                                            match bound_idx_scratch.length < b_n {
+                                                true -> SI_ERR_CAPACITY,
+                                                _ -> {
+                                                    si_fill_bound_idx(boundaries, bound_idx_scratch, 0, b_n);
+                                                    si_heapsort_key_idx(bound_idx_scratch, b_n);
+                                                    match si_key_idx_has_dup(bound_idx_scratch, 0, b_n) {
+                                                        true -> SI_ERR_DUPLICATE_BOUNDARY,
+                                                        _ -> SI_OK
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    match bounds_status != SI_OK {
+                                        true -> {
+                                            out.status = bounds_status;
+                                            out
+                                        },
+                                        _ ->
+                                            match !bounds_has_any_si(boundaries, 0, b_n) {
+                                                true -> {
+                                                    out.status = SI_OK;
+                                                    out.fast_path_skipped_ops = true;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    let final_helpers_n: u64 = helpers_sorted_n;
+                                                    match final_helpers_n > helper_scratch.length || (!scopes_direct && s_n > scope_idx_scratch.length)
+                                                            || (!bounds_direct && b_n > bound_idx_scratch.length) {
+                                                        true -> {
+                                                            out.status = SI_ERR_CAPACITY;
+                                                            out
+                                                        },
+                                                        _ -> {
+                                                            mutable execs_len: u64 = 0;
+                                                            let collect_status: u64 = si_collect_settle_executions_unbounded(
+                                                                plan_ops,
+                                                                0,
+                                                                boundaries,
+                                                                bounds_direct,
+                                                                bound_idx_scratch,
+                                                                scopes,
+                                                                scopes_direct,
+                                                                scope_idx_scratch,
+                                                                helpers,
+                                                                helpers_direct,
+                                                                helper_scratch,
+                                                                final_helpers_n,
+                                                                execs_out,
+                                                                @mutable execs_len
+                                                            );
+                                                            match collect_status != SI_OK {
+                                                                true -> {
+                                                                    out.status = collect_status;
+                                                                    out
+                                                                },
+                                                                _ -> {
+                                                                    let execs_raw: u64 = execs_len;
+                                                                    match execs_raw > execs_out.length {
+                                                                        true -> {
+                                                                            out.status = SI_ERR_CAPACITY;
+                                                                            out
+                                                                        },
+                                                                        _ -> {
+                                                                            mutable settled_len: u64 = execs_raw;
+                                                                            mutable execs_conflict: bool = false;
+                                                                            match execs_raw > 1 {
+                                                                                true -> {
+                                                                                    match execs_is_sorted(execs_out, 1, execs_raw) {
+                                                                                        true -> {},
+                                                                                        _ -> si_heapsort_execs(execs_out, execs_raw)
+                                                                                    };
+                                                                                    execs_conflict = execs_has_conflict(execs_out, 1, execs_raw);
+                                                                                    settled_len = dedup_execs_loop(execs_out, 0, 0, execs_raw);
+                                                                                },
+                                                                                _ -> {}
+                                                                            };
+                                                                            let final_settled: u64 = settled_len;
+                                                                            match execs_conflict {
+                                                                                true -> {
+                                                                                    out.status = SI_ERR_CONFLICTING_EXECUTION_KIND;
+                                                                                    out
+                                                                                },
+                                                                                _ ->
+                                                                                    match final_settled > execs_out.length {
+                                                                                        true -> {
+                                                                                            out.status = SI_ERR_CAPACITY;
+                                                                                            out
+                                                                                        },
+                                                                                        _ -> {
+                                                                                            let cls_status: u64 = si_classify_executions_unbounded(
+                                                                                                execs_out,
+                                                                                                0,
+                                                                                                final_settled,
+                                                                                                boundaries,
+                                                                                                bounds_direct,
+                                                                                                bound_idx_scratch
+                                                                                            );
+                                                                                            out.status = cls_status;
+                                                                                            match cls_status == SI_OK {
+                                                                                                true -> {
+                                                                                                    out.settlement_count = final_settled;
+                                                                                                },
+                                                                                                _ -> {}
+                                                                                            };
+                                                                                            out
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_pre_install_reachability_csr_unbounded(
+    block_count: u64,
+    has_entry: bool,
+    entry_block_index: u64,
+    install_block_index: u64,
+    edges: @[CfgEdge],
+    can_reach_install_out: @mutable [bool],
+    reachable_before_install_out: @mutable [bool],
+    forward_offsets_scratch: @mutable [u64],
+    reverse_offsets_scratch: @mutable [u64],
+    forward_cursors_scratch: @mutable [u64],
+    reverse_cursors_scratch: @mutable [u64],
+    forward_targets_scratch: @mutable [u64],
+    reverse_sources_scratch: @mutable [u64],
+    queue_scratch: @mutable [u64]
+) -> u64 {
+    let edge_count: u64 = edges.length;
+    transition block_count >= 9223372036854775807 || edge_count >= 9223372036854775807 || can_reach_install_out.length < block_count || reachable_before_install_out.length < block_count
+            || forward_offsets_scratch.length <= block_count || reverse_offsets_scratch.length <= block_count || forward_cursors_scratch.length < block_count
+            || reverse_cursors_scratch.length < block_count || forward_targets_scratch.length < edge_count || reverse_sources_scratch.length < edge_count
+            || queue_scratch.length < block_count {
+        true -> SI_ERR_CAPACITY,
+        _ -> {
+            u_zero_bools(can_reach_install_out, block_count, 0u64);
+            u_zero_bools(reachable_before_install_out, block_count, 0u64);
+            match install_block_index < block_count && (!has_entry || entry_block_index < block_count) && u_all_edges_in_bounds(edges, block_count, 0u64) {
+                true -> {
+                    u_zero_u64s(forward_offsets_scratch, block_count + 1u64, 0u64);
+                    u_zero_u64s(reverse_offsets_scratch, block_count + 1u64, 0u64);
+                    let degrees_ok: bool = u_count_edge_degrees(edges, block_count, edge_count, forward_offsets_scratch, reverse_offsets_scratch, 0u64);
+                    let fwd_prefix_ok: bool = u_prefix_sum_offsets(forward_offsets_scratch, forward_cursors_scratch, block_count, edge_count, 0u64);
+                    let rev_prefix_ok: bool = u_prefix_sum_offsets(reverse_offsets_scratch, reverse_cursors_scratch, block_count, edge_count, 0u64);
+                    let scatter_ok: bool = u_scatter_edges(
+                        edges,
+                        block_count,
+                        forward_cursors_scratch,
+                        forward_targets_scratch,
+                        reverse_cursors_scratch,
+                        reverse_sources_scratch,
+                        0u64
+                    );
+                    match degrees_ok && fwd_prefix_ok && rev_prefix_ok && scatter_ok {
+                        true -> {
+                            can_reach_install_out[install_block_index] = true;
+                            queue_scratch[0u64] = install_block_index;
+                            u_bfs_walk(
+                                block_count,
+                                false,
+                                install_block_index,
+                                reverse_offsets_scratch,
+                                reverse_sources_scratch,
+                                can_reach_install_out,
+                                queue_scratch,
+                                0u64,
+                                1u64
+                            );
+                            match has_entry {
+                                true -> {
+                                    reachable_before_install_out[entry_block_index] = true;
+                                    queue_scratch[0u64] = entry_block_index;
+                                    u_bfs_walk(
+                                        block_count,
+                                        true,
+                                        install_block_index,
+                                        forward_offsets_scratch,
+                                        forward_targets_scratch,
+                                        reachable_before_install_out,
+                                        queue_scratch,
+                                        0u64,
+                                        1u64
+                                    );
+                                },
+                                false -> {}
+                            };
+                            SI_OK
+                        },
+                        false -> SI_ERR_CAPACITY
+                    }
+                },
+                false -> SI_ERR_INVALID_CFG
+            }
+        }
+    }
+
+    machine u_all_edges_in_bounds(
+        edges: @[CfgEdge],
+        block_count: u64,
+        edge_index: u64
+    ) -> bool
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> u_all_edges_in_bounds(edges, block_count, edge_index + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine u_zero_bools(
+        flags: @mutable [bool],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= flags.length && slot_index <= limit_count
+        terminates by limit_count - slot_index
+    {
+        transition slot_index < limit_count {
+            true -> {
+                flags[slot_index] = false;
+                u_zero_bools(flags, limit_count, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine u_zero_u64s(
+        values: @mutable [u64],
+        limit_count: u64,
+        slot_index: u64
+    )
+        requires limit_count <= values.length && slot_index <= limit_count
+        terminates by limit_count - slot_index
+    {
+        transition slot_index < limit_count {
+            true -> {
+                values[slot_index] = 0u64;
+                u_zero_u64s(values, limit_count, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine u_count_edge_degrees(
+        edges: @[CfgEdge],
+        block_count: u64,
+        edge_limit: u64,
+        forward_offsets: @mutable [u64],
+        reverse_offsets: @mutable [u64],
+        edge_index: u64
+    ) -> bool
+        requires block_count < 9223372036854775807
+            && edge_limit < 9223372036854775807
+            && block_count < forward_offsets.length
+            && block_count < reverse_offsets.length
+            && edges.length <= edge_limit
+            && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> {
+                        let forward_slot: u64 = edge.source_block + 1u64;
+                        let reverse_slot: u64 = edge.target_block + 1u64;
+                        match forward_offsets[forward_slot] < edge_limit && reverse_offsets[reverse_slot] < edge_limit {
+                            true -> {
+                                forward_offsets[forward_slot] = forward_offsets[forward_slot] + 1u64;
+                                reverse_offsets[reverse_slot] = reverse_offsets[reverse_slot] + 1u64;
+                                u_count_edge_degrees(edges, block_count, edge_limit, forward_offsets, reverse_offsets, edge_index + 1u64)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine u_prefix_sum_offsets(
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        block_count: u64,
+        edge_limit: u64,
+        block_index: u64
+    ) -> bool
+        requires block_count < 9223372036854775807
+            && edge_limit < 9223372036854775807
+            && block_count < offsets.length
+            && block_count <= cursors.length
+            && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            true -> {
+                let running_total: u64 = offsets[block_index];
+                cursors[block_index] = running_total;
+                let degree: u64 = offsets[block_index + 1u64];
+                match running_total <= edge_limit && degree <= edge_limit - running_total {
+                    true -> {
+                        offsets[block_index + 1u64] = running_total + degree;
+                        u_prefix_sum_offsets(offsets, cursors, block_count, edge_limit, block_index + 1u64)
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine u_scatter_edges(
+        edges: @[CfgEdge],
+        block_count: u64,
+        forward_cursors: @mutable [u64],
+        forward_targets: @mutable [u64],
+        reverse_cursors: @mutable [u64],
+        reverse_sources: @mutable [u64],
+        edge_index: u64
+    ) -> bool
+        requires block_count <= forward_cursors.length && block_count <= reverse_cursors.length && edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            true -> {
+                let edge: CfgEdge = edges[edge_index];
+                match edge.source_block < block_count && edge.target_block < block_count {
+                    true -> {
+                        let forward_pos: u64 = forward_cursors[edge.source_block];
+                        let reverse_pos: u64 = reverse_cursors[edge.target_block];
+                        match forward_pos < forward_targets.length && reverse_pos < reverse_sources.length {
+                            true -> {
+                                forward_targets[forward_pos] = edge.target_block;
+                                forward_cursors[edge.source_block] = forward_pos + 1u64;
+                                reverse_sources[reverse_pos] = edge.source_block;
+                                reverse_cursors[edge.target_block] = reverse_pos + 1u64;
+                                u_scatter_edges(edges, block_count, forward_cursors, forward_targets, reverse_cursors, reverse_sources, edge_index + 1u64)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+
+    machine u_enqueue_neighbors(
+        block_count: u64,
+        neighbors: @[u64],
+        edge_cursor: u64,
+        edge_end: u64,
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        tail_index: u64
+    ) -> u64
+        requires block_count < 9223372036854775807
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && edge_cursor <= edge_end
+            && edge_end <= neighbors.length
+            && tail_index <= block_count
+        ensures result <= block_count
+        terminates by edge_end - edge_cursor
+    {
+        transition edge_cursor < edge_end {
+            true -> {
+                let neighbor_block: u64 = neighbors[edge_cursor];
+                let next_tail: u64 = match neighbor_block < block_count && !visited[neighbor_block] && tail_index < block_count {
+                    true -> {
+                        visited[neighbor_block] = true;
+                        queue[tail_index] = neighbor_block;
+                        tail_index + 1u64
+                    },
+                    false -> tail_index
+                };
+                u_enqueue_neighbors(block_count, neighbors, edge_cursor + 1u64, edge_end, visited, queue, next_tail)
+            },
+            false -> tail_index
+        }
+    }
+
+    machine u_bfs_walk(
+        block_count: u64,
+        stop_at_install: bool,
+        install_block_index: u64,
+        offsets: @[u64],
+        neighbors: @[u64],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        head_index: u64,
+        tail_index: u64
+    )
+        requires block_count < 9223372036854775807
+            && block_count < offsets.length
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && head_index <= tail_index
+            && tail_index <= block_count
+        terminates by block_count - head_index
+    {
+        transition head_index < tail_index {
+            true -> {
+                let block_index: u64 = queue[head_index];
+                let next_tail: u64 = match (stop_at_install && block_index == install_block_index) || block_index >= block_count {
+                    true -> tail_index,
+                    false -> {
+                        let start_offset: u64 = offsets[block_index];
+                        let end_offset: u64 = offsets[block_index + 1u64];
+                        match start_offset <= end_offset && end_offset <= neighbors.length {
+                            true -> u_enqueue_neighbors(block_count, neighbors, start_offset, end_offset, visited, queue, tail_index),
+                            false -> tail_index
+                        }
+                    }
+                };
+                let next_head: u64 = head_index + 1u64;
+                match next_head <= next_tail {
+                    true -> u_bfs_walk(block_count, stop_at_install, install_block_index, offsets, neighbors, visited, queue, next_head, next_tail),
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}

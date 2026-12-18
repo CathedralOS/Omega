@@ -685,3 +685,652 @@ public machine test_pre_install_reachability_csr()
     let bad_edge: |si|::PreInstallReachability = |si|::compute_pre_install_reachability_csr(6u64, true, 0u64, 2u64, @oob_edges[..]);
     require_true(bad_edge.status == |si|::SI_ERR_INVALID_CFG);
 }
+
+machine fill_unbounded_si_fixture(
+    bounds: @mutable [|si|::BoundaryDecl],
+    scopes: @mutable [|si|::AdmittedScopeRow],
+    helpers: @mutable [|si|::AdmittedHelperRow],
+    mod_ops: @mutable [|si|::ModuleOperation],
+    reached: @mutable [|si|::OperationSite],
+    plan_ops: @mutable [|si|::PlanOperation],
+    i: u64
+)
+    requires bounds.length == 48
+        && scopes.length == 24
+        && helpers.length == 24
+        && mod_ops.length == 64
+        && reached.length == 48
+        && plan_ops.length == 64
+        && i <= 48
+    terminates by 48 - i
+{
+    transition i < 48 {
+        true -> {
+            let b_id: u64 = 1000 + i * 10;
+            let op_kind: u64 = match i < 12 {
+                true -> |si|::SI_OP_NONE,
+                _ ->
+                    match i < 36 {
+                        true -> |si|::SI_OP_INSTALL,
+                        _ ->
+                            match i % 2 == 0 {
+                                true -> |si|::SI_OP_READ_VECTOR,
+                                _ -> |si|::SI_OP_END_OF_INTERRUPT
+                            }
+                    }
+            };
+            bounds[i] = |si|::BoundaryDecl {
+                boundary_id: b_id,
+                static_interrupt_op: op_kind,
+                policy_allowed: true,
+                in_catalog: true
+            };
+            let site_m: u64 = 1 + i / 8;
+            let site_op: u64 = 10 + (i % 8) * 10;
+            reached[i] = |si|::OperationSite { machine_id: site_m, operation_id: site_op };
+            mod_ops[i] = |si|::ModuleOperation {
+                machine_id: site_m,
+                operation_id: site_op,
+                kind: |si|::OP_KIND_BOUNDARY_CALL,
+                boundary_id: b_id
+            };
+            plan_ops[i] = |si|::PlanOperation {
+                machine_id: site_m,
+                psi_operation: site_op,
+                kind: |si|::OP_KIND_BOUNDARY_CALL,
+                boundary_id: b_id
+            };
+            match i >= 12 && i < 36 {
+                true -> {
+                    scopes[i - 12] = |si|::AdmittedScopeRow { machine_id: site_m, operation_id: site_op, boundary_id: b_id };
+                },
+                _ -> {}
+            };
+            match i >= 36 {
+                true -> {
+                    let h_slot: u64 = (i - 36) * 2;
+                    let h_kind: u64 = match i % 2 == 0 {
+                        true -> |si|::SI_OP_READ_VECTOR,
+                        _ -> |si|::SI_OP_END_OF_INTERRUPT
+                    };
+                    helpers[h_slot] = |si|::AdmittedHelperRow { machine_id: site_m, operation_id: site_op, kind: h_kind };
+                    helpers[h_slot + 1] = |si|::AdmittedHelperRow { machine_id: site_m, operation_id: site_op + 1, kind: h_kind };
+                },
+                _ -> {}
+            };
+            fill_unbounded_si_fixture(bounds, scopes, helpers, mod_ops, reached, plan_ops, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine fill_unbounded_extra_ops(
+    mod_ops: @mutable [|si|::ModuleOperation],
+    plan_ops: @mutable [|si|::PlanOperation],
+    i: u64
+)
+    requires mod_ops.length == 64 && plan_ops.length == 64 && i <= 16
+    terminates by 16 - i
+{
+    transition i < 16 {
+        true -> {
+            let slot: u64 = 48 + i;
+            let src_slot: u64 = 36 + (i % 12);
+            mod_ops[slot] = |si|::ModuleOperation {
+                machine_id: 99,
+                operation_id: 500 + i,
+                kind: |si|::OP_KIND_OTHER,
+                boundary_id: 0
+            };
+            plan_ops[slot] = plan_ops[src_slot];
+            fill_unbounded_extra_ops(mod_ops, plan_ops, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_bounds(
+    src: @[|si|::BoundaryDecl],
+    dst: @mutable [|si|::BoundaryDecl],
+    i: u64
+)
+    requires src.length == 48 && dst.length == 48 && i <= 48
+    terminates by 48 - i
+{
+    transition i < 48 {
+        true -> {
+            dst[i] = src[47 - i];
+            reverse_bounds(src, dst, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_scopes(
+    src: @[|si|::AdmittedScopeRow],
+    dst: @mutable [|si|::AdmittedScopeRow],
+    i: u64
+)
+    requires src.length == 24 && dst.length == 24 && i <= 24
+    terminates by 24 - i
+{
+    transition i < 24 {
+        true -> {
+            dst[i] = src[23 - i];
+            reverse_scopes(src, dst, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_helpers(
+    src: @[|si|::AdmittedHelperRow],
+    dst: @mutable [|si|::AdmittedHelperRow],
+    i: u64
+)
+    requires src.length == 24 && dst.length == 24 && i <= 24
+    terminates by 24 - i
+{
+    transition i < 24 {
+        true -> {
+            dst[i] = src[23 - i];
+            reverse_helpers(src, dst, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine reverse_sites(
+    src: @[|si|::OperationSite],
+    dst: @mutable [|si|::OperationSite],
+    i: u64
+)
+    requires src.length == 48 && dst.length == 48 && i <= 48
+    terminates by 48 - i
+{
+    transition i < 48 {
+        true -> {
+            dst[i] = src[47 - i];
+            reverse_sites(src, dst, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_settlements(
+    execs: @[|si|::ExecutionPair],
+    i: u64
+) -> bool
+    requires execs.length >= 36 && i <= 36
+    terminates by 36 - i
+{
+    transition i < 36 {
+        true -> {
+            let expected_b: u64 = 1000 + (i + 12) * 10;
+            let expected_k: u64 = match i < 24 {
+                true -> |si|::SI_OP_INSTALL,
+                _ ->
+                    match (i + 12) % 2 == 0 {
+                        true -> |si|::SI_OP_READ_VECTOR,
+                        _ -> |si|::SI_OP_END_OF_INTERRUPT
+                    }
+            };
+            match execs[i].boundary_id == expected_b && execs[i].operation_kind == expected_k {
+                true -> verify_unbounded_settlements(execs, i + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+machine clear_si_ops(
+    bounds: @mutable [|si|::BoundaryDecl],
+    i: u64
+)
+    requires bounds.length == 48 && i <= 48
+    terminates by 48 - i
+{
+    transition i < 48 {
+        true -> {
+            bounds[i].static_interrupt_op = |si|::SI_OP_NONE;
+            clear_si_ops(bounds, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_helper_associations_and_settle()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 48 boundaries (> MAX_BOUNDARIES=16), 24 scopes (> MAX_SCOPES=16),
+    // 24 helpers (> MAX_HELPERS=16), 64 ops (> MAX_OPS=32), 36 settled (> MAX_EXECUTIONS=16).
+    mutable bounds: [|si|::BoundaryDecl; 48];
+    mutable scopes: [|si|::AdmittedScopeRow; 24];
+    mutable helpers: [|si|::AdmittedHelperRow; 24];
+    mutable mod_ops: [|si|::ModuleOperation; 64];
+    mutable reached: [|si|::OperationSite; 48];
+    mutable plan_ops: [|si|::PlanOperation; 64];
+    fill_unbounded_si_fixture(
+        @mutable bounds[..],
+        @mutable scopes[..],
+        @mutable helpers[..],
+        @mutable mod_ops[..],
+        @mutable reached[..],
+        @mutable plan_ops[..],
+        0
+    );
+    fill_unbounded_extra_ops(@mutable mod_ops[..], @mutable plan_ops[..], 0);
+
+    // 1. Strictly-sorted zero-scratch fast path for require_helper_associations_unbounded
+    mutable empty_b_idx: [|si|::SiKeyIndex; 0];
+    mutable empty_reached_scratch: [|si|::OperationSite; 0];
+    mutable empty_covered_scratch: [|si|::OperationSite; 0];
+    let h_sorted_status: u64 = |si|::require_helper_associations_unbounded(
+        @reached[..],
+        @bounds[..],
+        @mod_ops[..],
+        @helpers[..],
+        @mutable empty_b_idx[..],
+        @mutable empty_reached_scratch[..],
+        @mutable empty_covered_scratch[..]
+    );
+    require_true(h_sorted_status == |si|::SI_OK);
+
+    // 2. Strictly-sorted zero-scratch fast path for settle_static_interrupts_unbounded
+    mutable empty_s_idx: [|si|::SiSiteIndex; 0];
+    mutable empty_h_scratch: [|si|::AdmittedHelperRow; 0];
+    mutable empty_b_idx2: [|si|::SiKeyIndex; 0];
+    mutable execs_out: [|si|::ExecutionPair; 64];
+    let s_sorted: |si|::UnboundedSettleSummary = |si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @helpers[..],
+        @bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    );
+    require_true(s_sorted.status == |si|::SI_OK && !s_sorted.fast_path_skipped_ops && s_sorted.settlement_count == 36);
+    require_true(verify_unbounded_settlements(@execs_out[..], 0));
+
+    // 3. Reversed (unsorted) inputs exercise O(n log n) heapsorts + dedup and match bit-for-bit
+    mutable rev_bounds: [|si|::BoundaryDecl; 48];
+    mutable rev_scopes: [|si|::AdmittedScopeRow; 24];
+    mutable rev_helpers: [|si|::AdmittedHelperRow; 24];
+    mutable rev_reached: [|si|::OperationSite; 48];
+    reverse_bounds(@bounds[..], @mutable rev_bounds[..], 0);
+    reverse_scopes(@scopes[..], @mutable rev_scopes[..], 0);
+    reverse_helpers(@helpers[..], @mutable rev_helpers[..], 0);
+    reverse_sites(@reached[..], @mutable rev_reached[..], 0);
+
+    mutable b_idx_scratch: [|si|::SiKeyIndex; 48];
+    mutable r_scratch: [|si|::OperationSite; 48];
+    mutable c_scratch: [|si|::OperationSite; 24];
+    let h_unsorted_status: u64 = |si|::require_helper_associations_unbounded(
+        @rev_reached[..],
+        @rev_bounds[..],
+        @mod_ops[..],
+        @rev_helpers[..],
+        @mutable b_idx_scratch[..],
+        @mutable r_scratch[..],
+        @mutable c_scratch[..]
+    );
+    require_true(h_unsorted_status == |si|::SI_OK);
+
+    mutable s_idx_scratch: [|si|::SiSiteIndex; 24];
+    mutable h_scratch: [|si|::AdmittedHelperRow; 24];
+    mutable execs_unsorted: [|si|::ExecutionPair; 64];
+    let s_unsorted: |si|::UnboundedSettleSummary = |si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @rev_scopes[..],
+        @rev_helpers[..],
+        @rev_bounds[..],
+        @plan_ops[..],
+        @mutable s_idx_scratch[..],
+        @mutable h_scratch[..],
+        @mutable b_idx_scratch[..],
+        @mutable execs_unsorted[..]
+    );
+    require_true(s_unsorted.status == |si|::SI_OK && !s_unsorted.fast_path_skipped_ops && s_unsorted.settlement_count == 36);
+    require_true(verify_unbounded_settlements(@execs_unsorted[..], 0));
+
+    // 4. Zero-static-interrupt-boundary fast path skips plan ops without touching scratch
+    mutable no_si_bounds: [|si|::BoundaryDecl; 48] = bounds;
+    clear_si_ops(@mutable no_si_bounds[..], 0);
+    let s_fast: |si|::UnboundedSettleSummary = |si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @helpers[..],
+        @no_si_bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    );
+    require_true(s_fast.status == |si|::SI_OK && s_fast.fast_path_skipped_ops && s_fast.settlement_count == 0);
+
+    // 5. Fail-closed twins
+    // 5a. Uncovered reached helper
+    mutable uncovered_helpers: [|si|::AdmittedHelperRow; 24] = rev_helpers;
+    uncovered_helpers[1].operation_id = 9999;
+    require_true(|si|::require_helper_associations_unbounded(
+        @rev_reached[..],
+        @rev_bounds[..],
+        @mod_ops[..],
+        @uncovered_helpers[..],
+        @mutable b_idx_scratch[..],
+        @mutable r_scratch[..],
+        @mutable c_scratch[..]
+    ) == |si|::SI_ERR_HELPER_UNCOVERED);
+
+    // 5b. Duplicate boundary
+    mutable dup_bounds: [|si|::BoundaryDecl; 48] = rev_bounds;
+    dup_bounds[40].boundary_id = dup_bounds[5].boundary_id;
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @rev_scopes[..],
+        @rev_helpers[..],
+        @dup_bounds[..],
+        @plan_ops[..],
+        @mutable s_idx_scratch[..],
+        @mutable h_scratch[..],
+        @mutable b_idx_scratch[..],
+        @mutable execs_unsorted[..]
+    ).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
+
+    // 5c. Duplicate scope
+    mutable dup_scopes: [|si|::AdmittedScopeRow; 24] = rev_scopes;
+    dup_scopes[18] = dup_scopes[3];
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @dup_scopes[..],
+        @rev_helpers[..],
+        @rev_bounds[..],
+        @plan_ops[..],
+        @mutable s_idx_scratch[..],
+        @mutable h_scratch[..],
+        @mutable b_idx_scratch[..],
+        @mutable execs_unsorted[..]
+    ).status == |si|::SI_ERR_DUPLICATE_SCOPE);
+
+    // 5d. Conflicting helper kind
+    mutable conflict_helpers: [|si|::AdmittedHelperRow; 24] = rev_helpers;
+    conflict_helpers[1].machine_id = conflict_helpers[0].machine_id;
+    conflict_helpers[1].operation_id = conflict_helpers[0].operation_id;
+    conflict_helpers[1].kind = |si|::SI_OP_ENABLE;
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @rev_scopes[..],
+        @conflict_helpers[..],
+        @rev_bounds[..],
+        @plan_ops[..],
+        @mutable s_idx_scratch[..],
+        @mutable h_scratch[..],
+        @mutable b_idx_scratch[..],
+        @mutable execs_unsorted[..]
+    ).status == |si|::SI_ERR_CONFLICTING_HELPER_KIND);
+
+    // 5e. Scope boundary changed & helper kind changed
+    mutable changed_scopes: [|si|::AdmittedScopeRow; 24] = scopes;
+    changed_scopes[10].boundary_id = 99999;
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @changed_scopes[..],
+        @helpers[..],
+        @bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    ).status == |si|::SI_ERR_SCOPE_BOUNDARY_CHANGED);
+
+    mutable changed_helpers: [|si|::AdmittedHelperRow; 24] = helpers;
+    changed_helpers[4].kind = |si|::SI_OP_ENABLE;
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @changed_helpers[..],
+        @bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    ).status == |si|::SI_ERR_HELPER_KIND_CHANGED);
+
+    // 5f. Policy refusal, catalog absence, and undersized execs_out capacity
+    mutable no_pol_bounds: [|si|::BoundaryDecl; 48] = bounds;
+    no_pol_bounds[40].policy_allowed = false;
+    let no_pol: |si|::UnboundedSettleSummary = |si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @helpers[..],
+        @no_pol_bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    );
+    require_true(no_pol.status == |si|::SI_ERR_POLICY_REFUSED && no_pol.settlement_count == 0);
+
+    mutable no_cat_bounds: [|si|::BoundaryDecl; 48] = bounds;
+    no_cat_bounds[20].in_catalog = false;
+    let no_cat: |si|::UnboundedSettleSummary = |si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @helpers[..],
+        @no_cat_bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable execs_out[..]
+    );
+    require_true(no_cat.status == |si|::SI_ERR_CATALOG_ABSENT && no_cat.settlement_count == 0);
+
+    mutable small_execs: [|si|::ExecutionPair; 16];
+    require_true(|si|::settle_static_interrupts_unbounded(
+        777,
+        777,
+        @scopes[..],
+        @helpers[..],
+        @bounds[..],
+        @plan_ops[..],
+        @mutable empty_s_idx[..],
+        @mutable empty_h_scratch[..],
+        @mutable empty_b_idx2[..],
+        @mutable small_execs[..]
+    ).status == |si|::SI_ERR_CAPACITY);
+}
+
+machine build_unbounded_cfg_chain(
+    edges: @mutable [|si|::CfgEdge],
+    i: u64
+)
+    requires edges.length == 76 && i <= 37
+    terminates by 37 - i
+{
+    transition i < 37 {
+        true -> {
+            edges[i] = |si|::CfgEdge { source_block: 38 - i, target_block: 37 - i };
+            build_unbounded_cfg_chain(edges, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine build_unbounded_cfg_skips(
+    edges: @mutable [|si|::CfgEdge],
+    i: u64
+)
+    requires edges.length == 76 && i <= 17
+    terminates by 17 - i
+{
+    transition i < 17 {
+        true -> {
+            edges[37 + i] = |si|::CfgEdge { source_block: 38 - i, target_block: 36 - i };
+            edges[54 + i] = |si|::CfgEdge { source_block: 19 - i, target_block: 17 - i };
+            build_unbounded_cfg_skips(edges, i + 1)
+        },
+        _ -> {}
+    }
+}
+
+machine verify_unbounded_cfg_reach(
+    can_reach: @[bool],
+    before_install: @[bool],
+    i: u64
+) -> bool
+    requires can_reach.length == 40 && before_install.length == 40 && i <= 40
+    terminates by 40 - i
+{
+    transition i < 40 {
+        true -> {
+            let expected_can_reach: bool = i >= 20;
+            let expected_before: bool = i == 0 || (i >= 20 && i <= 38);
+            match can_reach[i] == expected_can_reach && before_install[i] == expected_before {
+                true -> verify_unbounded_cfg_reach(can_reach, before_install, i + 1),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
+public machine test_unbounded_pre_install_reachability_csr()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none
+{
+    // 40 blocks (> CFG_MAX_BLOCKS=16) and 76 edges (> CFG_MAX_EDGES=64):
+    // entry=38 -> ... -> install=20 -> ... -> 1; side exit 35 -> 0; unreachable 39 -> 20; 3 self-loops.
+    mutable edges: [|si|::CfgEdge; 76];
+    build_unbounded_cfg_chain(@mutable edges[..], 0);
+    build_unbounded_cfg_skips(@mutable edges[..], 0);
+    edges[71] = |si|::CfgEdge { source_block: 35, target_block: 0 };
+    edges[72] = |si|::CfgEdge { source_block: 39, target_block: 20 };
+    edges[73] = |si|::CfgEdge { source_block: 30, target_block: 30 };
+    edges[74] = |si|::CfgEdge { source_block: 25, target_block: 25 };
+    edges[75] = |si|::CfgEdge { source_block: 10, target_block: 10 };
+
+    mutable can_reach: [bool; 40];
+    mutable before_install: [bool; 40];
+    mutable fwd_off: [u64; 41];
+    mutable rev_off: [u64; 41];
+    mutable fwd_cur: [u64; 40];
+    mutable rev_cur: [u64; 40];
+    mutable fwd_tgt: [u64; 76];
+    mutable rev_src: [u64; 76];
+    mutable queue: [u64; 40];
+
+    let ok_status: u64 = |si|::compute_pre_install_reachability_csr_unbounded(
+        40,
+        true,
+        38,
+        20,
+        @edges[..],
+        @mutable can_reach[..],
+        @mutable before_install[..],
+        @mutable fwd_off[..],
+        @mutable rev_off[..],
+        @mutable fwd_cur[..],
+        @mutable rev_cur[..],
+        @mutable fwd_tgt[..],
+        @mutable rev_src[..],
+        @mutable queue[..]
+    );
+    require_true(ok_status == |si|::SI_OK);
+    require_true(verify_unbounded_cfg_reach(@can_reach[..], @before_install[..], 0));
+
+    // Positive twin without entry clears prior before_install flags
+    let no_entry_status: u64 = |si|::compute_pre_install_reachability_csr_unbounded(
+        40,
+        false,
+        999,
+        20,
+        @edges[..],
+        @mutable can_reach[..],
+        @mutable before_install[..],
+        @mutable fwd_off[..],
+        @mutable rev_off[..],
+        @mutable fwd_cur[..],
+        @mutable rev_cur[..],
+        @mutable fwd_tgt[..],
+        @mutable rev_src[..],
+        @mutable queue[..]
+    );
+    require_true(no_entry_status == |si|::SI_OK && can_reach[38] && !before_install[38] && !before_install[0]);
+
+    // Negative twins: insufficient scratch capacity and out-of-bounds CFG fail closed
+    mutable small_off: [u64; 40];
+    require_true(|si|::compute_pre_install_reachability_csr_unbounded(
+        40,
+        true,
+        38,
+        20,
+        @edges[..],
+        @mutable can_reach[..],
+        @mutable before_install[..],
+        @mutable small_off[..],
+        @mutable rev_off[..],
+        @mutable fwd_cur[..],
+        @mutable rev_cur[..],
+        @mutable fwd_tgt[..],
+        @mutable rev_src[..],
+        @mutable queue[..]
+    ) == |si|::SI_ERR_CAPACITY);
+
+    require_true(|si|::compute_pre_install_reachability_csr_unbounded(
+        40,
+        true,
+        38,
+        40,
+        @edges[..],
+        @mutable can_reach[..],
+        @mutable before_install[..],
+        @mutable fwd_off[..],
+        @mutable rev_off[..],
+        @mutable fwd_cur[..],
+        @mutable rev_cur[..],
+        @mutable fwd_tgt[..],
+        @mutable rev_src[..],
+        @mutable queue[..]
+    ) == |si|::SI_ERR_INVALID_CFG);
+
+    mutable bad_edges: [|si|::CfgEdge; 76] = edges;
+    bad_edges[70].target_block = 40;
+    require_true(|si|::compute_pre_install_reachability_csr_unbounded(
+        40,
+        true,
+        38,
+        20,
+        @bad_edges[..],
+        @mutable can_reach[..],
+        @mutable before_install[..],
+        @mutable fwd_off[..],
+        @mutable rev_off[..],
+        @mutable fwd_cur[..],
+        @mutable rev_cur[..],
+        @mutable fwd_tgt[..],
+        @mutable rev_src[..],
+        @mutable queue[..]
+    ) == |si|::SI_ERR_INVALID_CFG);
+}
