@@ -10,6 +10,7 @@
 mod project;
 
 mod behavior_exclusions;
+mod foreign_boundaries;
 mod build_carried_type;
 mod build_configuration_views;
 mod build_const_argument_calls;

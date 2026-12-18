@@ -235,6 +235,19 @@ pub(super) fn try_lower_designated_build_statement(
             }
             return Ok(true);
         }
+        BuildCall::ExcludeCrash | BuildCall::ExcludePhysicalAuthority => {
+            let expression =
+                lower_enum_exclusion(lowerer, operation, call, &arguments, call_span, call_origin)?;
+            out.push(Statement::Evaluate {
+                expression,
+                discards_result: true,
+            });
+            lowerer.collected_calls.push(SideTableCallSite {
+                machine: lowerer.machine_id,
+                path: format!("Build::{operation_name}"),
+                span: call_span,
+            });
+        }
         BuildCall::EnableUnsafe => {
             let expression = lower_enable_unsafe_selection(
                 lowerer,
@@ -255,6 +268,7 @@ pub(super) fn try_lower_designated_build_statement(
             });
         }
         BuildCall::SelectProvider
+        | BuildCall::ExcludeService
         | BuildCall::SelectRepresentation
         | BuildCall::BindNative
         | BuildCall::ExportNative => {
@@ -272,7 +286,6 @@ pub(super) fn try_lower_designated_build_statement(
             });
         }
         BuildCall::AcceptBoundary
-        | BuildCall::ExcludeService
         | BuildCall::RequireWireCompatibility
         | BuildCall::AuditService => {
             let Some(&builder_arg) = arguments.first() else {
@@ -1155,9 +1168,102 @@ fn specialized_protocol(
     Some(boundary_id)
 }
 
+fn lower_enum_exclusion(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    operation: BuildCall,
+    call: &TableCallExpression,
+    arguments: &[ExpressionHandle],
+    call_span: source_text::SourceSpan,
+    call_origin: SourceOrigin,
+) -> Checked<Expression> {
+    use terminal_check_tables::program::LoweredExclusionVocabulary;
+    let machine = lowerer.machine_id;
+    let invalid = |detail| crate::reject(machine, call_origin, detail);
+    let [builder, value] = arguments else {
+        return Err(invalid(
+            "Build exclusion requires the activation and one enum value",
+        ));
+    };
+    if !call.machine_arguments.is_empty() {
+        return Err(invalid("Build enum exclusion takes no static operands"));
+    }
+    let (vocabulary, helper) = match operation {
+        BuildCall::ExcludeCrash => (
+            LoweredExclusionVocabulary::CrashCause,
+            "build_exclusion_crash_code",
+        ),
+        BuildCall::ExcludePhysicalAuthority => (
+            LoweredExclusionVocabulary::PhysicalAuthorityClass,
+            "build_exclusion_physical_code",
+        ),
+        _ => return Err(invalid("unknown Build exclusion vocabulary")),
+    };
+    let syntax = lowerer.context.syntax;
+    let resolved = lowerer.context.resolved;
+    let mut encoders = syntax.root_item_handles().iter().filter_map(|&handle| {
+        let syntax_trees::item::Item::Machine(declaration) = syntax.root_item(handle) else {
+            return None;
+        };
+        (resolved
+            .prelude_sources
+            .contains(&declaration.name.source_span().source_id)
+            && declaration.name.as_str(syntax) == helper)
+            .then_some(handle)
+    });
+    let encoder = encoders
+        .next()
+        .filter(|_| encoders.next().is_none())
+        .and_then(|handle| resolved.item_symbol(lowerer.context.dense_index, handle))
+        .and_then(|symbol| lowerer.context.machine_for_symbol(symbol.raw()))
+        .ok_or_else(|| invalid("missing or ambiguous installed Build exclusion encoder"))?;
+    let builder_expr = lowerer.selection_receiver(*builder)?;
+    let argument = lowerer.lower_expression(*value)?;
+    let signature = lowerer
+        .signatures
+        .get(encoder)
+        .ok_or_else(|| invalid("missing Build exclusion encoder signature"))?;
+    if argument.result.is_none() || signature.parameters.as_slice() != argument.result.as_slice() {
+        return Err(invalid("expected the installed Build exclusion enum"));
+    }
+    let code = Expression {
+        call_context: None,
+        kind: ExpressionKind::Call {
+            callee: CallTarget::Machine(encoder),
+            required_contract: None,
+            static_reach_binding: None,
+            static_reach_arguments: Vec::new(),
+            forwarded_binders: Vec::new(),
+            proof_arguments: Vec::new(),
+            arguments: vec![argument],
+            designated: None,
+        },
+        result: signature.result,
+        source: call_origin,
+    };
+    let selecting_machine = lowerer
+        .context
+        .machine_decl(lowerer.source)
+        .ok_or_else(|| invalid("missing Build exclusion author"))?
+        .name
+        .source_span();
+    lower_simple_selection(
+        lowerer,
+        *builder,
+        builder_expr,
+        call_origin,
+        LoweredBuildSelection::Exclusion {
+            source_span: call_span,
+            selecting_machine,
+            vocabulary,
+        },
+        Selection::Exclude,
+        Some(code),
+    )
+}
+
 fn lower_enable_unsafe_selection(
     lowerer: &mut BodyLowerer<'_, '_>,
-    handle: ExpressionHandle,
+    _handle: ExpressionHandle,
     call: &TableCallExpression,
     arguments: &[ExpressionHandle],
     call_span: source_text::SourceSpan,
@@ -1192,6 +1298,29 @@ fn lower_enable_unsafe_selection(
         ));
     };
     let builder_expr = lowerer.selection_receiver(*builder)?;
+    lower_simple_selection(
+        lowerer,
+        *builder,
+        builder_expr,
+        call_origin,
+        LoweredBuildSelection::EnableUnsafe {
+            source_span: call_span,
+            atom,
+        },
+        Selection::EnableUnsafe,
+        None,
+    )
+}
+
+fn lower_simple_selection(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    builder: ExpressionHandle,
+    builder_expr: Expression,
+    call_origin: SourceOrigin,
+    selection: LoweredBuildSelection,
+    action: Selection,
+    argument: Option<Expression>,
+) -> Checked<Expression> {
     let prepare_boundary =
         binding_boundary(lowerer.context, Selection::Prepare).ok_or_else(|| {
             refuse(
@@ -1200,14 +1329,13 @@ fn lower_enable_unsafe_selection(
                 Unserved::Call("missing BuildBindingOperations::prepare boundary"),
             )
         })?;
-    let enable_boundary =
-        binding_boundary(lowerer.context, Selection::EnableUnsafe).ok_or_else(|| {
-            refuse(
-                lowerer.machine_id,
-                Construct::Machine,
-                Unserved::Call("missing BuildBindingOperations::enable_unsafe boundary"),
-            )
-        })?;
+    let commit_boundary = binding_boundary(lowerer.context, action).ok_or_else(|| {
+        refuse(
+            lowerer.machine_id,
+            Construct::Machine,
+            Unserved::Call("missing Build selection commit boundary"),
+        )
+    })?;
     let selection_index = u32::try_from(lowerer.context.build_selections.len()).map_err(|_| {
         refuse(
             lowerer.machine_id,
@@ -1215,13 +1343,7 @@ fn lower_enable_unsafe_selection(
             Unserved::Call("too many lowered Build selections"),
         )
     })?;
-    lowerer
-        .context
-        .build_selections
-        .push(LoweredBuildSelection::EnableUnsafe {
-            source_span: call_span,
-            atom,
-        });
+    lowerer.context.build_selections.push(selection);
     let designated = Some(DesignatedOperands {
         selecting: lowerer.machine_id,
         readiness: None,
@@ -1238,14 +1360,13 @@ fn lower_enable_unsafe_selection(
         )
     });
     let adapted_builder =
-        lowerer.adapt_call_argument(*builder, builder_expr, 0, prepare_sig_info.as_ref());
+        lowerer.adapt_call_argument(builder, builder_expr, 0, prepare_sig_info.as_ref());
     let ticket_type = lowerer
         .context
         .boundaries
         .rows
         .get(prepare_boundary)
         .and_then(|boundary| boundary.signature.result);
-    let _ = handle;
     let prepare_call = make_boundary_call(
         prepare_boundary,
         vec![adapted_builder],
@@ -1254,8 +1375,8 @@ fn lower_enable_unsafe_selection(
         call_origin,
     );
     Ok(make_boundary_call(
-        enable_boundary,
-        vec![prepare_call],
+        commit_boundary,
+        std::iter::once(prepare_call).chain(argument).collect(),
         None,
         designated,
         call_origin,
@@ -1308,9 +1429,13 @@ fn lower_targeted_selection(
         (BuildOperation::TestGroupRegistration, None, []) => {
             (Selection::RegisterTestGroup, None, None)
         }
-        (BuildOperation::ProviderSelection | BuildOperation::RepresentationSelection, None, []) => {
-            (Selection::Select, None, None)
-        }
+        (
+            BuildOperation::ProviderSelection
+            | BuildOperation::RepresentationSelection
+            | BuildOperation::ServiceExclusion,
+            None,
+            [],
+        ) => (Selection::Select, None, None),
         (BuildOperation::ProviderSelection, Some(_), []) => (
             Selection::SelectProvider,
             Some((

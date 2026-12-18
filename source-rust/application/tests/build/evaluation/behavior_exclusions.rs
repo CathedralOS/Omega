@@ -2,6 +2,63 @@
 
 use super::project;
 
+#[test]
+fn exclusions_follow_each_selected_service_through_a_static_callback() {
+    let Some(host) = target::TargetProfile::host_if_supported() else {
+        return;
+    };
+    let target = host.target_name();
+    let build = format!(
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "excluded_services" }};
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::select_provider::<|app|::Allocation, |app|::Pool>(builder, {target});
+    Build::select_provider::<|app|::FloatingPoint, |app|::Arithmetic>(builder, {target});
+    Build::exclude_service::<|app|::Allocation>(builder);
+    Build::exclude_crash(builder, CrashCause::Trap);
+    Build::exclude_service::<|app|::FloatingPoint>(builder);
+    Build::exclude_service::<|app|::Allocation>(builder);
+}}
+"#
+    );
+    let program = r#"
+public boundary trait Allocation { machine reserve() reaches Allocation; }
+public Pool satisfies Allocation { machine reserve() reaches none {} }
+public boundary trait FloatingPoint { machine compute() reaches FloatingPoint; }
+public Arithmetic satisfies FloatingPoint { machine compute() reaches none {} }
+data Work = machine() reaches Allocation + FloatingPoint crashes? Trap;
+machine clean() reaches Allocation + FloatingPoint crashes? Trap {}
+machine allocate() reaches Allocation + FloatingPoint crashes? Trap { Allocation::reserve(); }
+machine calculate() reaches Allocation + FloatingPoint crashes? Trap { FloatingPoint::compute(); }
+machine fail() reaches Allocation + FloatingPoint crashes? Trap { crash Trap; }
+machine invoke<const Selected: Work>() reaches Allocation + FloatingPoint crashes? Trap { Selected(); }
+machine main() reaches Allocation + FloatingPoint crashes? Trap { invoke::<WORKER>(); }
+"#;
+    for (worker, violation) in [
+        ("clean", None),
+        ("allocate", Some("service `Allocation`")),
+        ("calculate", Some("service `FloatingPoint`")),
+        ("fail", Some("crash cause Trap")),
+    ] {
+        for command in ["build", "run"] {
+            let (passed, report) = execute(
+                "selected-worker-exclusions",
+                &build,
+                &program.replace("WORKER", worker),
+                &[command, "build.omg"],
+            );
+            assert_eq!(passed, violation.is_none(), "{command} {worker}: {report}");
+            if let Some(reason) = violation {
+                assert!(
+                    report.contains(&format!("behavior exclusion violated: {reason}")),
+                    "{command} {worker}: {report}"
+                );
+            }
+        }
+    }
+}
+
 fn execute(name: &str, build: &str, program: &str, args: &[&str]) -> (bool, String) {
     let scratch = project::stage(name, &[("main.omg", program), ("build.omg", build)]);
     let output = project::observe(scratch.path(), args);

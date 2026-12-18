@@ -210,6 +210,33 @@ fn extract_build_companions(
                             });
                             continue;
                         }
+                        LoweredBuildSelection::Exclusion {
+                            source_span,
+                            selecting_machine: author,
+                            vocabulary,
+                        } => {
+                            use crate::declaration_selection::{
+                                EnumExclusionRequest, ExclusionVocabulary,
+                            };
+                            use terminal_check_tables::program::LoweredExclusionVocabulary;
+                            if !matches!(method, Selection::Prepare | Selection::Exclude) {
+                                return Err(refuse(
+                                    "Build boundary disagrees with its exclusion".into(),
+                                ));
+                            }
+                            selecting_machine = Some(*author);
+                            BuildSelectionRequest::Exclusion(EnumExclusionRequest {
+                                source_span: *source_span,
+                                vocabulary: match vocabulary {
+                                    LoweredExclusionVocabulary::CrashCause => {
+                                        ExclusionVocabulary::CrashCause
+                                    }
+                                    LoweredExclusionVocabulary::PhysicalAuthorityClass => {
+                                        ExclusionVocabulary::PhysicalAuthorityClass
+                                    }
+                                },
+                            })
+                        }
                         LoweredBuildSelection::Declaration {
                             source_span,
                             operation,
@@ -297,7 +324,8 @@ fn extract_build_companions(
                                         });
                                 }
                                 (
-                                    BuildOperation::RepresentationSelection,
+                                    BuildOperation::RepresentationSelection
+                                    | BuildOperation::ServiceExclusion,
                                     Selection::Prepare | Selection::Select,
                                     None,
                                 )
