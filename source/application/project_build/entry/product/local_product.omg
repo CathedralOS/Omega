@@ -376,15 +376,19 @@ public machine accepts(
                 invocation: session.last_activation,
                 fingerprint: companion.fingerprint
             };
+            let roots: @|tickets|::Activation = @session.host.roots;
+            let local: bool = |installed|::pending(session) == 0;
             transition {
                 !ordinary || !named || receiver_type == 0 || root_id == 0 || session.last_activation == 0 -> false,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> false,
                 session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> false,
                 session.host.roots.group_count != 0 || session.host.roots.native_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 -> false,
                 !|tickets|::returned_to(@session.host.roots, owner) -> false,
-                |installed|::pending(session) == 0 && (session.host.roots.service_count != 0 || session.host.roots.provider_count != 0 || session.host.roots.deferred_count != 0 || session.host.roots.option_count != 0 || session.host.roots.consumed != session.host.roots.committed) ->
-                    false,
-                |installed|::pending(session) != 0 && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
+                // A provider consumes its own ticket without binding another
+                // entry. Account for every execution before filtering by target.
+                local && (roots.service_count != 0 || roots.deferred_count != 0 || roots.option_count != 0) -> false,
+                local && roots.consumed -| roots.committed != roots.provider_count -> false,
+                (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
                     false,
                 _ -> |executed|::retain(@session.host.roots, owner, @companion.roots.names, selected)
             }
@@ -405,6 +409,7 @@ public data Planning {
 public data PlanResult [copy] {
     case Planned;
     case NeedsPackages;
+    case NeedsProviders;
     case InvalidDependencies(reason: |children|::Result);
     case InvalidCount;
     case Invalid(status: u8);
@@ -443,7 +448,7 @@ public machine plan(
                 false -> |planned|::apply(host, candidates, @mutable planning.manifest)
             };
             transition joined {
-                |children|::Result::Checked { count } -> validate_application(logical_path, request, target, roots, count, planning),
+                |children|::Result::Checked { count } -> validate_application(logical_path, request, target, roots, count, host.roots.provider_count, planning),
                 _ -> PlanResult::InvalidDependencies { reason: joined }
             }
         }
@@ -456,6 +461,7 @@ machine validate_application(
     target: u8,
     roots: @|executed|::Executed,
     count: u64,
+    provider_count: u64,
     planning: @mutable Planning
 ) -> PlanResult {
     |planner|::plan_build_manifest(@planning.manifest, logical_path, |targets|::profile_target_name(target), request, @mutable planning.validated);
@@ -481,6 +487,9 @@ machine validate_application(
                     PlanResult::Refused,
                 // A normalized dependency is not yet a checked package.
                 count != 0 -> PlanResult::NeedsPackages,
+                // An empty projection still has authored declarations to
+                // resolve. Never publish an ordinary unbound Application.
+                provider_count != 0 -> PlanResult::NeedsProviders,
                 _ -> PlanResult::Planned
             }
         }
