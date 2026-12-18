@@ -5383,3 +5383,225 @@ machine cv_init_permuted_128_step(
         }
     }
 }
+
+machine verify_width_bitops_64_loop(
+    bit: u64
+) -> bool
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        false -> true,
+        true -> {
+            let single: u64 = 1u64 << bit;
+            let tail: u64 = 18446744073709551615u64 <<% bit;
+            let ok: bool = |dpe|::dpe_width_popcount_u64(single) == 1u64 && |dpe|::dpe_width_ctz_u64(single) == bit && |dpe|::dpe_width_ctz_u64(tail) == bit
+                && |dpe|::dpe_width_popcount_u64(tail) == 64u64 - bit;
+            match ok {
+                false -> false,
+                true -> verify_width_bitops_64_loop(bit + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_schedule_popcount_16_loop(
+    bit: u64
+) -> bool
+    requires bit <= 16u64
+    terminates by 16u64 - bit
+{
+    transition bit < 16u64 {
+        false -> true,
+        true -> {
+            let single: u16 = 1u16 <<% (bit as u16);
+            let tail: u16 = 65535u16 <<% (bit as u16);
+            let ok: bool = |dpe|::dpe_schedule_popcount_u16(single) == 1u32 && |dpe|::dpe_schedule_popcount_u16(tail) == (16u64 - bit) as u32;
+            match ok {
+                false -> false,
+                true -> verify_schedule_popcount_16_loop(bit + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+{
+    // 1. Exhaustive bit-position & edge checks for O(1) SWAR popcount and 6-step binary-search ctz.
+    require_true(|dpe|::dpe_width_popcount_u64(0u64) == 0u64);
+    require_true(|dpe|::dpe_width_popcount_u64(18446744073709551615u64) == 64u64);
+    require_true(|dpe|::dpe_width_popcount_u64(0x5555555555555555u64) == 32u64);
+    require_true(|dpe|::dpe_width_popcount_u64(0xaaaaaaaaaaaaaaaau64) == 32u64);
+    require_true(|dpe|::dpe_width_ctz_u64(0u64) == 64u64);
+    require_true(verify_width_bitops_64_loop(0u64));
+
+    require_true(|dpe|::dpe_schedule_popcount_u16(0u16) == 0u32);
+    require_true(|dpe|::dpe_schedule_popcount_u16(65535u16) == 16u32);
+    require_true(|dpe|::dpe_schedule_popcount_u16(0x5555u16) == 8u32);
+    require_true(|dpe|::dpe_schedule_popcount_u16(0xaaaau16) == 8u32);
+    require_true(verify_schedule_popcount_16_loop(0u64));
+
+    // 2. Wired `dpe_oracle_*_u32` and `dpe_noltis_*_u32` entrypoints on a 2-class DAG (root 1 -> leaf 0).
+    let classes: [|bo|::OracleClassSpan; 2] = [
+        |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
+        |bo|::OracleClassSpan { choices_start: 1u32, choices_len: 1u32 }
+    ];
+    let choices: [|bo|::OracleChoice; 2] = [
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 4u32,
+            children_start: 0u32,
+            children_len: 0u32
+        },
+        |bo|::OracleChoice {
+            has_bytes: true,
+            bytes: 6u32,
+            children_start: 0u32,
+            children_len: 1u32
+        }
+    ];
+    let child_edges: [u32; 1] = [0u32];
+    let roots: [u32; 1] = [1u32];
+    let interior: [u32; 2] = [|nc|::NOLTIS_NONE_U32, |nc|::NOLTIS_NONE_U32];
+    mutable minimum: [u32; 2];
+    mutable reached: [bool; 2];
+    mutable incoming: [u32; 2];
+    mutable pending: [u32; 4];
+    mutable demanded: [bool; 2];
+    mutable order: [u32; 2];
+    mutable plan_choice: [u32; 2];
+    mutable best_choice: [u32; 2];
+    mutable frames: [|bo|::OracleSearchFrameU32; 2];
+    mutable active: [bool; 2];
+    mutable complete: [bool; 2];
+    mutable verify_stack: [|bo|::OracleVerifyFrameU32; 2];
+
+    require_true(|dpe|::dpe_oracle_minimum_costs_u32(
+        2u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @roots[..],
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..]
+    ) == |bo|::ORACLE_OK);
+    let solved: |bo|::OracleOutcome = |dpe|::dpe_oracle_solve_u32(
+        2u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @roots[..],
+        64u64,
+        @mutable minimum[..],
+        @mutable reached[..],
+        @mutable incoming[..],
+        @mutable pending[..],
+        @mutable demanded[..],
+        @mutable order[..],
+        @mutable plan_choice[..],
+        @mutable best_choice[..],
+        @mutable frames[..]
+    );
+    require_true(solved.status == |bo|::ORACLE_OK && solved.bytes == 10u64);
+    let verified: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify_u32(
+        2u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @roots[..],
+        @best_choice[..],
+        @mutable active[..],
+        @mutable complete[..],
+        @mutable verify_stack[..]
+    );
+    require_true(verified.status == |bo|::ORACLE_OK && verified.bytes == 10u64);
+
+    mutable fixed: [bool; 2] = [false, false];
+    mutable costs: [i64; 2];
+    mutable cover_head: [u32; 2];
+    mutable cover_counts: [u32; 2];
+    mutable cover_nodes: [|nc|::NoltisCoverNode; 4];
+    let tile_res: |nc|::NoltisIntrusiveResult = |dpe|::dpe_noltis_tile_intrusive_u32(
+        2u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        @fixed[..],
+        false,
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(tile_res.ok && tile_res.total_bytes == 10u64);
+    let run_res: |nc|::NoltisIntrusiveResult = |dpe|::dpe_noltis_run_intrusive_u32(
+        2u64,
+        @classes[..],
+        @choices[..],
+        @child_edges[..],
+        @interior[..],
+        @roots[..],
+        false,
+        @mutable fixed[..],
+        @mutable costs[..],
+        @mutable best_choice[..],
+        @mutable plan_choice[..],
+        @mutable cover_head[..],
+        @mutable cover_counts[..],
+        @mutable cover_nodes[..],
+        @mutable pending[..]
+    );
+    require_true(run_res.ok && run_res.total_bytes == 10u64);
+
+    // 3. Wired `dpe_cover_orient_csr_u32` and `dpe_cover_matching_unit_csr_u32` on a 2-vertex bipartite edge.
+    mutable cov_edges: [|nc|::CoverEdgeU32; 1] = [|nc|::CoverEdgeU32 { left: 0u32, right: 1u32 }];
+    mutable adj_offsets: [u32; 3];
+    mutable adj_cursor: [u32; 2];
+    mutable adj_neighbors: [u32; 2];
+    mutable side_state: [u8; 2];
+    mutable left_side: [bool; 2];
+    require_true(|dpe|::dpe_cover_orient_csr_u32(
+        2u64,
+        @mutable cov_edges[..],
+        1u64,
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable side_state[..],
+        @mutable pending[..],
+        @mutable left_side[..]
+    ));
+    let weights: [i64; 2] = [1i64, 1i64];
+    mutable mate: [u32; 2];
+    mutable via: [u32; 2];
+    mutable queue: [u32; 2];
+    mutable selected: [bool; 2];
+    let match_res: |nc|::MatchingResult = |dpe|::dpe_cover_matching_unit_csr_u32(
+        2u64,
+        @cov_edges[..],
+        1u64,
+        1i64,
+        @weights[..],
+        @left_side[..],
+        @mutable adj_offsets[..],
+        @mutable adj_cursor[..],
+        @mutable adj_neighbors[..],
+        @mutable mate[..],
+        @mutable reached[..],
+        @mutable via[..],
+        @mutable queue[..],
+        @mutable selected[..]
+    );
+    require_true(match_res.valid && match_res.matching_edges == 1u64);
+}

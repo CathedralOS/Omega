@@ -144,31 +144,20 @@ public machine schedule_bit_u16(
     1u16 <<% (index as u16)
 }
 
-machine popcount_u16_loop(
-    mask: u16,
-    bit: u64,
-    acc: u32
-) -> u32
-    requires bit <= 16u64 && (acc as u64) <= bit
-    terminates by 16u64 - bit
-{
-    transition bit < 16u64 {
-        false -> acc,
-        true -> {
-            let b: u16 = schedule_bit_u16(bit);
-            let next_acc: u32 = match (mask & b) != 0u16 {
-                true -> acc + 1u32,
-                false -> acc
-            };
-            popcount_u16_loop(mask, bit + 1u64, next_acc)
-        }
-    }
-}
-
 public machine schedule_popcount_u16(
     mask: u16
-) -> u32 {
-    popcount_u16_loop(mask, 0u64, 0u32)
+) -> u32
+    ensures result <= 16u32
+{
+    let x0: u32 = mask as u32;
+    let x1: u32 = (x0 & 0x5555u32) +% ((x0 >> 1u32) & 0x5555u32);
+    let x2: u32 = (x1 & 0x3333u32) +% ((x1 >> 2u32) & 0x3333u32);
+    let x3: u32 = (x2 +% (x2 >> 4u32)) & 0x0f0fu32;
+    let sum: u32 = (x3 +% (x3 >> 8u32)) & 0x1fu32;
+    match sum <= 16u32 {
+        true -> sum,
+        false -> 16u32
+    }
 }
 
 public machine schedule_score_lt(
