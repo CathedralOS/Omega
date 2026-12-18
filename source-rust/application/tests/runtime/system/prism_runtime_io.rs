@@ -1837,7 +1837,11 @@ machine build(plan: @mutable BuildPlan) {
             assert_eq!(psi.stdout, native.stdout);
         }
     }
+}
 
+#[test]
+fn zeroed_run_checks_element_multiplicity_before_publication() {
+    let scratch = TemporaryDirectory::create("omega_zeroed_run_elements", false).unwrap();
     // Negative twin: linear element type must be refused by Run::initialize_zeroed.
     let neg_lin = scratch.path().join("neg_linear");
     fs::create_dir(&neg_lin).unwrap();
@@ -1894,15 +1898,57 @@ machine build(plan: @mutable BuildPlan) {
 "#,
     )
     .unwrap();
-    let neg = Command::new(omega_bin())
-        .current_dir(&neg_lin)
-        .env("OMEGA_LIBRARY_ROOT", library_root())
-        .stdin(Stdio::null())
-        .args(["--check", "--target", host_target(), "build.omg"])
-        .output()
-        .unwrap();
+    let check = |directory: &Path| {
+        Command::new(omega_bin())
+            .current_dir(directory)
+            .env("OMEGA_LIBRARY_ROOT", library_root())
+            .stdin(Stdio::null())
+            .args(["--check", "--target", host_target(), "build.omg"])
+            .output()
+            .unwrap()
+    };
+    let neg = check(&neg_lin);
     assert!(
         !neg.status.success(),
         "linear element type must be refused by Run::initialize_zeroed / Run::retire_plain"
+    );
+    assert!(
+        show(&neg).contains(
+            "Run::initialize_zeroed requires a plain non-linear element type without cleanup"
+        ),
+        "{}",
+        show(&neg)
+    );
+
+    let plain = scratch.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    fs::copy(neg_lin.join("build.omg"), plain.join("build.omg")).unwrap();
+    let source = fs::read_to_string(neg_lin.join("main.omg")).unwrap();
+    fs::write(
+        plain.join("main.omg"),
+        source.replace("Ticket [linear]", "Ticket"),
+    )
+    .unwrap();
+    let positive = check(&plain);
+    assert!(positive.status.success(), "{}", show(&positive));
+
+    let mismatch = scratch.path().join("mismatch");
+    fs::create_dir(&mismatch).unwrap();
+    fs::copy(plain.join("build.omg"), mismatch.join("build.omg")).unwrap();
+    let source = fs::read_to_string(plain.join("main.omg")).unwrap();
+    let changed = source
+        .replace(
+            "public domain<T> T::PagePlacement;",
+            "public domain<T> T::PagePlacement;\npublic domain<T> T::OtherPlacement;",
+        )
+        .replace(
+            "::retire_plain::<Ticket in PagePlacement",
+            "::retire_plain::<Ticket in OtherPlacement",
+        );
+    fs::write(mismatch.join("main.omg"), changed).unwrap();
+    let mismatched = check(&mismatch);
+    assert!(
+        !mismatched.status.success(),
+        "retirement must preserve placement"
     );
 }

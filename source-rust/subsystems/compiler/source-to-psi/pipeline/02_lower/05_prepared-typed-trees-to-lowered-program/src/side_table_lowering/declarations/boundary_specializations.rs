@@ -234,6 +234,9 @@ pub(super) fn register_specialized_generic_boundary_machines(
     }
 
     let mut application_counts = vec![0usize; generic_machines.len()];
+    // Run's lowered carrier erases the placement domain. Keep the resolved
+    // placement alongside its arguments until the signature is registered.
+    let mut run_placements = Vec::new();
     let mut registered_specializations: Vec<(
         u32,
         Vec<u32>,
@@ -594,6 +597,49 @@ pub(super) fn register_specialized_generic_boundary_machines(
             let call_source =
                 crate::SourceOrigin::of(context.syntax.expressions.source_span(call_handle));
 
+            use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
+            if matches!(
+                intrinsic,
+                Some(
+                    Intrinsic::ZeroedRun
+                        | Intrinsic::ByteRunRetirePlainRun
+                        | Intrinsic::ByteRunInitializeZeroedBytes
+                        | Intrinsic::ByteRunRetireByteRun
+                )
+            ) && let Some(reference) = type_arg_refs.first_mut()
+                && reference.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } = context.syntax.type_references.type_reference(*reference)
+                && !context.type_reference_has_constrained_descendant(*base_type)
+                && let [constraint] = context.syntax.type_references.constraints(*constraints)
+                && constraint.arguments.is_empty()
+                && let Some(domain) =
+                    context
+                        .resolved
+                        .constraint_domain(context.dense_index, *reference, 0)
+            {
+                // Different syntax handles for the same domain must select the
+                // same boundary. Never substitute a different domain merely
+                // because the unqualified type pool IDs agree.
+                if let Some((_, previous_domain, canonical)) = run_placements
+                    .iter()
+                    .find(|(arguments, _, _)| arguments == &type_args)
+                {
+                    if *previous_domain != domain {
+                        return Err(crate::reject(
+                            bootstrap_machine,
+                            call_source,
+                            "distinct Run placements share an erased carrier",
+                        ));
+                    }
+                    *reference = *canonical;
+                } else {
+                    run_placements.push((type_args.clone(), domain, *reference));
+                }
+            }
+
             let boundary_id = if let Some(&(_, _, _, _, existing)) = registered_specializations
                 .iter()
                 .find(|(entry_sym, entry_args, entry_refs, entry_consts, _)| {
@@ -604,8 +650,6 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 }) {
                 existing
             } else {
-                use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic as Intrinsic;
-
                 // Validate compiler-owned Run custody soundness before publishing.
                 let mut zeroed_element: Option<semantic_vocabulary::StructuralTypeId> = None;
                 if let Some(intrinsic_kind) = intrinsic {
