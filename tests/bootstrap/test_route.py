@@ -169,7 +169,7 @@ class RouteTests(unittest.TestCase):
         from independent.cases.compiler_cases import fixture_rows
 
         suite = ROOT / "tests/fixtures/bootstrap/compiler_cases/import_demand"
-        _, _, outcome, (status, offset) = next(row for row in fixture_rows(suite) if row[0] == "demanded-error")
+        _, _, outcome, (status, offset) = next(row for row in fixture_rows(suite) if row[0] == "carrier-invalid")
         self.assertEqual(outcome, "refuse")
         expected = struct.pack("<BiI", 0, status, offset)
         args = argparse.Namespace(gamma="native", delta="native", epsilon="native",
