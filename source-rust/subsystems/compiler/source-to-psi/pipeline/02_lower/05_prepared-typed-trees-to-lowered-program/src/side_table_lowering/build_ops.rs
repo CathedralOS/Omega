@@ -84,54 +84,6 @@ pub(super) fn designated_call(
     }
 }
 
-fn try_lower_build_facet_statement(
-    lowerer: &mut BodyLowerer<'_, '_>,
-    expr_handle: ExpressionHandle,
-    call: &TableCallExpression,
-    is_tail: bool,
-    out: &mut Vec<Statement>,
-) -> Checked<Option<bool>> {
-    if !call.receiver.is_valid() || call.target_is_static {
-        return Ok(None);
-    }
-    let syntax = lowerer.context.syntax;
-    let method_name = call.target.as_str(syntax);
-    use language_core::build_operations::BuildFacetMethod as Method;
-    let expected_facet = match lowerer
-        .context
-        .dense_index
-        .expression_slot(expr_handle)
-        .and_then(|slot| lowerer.context.typed.build_method(slot))
-    {
-        Some(Method::WriteLine) => "BuildLog",
-        Some(Method::Enable | Method::EmitReport) => "Optimizations",
-        _ => return Ok(None),
-    };
-    let _ = lowerer.lower_expression(call.receiver)?;
-    let arguments: Vec<ExpressionHandle> = syntax
-        .expressions
-        .expression_handles(call.arguments)
-        .to_vec();
-    for argument in arguments {
-        let _ = lowerer.lower_expression(argument)?;
-    }
-    let call_span = syntax.expressions.source_span(expr_handle);
-    let call_origin = lowerer.origin_for_expression(expr_handle);
-    lowerer.collected_calls.push(SideTableCallSite {
-        machine: lowerer.machine_id,
-        path: format!("{expected_facet}::{method_name}"),
-        span: call_span,
-    });
-    if is_tail {
-        out.push(Statement::Arm {
-            guard: ArmGuard::Always,
-            target: Target::Unit,
-            source: call_origin,
-        });
-    }
-    Ok(Some(true))
-}
-
 fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) -> Option<String> {
     if !handle.is_valid() {
         return None;
@@ -188,11 +140,6 @@ pub(super) fn try_lower_designated_build_statement(
         return Ok(false);
     };
     let Some(operation) = designated_call(lowerer.context, expr_handle) else {
-        if let Some(handled) =
-            try_lower_build_facet_statement(lowerer, expr_handle, call, is_tail, out)?
-        {
-            return Ok(handled);
-        }
         return Ok(false);
     };
     let operation_name = call.target.as_str(syntax);

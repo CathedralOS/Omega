@@ -88,13 +88,6 @@ framework or a list of unimplemented features.
 - Cost: A deployment that guarantees only SSE can receive instructions it cannot execute.
 - Reported: 2026-12-17, Codex, while checking SSE4.1 counted loops
 
-### Build receiver calls lose the requested optimizations
-- Category: A verdict with nothing behind it.
-- Where: [Build facet lowering](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/build_ops.rs#L87), [exact selection](wiki/spec/build/optimizations.md#exact-selection)
-- Saw: `try_lower_build_facet_statement` records a call site but emits no operation for `builder.optimizations.enable(...)`. With 13 rules selected this way, disabling AutoVectorize reported `applied=[]` and `effective=[]`. Calling `|Optimizations|::enable(@mutable builder.optimizations, ...)` applied the rules to the same program.
-- Cost: A build can pass every stage validator and silently produce scalar code despite an explicit request for vectorization.
-- Reported: 2026-12-17, Codex, while comparing AArch64 SAD loops
-
 ### Stage 06 unit tests still depend on the retired cloned-tree pipeline
 - Category: Zombie machinery.
 - Where: [Checker fixture setup](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/lib.rs#L57), [boundary calls](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/tests/calls/boundaries/boundary_calls/boundary_calls.rs#L361) and [storage fixture](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/observation_tests.rs#L611)

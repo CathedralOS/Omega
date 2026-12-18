@@ -563,6 +563,7 @@ pub enum SealedBoundaryIntrinsic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum IntrinsicDeclaration {
     BuildFacet(language_core::build_operations::BuildFacet),
+    BuildFacetMethod(language_core::build_operations::BuildFacetMethod),
     CompositionMode,
     TypeWitness,
     Strict,
