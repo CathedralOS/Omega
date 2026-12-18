@@ -164,7 +164,6 @@ pub(crate) fn negate_boolean(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn equal_boolean(
     left_id: ValueId,
     left: KnownScalar,
@@ -237,7 +236,6 @@ fn integer_pair(
     Ok((left_type, left, right_type, right))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn equal_integer(
     left_id: ValueId,
     left: KnownScalar,
@@ -269,7 +267,6 @@ pub(crate) fn equal_integer(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn order_integer(
     left_id: ValueId,
     left: KnownScalar,
