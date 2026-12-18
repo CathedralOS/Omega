@@ -233,6 +233,22 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR);
 }
 
+public machine test_selection_retains_the_last_abstract_register(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    bufs.abstract_program.operations[1].result_value_id = last;
+    bufs.abstract_program.terminators[0].value_id = last;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    bufs.abstract_program.operations[1].result_value_id = |selected_ir|::MAX_SELECTED_VREGS;
+    bufs.abstract_program.terminators[0].value_id = |selected_ir|::MAX_SELECTED_VREGS;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_CAPACITY);
+}
+
 public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     bufs: @mutable SelectTestBufs
 )

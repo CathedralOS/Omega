@@ -4459,7 +4459,7 @@ machine rewrite_blocks_loop(
 }
 
 data VregUseTable {
-    used: [bool; 256];
+    used: [bool; MAX_REWRITE_VREGS];
     bail_out: bool;
 }
 

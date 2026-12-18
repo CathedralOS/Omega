@@ -809,14 +809,17 @@ machine compile_sum_with_helper(
     bufs.publish_input.ops[0].callee = 2;
     add_terms(@mutable bufs.publish_input.ops[3..3 + count], 1);
     bufs.publish_input.op_count = 3 + count;
+    // The full register domain needs a larger receipt than the small
+    // fixtures in CanonicalNativeTestBufs.
+    mutable artifact: [u8; 131072];
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
+        @mutable artifact[..]
     );
-    require_ok(published.ok && published.written > 0 && published.written <= bufs.psiart_bytes.length);
+    require_ok(published.ok && published.written > 0 && published.written <= artifact.length);
     |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
-        @bufs.psiart_bytes[..published.written],
+        @artifact[..published.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
@@ -855,11 +858,13 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap
 {
-    let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, |selected|::MAX_SELECTED_VREGS - 1);
-    require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == 130 && full.image_byte_length > 0);
-    let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, |selected|::MAX_SELECTED_VREGS);
-    require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_SELECT && over.abstract_operation_count == 131);
-    require_ok(over.status_code == |selected|::SELECT_REFUSAL_CAPACITY && over.refusal_site == 130 && over.image_byte_length == 0);
+    let count: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
+    let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, count);
+    require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == count + 3 && full.image_byte_length > 0);
+    // An extra definition now fails when assigning the dense local IDs,
+    // before there is an abstract program for selection.
+    let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, |abstract_ir|::MAX_ABSTRACT_VREGS);
+    require_ok(!over.admitted && over.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE && over.image_byte_length == 0);
 }
 
 public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
