@@ -117,49 +117,100 @@ machine ingest_destinations_step(
     }
 }
 
-machine sort_dest_shift_step(
-    dests: @mutable [CopyValidationDest],
-    key: CopyValidationDest,
-    j: u64
+machine heapsort_destinations_prefix(
+    values: @mutable [CopyValidationDest],
+    count: u64
 )
-    requires j < dests.length
+    requires count <= values.length
     reaches none
-    terminates by j
 {
-    transition j == 0u64 {
-        true -> {
-            dests[0u64] = key;
-        },
+    transition count <= 1u64 {
+        true -> {},
         false -> {
-            let prev: CopyValidationDest = dests[j - 1u64];
-            match key.register < prev.register {
-                true -> {
-                    dests[j] = prev;
-                    sort_dest_shift_step(dests, key, j - 1u64)
-                },
-                false -> {
-                    dests[j] = key;
+            let last_parent: u64 = (count - 2u64) / 2u64;
+            build_max_heap(values, count, last_parent);
+            drain_max_heap(values, count);
+        }
+    }
+
+    machine sift_down(
+        heap: @mutable [CopyValidationDest],
+        heap_size: u64,
+        root_index: u64,
+        remaining_depth: u64
+    )
+        requires heap_size <= heap.length && root_index < heap_size
+        reaches none
+        terminates by remaining_depth
+    {
+        transition remaining_depth > 0u64 {
+            false -> {},
+            true -> {
+                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                match root_index < remaining_after_root {
+                    false -> {},
+                    true -> {
+                        let tail_count: u64 = remaining_after_root - root_index;
+                        let left_child: u64 = heap_size - tail_count;
+                        let largest_child: u64 = match tail_count > 1u64 {
+                            true -> {
+                                let right_child: u64 = heap_size - (tail_count - 1u64);
+                                match heap[left_child].register < heap[right_child].register {
+                                    true -> right_child,
+                                    false -> left_child
+                                }
+                            },
+                            false -> left_child
+                        };
+                        match heap[root_index].register < heap[largest_child].register {
+                            true -> {
+                                let saved: CopyValidationDest = heap[root_index];
+                                heap[root_index] = heap[largest_child];
+                                heap[largest_child] = saved;
+                                sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                            },
+                            false -> {}
+                        }
+                    }
                 }
             }
         }
     }
-}
 
-machine sort_destinations_step(
-    dests: @mutable [CopyValidationDest],
-    count: u64,
-    idx: u64
-)
-    requires count <= dests.length && idx <= count
-    reaches none
-    terminates by count - idx
-{
-    transition idx == count {
-        true -> {},
-        false -> {
-            let key: CopyValidationDest = dests[idx];
-            sort_dest_shift_step(dests, key, idx);
-            sort_destinations_step(dests, count, idx + 1u64)
+    machine build_max_heap(
+        heap: @mutable [CopyValidationDest],
+        heap_size: u64,
+        parent_index: u64
+    )
+        requires heap_size <= heap.length && parent_index < heap_size
+        reaches none
+        terminates by parent_index
+    {
+        sift_down(heap, heap_size, parent_index, 64u64);
+        transition parent_index > 0u64 {
+            false -> {},
+            true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+        }
+    }
+
+    machine drain_max_heap(
+        heap: @mutable [CopyValidationDest],
+        heap_size: u64
+    )
+        requires heap_size <= heap.length && heap_size >= 1u64
+        reaches none
+        terminates by heap_size
+    {
+        transition heap_size > 1u64 {
+            false -> {},
+            true -> {
+                let next_size: u64 = heap_size - 1u64;
+                let saved: CopyValidationDest = heap[0u64];
+                heap[0u64] = heap[next_size];
+                heap[next_size] = saved;
+                sift_down(heap, next_size, 0u64, 64u64);
+                drain_max_heap(heap, next_size)
+            }
         }
     }
 }
@@ -406,7 +457,7 @@ public machine copy_validate_region(
                             let unique_ok: bool = match ingested.sorted == 1u64 || count <= 1u64 {
                                 true -> true,
                                 false -> {
-                                    sort_destinations_step(dest_scratch, count, 1u64);
+                                    heapsort_destinations_prefix(dest_scratch, count);
                                     strictly_ascending_regs_step(@dest_scratch[0u64..count], count, 1u64)
                                 }
                             };
