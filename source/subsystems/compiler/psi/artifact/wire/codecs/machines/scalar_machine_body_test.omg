@@ -3703,6 +3703,95 @@ public machine test_rust_case_guarantee_follows_each_return()
     }
 }
 
+// The Rust declaration from case_payload_transport. Empty has no
+// payload. Ready carries field 1 with the upper bound 50.
+public machine test_sum_requirement_binds_only_the_selected_payload()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable clauses: [u8; 140];
+    require_true(|bytes|::write_bytes(
+        @mutable clauses[..],
+        0,
+        "\x01\0\0\0\x05\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x02\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x32\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0"
+    ).ok);
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable fields: [|record_rules|::Field; 1];
+    fields[0] = |record_rules|::Field { id: 1, value: |body|::literal_range(50, word) };
+    require_true(|record_rules|::proves(@clauses[..], 1, @fields[..0]));
+    require_true(|record_rules|::proves(@clauses[..], 2, @fields[..]));
+    require_true(!|record_rules|::proves(@clauses[..], 3, @fields[..]));
+    fields[0].value = |body|::literal_range(51, word);
+    require_true(!|record_rules|::proves(@clauses[..], 2, @fields[..]));
+    let narrowed: |ranges|::ScalarInterval = |record_rules|::payload_range(@clauses[..], 2, 1, word);
+    require_true(narrowed.valid && narrowed.lo == 0 && narrowed.hi == 50);
+    require_true(|record_rules|::payload_range(@clauses[..], 2, 2, word).hi > 50);
+    require_true(|record_rules|::payload_range(@clauses[..], 2, 1, |body|::unsigned_type(32)).hi > 50);
+    // The same field ID under another case cannot witness this arm.
+    fields[0].value = |body|::literal_range(50, word);
+    clauses[48] = 1;
+    require_true(!|record_rules|::proves(@clauses[..], 2, @fields[..]));
+    require_true(|record_rules|::payload_range(@clauses[..], 2, 1, word).hi > 50);
+    clauses[48] = 2;
+    // If either disjunct admits Ready, the weaker branch wins.
+    clauses[21] = 2;
+    require_true(|record_rules|::payload_range(@clauses[..], 2, 1, word).hi > 50);
+    clauses[21] = 1;
+    clauses[136] = 2;
+    require_true(!|record_rules|::proves(@clauses[..], 2, @fields[..]));
+    require_true(!|record_rules|::payload_range(@clauses[..], 2, 1, word).valid);
+}
+
+public machine test_payload_bound_includes_every_matching_arm()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    mutable params: [|body|::ScalarValue; 0];
+    mutable ops: [|body|::ScalarOperation; 0];
+    mutable args: [u64; 0];
+    mutable table: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable table);
+    table.count = 2;
+    table.param_count = 1;
+    table.params[0] = |body|::ScalarValue { id: 2, scalar_type: word };
+    table.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        exit: |body|::ScalarExit::StructuralCase {
+            dispatch: |cases|::Dispatch { source: 1, first: 0, count: 2 }
+        },
+        ..
+    };
+    table.rows[1] = |body|::ScalarBlock {
+        id: 2,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 3, value: 2 },
+        ..
+    };
+    table.cases.count = 2;
+    table.cases.used = 2;
+    table.cases.arms[0] = |cases|::Arm { edge: 1, tag: 1, target: 2, first: 0, count: 1 };
+    table.cases.arms[1] = |cases|::Arm { edge: 2, tag: 2, target: 2, first: 1, count: 1 };
+    table.cases.bounds[0] = |body|::literal_range(20, word);
+    table.cases.bounds[1] = |body|::literal_range(60, word);
+    let required: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 20, hi: 60, .. };
+    let row: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        entry_block: 1,
+        block_count: 2,
+        result: |body|::ScalarValue { id: 1, scalar_type: word },
+        result_bound: |body|::ResultBound { present: true, count: 1, range: required, .. },
+        ..
+    };
+    require_true(|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    table.cases.bounds[0] = |body|::literal_range(19, word);
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    table.cases.bounds[0] = |body|::literal_range(20, word);
+    table.cases.bounds[1] = |body|::literal_range(61, word);
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+    table.cases.bounds[1] = |ranges|::ScalarInterval { .. };
+    require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
+}
+
 // Rust declaration tails from integer_multiple_remainder/local and
 // data_where_standing/predicate_helper/controls/literal.
 public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
@@ -3721,18 +3810,18 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
         id: 1,
         value: |ranges|::ScalarInterval { valid: true, lo: 2, hi: 8190, ty: word, divisor: 2 }
     };
-    require_true(|record_rules|::proves(@even[..], @fields[..]));
+    require_true(|record_rules|::proves(@even[..], 0, @fields[..]));
     fields[0].value.divisor = 0;
-    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    require_true(!|record_rules|::proves(@even[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(15, word);
-    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    require_true(!|record_rules|::proves(@even[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(14, word);
-    require_true(|record_rules|::proves(@even[..], @fields[..]));
+    require_true(|record_rules|::proves(@even[..], 0, @fields[..]));
     even[68] = 0;
-    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    require_true(!|record_rules|::proves(@even[..], 0, @fields[..]));
     even[68] = 2;
     even[92] = 0;
-    require_true(!|record_rules|::proves(@even[..], @fields[..]));
+    require_true(!|record_rules|::proves(@even[..], 0, @fields[..]));
 
     mutable bound: [u8; 63];
     require_true(|bytes|::write_bytes(
@@ -3744,17 +3833,17 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
         id: 2,
         value: |body|::literal_range(60, |body|::signed_type(32))
     };
-    require_true(|record_rules|::proves(@bound[..], @fields[..]));
+    require_true(|record_rules|::proves(@bound[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(61, |body|::signed_type(32));
-    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(60, |body|::unsigned_type(32));
-    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
     fields[0].value = |body|::literal_range(60, |body|::signed_type(32));
     bound[27] = 1;
-    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
     bound[27] = 2;
     bound[14] = 2;
-    require_true(!|record_rules|::proves(@bound[..], @fields[..]));
+    require_true(!|record_rules|::proves(@bound[..], 0, @fields[..]));
 }
 
 // Rust unsigned_64bit_bitwise_and_mask_bound, exercise::bad() -> u64

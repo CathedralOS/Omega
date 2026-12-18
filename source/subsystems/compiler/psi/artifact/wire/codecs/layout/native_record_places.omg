@@ -141,12 +141,7 @@ machine inventory_rows(
     terminates by records.length - index
 {
     transition {
-        !selected && index < records.length && records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
-            transition plain_sum(@records[index]) {
-                false -> false,
-                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1)
-            }
-        },
+        !selected && index < records.length && sum_storage(@records[index]) -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
@@ -480,7 +475,7 @@ machine read_parameter_layout(
         row >= records.length -> false,
         records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE ->
             parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home),
-        records[row].header.shape.shape_tag == |types|::TAG_SUM -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
+        sum_storage(@records[row]) -> parameter.access == |tags|::ACCESS_OWNED && read_storage(bytes, records, home, locals, row),
         records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
             array_access(parameter.access, parameter.multiplicity) && read_storage(bytes, records, home, locals, row) && home.element.tag != 0
                 && home.extent != 0,
@@ -784,7 +779,7 @@ public machine result_matches(
     multiplicity: u8
 ) -> bool {
     let row: u64 = storage_index(records, storage, 0);
-    row < records.length && (scalar_reference(records, row) || packed_record(@records[row]) || plain_sum(@records[row]) || plain_storage(
+    row < records.length && (scalar_reference(records, row) || packed_record(@records[row]) || sum_storage(@records[row]) || plain_storage(
         @records[row],
         |types|::TAG_FIXED_ARRAY,
         records[row].header.declaration_identity == 0
@@ -811,13 +806,16 @@ machine read_storage(
             let target: u64 = storage_index(records, place.referent, 0);
             scalar_reference(records, index) && target < records.length && read_slots(bytes, records, @records[target], locals, false, false)
         },
-        records[index].header.shape.shape_tag == |types|::TAG_SUM -> {
+        sum_storage(@records[index]) -> {
             let row: |catalog|::StructuralRow = records[index];
             place.multiplicity = row.header.multiplicity;
+            place.requirements = requirements(@row);
+            locals.has_requirements = locals.has_requirements || row.header.shape.declares_requires;
             place.first_case = locals.case_count;
             place.case_count = row.case_count;
             transition {
-                !plain_sum(@row) || !reserve_discriminant(locals, true) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
+                row.clause_count != 0 && (row.payload_end >= row.end || row.end > bytes.length) -> false,
+                !reserve_discriminant(locals, true) || row.payload_end > bytes.length || row.header.shape.offset > row.payload_end -> false,
                 _ -> {
                     let input: @[u8] = @bytes[..row.payload_end];
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -955,10 +953,20 @@ machine repeat_fields(
 
 // The selected case owns its field list,
 // independent of the flattened field count in the type catalog.
+machine sum_storage(
+    row: @|catalog|::StructuralRow
+) -> bool {
+    let shape: u8 = row.header.shape.shape_tag;
+    let constrained: bool = shape == |types|::TAG_SUM_WITH_REQUIRES;
+    (shape == |types|::TAG_SUM || constrained) && row.case_count > 0 && row.header.shape.declares_requires == constrained && (row.clause_count != 0) == constrained
+        && passive_cleanup(row)
+}
+
+// A nested payload has no independent constructor proof.
 machine plain_sum(
     row: @|catalog|::StructuralRow
 ) -> bool {
-    row.header.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && plain_local(row)
+    row.clause_count == 0 && sum_storage(row)
 }
 
 // Records, sums and scalar arrays share these whole-value ownership
