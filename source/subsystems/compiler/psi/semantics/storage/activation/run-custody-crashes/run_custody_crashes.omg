@@ -309,38 +309,37 @@ machine zero_init_dfs_loop(
     stack_len: u64,
     active: @mutable [bool],
     verified: @mutable [bool],
-    rem_unvisited: u64
+    rem_fuel: u64
 ) -> u64
-    requires stack_ty.length <= 4096u64 && stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
-    requires rem_unvisited <= 4096u64
-    terminates by 4097u64 * rem_unvisited + stack_len
+    requires stack_len <= stack_ty.length && stack_ty.length == stack_exit.length
+    terminates by rem_fuel
 {
     match stack_len == 0u64 {
         true -> ERR_OK,
-        false -> {
-            let top_idx: u64 = stack_len - 1u64;
-            let cur: u64 = stack_ty[top_idx];
-            let is_exit: bool = stack_exit[top_idx];
-            match cur < types.length && cur < active.length && cur < verified.length {
-                false -> ERR_RUN_MISSING_TYPE,
-                true ->
-                    match is_exit {
-                        true -> {
-                            active[cur] = false;
-                            verified[cur] = true;
-                            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, rem_unvisited)
-                        },
-                        false ->
-                            match verified[cur] {
-                                true -> zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, rem_unvisited),
+        false ->
+            match rem_fuel == 0u64 {
+                true -> ERR_ZERO_CYCLE,
+                false -> {
+                    let next_fuel: u64 = rem_fuel - 1u64;
+                    let top_idx: u64 = stack_len - 1u64;
+                    let cur: u64 = stack_ty[top_idx];
+                    let is_exit: bool = stack_exit[top_idx];
+                    match cur < types.length && cur < active.length && cur < verified.length {
+                        false -> ERR_RUN_MISSING_TYPE,
+                        true ->
+                            match is_exit {
+                                true -> {
+                                    active[cur] = false;
+                                    verified[cur] = true;
+                                    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, next_fuel)
+                                },
                                 false ->
-                                    match active[cur] {
-                                        true -> ERR_ZERO_CYCLE,
+                                    match verified[cur] {
+                                        true -> zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, next_fuel),
                                         false ->
-                                            match rem_unvisited == 0u64 {
+                                            match active[cur] {
                                                 true -> ERR_ZERO_CYCLE,
                                                 false -> {
-                                                    let next_rem: u64 = rem_unvisited - 1u64;
                                                     let type_row: RunTypeRow = types[cur];
                                                     let non_linear_multiplicity: bool = type_row.multiplicity == MULT_UNRESTRICTED || type_row.multiplicity == MULT_AFFINE;
                                                     let restricted: bool = !non_linear_multiplicity || type_row.owns_linear_claim || type_row.has_nominal_cleanup
@@ -352,7 +351,16 @@ machine zero_init_dfs_loop(
                                                             match type_row.shape == SHAPE_PRIMITIVE_ZEROABLE {
                                                                 true -> {
                                                                     verified[cur] = true;
-                                                                    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, top_idx, active, verified, next_rem)
+                                                                    zero_init_dfs_loop(
+                                                                        types,
+                                                                        fields,
+                                                                        stack_ty,
+                                                                        stack_exit,
+                                                                        top_idx,
+                                                                        active,
+                                                                        verified,
+                                                                        next_fuel
+                                                                    )
                                                                 },
                                                                 false ->
                                                                     match type_row.shape == SHAPE_PRIMITIVE_CALLABLE {
@@ -377,7 +385,7 @@ machine zero_init_dfs_loop(
                                                                                                 base_len + 1u64,
                                                                                                 active,
                                                                                                 verified,
-                                                                                                next_rem
+                                                                                                next_fuel
                                                                                             )
                                                                                         }
                                                                                     },
@@ -405,7 +413,7 @@ machine zero_init_dfs_loop(
                                                                                                                 stack_exit,
                                                                                                                 base_len
                                                                                                             );
-                                                                                                            match pushed.ok && 4097u64 * next_rem + pushed.stack_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                            match pushed.ok {
                                                                                                                 false -> ERR_ZERO_CYCLE,
                                                                                                                 true ->
                                                                                                                     zero_init_dfs_loop(
@@ -416,7 +424,7 @@ machine zero_init_dfs_loop(
                                                                                                                         pushed.stack_len,
                                                                                                                         active,
                                                                                                                         verified,
-                                                                                                                        next_rem
+                                                                                                                        next_fuel
                                                                                                                     )
                                                                                                             }
                                                                                                         }
@@ -452,7 +460,7 @@ machine zero_init_dfs_loop(
                                                                                                                                 stack_exit,
                                                                                                                                 base_len
                                                                                                                             );
-                                                                                                                            match pushed.ok && 4097u64 * next_rem + pushed.stack_len < 4097u64 * rem_unvisited + stack_len {
+                                                                                                                            match pushed.ok {
                                                                                                                                 false -> ERR_ZERO_CYCLE,
                                                                                                                                 true ->
                                                                                                                                     zero_init_dfs_loop(
@@ -463,7 +471,7 @@ machine zero_init_dfs_loop(
                                                                                                                                         pushed.stack_len,
                                                                                                                                         active,
                                                                                                                                         verified,
-                                                                                                                                        next_rem
+                                                                                                                                        next_fuel
                                                                                                                                     )
                                                                                                                             }
                                                                                                                         }
@@ -483,8 +491,8 @@ machine zero_init_dfs_loop(
                                     }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -502,19 +510,11 @@ public machine validate_zero_initializable_type(
 {
     match fuel == 0u64 {
         true -> ERR_ZERO_CYCLE,
-        false ->
-            match stack_ty.length <= 4096u64 {
-                false -> ERR_ZERO_CYCLE,
-                true -> {
-                    let rem_types: u64 = match types.length <= 4096u64 {
-                        true -> types.length,
-                        false -> 4096u64
-                    };
-                    stack_ty[0u64] = root;
-                    stack_exit[0u64] = false;
-                    zero_init_dfs_loop(types, fields, stack_ty, stack_exit, 1u64, active, verified, rem_types)
-                }
-            }
+        false -> {
+            stack_ty[0u64] = root;
+            stack_exit[0u64] = false;
+            zero_init_dfs_loop(types, fields, stack_ty, stack_exit, 1u64, active, verified, fuel)
+        }
     }
 }
 
