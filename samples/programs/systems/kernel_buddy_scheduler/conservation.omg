@@ -1,0 +1,167 @@
+use buddy.omg;
+
+// Count only active blocks. A zero below an unsplit node is unused storage,
+// not another free block. Scan child pairs so each split is also checked
+// for two free buddies that should already have coalesced.
+machine contribution(
+    state: u64,
+    wanted: u64,
+    pages: u64
+) -> u64
+    requires pages <= 8
+    ensures result <= 8
+{
+    transition state == wanted {
+        true -> pages,
+        false -> 0
+    }
+}
+
+machine child_pages(
+    parent: u64
+) -> u64
+    ensures result <= 4
+{
+    transition {
+        parent == 0 -> 4,
+        parent < 3 -> 2,
+        _ -> 1
+    }
+}
+
+machine verify(
+    pool: @|buddy|::Buddy
+)
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = pool.nodes[0];
+    transition root <= 2 {
+        true -> scan(pool, 0, contribution(root, 0, 8), contribution(root, 2, 8)),
+        false -> invalid()
+    }
+    machine scan(
+        pool: @|buddy|::Buddy,
+        parent: u64,
+        available: u64,
+        allocated: u64
+    )
+        terminates?
+        crashes? Trap
+    {
+        transition {
+            parent < 7 && available <= 8 && allocated <= 8 -> inspect(pool, parent, available, allocated),
+            parent == 7 && available <= 8 && allocated <= 8 && available + allocated == 8 && pool.free_pages == available -> done(),
+            _ -> invalid()
+        }
+    }
+    machine inspect(
+        pool: @|buddy|::Buddy,
+        parent: u64,
+        available: u64,
+        allocated: u64
+    )
+        requires parent < 7 && available <= 8 && allocated <= 8
+        terminates?
+        crashes? Trap
+    {
+        let left: u64 = pool.nodes[parent * 2 + 1];
+        let right: u64 = pool.nodes[parent * 2 + 2];
+        let width: u64 = child_pages(parent);
+        transition {
+            pool.nodes[parent] != 1 && left == 0 && right == 0 -> scan(pool, parent + 1, available, allocated),
+            pool.nodes[parent] == 1 && left <= 2 && right <= 2 && (left != 0 || right != 0) ->
+                scan(
+                    pool,
+                    parent + 1,
+                    available + contribution(left, 0, width) + contribution(right, 0, width),
+                    allocated + contribution(left, 2, width) + contribution(right, 2, width)
+                ),
+            _ -> invalid()
+        }
+    }
+    machine done() {
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine allocate(
+    pool: @mutable |buddy|::Buddy,
+    order: u64
+) -> u64
+    terminates?
+    crashes? Trap
+{
+    let page: u64 = |buddy|::allocate(pool, order);
+    verify(pool);
+    page
+}
+
+public machine free(
+    pool: @mutable |buddy|::Buddy,
+    page: u64,
+    order: u64
+) -> bool
+    terminates?
+    crashes? Trap
+{
+    let released: bool = |buddy|::free(pool, page, order);
+    verify(pool);
+    released
+}
+
+// The middle two pairs are adjacent but belong to different four-page blocks.
+public machine fragmentation()
+    terminates?
+    crashes? Trap
+{
+    mutable pool: |buddy|::Buddy = |buddy|::init();
+    let first: u64 = allocate(@mutable pool, 1);
+    let second: u64 = allocate(@mutable pool, 1);
+    let third: u64 = allocate(@mutable pool, 1);
+    let fourth: u64 = allocate(@mutable pool, 1);
+    let left: bool = free(@mutable pool, second, 1);
+    let right: bool = free(@mutable pool, third, 1);
+    let refused: u64 = allocate(@mutable pool, 2);
+    let fragmented: bool = first == 0 && second == 2 && third == 4 && fourth == 6 && left && right && refused == 8 && pool.free_pages == 4;
+    let upper: bool = free(@mutable pool, fourth, 1);
+    let lower: bool = free(@mutable pool, first, 1);
+    let whole: u64 = allocate(@mutable pool, 3);
+    let restored: bool = free(@mutable pool, whole, 3);
+    transition fragmented && upper && lower && whole == 0 && restored && pool.free_pages == 8 && pool.nodes[0] == 0 {
+        true -> done(),
+        false -> invalid()
+    }
+    machine done() {
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine release_page(
+    pool: @mutable |buddy|::Buddy,
+    page: u64
+)
+    terminates?
+    crashes? Trap
+{
+    let released: bool = free(pool, page, 0);
+    transition released {
+        true -> done(),
+        false -> invalid()
+    }
+    machine done() {
+    }
+    machine invalid()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
