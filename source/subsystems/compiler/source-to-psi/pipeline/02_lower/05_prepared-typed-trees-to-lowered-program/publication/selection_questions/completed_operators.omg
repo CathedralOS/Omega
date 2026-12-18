@@ -150,31 +150,32 @@ machine transition_loc_eq(
 machine sift_down_reads(
     rows: @mutable [CompletedOperatorRead],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && read_lt(rows[left_child], rows[right_child]) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match read_lt(rows[left_child], rows[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < rows.length && read_lt(rows[root_index], rows[largest_child]) {
-                        true -> {
-                            let tmp: CompletedOperatorRead = rows[root_index];
-                            rows[root_index] = rows[largest_child];
-                            rows[largest_child] = tmp;
-                            sift_down_reads(rows, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && read_lt(rows[root_index], rows[largest_child]) {
+                true -> {
+                    let saved_root: CompletedOperatorRead = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_reads(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -194,7 +195,7 @@ machine build_reads_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_reads(rows, count, node_index, count);
+            sift_down_reads(rows, count, node_index);
             build_reads_heap(rows, count, node_index)
         },
         false -> {}
@@ -214,7 +215,7 @@ machine extract_reads_heap(
             let top_row: CompletedOperatorRead = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_reads(rows, last_index, 0u64, last_index);
+            sift_down_reads(rows, last_index, 0u64);
             extract_reads_heap(rows, last_index)
         },
         false -> {}
@@ -331,31 +332,32 @@ public machine contains_read(
 machine sift_down_calls(
     calls: @mutable [CompletedCall],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= calls.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < calls.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < calls.length && call_lt(calls[left_child], calls[right_child]) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match call_lt(calls[left_child], calls[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < calls.length && call_lt(calls[root_index], calls[largest_child]) {
-                        true -> {
-                            let tmp: CompletedCall = calls[root_index];
-                            calls[root_index] = calls[largest_child];
-                            calls[largest_child] = tmp;
-                            sift_down_calls(calls, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && call_lt(calls[root_index], calls[largest_child]) {
+                true -> {
+                    let saved_root: CompletedCall = calls[root_index];
+                    calls[root_index] = calls[largest_child];
+                    calls[largest_child] = saved_root;
+                    sift_down_calls(calls, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -375,7 +377,7 @@ machine build_calls_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_calls(calls, count, node_index, count);
+            sift_down_calls(calls, count, node_index);
             build_calls_heap(calls, count, node_index)
         },
         false -> {}
@@ -395,7 +397,7 @@ machine extract_calls_heap(
             let top_call: CompletedCall = calls[0u64];
             calls[0u64] = calls[last_index];
             calls[last_index] = top_call;
-            sift_down_calls(calls, last_index, 0u64, last_index);
+            sift_down_calls(calls, last_index, 0u64);
             extract_calls_heap(calls, last_index)
         },
         false -> {}
@@ -565,31 +567,32 @@ machine any_non_full_transition_loop(
 machine sift_down_transitions(
     rows: @mutable [TransitionReadRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && transition_lt(rows[left_child], rows[right_child]) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match transition_lt(rows[left_child], rows[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < rows.length && transition_lt(rows[root_index], rows[largest_child]) {
-                        true -> {
-                            let tmp: TransitionReadRow = rows[root_index];
-                            rows[root_index] = rows[largest_child];
-                            rows[largest_child] = tmp;
-                            sift_down_transitions(rows, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && transition_lt(rows[root_index], rows[largest_child]) {
+                true -> {
+                    let saved_root: TransitionReadRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_transitions(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -609,7 +612,7 @@ machine build_transitions_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_transitions(rows, count, node_index, count);
+            sift_down_transitions(rows, count, node_index);
             build_transitions_heap(rows, count, node_index)
         },
         false -> {}
@@ -629,7 +632,7 @@ machine extract_transitions_heap(
             let top_row: TransitionReadRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_transitions(rows, last_index, 0u64, last_index);
+            sift_down_transitions(rows, last_index, 0u64);
             extract_transitions_heap(rows, last_index)
         },
         false -> {}
@@ -762,31 +765,32 @@ public machine transition_read_level(
 machine sift_down_vacuous(
     rows: @mutable [VacuousRow],
     heap_len: u64,
-    root_index: u64,
-    steps_remaining: u64
+    root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by steps_remaining
+    terminates by heap_len - root_index
 {
-    transition steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         true -> {
-            let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < rows.length && vacuous_lt(rows[left_child], rows[right_child]) {
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match vacuous_lt(rows[left_child], rows[right_child]) {
                         true -> right_child,
                         false -> left_child
-                    };
-                    match largest_child < heap_len && largest_child < rows.length && vacuous_lt(rows[root_index], rows[largest_child]) {
-                        true -> {
-                            let tmp: VacuousRow = rows[root_index];
-                            rows[root_index] = rows[largest_child];
-                            rows[largest_child] = tmp;
-                            sift_down_vacuous(rows, heap_len, largest_child, steps_remaining - 1u64)
-                        },
-                        false -> {}
                     }
+                },
+                false -> left_child
+            };
+            transition heap_len - largest_child < heap_len - root_index && vacuous_lt(rows[root_index], rows[largest_child]) {
+                true -> {
+                    let saved_root: VacuousRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_root;
+                    sift_down_vacuous(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -806,7 +810,7 @@ machine build_vacuous_heap(
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_vacuous(rows, count, node_index, count);
+            sift_down_vacuous(rows, count, node_index);
             build_vacuous_heap(rows, count, node_index)
         },
         false -> {}
@@ -826,7 +830,7 @@ machine extract_vacuous_heap(
             let top_row: VacuousRow = rows[0u64];
             rows[0u64] = rows[last_index];
             rows[last_index] = top_row;
-            sift_down_vacuous(rows, last_index, 0u64, last_index);
+            sift_down_vacuous(rows, last_index, 0u64);
             extract_vacuous_heap(rows, last_index)
         },
         false -> {}
