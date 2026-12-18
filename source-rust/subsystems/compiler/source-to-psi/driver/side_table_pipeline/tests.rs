@@ -912,6 +912,39 @@ fn layout_queries_publish_through_a_transparent_record_alias() {
 }
 
 #[test]
+fn fixed_layout_windows_preserve_payload_and_field_obligations() {
+    let root = repo_root();
+    let library = root.join("source/library");
+    for (family, obligation) in [
+        ("fixed_layout_byte_roundtrip", "unestablished recast target"),
+        (
+            "fixed_layout_storage",
+            "domain `u64::Delivered` requires `self >= 42 && self <= 42`",
+        ),
+        (
+            "fixed_layout_bit_observation",
+            "domain `u3::Delivered` requires `self >= 5 && self <= 7`",
+        ),
+    ] {
+        let publish = |case: &str| {
+            let path = format!("samples/spec/layouts/{family}/{case}/main.omg");
+            publish_sample_entry_with_imports(&root, &path, &library)
+        };
+        let artifact = publish("local").unwrap_or_else(|errors| panic!("{family}: {errors:?}"));
+        assert_sealed_psi_artifact(&artifact);
+        let Err(errors) = publish("invalid_local") else {
+            panic!("{family} published without proof");
+        };
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(obligation)),
+            "{family} expected {obligation}, got {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn layout_storage_preserves_nested_copy_permission() {
     let root = repo_root();
     let library = root.join("source/library");
