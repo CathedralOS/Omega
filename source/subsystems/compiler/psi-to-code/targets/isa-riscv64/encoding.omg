@@ -5,6 +5,9 @@
 public const RV_ZERO: u8 = 0u8;
 public const RV_RA: u8 = 1u8;
 public const RV_SP: u8 = 2u8;
+public const RV_T0: u8 = 5u8;
+public const RV_T1: u8 = 6u8;
+public const RV_T2: u8 = 7u8;
 public const RV_FP: u8 = 8u8;
 public const RV_A0: u8 = 10u8;
 public const RV_A7: u8 = 17u8;
@@ -106,6 +109,29 @@ public const FP_MV_X_W: u8 = 0u8;
 public const FP_MV_W_X: u8 = 1u8;
 public const FP_MV_X_D: u8 = 2u8;
 public const FP_MV_D_X: u8 = 3u8;
+
+// RVV 1.0 vector element width tags matching `VectorElementWidth`.
+public const VEC_WIDTH_E8: u8 = 0u8;
+public const VEC_WIDTH_E16: u8 = 1u8;
+public const VEC_WIDTH_E32: u8 = 2u8;
+public const VEC_WIDTH_E64: u8 = 3u8;
+
+// RVV 1.0 vector tail policy tags matching `VectorTailPolicy`.
+public const VEC_TAIL_UNDISTURBED: u8 = 0u8;
+public const VEC_TAIL_AGNOSTIC: u8 = 1u8;
+
+// RVV 1.0 vector binary operator tags matching `VectorBinaryOp`.
+public const VEC_BIN_ADD: u8 = 0u8;
+public const VEC_BIN_SUB: u8 = 1u8;
+public const VEC_BIN_AND: u8 = 2u8;
+public const VEC_BIN_OR: u8 = 3u8;
+public const VEC_BIN_XOR: u8 = 4u8;
+public const VEC_BIN_MUL: u8 = 5u8;
+public const VEC_BIN_MACC: u8 = 6u8;
+public const VEC_BIN_REDSUM: u8 = 7u8;
+public const VEC_BIN_FADD: u8 = 8u8;
+public const VEC_BIN_FSUB: u8 = 9u8;
+public const VEC_BIN_FMUL: u8 = 10u8;
 
 public data EncodeWordResult [copy] {
     word: u32;
@@ -709,4 +735,128 @@ public machine rv_align_up_8(
     requires cursor <= 18446744073709551608u64
 {
     (cursor + 7u64) & 18446744073709551608u64
+}
+
+// 1:1 port of `VectorElementWidth::{vsew_bits, load_store_width, byte_shift}`
+// and `encoding.rs` RVV 1.0 instruction encoders.
+public machine rv_vec_vsew_bits(
+    width: u8
+) -> u32 {
+    match width {
+        0u8 -> 0u32,
+        1u8 -> 1u32,
+        2u8 -> 2u32,
+        _ -> 3u32
+    }
+}
+
+public machine rv_vec_load_store_width(
+    width: u8
+) -> u32 {
+    match width {
+        0u8 -> 0u32,
+        1u8 -> 5u32,
+        2u8 -> 6u32,
+        _ -> 7u32
+    }
+}
+
+public machine rv_vec_byte_shift(
+    width: u8
+) -> u8 {
+    match width {
+        0u8 -> 0u8,
+        1u8 -> 1u8,
+        2u8 -> 2u8,
+        _ -> 3u8
+    }
+}
+
+public machine rv_vector_op(
+    funct6: u32,
+    funct3: u32,
+    destination: u8,
+    vs2: u8,
+    vs1: u8
+) -> u32 {
+    rv_fields(87u32, funct3, destination, vs1, vs2) | shl_u32(1u32, 25u32) | shl_u32(funct6 & 63u32, 26u32)
+}
+
+public machine rv_vector_set_length(
+    width: u8,
+    tail_policy: u8,
+    destination: u8,
+    avl: u8
+) -> u32 {
+    let vta: u32 = match tail_policy {
+        0u8 -> 0u32,
+        _ -> 1u32
+    };
+    let vtypei: u32 = shl_u32(1u32, 7u32) | shl_u32(vta, 6u32) | shl_u32(rv_vec_vsew_bits(width), 3u32);
+    rv_fields(87u32, 7u32, destination, avl, 0u8) | shl_u32(vtypei, 20u32)
+}
+
+public machine rv_vector_load(
+    width: u8,
+    destination: u8,
+    base: u8
+) -> u32 {
+    rv_fields(7u32, rv_vec_load_store_width(width), destination, base, 0u8) | shl_u32(1u32, 25u32)
+}
+
+public machine rv_vector_store(
+    width: u8,
+    base: u8,
+    value: u8
+) -> u32 {
+    rv_fields(39u32, rv_vec_load_store_width(width), value, base, 0u8) | shl_u32(1u32, 25u32)
+}
+
+public machine rv_vector_binary(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    match operator {
+        0u8 -> rv_vector_op(0u32, 0u32, destination, left, right),
+        1u8 -> rv_vector_op(2u32, 0u32, destination, left, right),
+        2u8 -> rv_vector_op(9u32, 0u32, destination, left, right),
+        3u8 -> rv_vector_op(10u32, 0u32, destination, left, right),
+        4u8 -> rv_vector_op(11u32, 0u32, destination, left, right),
+        5u8 -> rv_vector_op(37u32, 2u32, destination, left, right),
+        6u8 -> rv_vector_op(45u32, 2u32, destination, right, left),
+        7u8 -> rv_vector_op(0u32, 2u32, destination, left, right),
+        8u8 -> rv_vector_op(0u32, 1u32, destination, left, right),
+        9u8 -> rv_vector_op(2u32, 1u32, destination, left, right),
+        _ -> rv_vector_op(36u32, 1u32, destination, left, right)
+    }
+}
+
+public machine rv_vector_broadcast_int(
+    destination: u8,
+    source: u8
+) -> u32 {
+    rv_vector_op(23u32, 4u32, destination, 0u8, source)
+}
+
+public machine rv_vector_broadcast_float(
+    destination: u8,
+    source: u8
+) -> u32 {
+    rv_vector_op(23u32, 5u32, destination, 0u8, source)
+}
+
+public machine rv_vector_move_from_scalar(
+    destination: u8,
+    source: u8
+) -> u32 {
+    rv_vector_op(16u32, 6u32, destination, 0u8, source)
+}
+
+public machine rv_vector_move_to_scalar(
+    destination: u8,
+    source: u8
+) -> u32 {
+    rv_vector_op(16u32, 2u32, destination, source, 0u8)
 }

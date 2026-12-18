@@ -6,6 +6,7 @@ use selection/call.omg as csel;
 use selection/integer.omg as isel;
 use selection/structural.omg as ssel;
 use selection/block.omg as bsel;
+use selection/vector.omg as vsel;
 use isa_riscv64.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -971,4 +972,268 @@ public machine test_rv64_block_edge_and_conditional_selection()
     require_true(wr_len == 8u64 && sel[5u64].imm == 64i64 && sel[6u64].op == |csel|::OP_ECALL);
     let ex_len: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, v1);
     require_true(ex_len == 4u64 && sel[1u64].imm == 94i64 && sel[2u64].op == |csel|::OP_ECALL && sel[3u64].op == |csel|::OP_TRAP);
+}
+
+public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. RVV 1.0 bit-exact instruction encodings matching `encoding.rs::rvv10_vector_encodings_match_the_isa`.
+    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0d0572d7u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_UNDISTURBED, 6u8, |enc|::RV_ZERO) == 0x09007357u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E8, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0c0572d7u32);
+    require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E16, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0c8572d7u32);
+    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E8, 1u8, |enc|::RV_A0) == 0x02050087u32);
+    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E16, 1u8, |enc|::RV_A0) == 0x02055087u32);
+    require_true(|entry|::riscv64_vector_load_word(|enc|::VEC_WIDTH_E32, 1u8, |enc|::RV_A0) == 0x02056087u32);
+    require_true(|entry|::riscv64_vector_store_word(|enc|::VEC_WIDTH_E32, |enc|::RV_A0, 1u8) == 0x020560a7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_ADD, 3u8, 1u8, 2u8) == 0x021101d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_SUB, 3u8, 1u8, 2u8) == 0x0a1101d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_MUL, 3u8, 1u8, 2u8) == 0x961121d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_MACC, 3u8, 1u8, 2u8) == 0xb620a1d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_REDSUM, 3u8, 1u8, 2u8) == 0x021121d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FADD, 3u8, 1u8, 2u8) == 0x021111d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FSUB, 3u8, 1u8, 2u8) == 0x0a1111d7u32);
+    require_true(|entry|::riscv64_vector_binary_word(|enc|::VEC_BIN_FMUL, 3u8, 1u8, 2u8) == 0x921111d7u32);
+    require_true(|entry|::riscv64_vector_broadcast_int_word(1u8, |enc|::RV_A0) == 0x5e0540d7u32);
+    require_true(|entry|::riscv64_vector_broadcast_float_word(1u8, |enc|::RV_FA0) == 0x5e0550d7u32);
+    require_true(|entry|::riscv64_vector_move_from_scalar_word(1u8, |enc|::RV_A0) == 0x420560d7u32);
+    require_true(|entry|::riscv64_vector_move_to_scalar_word(|enc|::RV_A0, 1u8) == 0x42102557u32);
+
+    // 2. Scalar width mapping & place-alias resolution.
+    let w32f: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(true, 32u16);
+    let w64f: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(true, 64u16);
+    let w8i: |vsel|::RvVecElementWidthResult = |entry|::riscv64_vec_element_width_for_scalar(false, 8u16);
+    require_true(w32f.valid && w32f.is_float && w32f.width == |enc|::VEC_WIDTH_E32);
+    require_true(!w64f.valid && w8i.valid && !w8i.is_float && w8i.width == |enc|::VEC_WIDTH_E8);
+    let aliases: [|vsel|::RvPlaceAlias; 2] = [
+        |vsel|::RvPlaceAlias { from_place: 10u64, to_place: 20u64 },
+        |vsel|::RvPlaceAlias { from_place: 20u64, to_place: 30u64 }
+    ];
+    require_true(|entry|::riscv64_resolve_place_alias(@aliases[..], 2u64, 10u64) == 30u64);
+
+    // 3. `fuse_map_vmacc`: `load(0) + (load(1) * bcast(0))` fuses to `EXPR_MACC`, while broadcast acc stays unfused.
+    mutable map_exprs: [|vsel|::RvVecExpr; 5] = [
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_LOAD,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 1u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_LOAD,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BROADCAST,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 1u64,
+            index1: 2u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BINARY,
+            op: |enc|::VEC_BIN_MUL
+        },
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 3u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BINARY,
+            op: |enc|::VEC_BIN_ADD
+        }
+    ];
+    let fused: u64 = |entry|::riscv64_fuse_map_vmacc(@mutable map_exprs[..], 5u64);
+    require_true(fused == 1u64 && map_exprs[4u64].kind == |vsel|::EXPR_MACC && map_exprs[4u64].index0 == 0u64 && map_exprs[4u64].index1 == 1u64
+        && map_exprs[4u64].index2 == 2u64);
+
+    mutable bcast_acc_exprs: [|vsel|::RvVecExpr; 4] = [
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_LOAD,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BROADCAST,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BINARY,
+            op: |enc|::VEC_BIN_MUL
+        },
+        |vsel|::RvVecExpr {
+            index0: 1u64,
+            index1: 2u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BINARY,
+            op: |enc|::VEC_BIN_ADD
+        }
+    ];
+    require_true(|entry|::riscv64_fuse_map_vmacc(@mutable bcast_acc_exprs[..], 4u64) == 0u64);
+
+    // 4. `rv_select_rvv_loop_into`: E8 map loop with IntConstant(0) broadcast elides both `addi t2, x0, 0` and inner-loop `mv t2, t1`.
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable out: [|bnd|::RvSelectedInst; 48] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    let e8_places: [|vsel|::RvLoopPlace; 2] = [
+        |vsel|::RvLoopPlace {
+            place_slot: 0u64,
+            access_kind: |vsel|::PLACE_BYTE_SEQUENCE,
+            deref_view: false
+        },
+        |vsel|::RvLoopPlace {
+            place_slot: 1u64,
+            access_kind: |vsel|::PLACE_FIXED_ARRAY,
+            deref_view: false
+        }
+    ];
+    let e8_bcasts: [|vsel|::RvBroadcastSource; 1] = [|vsel|::RvBroadcastSource { bits: 0i64, value_id: 0u64, kind: |vsel|::BCAST_INT_CONST }];
+    let e8_plan: |vsel|::RvLoopPlanHeader = |vsel|::RvLoopPlanHeader {
+        iv_id: 1u64,
+        limit_id: 2u64,
+        acc_id: 0u64,
+        loop_label_id: 100u64,
+        exit_label_id: 101u64,
+        dst_place_index: 1u64,
+        root_or_addend_expr: 4u64,
+        macc_left: 0u64,
+        macc_right: 0u64,
+        width: |enc|::VEC_WIDTH_E8,
+        output_kind: |vsel|::OUT_MAP,
+        acc_bits: 0u8,
+        iv_signed: false,
+        acc_signed: false
+    };
+    let n_e8: u64 = |entry|::riscv64_select_rvv_loop_into(@mutable out[..], 0u64, e8_plan, @e8_places[..], 2u64, @e8_bcasts[..], 1u64, @map_exprs[..], 5u64);
+    // Guard(1) + sub/mv(2) + place0(3) + place1(2) + vsetvli/vmv.v.x x0(2) + label/vsetvli(2) + load0/load1/vmacc(3) + vse(1) + 2*add(t1)(2) + sub/bne(2) + mv/exit(2) = 22.
+    require_true(n_e8 == 22u64);
+    require_true(out[9u64].op == |vsel|::OP_VEC_BROADCAST_INT && out[9u64].left.reg_num == |enc|::RV_ZERO);
+    require_true(out[14u64].op == |vsel|::OP_VEC_BINARY && out[14u64].aux0 == |enc|::VEC_BIN_MACC);
+    require_true(out[16u64].op == |isel|::OP_BINARY && out[16u64].right.reg_num == |enc|::RV_T1);
+
+    // 5. E32 dot-product reduction (`OUT_REDUCE_MACC`) emits `vmacc.vv v0, v1, v2` + `vredsum.vs v1, v0, v1` + 32-bit normalize.
+    let dot_exprs: [|vsel|::RvVecExpr; 3] = [
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_LOAD,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 1u64,
+            index1: 0u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_LOAD,
+            op: 0u8
+        },
+        |vsel|::RvVecExpr {
+            index0: 0u64,
+            index1: 1u64,
+            index2: 0u64,
+            kind: |vsel|::EXPR_BINARY,
+            op: |enc|::VEC_BIN_MUL
+        }
+    ];
+    let dot_plan: |vsel|::RvLoopPlanHeader = |vsel|::RvLoopPlanHeader {
+        iv_id: 1u64,
+        limit_id: 2u64,
+        acc_id: 3u64,
+        loop_label_id: 200u64,
+        exit_label_id: 201u64,
+        dst_place_index: 0u64,
+        root_or_addend_expr: 2u64,
+        macc_left: 0u64,
+        macc_right: 1u64,
+        width: |enc|::VEC_WIDTH_E32,
+        output_kind: |vsel|::OUT_REDUCE_MACC,
+        acc_bits: 32u8,
+        iv_signed: true,
+        acc_signed: true
+    };
+    let n_dot: u64 = |entry|::riscv64_select_rvv_loop_into(@mutable out[..], 0u64, dot_plan, @e8_places[..], 2u64, @e8_bcasts[..], 0u64, @dot_exprs[..], 3u64);
+    // Guard(1) + sub/slli(2) + place0(3) + place1(2) + vsetvli/v0=0(2) + label/vsetvli(2) + load0/load1(2) + vmacc v0(1) + slli+2*add(3) + sub/bne(2) + epilogue(4+2norm=6) + mv/exit(2) = 28.
+    require_true(n_dot == 28u64);
+    require_true(out[14u64].op == |vsel|::OP_VEC_BINARY && out[14u64].aux0 == |enc|::VEC_BIN_MACC && out[14u64].dest.reg_num == 0u8);
+    require_true(out[22u64].op == |vsel|::OP_VEC_BINARY && out[22u64].aux0 == |enc|::VEC_BIN_REDSUM);
+    require_true(out[24u64].op == |prog|::OP_SHIFT_LEFT && out[24u64].aux0 == 32u8);
 }

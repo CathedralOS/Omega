@@ -6,7 +6,7 @@
 //   - `program.omg`  : RISC-V 64 program layout and emission
 //
 // Sub-rooms:
-//   - `selection/` : instruction selection by family (`block`, `call`, `float`, `integer`, `structural`)
+//   - `selection/` : instruction selection by family (`block`, `call`, `float`, `integer`, `structural`, `vector`)
 
 use encoding.omg as enc;
 use binding.omg as bnd;
@@ -16,6 +16,7 @@ use selection/call.omg as csel;
 use selection/integer.omg as isel;
 use selection/structural.omg as ssel;
 use selection/block.omg as bsel;
+use selection/vector.omg as vsel;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -614,4 +615,116 @@ public machine riscv64_select_hosted_exit_into(
     ensures result <= out.length
 {
     |bsel|::rv_select_hosted_exit_into(out, count, code_reg)
+}
+
+public machine riscv64_vector_set_length_word(
+    width: u8,
+    tail_policy: u8,
+    destination: u8,
+    avl: u8
+) -> u32 {
+    |enc|::rv_vector_set_length(width, tail_policy, destination, avl)
+}
+
+public machine riscv64_vector_load_word(
+    width: u8,
+    destination: u8,
+    base: u8
+) -> u32 {
+    |enc|::rv_vector_load(width, destination, base)
+}
+
+public machine riscv64_vector_store_word(
+    width: u8,
+    base: u8,
+    value: u8
+) -> u32 {
+    |enc|::rv_vector_store(width, base, value)
+}
+
+public machine riscv64_vector_binary_word(
+    operator: u8,
+    destination: u8,
+    left: u8,
+    right: u8
+) -> u32 {
+    |enc|::rv_vector_binary(operator, destination, left, right)
+}
+
+public machine riscv64_vector_broadcast_int_word(
+    destination: u8,
+    source: u8
+) -> u32 {
+    |enc|::rv_vector_broadcast_int(destination, source)
+}
+
+public machine riscv64_vector_broadcast_float_word(
+    destination: u8,
+    source: u8
+) -> u32 {
+    |enc|::rv_vector_broadcast_float(destination, source)
+}
+
+public machine riscv64_vector_move_from_scalar_word(
+    destination: u8,
+    source: u8
+) -> u32 {
+    |enc|::rv_vector_move_from_scalar(destination, source)
+}
+
+public machine riscv64_vector_move_to_scalar_word(
+    destination: u8,
+    source: u8
+) -> u32 {
+    |enc|::rv_vector_move_to_scalar(destination, source)
+}
+
+public machine riscv64_vec_element_width_for_scalar(
+    is_float: bool,
+    bits: u16
+) -> |vsel|::RvVecElementWidthResult {
+    |vsel|::rv_vec_element_width_for_scalar(is_float, bits)
+}
+
+public machine riscv64_resolve_place_alias(
+    aliases: @[|vsel|::RvPlaceAlias],
+    alias_count: u64,
+    place: u64
+) -> u64
+    requires alias_count <= aliases.length
+{
+    |vsel|::rv_resolve_place_alias(aliases, alias_count, place)
+}
+
+public machine riscv64_fuse_map_vmacc(
+    exprs: @mutable [|vsel|::RvVecExpr],
+    expr_count: u64
+) -> u64
+    requires expr_count <= exprs.length && expr_count <= |vsel|::MAX_RVV_VREGS
+    ensures result <= expr_count
+{
+    |vsel|::rv_fuse_map_vmacc(exprs, expr_count)
+}
+
+public machine riscv64_select_rvv_loop_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    plan: |vsel|::RvLoopPlanHeader,
+    places: @[|vsel|::RvLoopPlace],
+    place_count: u64,
+    broadcasts: @[|vsel|::RvBroadcastSource],
+    broadcast_count: u64,
+    exprs: @[|vsel|::RvVecExpr],
+    expr_count: u64
+) -> u64
+    requires count <= out.length
+        && place_count <= places.length
+        && place_count <= |vsel|::MAX_RVV_PLACES
+        && broadcast_count <= broadcasts.length
+        && broadcast_count <= 31u64
+        && expr_count <= exprs.length
+        && expr_count <= |vsel|::MAX_RVV_VREGS
+    ensures result <= out.length
+{
+    |vsel|::rv_select_rvv_loop_into(out, count, plan, places, place_count, broadcasts, broadcast_count, exprs, expr_count)
 }
