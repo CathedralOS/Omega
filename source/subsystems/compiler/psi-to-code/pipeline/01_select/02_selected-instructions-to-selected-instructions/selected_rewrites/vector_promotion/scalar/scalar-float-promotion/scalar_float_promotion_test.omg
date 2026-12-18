@@ -793,3 +793,85 @@ public machine test_wired_all_scalar_float_promotion_entrypoints()
     require_true(!|entry|::scalar_float_promotion_can_promote_in_function(1u64, true));
     require_true(|entry|::scalar_float_promotion_is_supported_binary(|sfp|::OP_ADD));
 }
+
+machine init_40_cfg_blocks(
+    blocks: @mutable [|sfp|::CfgBlockEdges],
+    idx: u64
+)
+    requires
+    blocks.length == 40u64 && idx <= 40u64
+    terminates by 40u64 - idx
+{
+    transition idx < 40u64 {
+        false -> {},
+        true -> {
+            // Reachable chain 0 -> 1 -> ... -> 37, with unreachable tail blocks 38, 39.
+            blocks[idx] = match idx < 37u64 {
+                true -> |sfp|::CfgBlockEdges { succ_count: 1u8, succ0: (idx + 1u64) as u32, succ1: 0u32 },
+                false -> |sfp|::CfgBlockEdges { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+            };
+            init_40_cfg_blocks(blocks, idx + 1u64)
+        }
+    }
+}
+
+public machine test_compute_rpo_into_exceeding_8_blocks()
+    satisfies ScalarFloatPromotionTests::run
+    crashes? Trap
+{
+    mutable blocks40: [|sfp|::CfgBlockEdges; 40];
+    init_40_cfg_blocks(@mutable blocks40[..], 0u64);
+    mutable out_rpo40: [u32; 40];
+    mutable visited40: [bool; 40];
+    visited40[0u64] = true;
+    visited40[37u64] = true;
+    mutable stack_node120: [u64; 120];
+    mutable stack_expanded120: [bool; 120];
+    stack_expanded120[0u64] = true;
+    mutable post_order40: [u32; 40];
+
+    // Positive: 40 blocks (> legacy 8) with dirty visited/stack_expanded scratch.
+    let n: u64 = |entry|::scalar_float_promotion_compute_rpo_into(
+        @blocks40[..],
+        40u64,
+        0u64,
+        @mutable out_rpo40[..],
+        @mutable visited40[..],
+        @mutable stack_node120[..],
+        @mutable stack_expanded120[..],
+        @mutable post_order40[..]
+    );
+    require_true(n == 40u64 && out_rpo40[0u64] == 0u32 && out_rpo40[37u64] == 37u32 && out_rpo40[38u64] == 38u32 && out_rpo40[39u64] == 39u32);
+
+    // Negative twins: undersized visited, empty stack, mismatched stack slices fail closed with 0.
+    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
+        @blocks40[..],
+        40u64,
+        0u64,
+        @mutable out_rpo40[..],
+        @mutable visited40[0u64..8u64],
+        @mutable stack_node120[..],
+        @mutable stack_expanded120[..],
+        @mutable post_order40[..]
+    ) == 0u64);
+    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
+        @blocks40[..],
+        40u64,
+        0u64,
+        @mutable out_rpo40[..],
+        @mutable visited40[..],
+        @mutable stack_node120[0u64..0u64],
+        @mutable stack_expanded120[0u64..0u64],
+        @mutable post_order40[..]
+    ) == 0u64);
+    require_true(|entry|::scalar_float_promotion_compute_rpo_into(
+        @blocks40[..],
+        40u64,
+        0u64,
+        @mutable out_rpo40[..],
+        @mutable visited40[..],
+        @mutable stack_node120[0u64..80u64],
+        @mutable stack_expanded120[0u64..40u64],
+        @mutable post_order40[..]
+    ) == 0u64);
+}

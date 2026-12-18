@@ -951,111 +951,64 @@ public machine invalidate_store_at_frame(
     }
 }
 
-// Mirrors iterative reverse-postorder CFG traversal in `promote_scalar_floats`.
-public machine compute_rpo(
+// Mirrors iterative reverse-postorder CFG traversal in `promote_scalar_floats`
+// over caller-owned scratch slices (lifting the legacy 8-block cap).
+public machine compute_rpo_into(
     blocks: @[CfgBlockEdges],
     block_count: u64,
     entry_idx: u64,
-    out_rpo: @mutable [u32]
-) -> u64
-    requires block_count <=
-    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count)
-{
-    match block_count == 0u64 {
+    out_rpo: @mutable [u32],
+    visited_scratch: @mutable [bool],
+    stack_node_scratch: @mutable [u64],
+    stack_expanded_scratch: @mutable [bool],
+    post_order_scratch: @mutable [u32]
+) -> u64 {
+    transition block_count == 0u64 || block_count > blocks.length || block_count > out_rpo.length || block_count > visited_scratch.length || block_count > post_order_scratch.length
+            || block_count > 1073741823u64 || entry_idx >= block_count || stack_node_scratch.length == 0u64 || stack_node_scratch.length != stack_expanded_scratch.length
+            || stack_node_scratch.length > 1073741823u64 {
         true -> 0u64,
         _ -> {
-            mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
-            mutable stack_node: [u64; 32] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            mutable stack_expanded: [bool; 32] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable post_order: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-            stack_node[0u64] = entry_idx;
+            clear_bools(visited_scratch, block_count, 0u64);
+            stack_node_scratch[0u64] = entry_idx;
+            stack_expanded_scratch[0u64] = false;
             let raw_post_len: u64 = dfs(
                 blocks,
                 block_count,
-                @mutable visited[..],
-                @mutable stack_node[..],
-                @mutable stack_expanded[..],
+                visited_scratch,
+                stack_node_scratch,
+                stack_expanded_scratch,
                 1u64,
-                @mutable post_order[..],
+                post_order_scratch,
                 0u64,
                 block_count
             );
-            let post_len: u64 = match raw_post_len <= 8u64 {
+            let post_len: u64 = match raw_post_len <= block_count {
                 true -> raw_post_len,
-                _ -> 8u64
+                _ -> block_count
             };
-            let raw_out_len: u64 = reverse_copy(@post_order[..], post_len, out_rpo, 0u64);
+            let raw_out_len: u64 = reverse_copy(@post_order_scratch[..], post_len, out_rpo, 0u64);
             let out_len: u64 = match raw_out_len <= out_rpo.length {
                 true -> raw_out_len,
                 _ -> out_rpo.length
             };
-            append_unvisited(@visited[..], block_count, out_rpo, 0u64, out_len)
+            append_unvisited(@visited_scratch[..], block_count, out_rpo, 0u64, out_len)
+        }
+    }
+
+    machine clear_bools(
+        buf: @mutable [bool],
+        len: u64,
+        idx: u64
+    )
+        requires len <= buf.length && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            false -> {},
+            true -> {
+                buf[idx] = false;
+                clear_bools(buf, len, idx + 1u64)
+            }
         }
     }
 
@@ -1070,16 +1023,16 @@ public machine compute_rpo(
         post_len: u64,
         rem_unvisited: u64
     ) -> u64
-        requires block_count <= 8u64 && block_count <=
+        requires block_count <= 1073741823u64 && block_count <=
         blocks.length
             && block_count <= visited.length
             && block_count <= post_order.length
             && sp <= stack_node.length
-            && stack_node.length <= 32u64
+            && stack_node.length <= 1073741823u64
             && stack_node.length == stack_expanded.length
             && post_len <= post_order.length
-            && rem_unvisited <= 8u64
-        terminates by 33u64 * rem_unvisited + sp
+            && rem_unvisited <= 1073741823u64
+        terminates by 1073741824u64 * rem_unvisited + sp
     {
         transition sp > 0u64 {
             true -> {
@@ -1168,7 +1121,7 @@ public machine compute_rpo(
         i: u64,
         out_len: u64
     ) -> u64
-        requires block_count <= 8u64 && block_count <= visited.length && i <= block_count && out_len <= out_rpo.length
+        requires block_count <= 1073741823u64 && block_count <= visited.length && i <= block_count && out_len <= out_rpo.length
         terminates by block_count - i
     {
         transition i < block_count && out_len < out_rpo.length {
@@ -1183,6 +1136,32 @@ public machine compute_rpo(
             _ -> out_len
         }
     }
+}
+
+// Legacy 8-block facade delegating to `compute_rpo_into`.
+public machine compute_rpo(
+    blocks: @[CfgBlockEdges],
+    block_count: u64,
+    entry_idx: u64,
+    out_rpo: @mutable [u32]
+) -> u64
+    requires block_count <=
+    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count)
+{
+    mutable visited: [bool; 8];
+    mutable stack_node: [u64; 32];
+    mutable stack_expanded: [bool; 32];
+    mutable post_order: [u32; 8];
+    compute_rpo_into(
+        blocks,
+        block_count,
+        entry_idx,
+        out_rpo,
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_expanded[..],
+        @mutable post_order[..]
+    )
 }
 
 public data SortedVec128StoreEntry [copy] {
