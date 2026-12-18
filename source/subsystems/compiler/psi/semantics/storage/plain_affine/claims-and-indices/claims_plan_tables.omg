@@ -46,6 +46,17 @@ public data FrontierHit [copy] {
     first_claim_id: u64;
 }
 
+public data PlanTableSliceState [copy] {
+    len: u64;
+    using_open_slots: bool;
+}
+
+public data AssignedClaimRosterSliceState [copy] {
+    sparse_len: u64;
+    len: u64;
+    next_id: u64;
+}
+
 public data ClaimsPlanSiteTables [copy] {
     frontiers: [FrontierRow; 32];
     frontier_len: u64;
@@ -113,37 +124,50 @@ machine site_key_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine clear_plan_slots_step(
+machine next_slot_index(
+    slot_index: u64,
+    slot_count: u64
+) -> u64
+    requires slot_count > 0u64 && slot_index < slot_count
+    ensures result < slot_count
+    reaches none
+{
+    match slot_index + 1u64 < slot_count {
+        true -> slot_index + 1u64,
+        false -> 0u64
+    }
+}
+
+machine clear_plan_slots_slice(
     slots: @mutable [u64],
     slot_index: u64
 )
-    requires PLAN_SLOT_COUNT <= slots.length
-    requires slot_index <= PLAN_SLOT_COUNT
+    requires slot_index <= slots.length
     reaches none
-    terminates by PLAN_SLOT_COUNT - slot_index
+    terminates by slots.length - slot_index
 {
-    transition slot_index == PLAN_SLOT_COUNT {
+    transition slot_index == slots.length {
         true -> {},
         false -> {
             slots[slot_index] = PLAN_EMPTY_SLOT;
-            clear_plan_slots_step(slots, slot_index + 1u64)
+            clear_plan_slots_slice(slots, slot_index + 1u64)
         }
     }
 }
 
-machine place_plan_slot_step(
+machine place_plan_slot_slice(
     slots: @mutable [u64],
     probe_step: u64,
     slot_index: u64,
     row_position: u64
 )
-    requires PLAN_SLOT_COUNT <= slots.length
-    requires slot_index < PLAN_SLOT_COUNT
-    requires probe_step <= PLAN_SLOT_COUNT
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
     reaches none
-    terminates by PLAN_SLOT_COUNT - probe_step
+    terminates by slots.length - probe_step
 {
-    transition probe_step == PLAN_SLOT_COUNT {
+    transition probe_step == slots.length {
         true -> {},
         false ->
             match slots[slot_index] == PLAN_EMPTY_SLOT {
@@ -151,8 +175,8 @@ machine place_plan_slot_step(
                     slots[slot_index] = row_position;
                 },
                 false -> {
-                    let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                    place_plan_slot_step(slots, probe_step + 1u64, next_slot, row_position)
+                    let next_slot: u64 = next_slot_index(slot_index, slots.length);
+                    place_plan_slot_slice(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
     }
@@ -169,12 +193,14 @@ public machine plan_reset(
     plan.unreachable_using_open_slots = false;
 }
 
-machine frontier_rebuild_slots_step(
-    plan: @mutable ClaimsPlanSiteTables,
+machine frontier_rebuild_slots_slice(
+    frontiers: @[FrontierRow],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
 )
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= frontiers.length
+    requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
     terminates by row_count - row_position
@@ -182,61 +208,63 @@ machine frontier_rebuild_slots_step(
     transition row_position == row_count {
         true -> {},
         false -> {
-            let start_slot: u64 = site_key_hash(plan.frontiers[row_position].site) & 63u64;
-            place_plan_slot_step(@mutable plan.frontier_slots[..], 0u64, start_slot, row_position);
-            frontier_rebuild_slots_step(plan, row_position + 1u64, row_count)
+            let start_slot: u64 = site_key_hash(frontiers[row_position].site) % slots.length;
+            place_plan_slot_slice(slots, 0u64, start_slot, row_position);
+            frontier_rebuild_slots_slice(frontiers, slots, row_position + 1u64, row_count)
         }
     }
 }
 
-machine frontier_find_linear_step(
-    plan: @ClaimsPlanSiteTables,
+machine frontier_find_linear_slice(
+    frontiers: @[FrontierRow],
     row_position: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= frontiers.length
     requires row_position <= row_count
-    ensures result <= PLAN_MAX_SITES
+    ensures result <= row_count
     reaches none
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> PLAN_MAX_SITES,
+        true -> row_count,
         false ->
-            match site_cmp(plan.frontiers[row_position].site, site) == 0i8 {
+            match site_cmp(frontiers[row_position].site, site) == 0i8 {
                 true -> row_position,
-                false -> frontier_find_linear_step(plan, row_position + 1u64, row_count, site)
+                false -> frontier_find_linear_slice(frontiers, row_position + 1u64, row_count, site)
             }
     }
 }
 
-machine frontier_find_open_step(
-    plan: @ClaimsPlanSiteTables,
+machine frontier_find_open_slice(
+    frontiers: @[FrontierRow],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
-    requires slot_index < PLAN_SLOT_COUNT
-    requires probe_step <= PLAN_SLOT_COUNT
-    ensures result <= PLAN_MAX_SITES
+    requires row_count <= frontiers.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result <= row_count
     reaches none
-    terminates by PLAN_SLOT_COUNT - probe_step
+    terminates by slots.length - probe_step
 {
-    transition probe_step == PLAN_SLOT_COUNT {
-        true -> PLAN_MAX_SITES,
+    transition probe_step == slots.length {
+        true -> row_count,
         false -> {
-            let candidate_row: u64 = plan.frontier_slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == PLAN_EMPTY_SLOT {
-                true -> PLAN_MAX_SITES,
+                true -> row_count,
                 false ->
-                    match candidate_row < row_count && site_cmp(plan.frontiers[candidate_row].site, site) == 0i8 {
+                    match candidate_row < row_count && site_cmp(frontiers[candidate_row].site, site) == 0i8 {
                         true -> candidate_row,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                            frontier_find_open_step(plan, probe_step + 1u64, next_slot, row_count, site)
+                            let next_slot: u64 = next_slot_index(slot_index, slots.length);
+                            frontier_find_open_slice(frontiers, slots, probe_step + 1u64, next_slot, row_count, site)
                         }
                     }
             }
@@ -244,21 +272,93 @@ machine frontier_find_open_step(
     }
 }
 
-machine frontier_find_row(
-    plan: @ClaimsPlanSiteTables,
+machine frontier_find_row_slice(
+    using_open_slots: bool,
+    frontiers: @[FrontierRow],
+    slots: @[u64],
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
-    ensures result <= PLAN_MAX_SITES
+    requires row_count <= frontiers.length
+    ensures result <= row_count
     reaches none
 {
-    match plan.frontier_using_open_slots {
+    match using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                false -> row_count,
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    frontier_find_open_slice(frontiers, slots, 0u64, start_slot, row_count, site)
+                }
+            },
+        false -> frontier_find_linear_slice(frontiers, 0u64, row_count, site)
+    }
+}
+
+// Caller-owned slice variant of `plan_record_frontier` supporting arbitrary capacities
+// and non-power-of-two open-addressing `slots` slices.
+public machine plan_record_frontier_slice(
+    state: @mutable PlanTableSliceState,
+    frontiers: @mutable [FrontierRow],
+    slots: @mutable [u64],
+    site: InvocationSiteKey,
+    claim_count: u64,
+    first_claim_id: u64
+) -> bool
+    reaches none
+{
+    let row_count: u64 = state.len;
+    match row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
+        false -> false,
         true -> {
-            let start_slot: u64 = site_key_hash(site) & 63u64;
-            frontier_find_open_step(plan, 0u64, start_slot, row_count, site)
-        },
-        false -> frontier_find_linear_step(plan, 0u64, row_count, site)
+            let existing_position: u64 = frontier_find_row_slice(state.using_open_slots, @frontiers[..], @slots[..], row_count, site);
+            match existing_position < row_count {
+                true -> {
+                    frontiers[existing_position] = FrontierRow {
+                        site: site,
+                        claim_count: claim_count,
+                        first_claim_id: first_claim_id
+                    };
+                    true
+                },
+                false ->
+                    match row_count < frontiers.length {
+                        false -> false,
+                        true -> {
+                            let next_count: u64 = row_count + 1u64;
+                            let needs_open: bool = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+                            match needs_open && slots.length <= next_count {
+                                true -> false,
+                                false -> {
+                                    frontiers[row_count] = FrontierRow {
+                                        site: site,
+                                        claim_count: claim_count,
+                                        first_claim_id: first_claim_id
+                                    };
+                                    state.len = next_count;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = site_key_hash(site) % slots.length;
+                                            place_plan_slot_slice(slots, 0u64, start_slot, row_count);
+                                        },
+                                        false ->
+                                            match next_count > PLAN_INLINE_LIMIT {
+                                                true -> {
+                                                    clear_plan_slots_slice(slots, 0u64);
+                                                    frontier_rebuild_slots_slice(@frontiers[..], slots, 0u64, next_count);
+                                                    state.using_open_slots = true;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -271,69 +371,33 @@ public machine plan_record_frontier(
 ) -> bool
     reaches none
 {
-    let row_count: u64 = plan.frontier_len;
-    match row_count <= PLAN_MAX_SITES {
-        false -> false,
-        true -> {
-            let existing_position: u64 = frontier_find_row(plan, row_count, site);
-            match existing_position < row_count {
-                true -> {
-                    plan.frontiers[existing_position] = FrontierRow {
-                        site: site,
-                        claim_count: claim_count,
-                        first_claim_id: first_claim_id
-                    };
-                    true
-                },
-                false ->
-                    match row_count < PLAN_MAX_SITES {
-                        false -> false,
-                        true -> {
-                            plan.frontiers[row_count] = FrontierRow {
-                                site: site,
-                                claim_count: claim_count,
-                                first_claim_id: first_claim_id
-                            };
-                            let next_count: u64 = row_count + 1u64;
-                            plan.frontier_len = next_count;
-                            match plan.frontier_using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = site_key_hash(site) & 63u64;
-                                    place_plan_slot_step(@mutable plan.frontier_slots[..], 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > PLAN_INLINE_LIMIT {
-                                        true -> {
-                                            clear_plan_slots_step(@mutable plan.frontier_slots[..], 0u64);
-                                            frontier_rebuild_slots_step(plan, 0u64, next_count);
-                                            plan.frontier_using_open_slots = true;
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-        }
-    }
+    mutable state: PlanTableSliceState = PlanTableSliceState {
+        len: plan.frontier_len,
+        using_open_slots: plan.frontier_using_open_slots
+    };
+    let ok: bool = plan_record_frontier_slice(@mutable state, @mutable plan.frontiers[..], @mutable plan.frontier_slots[..], site, claim_count, first_claim_id);
+    plan.frontier_len = state.len;
+    plan.frontier_using_open_slots = state.using_open_slots;
+    ok
 }
 
-// Mirrors Rust `ClaimsPlan::call_frontier`: inline-16-to-open-addressed lookup.
-public machine plan_call_frontier(
-    plan: @ClaimsPlanSiteTables,
+// Caller-owned slice variant of `plan_call_frontier`.
+public machine plan_call_frontier_slice(
+    state: PlanTableSliceState,
+    frontiers: @[FrontierRow],
+    slots: @[u64],
     site: InvocationSiteKey
 ) -> FrontierHit
     reaches none
 {
-    let row_count: u64 = plan.frontier_len;
-    match row_count > 0u64 && row_count <= PLAN_MAX_SITES {
+    let row_count: u64 = state.len;
+    match row_count > 0u64 && row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 },
         true -> {
-            let row_position: u64 = frontier_find_row(plan, row_count, site);
+            let row_position: u64 = frontier_find_row_slice(state.using_open_slots, frontiers, slots, row_count, site);
             match row_position < row_count {
                 true -> {
-                    let row: FrontierRow = plan.frontiers[row_position];
+                    let row: FrontierRow = frontiers[row_position];
                     FrontierHit {
                         found: true,
                         claim_count: row.claim_count,
@@ -346,12 +410,28 @@ public machine plan_call_frontier(
     }
 }
 
-machine unreachable_rebuild_slots_step(
-    plan: @mutable ClaimsPlanSiteTables,
+// Mirrors Rust `ClaimsPlan::call_frontier`: inline-16-to-open-addressed lookup.
+public machine plan_call_frontier(
+    plan: @ClaimsPlanSiteTables,
+    site: InvocationSiteKey
+) -> FrontierHit
+    reaches none
+{
+    let state: PlanTableSliceState = PlanTableSliceState {
+        len: plan.frontier_len,
+        using_open_slots: plan.frontier_using_open_slots
+    };
+    plan_call_frontier_slice(state, @plan.frontiers[..], @plan.frontier_slots[..], site)
+}
+
+machine unreachable_rebuild_slots_slice(
+    unreachable: @[InvocationSiteKey],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
 )
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= unreachable.length
+    requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
     terminates by row_count - row_position
@@ -359,20 +439,20 @@ machine unreachable_rebuild_slots_step(
     transition row_position == row_count {
         true -> {},
         false -> {
-            let start_slot: u64 = site_key_hash(plan.unreachable[row_position]) & 63u64;
-            place_plan_slot_step(@mutable plan.unreachable_slots[..], 0u64, start_slot, row_position);
-            unreachable_rebuild_slots_step(plan, row_position + 1u64, row_count)
+            let start_slot: u64 = site_key_hash(unreachable[row_position]) % slots.length;
+            place_plan_slot_slice(slots, 0u64, start_slot, row_position);
+            unreachable_rebuild_slots_slice(unreachable, slots, row_position + 1u64, row_count)
         }
     }
 }
 
-machine unreachable_find_linear_step(
-    plan: @ClaimsPlanSiteTables,
+machine unreachable_find_linear_slice(
+    unreachable: @[InvocationSiteKey],
     row_position: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> bool
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= unreachable.length
     requires row_position <= row_count
     reaches none
     terminates by row_count - row_position
@@ -380,42 +460,67 @@ machine unreachable_find_linear_step(
     transition row_position == row_count {
         true -> false,
         false ->
-            match site_cmp(plan.unreachable[row_position], site) == 0i8 {
+            match site_cmp(unreachable[row_position], site) == 0i8 {
                 true -> true,
-                false -> unreachable_find_linear_step(plan, row_position + 1u64, row_count, site)
+                false -> unreachable_find_linear_slice(unreachable, row_position + 1u64, row_count, site)
             }
     }
 }
 
-machine unreachable_find_open_step(
-    plan: @ClaimsPlanSiteTables,
+machine unreachable_find_open_slice(
+    unreachable: @[InvocationSiteKey],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> bool
-    requires row_count <= PLAN_MAX_SITES
-    requires slot_index < PLAN_SLOT_COUNT
-    requires probe_step <= PLAN_SLOT_COUNT
+    requires row_count <= unreachable.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
     reaches none
-    terminates by PLAN_SLOT_COUNT - probe_step
+    terminates by slots.length - probe_step
 {
-    transition probe_step == PLAN_SLOT_COUNT {
+    transition probe_step == slots.length {
         true -> false,
         false -> {
-            let candidate_row: u64 = plan.unreachable_slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == PLAN_EMPTY_SLOT {
                 true -> false,
                 false ->
-                    match candidate_row < row_count && site_cmp(plan.unreachable[candidate_row], site) == 0i8 {
+                    match candidate_row < row_count && site_cmp(unreachable[candidate_row], site) == 0i8 {
                         true -> true,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                            unreachable_find_open_step(plan, probe_step + 1u64, next_slot, row_count, site)
+                            let next_slot: u64 = next_slot_index(slot_index, slots.length);
+                            unreachable_find_open_slice(unreachable, slots, probe_step + 1u64, next_slot, row_count, site)
                         }
                     }
             }
         }
+    }
+}
+
+// Caller-owned slice variant of `plan_call_is_unreachable`.
+public machine plan_call_is_unreachable_slice(
+    state: PlanTableSliceState,
+    unreachable: @[InvocationSiteKey],
+    slots: @[u64],
+    site: InvocationSiteKey
+) -> bool
+    reaches none
+{
+    let row_count: u64 = state.len;
+    match row_count > 0u64 && row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
+        false -> false,
+        true ->
+            match state.using_open_slots {
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    unreachable_find_open_slice(unreachable, slots, 0u64, start_slot, row_count, site)
+                },
+                false -> unreachable_find_linear_slice(unreachable, 0u64, row_count, site)
+            }
     }
 }
 
@@ -426,17 +531,62 @@ public machine plan_call_is_unreachable(
 ) -> bool
     reaches none
 {
-    let row_count: u64 = plan.unreachable_len;
-    match row_count > 0u64 && row_count <= PLAN_MAX_SITES {
+    let state: PlanTableSliceState = PlanTableSliceState {
+        len: plan.unreachable_len,
+        using_open_slots: plan.unreachable_using_open_slots
+    };
+    plan_call_is_unreachable_slice(state, @plan.unreachable[..], @plan.unreachable_slots[..], site)
+}
+
+// Caller-owned slice variant of `plan_mark_unreachable`.
+public machine plan_mark_unreachable_slice(
+    state: @mutable PlanTableSliceState,
+    unreachable: @mutable [InvocationSiteKey],
+    slots: @mutable [u64],
+    site: InvocationSiteKey
+) -> bool
+    reaches none
+{
+    let row_count: u64 = state.len;
+    match row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> false,
-        true ->
-            match plan.unreachable_using_open_slots {
-                true -> {
-                    let start_slot: u64 = site_key_hash(site) & 63u64;
-                    unreachable_find_open_step(plan, 0u64, start_slot, row_count, site)
-                },
-                false -> unreachable_find_linear_step(plan, 0u64, row_count, site)
+        true -> {
+            let cur_state: PlanTableSliceState = PlanTableSliceState { len: row_count, using_open_slots: state.using_open_slots };
+            match plan_call_is_unreachable_slice(cur_state, @unreachable[..], @slots[..], site) {
+                true -> true,
+                false ->
+                    match row_count < unreachable.length {
+                        false -> false,
+                        true -> {
+                            let next_count: u64 = row_count + 1u64;
+                            let needs_open: bool = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+                            match needs_open && slots.length <= next_count {
+                                true -> false,
+                                false -> {
+                                    unreachable[row_count] = site;
+                                    state.len = next_count;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = site_key_hash(site) % slots.length;
+                                            place_plan_slot_slice(slots, 0u64, start_slot, row_count);
+                                        },
+                                        false ->
+                                            match next_count > PLAN_INLINE_LIMIT {
+                                                true -> {
+                                                    clear_plan_slots_slice(slots, 0u64);
+                                                    unreachable_rebuild_slots_slice(@unreachable[..], slots, 0u64, next_count);
+                                                    state.using_open_slots = true;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
             }
+        }
     }
 }
 
@@ -447,39 +597,14 @@ public machine plan_mark_unreachable(
 ) -> bool
     reaches none
 {
-    let row_count: u64 = plan.unreachable_len;
-    match row_count <= PLAN_MAX_SITES {
-        false -> false,
-        true ->
-            match plan_call_is_unreachable(plan, site) {
-                true -> true,
-                false ->
-                    match row_count < PLAN_MAX_SITES {
-                        false -> false,
-                        true -> {
-                            plan.unreachable[row_count] = site;
-                            let next_count: u64 = row_count + 1u64;
-                            plan.unreachable_len = next_count;
-                            match plan.unreachable_using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = site_key_hash(site) & 63u64;
-                                    place_plan_slot_step(@mutable plan.unreachable_slots[..], 0u64, start_slot, row_count);
-                                },
-                                false ->
-                                    match next_count > PLAN_INLINE_LIMIT {
-                                        true -> {
-                                            clear_plan_slots_step(@mutable plan.unreachable_slots[..], 0u64);
-                                            unreachable_rebuild_slots_step(plan, 0u64, next_count);
-                                            plan.unreachable_using_open_slots = true;
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-    }
+    mutable state: PlanTableSliceState = PlanTableSliceState {
+        len: plan.unreachable_len,
+        using_open_slots: plan.unreachable_using_open_slots
+    };
+    let ok: bool = plan_mark_unreachable_slice(@mutable state, @mutable plan.unreachable[..], @mutable plan.unreachable_slots[..], site);
+    plan.unreachable_len = state.len;
+    plan.unreachable_using_open_slots = state.using_open_slots;
+    ok
 }
 
 machine roster_clear_dense(
@@ -516,16 +641,31 @@ machine roster_clear_sparse(
     }
 }
 
+// Caller-owned slice variant of `roster_reset`.
+public machine roster_reset_slice(
+    state: @mutable AssignedClaimRosterSliceState,
+    dense_words: @mutable [u64],
+    sparse_slots: @mutable [u64]
+)
+    reaches none
+{
+    roster_clear_dense(dense_words, 0u64);
+    roster_clear_sparse(sparse_slots, 0u64);
+    state.sparse_len = 0u64;
+    state.len = 0u64;
+    state.next_id = 1u64;
+}
+
 public machine roster_reset(
     roster: @mutable AssignedClaimRoster
 )
     reaches none
 {
-    roster_clear_dense(@mutable roster.dense_words[..], 0u64);
-    roster_clear_sparse(@mutable roster.sparse_slots[..], 0u64);
-    roster.sparse_len = 0u64;
-    roster.len = 0u64;
-    roster.next_id = 1u64;
+    mutable state: AssignedClaimRosterSliceState = AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
+    roster_reset_slice(@mutable state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..]);
+    roster.sparse_len = state.sparse_len;
+    roster.len = state.len;
+    roster.next_id = state.next_id;
 }
 
 machine roster_sparse_hash(
@@ -538,25 +678,65 @@ machine roster_sparse_hash(
     step_two ^ (step_two >> 31u64)
 }
 
-machine roster_sparse_probe(
+machine roster_sparse_probe_slice(
     slots: @[u64],
     slot_index: u64,
     probes_done: u64,
     target: u64
 ) -> u64
-    requires slots.length == ROSTER_SPARSE_SLOTS
-    requires slot_index < ROSTER_SPARSE_SLOTS
-    requires probes_done <= ROSTER_SPARSE_SLOTS
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probes_done <= slots.length
+    ensures result <= slots.length
     reaches none
-    terminates by ROSTER_SPARSE_SLOTS - probes_done
+    terminates by slots.length - probes_done
 {
-    transition probes_done < ROSTER_SPARSE_SLOTS {
-        false -> ROSTER_SPARSE_SLOTS,
+    transition probes_done < slots.length {
+        false -> slots.length,
         true -> {
             let occupant: u64 = slots[slot_index];
             match occupant == target || occupant == 0u64 {
                 true -> slot_index,
-                false -> roster_sparse_probe(slots, (slot_index + 1u64) & 63u64, probes_done + 1u64, target)
+                false -> {
+                    let next_slot: u64 = next_slot_index(slot_index, slots.length);
+                    roster_sparse_probe_slice(slots, next_slot, probes_done + 1u64, target)
+                }
+            }
+        }
+    }
+}
+
+// Caller-owned slice variant of `roster_contains` supporting arbitrary dense-word
+// counts (`dense_words.length * 64` dense IDs) and arbitrary sparse slot counts.
+public machine roster_contains_slice(
+    dense_words: @[u64],
+    sparse_slots: @[u64],
+    id: u64
+) -> bool
+    reaches none
+{
+    match id == 0u64 {
+        true -> false,
+        false -> {
+            let zero_based: u64 = id - 1u64;
+            let word_index: u64 = zero_based >> 6u64;
+            match word_index < dense_words.length {
+                true -> {
+                    let bit_mask: u64 = 1u64 << (zero_based & 63u64);
+                    (dense_words[word_index] & bit_mask) != 0u64
+                },
+                false ->
+                    match sparse_slots.length > 0u64 {
+                        false -> false,
+                        true -> {
+                            let start_slot: u64 = roster_sparse_hash(id) % sparse_slots.length;
+                            let found_slot: u64 = roster_sparse_probe_slice(sparse_slots, start_slot, 0u64, id);
+                            match found_slot < sparse_slots.length {
+                                true -> sparse_slots[found_slot] == id,
+                                false -> false
+                            }
+                        }
+                    }
             }
         }
     }
@@ -568,25 +748,96 @@ public machine roster_contains(
 ) -> bool
     reaches none
 {
-    match id == 0u64 {
-        true -> false,
-        false -> {
-            let zero_based: u64 = id - 1u64;
-            match zero_based < ROSTER_DENSE_MAX_ID {
-                true -> {
+    roster_contains_slice(@roster.dense_words[..], @roster.sparse_slots[..], id)
+}
+
+// Caller-owned slice variant of `roster_check_and_insert` supporting arbitrary
+// dense-word counts and arbitrary non-power-of-two sparse slot counts.
+// Enforces at least one empty sentinel slot (`eff_max <= sparse_slots.length - 1`).
+public machine roster_check_and_insert_slice(
+    state: @mutable AssignedClaimRosterSliceState,
+    dense_words: @mutable [u64],
+    sparse_slots: @mutable [u64],
+    max_sparse: u64,
+    id: u64
+) -> u8
+    reaches none
+{
+    transition id == 0u64 {
+        true -> ROSTER_ERR_ZERO,
+        _ -> {
+            transition id == U64_MAX_VAL {
+                true -> ROSTER_ERR_OVERFLOW,
+                _ -> {
+                    let zero_based: u64 = id - 1u64;
                     let word_index: u64 = zero_based >> 6u64;
-                    let bit_mask: u64 = 1u64 << (zero_based & 63u64);
-                    match word_index < ROSTER_DENSE_WORDS {
-                        true -> (roster.dense_words[word_index] & bit_mask) != 0u64,
-                        false -> false
-                    }
-                },
-                false -> {
-                    let start_slot: u64 = roster_sparse_hash(id) & 63u64;
-                    let found_slot: u64 = roster_sparse_probe(@roster.sparse_slots[..], start_slot, 0u64, id);
-                    match found_slot < ROSTER_SPARSE_SLOTS {
-                        true -> roster.sparse_slots[found_slot] == id,
-                        false -> false
+                    match word_index < dense_words.length {
+                        true -> {
+                            let bit_mask: u64 = 1u64 << (zero_based & 63u64);
+                            let current_word: u64 = dense_words[word_index];
+                            match (current_word & bit_mask) != 0u64 {
+                                true -> ROSTER_ERR_DUPLICATE,
+                                false -> {
+                                    dense_words[word_index] = current_word | bit_mask;
+                                    let next_len: u64 = match
+                                    state.len < U64_MAX_VAL {
+                                        true -> state.len + 1u64, false -> state.len
+                                    }
+                                    ;
+                                    state.len = next_len;
+                                    let candidate_next: u64 = id + 1u64;
+                                    transition candidate_next > state.next_id {
+                                        true -> {
+                                            state.next_id = candidate_next;
+                                            ROSTER_OK
+                                        },
+                                        _ -> ROSTER_OK
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match sparse_slots.length == 0u64 {
+                                true -> ROSTER_ERR_FULL,
+                                false -> {
+                                    let max_by_slots: u64 = sparse_slots.length - 1u64;
+                                    let eff_max_sparse: u64 = match max_sparse <= max_by_slots {
+                                        true -> max_sparse,
+                                        false -> max_by_slots
+                                    };
+                                    let start_slot: u64 = roster_sparse_hash(id) % sparse_slots.length;
+                                    let found_slot: u64 = roster_sparse_probe_slice(@sparse_slots[..], start_slot, 0u64, id);
+                                    match found_slot < sparse_slots.length {
+                                        false -> ROSTER_ERR_FULL,
+                                        true ->
+                                            match sparse_slots[found_slot] == id {
+                                                true -> ROSTER_ERR_DUPLICATE,
+                                                false ->
+                                                    match state.sparse_len < eff_max_sparse {
+                                                        false -> ROSTER_ERR_FULL,
+                                                        true -> {
+                                                            sparse_slots[found_slot] = id;
+                                                            state.sparse_len = state.sparse_len + 1u64;
+                                                            let next_len: u64 = match
+                                                            state.len < U64_MAX_VAL {
+                                                                true -> state.len + 1u64, false -> state.len
+                                                            }
+                                                            ;
+                                                            state.len = next_len;
+                                                            let candidate_next: u64 = id + 1u64;
+                                                            transition candidate_next > state.next_id {
+                                                                true -> {
+                                                                    state.next_id = candidate_next;
+                                                                    ROSTER_OK
+                                                                },
+                                                                _ -> ROSTER_OK
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
                     }
                 }
             }
@@ -602,80 +853,16 @@ public machine roster_check_and_insert(
 ) -> u8
     reaches none
 {
-    transition id == 0u64 {
-        true -> ROSTER_ERR_ZERO,
-        _ -> {
-            transition id == U64_MAX_VAL {
-                true -> ROSTER_ERR_OVERFLOW,
-                _ -> {
-                    let zero_based: u64 = id - 1u64;
-                    match zero_based < ROSTER_DENSE_MAX_ID {
-                        true -> {
-                            let word_index: u64 = zero_based >> 6u64;
-                            let bit_mask: u64 = 1u64 << (zero_based & 63u64);
-                            match word_index < ROSTER_DENSE_WORDS {
-                                false -> ROSTER_ERR_FULL,
-                                true -> {
-                                    let current_word: u64 = roster.dense_words[word_index];
-                                    match (current_word & bit_mask) != 0u64 {
-                                        true -> ROSTER_ERR_DUPLICATE,
-                                        false -> {
-                                            roster.dense_words[word_index] = current_word | bit_mask;
-                                            let next_len: u64 = match roster.len < U64_MAX_VAL {
-                                                true -> roster.len + 1u64,
-                                                false -> roster.len
-                                            };
-                                            roster.len = next_len;
-                                            let candidate_next: u64 = id + 1u64;
-                                            transition candidate_next > roster.next_id {
-                                                true -> {
-                                                    roster.next_id = candidate_next;
-                                                    ROSTER_OK
-                                                },
-                                                _ -> ROSTER_OK
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            let start_slot: u64 = roster_sparse_hash(id) & 63u64;
-                            let found_slot: u64 = roster_sparse_probe(@roster.sparse_slots[..], start_slot, 0u64, id);
-                            match found_slot < ROSTER_SPARSE_SLOTS {
-                                false -> ROSTER_ERR_FULL,
-                                true ->
-                                    match roster.sparse_slots[found_slot] == id {
-                                        true -> ROSTER_ERR_DUPLICATE,
-                                        false ->
-                                            match roster.sparse_len < ROSTER_MAX_SPARSE {
-                                                false -> ROSTER_ERR_FULL,
-                                                true -> {
-                                                    roster.sparse_slots[found_slot] = id;
-                                                    roster.sparse_len = roster.sparse_len + 1u64;
-                                                    let next_len: u64 = match roster.len < U64_MAX_VAL {
-                                                        true -> roster.len + 1u64,
-                                                        false -> roster.len
-                                                    };
-                                                    roster.len = next_len;
-                                                    let candidate_next: u64 = id + 1u64;
-                                                    transition candidate_next > roster.next_id {
-                                                        true -> {
-                                                            roster.next_id = candidate_next;
-                                                            ROSTER_OK
-                                                        },
-                                                        _ -> ROSTER_OK
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable state: AssignedClaimRosterSliceState = AssignedClaimRosterSliceState {
+        sparse_len: roster.sparse_len,
+        len: roster.len,
+        next_id: roster.next_id
+    };
+    let status: u8 = roster_check_and_insert_slice(@mutable state, @mutable roster.dense_words[..], @mutable roster.sparse_slots[..], ROSTER_MAX_SPARSE, id);
+    roster.sparse_len = state.sparse_len;
+    roster.len = state.len;
+    roster.next_id = state.next_id;
+    status
 }
 
 public data SiteRowsSummary [copy] {
@@ -710,12 +897,14 @@ public machine site_rows_reset(
     table.using_open_slots = false;
 }
 
-machine site_rows_rebuild_slots_step(
-    table: @mutable ClaimsPlanSiteRows,
+machine site_rows_rebuild_slots_slice(
+    rows: @[SiteRowsSummary],
+    slots: @mutable [u64],
     row_position: u64,
     row_count: u64
 )
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= rows.length
+    requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
     terminates by row_count - row_position
@@ -723,61 +912,63 @@ machine site_rows_rebuild_slots_step(
     transition row_position == row_count {
         true -> {},
         false -> {
-            let start_slot: u64 = site_key_hash(table.rows[row_position].site) & 63u64;
-            place_plan_slot_step(@mutable table.slots[..], 0u64, start_slot, row_position);
-            site_rows_rebuild_slots_step(table, row_position + 1u64, row_count)
+            let start_slot: u64 = site_key_hash(rows[row_position].site) % slots.length;
+            place_plan_slot_slice(slots, 0u64, start_slot, row_position);
+            site_rows_rebuild_slots_slice(rows, slots, row_position + 1u64, row_count)
         }
     }
 }
 
-machine site_rows_find_linear_step(
-    table: @ClaimsPlanSiteRows,
+machine site_rows_find_linear_slice(
+    rows: @[SiteRowsSummary],
     row_position: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
+    requires row_count <= rows.length
     requires row_position <= row_count
-    ensures result <= PLAN_MAX_SITES
+    ensures result <= row_count
     reaches none
     terminates by row_count - row_position
 {
     transition row_position == row_count {
-        true -> PLAN_MAX_SITES,
+        true -> row_count,
         false ->
-            match site_cmp(table.rows[row_position].site, site) == 0i8 {
+            match site_cmp(rows[row_position].site, site) == 0i8 {
                 true -> row_position,
-                false -> site_rows_find_linear_step(table, row_position + 1u64, row_count, site)
+                false -> site_rows_find_linear_slice(rows, row_position + 1u64, row_count, site)
             }
     }
 }
 
-machine site_rows_find_open_step(
-    table: @ClaimsPlanSiteRows,
+machine site_rows_find_open_slice(
+    rows: @[SiteRowsSummary],
+    slots: @[u64],
     probe_step: u64,
     slot_index: u64,
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
-    requires slot_index < PLAN_SLOT_COUNT
-    requires probe_step <= PLAN_SLOT_COUNT
-    ensures result <= PLAN_MAX_SITES
+    requires row_count <= rows.length
+    requires slots.length > 0u64
+    requires slot_index < slots.length
+    requires probe_step <= slots.length
+    ensures result <= row_count
     reaches none
-    terminates by PLAN_SLOT_COUNT - probe_step
+    terminates by slots.length - probe_step
 {
-    transition probe_step == PLAN_SLOT_COUNT {
-        true -> PLAN_MAX_SITES,
+    transition probe_step == slots.length {
+        true -> row_count,
         false -> {
-            let candidate_row: u64 = table.slots[slot_index];
+            let candidate_row: u64 = slots[slot_index];
             match candidate_row == PLAN_EMPTY_SLOT {
-                true -> PLAN_MAX_SITES,
+                true -> row_count,
                 false ->
-                    match candidate_row < row_count && site_cmp(table.rows[candidate_row].site, site) == 0i8 {
+                    match candidate_row < row_count && site_cmp(rows[candidate_row].site, site) == 0i8 {
                         true -> candidate_row,
                         false -> {
-                            let next_slot: u64 = (slot_index + 1u64) & 63u64;
-                            site_rows_find_open_step(table, probe_step + 1u64, next_slot, row_count, site)
+                            let next_slot: u64 = next_slot_index(slot_index, slots.length);
+                            site_rows_find_open_slice(rows, slots, probe_step + 1u64, next_slot, row_count, site)
                         }
                     }
             }
@@ -785,21 +976,91 @@ machine site_rows_find_open_step(
     }
 }
 
-machine site_rows_find_row(
-    table: @ClaimsPlanSiteRows,
+machine site_rows_find_row_slice(
+    using_open_slots: bool,
+    rows: @[SiteRowsSummary],
+    slots: @[u64],
     row_count: u64,
     site: InvocationSiteKey
 ) -> u64
-    requires row_count <= PLAN_MAX_SITES
-    ensures result <= PLAN_MAX_SITES
+    requires row_count <= rows.length
+    ensures result <= row_count
     reaches none
 {
-    match table.using_open_slots {
+    match using_open_slots {
+        true ->
+            match slots.length > 0u64 {
+                false -> row_count,
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    site_rows_find_open_slice(rows, slots, 0u64, start_slot, row_count, site)
+                }
+            },
+        false -> site_rows_find_linear_slice(rows, 0u64, row_count, site)
+    }
+}
+
+// Caller-owned slice variant of `site_rows_record`.
+public machine site_rows_record_slice(
+    state: @mutable PlanTableSliceState,
+    rows: @mutable [SiteRowsSummary],
+    slots: @mutable [u64],
+    site: InvocationSiteKey,
+    row_count: u64,
+    first_claim_id: u64,
+    first_arg_index: u32
+) -> bool
+    reaches none
+{
+    let current_len: u64 = state.len;
+    match current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
+        false -> false,
         true -> {
-            let start_slot: u64 = site_key_hash(site) & 63u64;
-            site_rows_find_open_step(table, 0u64, start_slot, row_count, site)
-        },
-        false -> site_rows_find_linear_step(table, 0u64, row_count, site)
+            let row: SiteRowsSummary = SiteRowsSummary {
+                site: site,
+                row_count: row_count,
+                first_claim_id: first_claim_id,
+                first_arg_index: first_arg_index
+            };
+            let existing_position: u64 = site_rows_find_row_slice(state.using_open_slots, @rows[..], @slots[..], current_len, site);
+            match existing_position < current_len {
+                true -> {
+                    rows[existing_position] = row;
+                    true
+                },
+                false ->
+                    match current_len < rows.length {
+                        false -> false,
+                        true -> {
+                            let next_len: u64 = current_len + 1u64;
+                            let needs_open: bool = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
+                            match needs_open && slots.length <= next_len {
+                                true -> false,
+                                false -> {
+                                    rows[current_len] = row;
+                                    state.len = next_len;
+                                    match state.using_open_slots {
+                                        true -> {
+                                            let start_slot: u64 = site_key_hash(site) % slots.length;
+                                            place_plan_slot_slice(slots, 0u64, start_slot, current_len);
+                                        },
+                                        false ->
+                                            match next_len > PLAN_INLINE_LIMIT {
+                                                true -> {
+                                                    clear_plan_slots_slice(slots, 0u64);
+                                                    site_rows_rebuild_slots_slice(@rows[..], slots, 0u64, next_len);
+                                                    state.using_open_slots = true;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                    true
+                                }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -813,61 +1074,24 @@ public machine site_rows_record(
 ) -> bool
     reaches none
 {
-    let current_len: u64 = table.len;
-    match current_len <= PLAN_MAX_SITES {
-        false -> false,
-        true -> {
-            let row: SiteRowsSummary = SiteRowsSummary {
-                site: site,
-                row_count: row_count,
-                first_claim_id: first_claim_id,
-                first_arg_index: first_arg_index
-            };
-            let existing_position: u64 = site_rows_find_row(table, current_len, site);
-            match existing_position < current_len {
-                true -> {
-                    table.rows[existing_position] = row;
-                    true
-                },
-                false ->
-                    match current_len < PLAN_MAX_SITES {
-                        false -> false,
-                        true -> {
-                            table.rows[current_len] = row;
-                            let next_len: u64 = current_len + 1u64;
-                            table.len = next_len;
-                            match table.using_open_slots {
-                                true -> {
-                                    let start_slot: u64 = site_key_hash(site) & 63u64;
-                                    place_plan_slot_step(@mutable table.slots[..], 0u64, start_slot, current_len);
-                                },
-                                false ->
-                                    match next_len > PLAN_INLINE_LIMIT {
-                                        true -> {
-                                            clear_plan_slots_step(@mutable table.slots[..], 0u64);
-                                            site_rows_rebuild_slots_step(table, 0u64, next_len);
-                                            table.using_open_slots = true;
-                                        },
-                                        false -> {}
-                                    }
-                            };
-                            true
-                        }
-                    }
-            }
-        }
-    }
+    mutable state: PlanTableSliceState = PlanTableSliceState { len: table.len, using_open_slots: table.using_open_slots };
+    let ok: bool = site_rows_record_slice(@mutable state, @mutable table.rows[..], @mutable table.slots[..], site, row_count, first_claim_id, first_arg_index);
+    table.len = state.len;
+    table.using_open_slots = state.using_open_slots;
+    ok
 }
 
-// Mirrors Rust `ClaimsPlan::call_transfers_at` / `completion_receipts_at`.
-public machine site_rows_at(
-    table: @ClaimsPlanSiteRows,
+// Caller-owned slice variant of `site_rows_at`.
+public machine site_rows_at_slice(
+    state: PlanTableSliceState,
+    rows: @[SiteRowsSummary],
+    slots: @[u64],
     site: InvocationSiteKey
 ) -> SiteRowsHit
     reaches none
 {
-    let current_len: u64 = table.len;
-    match current_len > 0u64 && current_len <= PLAN_MAX_SITES {
+    let current_len: u64 = state.len;
+    match current_len > 0u64 && current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> SiteRowsHit {
                 found: false,
                 row_count: 0u64,
@@ -875,10 +1099,10 @@ public machine site_rows_at(
                 first_arg_index: 0u32
             },
         true -> {
-            let row_position: u64 = site_rows_find_row(table, current_len, site);
+            let row_position: u64 = site_rows_find_row_slice(state.using_open_slots, rows, slots, current_len, site);
             match row_position < current_len {
                 true -> {
-                    let row: SiteRowsSummary = table.rows[row_position];
+                    let row: SiteRowsSummary = rows[row_position];
                     SiteRowsHit {
                         found: true,
                         row_count: row.row_count,
@@ -897,9 +1121,38 @@ public machine site_rows_at(
     }
 }
 
+// Mirrors Rust `ClaimsPlan::call_transfers_at` / `completion_receipts_at`.
+public machine site_rows_at(
+    table: @ClaimsPlanSiteRows,
+    site: InvocationSiteKey
+) -> SiteRowsHit
+    reaches none
+{
+    let state: PlanTableSliceState = PlanTableSliceState { len: table.len, using_open_slots: table.using_open_slots };
+    site_rows_at_slice(state, @table.rows[..], @table.slots[..], site)
+}
+
 public data ReleasedClaimHit [copy] {
     found: bool;
     claim_id: u64;
+}
+
+// Caller-owned slice variant of `released_claim_record`.
+public machine released_claim_record_slice(
+    state: @mutable PlanTableSliceState,
+    rows: @mutable [SiteRowsSummary],
+    slots: @mutable [u64],
+    operation_id: u64,
+    claim_id: u64
+) -> bool
+    reaches none
+{
+    let site: InvocationSiteKey = InvocationSiteKey {
+        kind: SITE_OPERATION,
+        primary: operation_id,
+        action_ordinal: 0u32
+    };
+    site_rows_record_slice(state, rows, slots, site, 1u64, claim_id, 0u32)
 }
 
 // Mirrors Rust `ClaimsPlan::record_released_claim` reusing `SiteTable<ClaimId>`.
@@ -916,6 +1169,24 @@ public machine released_claim_record(
         action_ordinal: 0u32
     };
     site_rows_record(table, site, 1u64, claim_id, 0u32)
+}
+
+// Caller-owned slice variant of `released_claim_at`.
+public machine released_claim_at_slice(
+    state: PlanTableSliceState,
+    rows: @[SiteRowsSummary],
+    slots: @[u64],
+    operation_id: u64
+) -> ReleasedClaimHit
+    reaches none
+{
+    let site: InvocationSiteKey = InvocationSiteKey {
+        kind: SITE_OPERATION,
+        primary: operation_id,
+        action_ordinal: 0u32
+    };
+    let hit: SiteRowsHit = site_rows_at_slice(state, rows, slots, site);
+    ReleasedClaimHit { found: hit.found, claim_id: hit.first_claim_id }
 }
 
 // Mirrors Rust `ClaimsPlan::released_claim_at`.

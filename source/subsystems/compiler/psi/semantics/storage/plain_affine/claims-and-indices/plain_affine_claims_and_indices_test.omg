@@ -864,3 +864,177 @@ public machine test_bounds_table_and_csr_closure_unbounded_slices()
         }
     }
 }
+
+public machine test_claims_plan_tables_unbounded_slices()
+    satisfies PlainAffineClaimsAndIndicesTests::run
+    crashes? Trap
+{
+    // 1. Frontiers beyond PLAN_MAX_SITES=32 (50 rows) with non-power-of-two slots (97).
+    mutable f_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable frontiers: [|cpt|::FrontierRow; 50] = zero_value::<[|cpt|::FrontierRow; 50]>();
+    mutable f_slots: [u64; 97] = zero_value::<[u64; 97]>();
+    insert_50_frontiers(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], 0u64, 50u64);
+    assert_true(f_state.len == 50u64 && f_state.using_open_slots);
+
+    let site0: |cpt|::InvocationSiteKey = make_site(0u64);
+    let site49: |cpt|::InvocationSiteKey = make_site(49u64);
+    let site99: |cpt|::InvocationSiteKey = make_site(99u64);
+    let hit49: |cpt|::FrontierHit = |cpt|::plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site49);
+    assert_true(hit49.found && hit49.claim_count == 50u64 && hit49.first_claim_id == 1049u64);
+    assert_true(!|cpt|::plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site99).found);
+
+    // Full table allows overwriting existing key, fails closed on new distinct key.
+    assert_true(|cpt|::plan_record_frontier_slice(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], site0, 777u64, 888u64));
+    let hit0: |cpt|::FrontierHit = |cpt|::plan_call_frontier_slice(f_state, @frontiers[..], @f_slots[..], site0);
+    assert_true(hit0.found && hit0.claim_count == 777u64 && hit0.first_claim_id == 888u64);
+    assert_true(!|cpt|::plan_record_frontier_slice(@mutable f_state, @mutable frontiers[..], @mutable f_slots[..], site99, 1u64, 1u64));
+
+    // 2. Unreachable set beyond 32 (50 sites) with non-power-of-two slots (97).
+    mutable u_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable unreach: [|cpt|::InvocationSiteKey; 50] = zero_value::<[|cpt|::InvocationSiteKey; 50]>();
+    mutable u_slots: [u64; 97] = zero_value::<[u64; 97]>();
+    insert_50_unreachable(@mutable u_state, @mutable unreach[..], @mutable u_slots[..], 0u64, 50u64);
+    assert_true(u_state.len == 50u64 && u_state.using_open_slots);
+    assert_true(|cpt|::plan_call_is_unreachable_slice(u_state, @unreach[..], @u_slots[..], site0));
+    assert_true(|cpt|::plan_call_is_unreachable_slice(u_state, @unreach[..], @u_slots[..], site49));
+    assert_true(!|cpt|::plan_call_is_unreachable_slice(u_state, @unreach[..], @u_slots[..], site99));
+    assert_true(|cpt|::plan_mark_unreachable_slice(@mutable u_state, @mutable unreach[..], @mutable u_slots[..], site49));
+    assert_true(!|cpt|::plan_mark_unreachable_slice(@mutable u_state, @mutable unreach[..], @mutable u_slots[..], site99));
+
+    // 3. AssignedClaimRoster beyond 512 dense (16 words = 1024 dense) and beyond 48 sparse (60 sparse in 97 slots).
+    mutable r_state: |cpt|::AssignedClaimRosterSliceState = |cpt|::AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
+    mutable dense_words: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable sparse_slots: [u64; 97] = zero_value::<[u64; 97]>();
+    |cpt|::roster_reset_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..]);
+
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_contains_slice(@dense_words[..], @sparse_slots[..], 700u64));
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 700u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+    assert_true(r_state.sparse_len == 0u64 && r_state.len == 1u64 && r_state.next_id == 701u64);
+
+    insert_60_sparse_ids(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 0u64, 60u64);
+    assert_true(r_state.sparse_len == 60u64 && r_state.len == 61u64 && r_state.next_id == 100060u64);
+    assert_true(|cpt|::roster_contains_slice(@dense_words[..], @sparse_slots[..], 100000u64));
+    assert_true(|cpt|::roster_contains_slice(@dense_words[..], @sparse_slots[..], 100059u64));
+    assert_true(!|cpt|::roster_contains_slice(@dense_words[..], @sparse_slots[..], 100060u64));
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable r_state, @mutable dense_words[..], @mutable sparse_slots[..], 70u64, 100059u64) == |cpt|::ROSTER_ERR_DUPLICATE);
+
+    // Fail-closed sparse capacity when limited to 2 slots (3-slot table => max 2 live + 1 empty sentinel).
+    mutable tiny_r_state: |cpt|::AssignedClaimRosterSliceState = |cpt|::AssignedClaimRosterSliceState { sparse_len: 0u64, len: 0u64, next_id: 1u64 };
+    mutable tiny_dense: [u64; 1] = zero_value::<[u64; 1]>();
+    mutable tiny_sparse: [u64; 3] = zero_value::<[u64; 3]>();
+    |cpt|::roster_reset_slice(@mutable tiny_r_state, @mutable tiny_dense[..], @mutable tiny_sparse[..]);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable tiny_r_state, @mutable tiny_dense[..], @mutable tiny_sparse[..], 3u64, 200u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable tiny_r_state, @mutable tiny_dense[..], @mutable tiny_sparse[..], 3u64, 201u64) == |cpt|::ROSTER_OK);
+    assert_true(|cpt|::roster_check_and_insert_slice(@mutable tiny_r_state, @mutable tiny_dense[..], @mutable tiny_sparse[..], 3u64, 202u64) == |cpt|::ROSTER_ERR_FULL);
+
+    // 4. SiteRows & ReleasedClaims beyond 32 (48 rows) with non-power-of-two slots (97).
+    mutable sr_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable sr_rows: [|cpt|::SiteRowsSummary; 48] = zero_value::<[|cpt|::SiteRowsSummary; 48]>();
+    mutable sr_slots: [u64; 97] = zero_value::<[u64; 97]>();
+    insert_48_released_claims(@mutable sr_state, @mutable sr_rows[..], @mutable sr_slots[..], 0u64, 48u64);
+    assert_true(sr_state.len == 48u64 && sr_state.using_open_slots);
+    let rel47: |cpt|::ReleasedClaimHit = |cpt|::released_claim_at_slice(sr_state, @sr_rows[..], @sr_slots[..], 47u64);
+    assert_true(rel47.found && rel47.claim_id == 5047u64);
+    assert_true(!|cpt|::released_claim_at_slice(sr_state, @sr_rows[..], @sr_slots[..], 99u64).found);
+    assert_true(!|cpt|::released_claim_record_slice(@mutable sr_state, @mutable sr_rows[..], @mutable sr_slots[..], 99u64, 1u64));
+
+    // Fail-closed promotion when open-addressing slots slice is undersized (17 rows > 16 inline, needs >= 18 slots).
+    mutable small_state: |cpt|::PlanTableSliceState = |cpt|::PlanTableSliceState { len: 0u64, using_open_slots: false };
+    mutable small_rows: [|cpt|::FrontierRow; 20] = zero_value::<[|cpt|::FrontierRow; 20]>();
+    mutable small_slots: [u64; 17] = zero_value::<[u64; 17]>();
+    insert_50_frontiers(@mutable small_state, @mutable small_rows[..], @mutable small_slots[..], 0u64, 16u64);
+    assert_true(small_state.len == 16u64 && !small_state.using_open_slots);
+    assert_true(!|cpt|::plan_record_frontier_slice(@mutable small_state, @mutable small_rows[..], @mutable small_slots[..], make_site(16u64), 1u64, 1u64));
+    assert_true(small_state.len == 16u64 && !small_state.using_open_slots);
+
+    machine make_site(
+        id: u64
+    ) -> |cpt|::InvocationSiteKey {
+        |cpt|::InvocationSiteKey {
+            kind: |cpt|::SITE_OPERATION,
+            primary: id,
+            action_ordinal: 0u32
+        }
+    }
+
+    machine insert_50_frontiers(
+        state: @mutable |cpt|::PlanTableSliceState,
+        rows: @mutable [|cpt|::FrontierRow],
+        slots: @mutable [u64],
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 50u64
+        crashes? Trap
+        terminates by limit - cur
+    {
+        match cur == limit {
+            true -> {},
+            false -> {
+                assert_true(|cpt|::plan_record_frontier_slice(state, rows, slots, make_site(cur), cur + 1u64, 1000u64 + cur));
+                insert_50_frontiers(state, rows, slots, cur + 1u64, limit)
+            }
+        }
+    }
+
+    machine insert_50_unreachable(
+        state: @mutable |cpt|::PlanTableSliceState,
+        rows: @mutable [|cpt|::InvocationSiteKey],
+        slots: @mutable [u64],
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 50u64
+        crashes? Trap
+        terminates by limit - cur
+    {
+        match cur == limit {
+            true -> {},
+            false -> {
+                assert_true(|cpt|::plan_mark_unreachable_slice(state, rows, slots, make_site(cur)));
+                insert_50_unreachable(state, rows, slots, cur + 1u64, limit)
+            }
+        }
+    }
+
+    machine insert_60_sparse_ids(
+        state: @mutable |cpt|::AssignedClaimRosterSliceState,
+        dense: @mutable [u64],
+        sparse: @mutable [u64],
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 60u64
+        crashes? Trap
+        terminates by limit - cur
+    {
+        match cur == limit {
+            true -> {},
+            false -> {
+                assert_true(|cpt|::roster_check_and_insert_slice(state, dense, sparse, 70u64, 100000u64 + cur) == |cpt|::ROSTER_OK);
+                insert_60_sparse_ids(state, dense, sparse, cur + 1u64, limit)
+            }
+        }
+    }
+
+    machine insert_48_released_claims(
+        state: @mutable |cpt|::PlanTableSliceState,
+        rows: @mutable [|cpt|::SiteRowsSummary],
+        slots: @mutable [u64],
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 48u64
+        crashes? Trap
+        terminates by limit - cur
+    {
+        match cur == limit {
+            true -> {},
+            false -> {
+                assert_true(|cpt|::released_claim_record_slice(state, rows, slots, cur, 5000u64 + cur));
+                insert_48_released_claims(state, rows, slots, cur + 1u64, limit)
+            }
+        }
+    }
+}
