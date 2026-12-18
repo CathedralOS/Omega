@@ -260,6 +260,52 @@ public machine math_recursor_total_args(
     |ind|::recursor_total_args(rec)
 }
 
+public machine math_contains_any_inductive_into(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    base: u32,
+    num_mutual: u32,
+    seen: @mutable [bool],
+    pending: @mutable [u32]
+) -> bool {
+    |ind|::contains_any_inductive_into(arena, arena_len, root, base, num_mutual, seen, pending)
+}
+
+public machine math_check_inductive_head_shape_into(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    term: u32,
+    base: u32,
+    num_mutual: u32,
+    has_expected_target: bool,
+    expected_target: u32,
+    index_counts: @[u32],
+    num_params: u32,
+    depth_after_params: u32,
+    out_indices: @mutable [u32],
+    scratch_args: @mutable [u32],
+    scratch_seen: @mutable [bool],
+    scratch_pending: @mutable [u32]
+) -> |ind|::HeadCheckResult {
+    |ind|::check_inductive_head_shape_into(
+        arena,
+        arena_len,
+        term,
+        base,
+        num_mutual,
+        has_expected_target,
+        expected_target,
+        index_counts,
+        num_params,
+        depth_after_params,
+        out_indices,
+        scratch_args,
+        scratch_seen,
+        scratch_pending
+    )
+}
+
 public machine math_child_binder_delta(
     tag: u8,
     idx: u64

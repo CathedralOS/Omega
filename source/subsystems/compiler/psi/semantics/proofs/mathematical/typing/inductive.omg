@@ -12,6 +12,7 @@ public const IND_ERR_PARAM_MISMATCH: u8 = 2u8;
 public const IND_ERR_NON_STRICTLY_POSITIVE: u8 = 3u8;
 public const IND_ERR_ARENA_FULL: u8 = 4u8;
 public const IND_ERR_STACK_OVERFLOW: u8 = 5u8;
+public const MAX_INDUCTIVE_NODES: u64 = 1048576u64;
 
 public data ConstructorInfo [copy] {
     decl_id: u32;
@@ -56,17 +57,18 @@ public machine recursor_total_args(
     (rec.num_params as u64) + (rec.num_mutual as u64) + (rec.num_minors as u64) + (rec.num_indices as u64) + 1u64
 }
 
-machine zero_seen(
+machine zero_seen_prefix(
     seen: @mutable [bool],
+    limit: u64,
     slot_index: u64
 )
-    requires slot_index <= seen.length
-    terminates by seen.length - slot_index
+    requires limit <= seen.length && slot_index <= limit
+    terminates by limit - slot_index
 {
-    transition slot_index < seen.length {
+    transition slot_index < limit {
         true -> {
             seen[slot_index] = false;
-            zero_seen(seen, slot_index + 1u64)
+            zero_seen_prefix(seen, limit, slot_index + 1u64)
         },
         _ -> {}
     }
@@ -96,24 +98,32 @@ machine reverse_u32(
 }
 
 // Iterative DAG scan checking whether any `Term::Constant` in `root` falls in
-// `[base, base + num_mutual)`. Zero recursion, zero heap allocation.
-public machine contains_any_inductive(
+// `[base, base + num_mutual)`, using caller-owned `seen` (>= `eff_len`) and
+// `pending` stack slices. Fails closed (`true`) on undersized scratch, invalid
+// handles, or exhausted work budget.
+public machine contains_any_inductive_into(
     arena: @[|tw|::TermNode],
     arena_len: u32,
     root: u32,
     base: u32,
-    num_mutual: u32
+    num_mutual: u32,
+    seen: @mutable [bool],
+    pending: @mutable [u32]
 ) -> bool {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
     };
-    let end_u64: u64 = (base as u64) + (num_mutual as u64);
-    mutable seen: [bool; 64];
-    zero_seen(@mutable seen[..], 0u64);
-    mutable pending: [u32; 64];
-    pending[0] = root;
-    scan(arena, eff_len, base as u64, end_u64, @mutable seen[..], @mutable pending[..], 1u64, 512u64)
+    match eff_len == 0u64 || eff_len > MAX_INDUCTIVE_NODES || seen.length < eff_len || pending.length == 0u64 || (root as u64) >= eff_len {
+        true -> true,
+        _ -> {
+            let end_u64: u64 = (base as u64) + (num_mutual as u64);
+            zero_seen_prefix(seen, eff_len, 0u64);
+            pending[0u64] = root;
+            let step_budget: u64 = eff_len * 5u64 + 1u64;
+            scan(arena, eff_len, base as u64, end_u64, seen, pending, 1u64, step_budget)
+        }
+    }
 
     machine scan(
         arena: @[|tw|::TermNode],
@@ -125,8 +135,7 @@ public machine contains_any_inductive(
         sp: u64,
         remaining_steps: u64
     ) -> bool
-        requires eff_len <= arena.length
-        requires seen.length == 64u64 && pending.length == 64u64 && sp <= 64u64
+        requires eff_len <= arena.length && eff_len <= seen.length && sp <= pending.length
         terminates by remaining_steps
     {
         transition remaining_steps == 0u64 {
@@ -136,7 +145,7 @@ public machine contains_any_inductive(
                     true -> {
                         let top: u64 = sp - 1u64;
                         let h: u64 = pending[top] as u64;
-                        match h >= eff_len || h >= 64u64 || h >= arena.length {
+                        match h >= eff_len || h >= arena.length {
                             true -> true,
                             _ ->
                                 match seen[h] {
@@ -157,7 +166,7 @@ public machine contains_any_inductive(
                                                     },
                                                     _ -> {
                                                         let cc: u64 = |tw|::term_child_count(node.tag);
-                                                        match top > 60u64 {
+                                                        match cc > 4u64 || pending.length < cc || top > pending.length - cc {
                                                             true -> true,
                                                             _ -> {
                                                                 let next_sp: u64 = push_node_children(node, cc, pending, top);
@@ -177,41 +186,63 @@ public machine contains_any_inductive(
         }
     }
 
+    machine push_one(
+        pending: @mutable [u32],
+        sp: u64,
+        val: u32
+    ) -> u64
+        requires sp <= pending.length
+        ensures result <= pending.length
+    {
+        match sp < pending.length {
+            true -> {
+                pending[sp] = val;
+                sp + 1u64
+            },
+            _ -> sp
+        }
+    }
+
     machine push_node_children(
         node: |tw|::TermNode,
         cc: u64,
         pending: @mutable [u32],
         top: u64
     ) -> u64
-        requires cc <= 4u64 && pending.length == 64u64 && top <= 60u64
-        ensures result <= 64u64
+        requires top <= pending.length
+        ensures result <= pending.length
     {
-        match cc == 0u64 {
-            true -> top,
-            _ -> {
-                pending[top] = node.c0;
-                match cc == 1u64 {
-                    true -> top + 1u64,
-                    _ -> {
-                        pending[top + 1u64] = node.c1;
-                        match cc == 2u64 {
-                            true -> top + 2u64,
-                            _ -> {
-                                pending[top + 2u64] = node.c2;
-                                match cc == 3u64 {
-                                    true -> top + 3u64,
-                                    _ -> {
-                                        pending[top + 3u64] = node.c3;
-                                        top + 4u64
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        let s1: u64 = match cc >= 1u64 {
+            true -> push_one(pending, top, node.c0),
+            _ -> top
+        };
+        let s2: u64 = match cc >= 2u64 {
+            true -> push_one(pending, s1, node.c1),
+            _ -> s1
+        };
+        let s3: u64 = match cc >= 3u64 {
+            true -> push_one(pending, s2, node.c2),
+            _ -> s2
+        };
+        match cc >= 4u64 {
+            true -> push_one(pending, s3, node.c3),
+            _ -> s3
         }
     }
+}
+
+// Legacy 64-slot stack wrapper for small arenas; larger arenas use
+// `contains_any_inductive_into` with caller-owned scratch slices.
+public machine contains_any_inductive(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    root: u32,
+    base: u32,
+    num_mutual: u32
+) -> bool {
+    mutable seen: [bool; 64];
+    mutable pending: [u32; 64];
+    contains_any_inductive_into(arena, arena_len, root, base, num_mutual, @mutable seen[..], @mutable pending[..])
 }
 
 // Unwind an application spine `f a_0 ... a_{k-1}` into `out_args[0..k]` in
@@ -228,23 +259,22 @@ public machine unwind_app(
         true -> arena_len as u64,
         _ -> arena.length
     };
-    walk(arena, eff_len, root, out_args, 0u64, 0u64)
+    walk(arena, eff_len, root, out_args, 0u64)
 
     machine walk(
         arena: @[|tw|::TermNode],
         eff_len: u64,
         cur: u32,
         out_args: @mutable [u32],
-        count: u64,
-        steps: u64
+        count: u64
     ) -> UnwindResult
         requires eff_len <= arena.length
-        requires count <= out_args.length && steps <= 64u64
+        requires count <= out_args.length
         ensures result.arg_count <= out_args.length
-        terminates by 64u64 - steps
+        terminates by out_args.length - count
     {
         let h: u64 = cur as u64;
-        match h >= eff_len || h >= arena.length || steps == 64u64 {
+        match h >= eff_len || h >= arena.length {
             true -> UnwindResult { ok: false, head: cur, arg_count: 0u64 },
             _ -> {
                 let node: |tw|::TermNode = arena[h];
@@ -256,7 +286,7 @@ public machine unwind_app(
                                 match count < out_args.length {
                                     true -> {
                                         out_args[count] = node.c1;
-                                        walk(arena, eff_len, node.c0, out_args, count + 1u64, steps + 1u64)
+                                        walk(arena, eff_len, node.c0, out_args, count + 1u64)
                                     },
                                     _ -> UnwindResult { ok: false, head: cur, arg_count: 0u64 }
                                 },
@@ -273,8 +303,8 @@ public machine unwind_app(
 
 // Validate an inductive head application `I_m p_0..p_{np-1} idx_0..idx_{ni-1}`,
 // verifying uniform parameter variables and strict positivity of every index
-// argument. Mirrors `inductive.rs::check_inductive_head` 1:1.
-public machine check_inductive_head_shape(
+// argument using caller-owned scratch slices. Mirrors `inductive.rs::check_inductive_head` 1:1.
+public machine check_inductive_head_shape_into(
     arena: @[|tw|::TermNode],
     arena_len: u32,
     term: u32,
@@ -285,14 +315,16 @@ public machine check_inductive_head_shape(
     index_counts: @[u32],
     num_params: u32,
     depth_after_params: u32,
-    out_indices: @mutable [u32]
+    out_indices: @mutable [u32],
+    scratch_args: @mutable [u32],
+    scratch_seen: @mutable [bool],
+    scratch_pending: @mutable [u32]
 ) -> HeadCheckResult {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
     };
-    mutable args: [u32; 32];
-    let unw: UnwindResult = unwind_app(arena, arena_len, term, @mutable args[..]);
+    let unw: UnwindResult = unwind_app(arena, arena_len, term, scratch_args);
     match !unw.ok || (unw.head as u64) >= eff_len || (unw.head as u64) >= arena.length {
         true -> HeadCheckResult {
                 status: IND_ERR_WRONG_HEAD,
@@ -320,14 +352,14 @@ public machine check_inductive_head_shape(
                         _ -> {
                             let ni: u64 = index_counts[matched_m] as u64;
                             let np: u64 = num_params as u64;
-                            match np > 32u64 || ni > 32u64 - np || unw.arg_count != np + ni || ni > out_indices.length {
+                            match np > scratch_args.length || ni > scratch_args.length - np || unw.arg_count != np + ni || ni > out_indices.length {
                                 true -> HeadCheckResult {
                                         status: IND_ERR_WRONG_HEAD,
                                         mutual_index: 0u32,
                                         index_count: 0u64
                                     },
                                 _ -> {
-                                    let p_ok: bool = check_params(arena, eff_len, @args[..], np, depth_after_params as u64, 0u64);
+                                    let p_ok: bool = check_params(arena, eff_len, scratch_args, np, depth_after_params as u64, 0u64);
                                     match !p_ok {
                                         true -> HeadCheckResult {
                                                 status: IND_ERR_PARAM_MISMATCH,
@@ -335,7 +367,19 @@ public machine check_inductive_head_shape(
                                                 index_count: 0u64
                                             },
                                         _ -> {
-                                            let idx_ok: bool = check_and_copy_indices(arena, arena_len, @args[..], np, ni, base, num_mutual, out_indices, 0u64);
+                                            let idx_ok: bool = check_and_copy_indices(
+                                                arena,
+                                                arena_len,
+                                                scratch_args,
+                                                np,
+                                                ni,
+                                                base,
+                                                num_mutual,
+                                                out_indices,
+                                                scratch_seen,
+                                                scratch_pending,
+                                                0u64
+                                            );
                                             match !idx_ok {
                                                 true -> HeadCheckResult {
                                                         status: IND_ERR_NON_STRICTLY_POSITIVE,
@@ -368,7 +412,7 @@ public machine check_inductive_head_shape(
         param_index: u64
     ) -> bool
         requires eff_len <= arena.length
-        requires args.length == 32u64 && np <= 32u64 && param_index <= np && depth_after <= 4294967295u64
+        requires np <= args.length && param_index <= np && np <= 4294967295u64 && depth_after <= 4294967295u64
         terminates by np - param_index
     {
         transition param_index < np {
@@ -399,26 +443,64 @@ public machine check_inductive_head_shape(
         base: u32,
         num_mutual: u32,
         out_indices: @mutable [u32],
+        scratch_seen: @mutable [bool],
+        scratch_pending: @mutable [u32],
         index_pos: u64
     ) -> bool
-        requires args.length == 32u64 && np <= 32u64 && ni <= 32u64 - np && ni <= out_indices.length
+        requires np <= args.length && ni <= args.length - np && ni <= out_indices.length
         requires index_pos <= ni
         terminates by ni - index_pos
     {
         transition index_pos < ni {
             true -> {
                 let idx_term: u32 = args[np + index_pos];
-                match contains_any_inductive(arena, arena_len, idx_term, base, num_mutual) {
+                match contains_any_inductive_into(arena, arena_len, idx_term, base, num_mutual, scratch_seen, scratch_pending) {
                     true -> false,
                     _ -> {
                         out_indices[index_pos] = idx_term;
-                        check_and_copy_indices(arena, arena_len, args, np, ni, base, num_mutual, out_indices, index_pos + 1u64)
+                        check_and_copy_indices(arena, arena_len, args, np, ni, base, num_mutual, out_indices, scratch_seen, scratch_pending, index_pos + 1u64)
                     }
                 }
             },
             _ -> true
         }
     }
+}
+
+// Legacy 32-arg / 64-node stack wrapper for small inductive heads; larger heads
+// and arenas use `check_inductive_head_shape_into` with caller-owned slices.
+public machine check_inductive_head_shape(
+    arena: @[|tw|::TermNode],
+    arena_len: u32,
+    term: u32,
+    base: u32,
+    num_mutual: u32,
+    has_expected_target: bool,
+    expected_target: u32,
+    index_counts: @[u32],
+    num_params: u32,
+    depth_after_params: u32,
+    out_indices: @mutable [u32]
+) -> HeadCheckResult {
+    mutable args: [u32; 32];
+    mutable seen: [bool; 64];
+    mutable pending: [u32; 64];
+    check_inductive_head_shape_into(
+        arena,
+        arena_len,
+        term,
+        base,
+        num_mutual,
+        has_expected_target,
+        expected_target,
+        index_counts,
+        num_params,
+        depth_after_params,
+        out_indices,
+        @mutable args[..],
+        @mutable seen[..],
+        @mutable pending[..]
+    )
 }
 
 // Head-first constructor matching with zero allocation on neutral misses and
@@ -438,7 +520,10 @@ public machine match_constructor(
         true -> arena_len as u64,
         _ -> arena.length
     };
-    find_head(arena, eff_len, ctors, recursor, major_whnf, major_whnf, 0u64, out_fields)
+    match eff_len > MAX_INDUCTIVE_NODES {
+        true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
+        _ -> find_head(arena, eff_len, ctors, recursor, major_whnf, major_whnf, 0u64, eff_len, out_fields)
+    }
 
     machine lookup_ctor(
         ctors: @[ConstructorInfo],
@@ -500,20 +585,21 @@ public machine match_constructor(
         root: u32,
         cur: u32,
         arg_count: u64,
+        max_args: u64,
         out_fields: @mutable [u32]
     ) -> MatchCtorResult
         requires eff_len <= arena.length
-        requires arg_count <= 64u64
+        requires max_args <= MAX_INDUCTIVE_NODES && arg_count <= max_args
         ensures result.field_count <= out_fields.length
-        terminates by 64u64 - arg_count
+        terminates by max_args - arg_count
     {
         let h: u64 = cur as u64;
-        match h >= eff_len || h >= arena.length || arg_count == 64u64 {
+        match h >= eff_len || h >= arena.length || arg_count == max_args {
             true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
             _ -> {
                 let node: |tw|::TermNode = arena[h];
                 match node.tag == |tw|::TERM_APPLY {
-                    true -> find_head(arena, eff_len, ctors, recursor, root, node.c0, arg_count + 1u64, out_fields),
+                    true -> find_head(arena, eff_len, ctors, recursor, root, node.c0, arg_count + 1u64, max_args, out_fields),
                     _ ->
                         match node.tag != |tw|::TERM_CONSTANT {
                             true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
