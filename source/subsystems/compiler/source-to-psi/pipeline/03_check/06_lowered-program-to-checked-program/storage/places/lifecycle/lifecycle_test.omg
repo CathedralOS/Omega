@@ -443,3 +443,65 @@ public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
     );
     assert_true(!bad_cap.ok && bad_cap.total_points == 0u64);
 }
+
+public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+{
+    // 80 reverse-ordered duplicate pairs across 2 buckets (40 -> 20 unique per bucket).
+    mutable pairs: [|cln|::RecastUsePair; 80] = zero_value::<[|cln|::RecastUsePair; 80]>();
+    seed_pairs(@mutable pairs[..], 0u64, 20u64);
+    mutable offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable points: [|cln|::RecastLocation; 80] = zero_value::<[|cln|::RecastLocation; 80]>();
+    mutable scratch: [u32; 2] = [0u32, 0u32];
+
+    let out: |cln|::RecastUseCsrOutcome = |cln|::build_recast_use_csr(2u64, @pairs[..], 80u64, @mutable offsets[..], @mutable points[..], @mutable scratch[..]);
+    assert_true(out.ok && out.total_points == 40u64);
+    assert_true(offsets[0u64] == 0u32 && offsets[1u64] == 20u32 && offsets[2u64] == 40u32);
+    verify_bucket(@points[..], 0u64, 10u64, 0u64, 20u64);
+    verify_bucket(@points[..], 20u64, 100u64, 0u64, 20u64);
+
+    machine seed_pairs(
+        dst: @mutable [|cln|::RecastUsePair],
+        i: u64,
+        n: u64
+    )
+        requires n <= 20u64 && i <= n && dst.length >= 80u64
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let rev: u64 = 19u64 - i;
+                let loc0: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 10u64 + rev / 5u64, position: rev % 5u64 };
+                let loc1: |cln|::RecastLocation = |cln|::RecastLocation { block_id: 100u64 + rev / 5u64, position: rev % 5u64 };
+                dst[i * 4u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
+                dst[i * 4u64 + 1u64] = |cln|::RecastUsePair { recast_index: 0u32, location: loc0 };
+                dst[i * 4u64 + 2u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
+                dst[i * 4u64 + 3u64] = |cln|::RecastUsePair { recast_index: 1u32, location: loc1 };
+                seed_pairs(dst, i + 1u64, n)
+            }
+        }
+    }
+
+    machine verify_bucket(
+        pts: @[|cln|::RecastLocation],
+        base: u64,
+        block_base: u64,
+        i: u64,
+        n: u64
+    )
+        requires n <= 20u64 && base <= 20u64 && block_base <= 100u64 && base + n <= pts.length && i <= n
+        crashes? Trap
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                let got: |cln|::RecastLocation = pts[base + i];
+                assert_true(got.block_id == block_base + i / 5u64 && got.position == i % 5u64);
+                verify_bucket(pts, base, block_base, i + 1u64, n)
+            }
+        }
+    }
+}
