@@ -647,26 +647,33 @@ machine lower_bound_edge_step(
     writes: @[CleanupWriteRow],
     target_edge: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= writes.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= writes.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     match writes[mid].edge < target_edge {
-                        true -> lower_bound_edge_step(writes, target_edge, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> lower_bound_edge_step(writes, target_edge, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> lower_bound_edge_step(writes, target_edge, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> lower_bound_edge_step(writes, target_edge, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -678,26 +685,33 @@ machine upper_bound_edge_step(
     writes: @[CleanupWriteRow],
     target_edge: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= writes.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= writes.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     match writes[mid].edge <= target_edge {
-                        true -> upper_bound_edge_step(writes, target_edge, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> upper_bound_edge_step(writes, target_edge, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> upper_bound_edge_step(writes, target_edge, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> upper_bound_edge_step(writes, target_edge, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -710,30 +724,37 @@ machine ordinal_bound_step(
     action_ordinal: u64,
     inclusive: bool,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= writes.length
-    ensures result >= low_index && result <= high_index
-    terminates by remaining_steps
+    requires upper_bound <= writes.length
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
 {
-    match remaining_steps == 0u64 || low_index >= high_index {
+    match remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
-            let half: u64 = span / 2u64;
-            match half < span {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half;
+                    let mid: u64 = low_index + half_span;
                     let take_right: bool = match inclusive {
                         true -> writes[mid].action_ordinal <= action_ordinal,
                         false -> writes[mid].action_ordinal < action_ordinal
                     };
                     match take_right {
-                        true -> ordinal_bound_step(writes, action_ordinal, inclusive, mid + 1u64, high_index, remaining_steps - 1u64),
-                        false -> ordinal_bound_step(writes, action_ordinal, inclusive, low_index, mid, remaining_steps - 1u64)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = (remaining_span - half_span) - 1u64;
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> ordinal_bound_step(writes, action_ordinal, inclusive, next_low, upper_bound, next_span),
+                                false -> next_low
+                            }
+                        },
+                        false -> ordinal_bound_step(writes, action_ordinal, inclusive, low_index, upper_bound, half_span)
                     }
                 }
             }
@@ -1126,42 +1147,39 @@ public machine build_recast_use_csr(
     machine sift_down_loc(
         slice: @mutable [RecastLocation],
         root: u64,
-        end: u64,
-        steps: u64
+        end: u64
     )
-        requires end <= slice.length && root <= end
-        terminates by steps
+        requires end <= slice.length && root < end
+        terminates by end - root
     {
-        transition steps > 0u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        let remaining_after_root: u64 = (end - root) - 1u64;
+        transition root < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left < end && root < end && left < 18446744073709551615u64 {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root;
+                let left: u64 = end - tail_count;
+                let best_left: u64 = match recast_location_lt(slice[root], slice[left]) {
+                    true -> left,
+                    false -> root
+                };
+                let best: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best_left: u64 = match recast_location_lt(slice[root], slice[left]) {
-                            true -> left,
-                            false -> root
-                        };
-                        let best: u64 = match right < end {
-                            true ->
-                                match recast_location_lt(slice[best_left], slice[right]) {
-                                    true -> right,
-                                    false -> best_left
-                                },
+                        let right: u64 = end - (tail_count - 1u64);
+                        match recast_location_lt(slice[best_left], slice[right]) {
+                            true -> right,
                             false -> best_left
-                        };
-                        match best != root && best < end {
-                            true -> {
-                                let tmp: RecastLocation = slice[root];
-                                slice[root] = slice[best];
-                                slice[best] = tmp;
-                                sift_down_loc(slice, best, end, steps - 1u64)
-                            },
-                            false -> {}
                         }
-                    }
+                    },
+                    false -> best_left
+                };
+                match best != root && best < end && end - best < end - root {
+                    true -> {
+                        let tmp: RecastLocation = slice[root];
+                        slice[root] = slice[best];
+                        slice[best] = tmp;
+                        sift_down_loc(slice, best, end)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -1178,7 +1196,7 @@ public machine build_recast_use_csr(
             false -> {},
             true -> {
                 let root: u64 = rem - 1u64;
-                sift_down_loc(slice, root, slice.length, 64u64);
+                sift_down_loc(slice, root, slice.length);
                 heapify_loc(slice, root)
             }
         }
@@ -1198,7 +1216,7 @@ public machine build_recast_use_csr(
                 let top: RecastLocation = slice[0u64];
                 slice[0u64] = slice[last];
                 slice[last] = top;
-                sift_down_loc(slice, 0u64, last, 64u64);
+                sift_down_loc(slice, 0u64, last);
                 drain_loc(slice, last)
             }
         }
