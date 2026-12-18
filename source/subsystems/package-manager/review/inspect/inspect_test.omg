@@ -3403,3 +3403,94 @@ public machine test_inspect_packages_unbounded_targets_32_heapsort_and_bsearch(
     );
     assert_true(bad_ord.status == |ipkg|::INSPECT_ERR_TARGET_ORDER_MISMATCH);
 }
+
+machine fill_reversed_display_packages(
+    packages: @mutable [|prep|::InspectionPackageRecord],
+    package_cursor: u64
+)
+    requires packages.length == 128u64 && package_cursor <= 128u64
+    terminates by 128u64 - package_cursor
+{
+    transition package_cursor < 128u64 {
+        false -> {},
+        true -> {
+            // Reversed key_digest (127 down to 0); entries 10 and 11 share the same name ("shared") to test ambiguity flagging.
+            let seed_byte: u8 = (127u64 - package_cursor) as u8;
+            let name_span: |ren|::TextSpan = match package_cursor == 10u64 || package_cursor == 11u64 {
+                true -> |ren|::TextSpan { start: 0u64, len: 6u64 },
+                false -> |ren|::TextSpan { start: 6u64 + package_cursor, len: 1u64 }
+            };
+            packages[package_cursor] = |prep|::InspectionPackageRecord {
+                key_digest: inspect_make_digest(seed_byte),
+                resolution_digest: inspect_make_digest(seed_byte),
+                name: name_span
+            };
+            fill_reversed_display_packages(packages, package_cursor + 1u64)
+        }
+    }
+}
+
+machine fill_distinct_name_pool(
+    pool: @mutable [u8],
+    pool_cursor: u64
+)
+    requires pool.length == 134u64 && pool_cursor <= 128u64
+    terminates by 128u64 - pool_cursor
+{
+    transition pool_cursor < 128u64 {
+        false -> {},
+        true -> {
+            pool[6u64 + pool_cursor] = (65u64 + (pool_cursor % 26u64)) as u8;
+            fill_distinct_name_pool(pool, pool_cursor + 1u64)
+        }
+    }
+}
+
+machine verify_sorted_display_entries(
+    entries: @[|prep|::PackageDisplayEntry],
+    entry_cursor: u64
+)
+    requires entries.length == 128u64 && entry_cursor <= 128u64
+    terminates by 128u64 - entry_cursor
+    crashes? Trap
+{
+    transition entry_cursor < 128u64 {
+        false -> {},
+        true -> {
+            assert_true(entries[entry_cursor].key_digest[0u64] == (entry_cursor as u8));
+            let expect_ambiguous: bool = entry_cursor == 116u64 || entry_cursor == 117u64;
+            assert_true(entries[entry_cursor].ambiguous_name == expect_ambiguous);
+            verify_sorted_display_entries(entries, entry_cursor + 1u64)
+        }
+    }
+}
+
+public machine test_package_display_index_heapsort_large_reversed(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    assert_true(bufs.out_buf.length > 0u64);
+    mutable pool: [u8; 134];
+    _ = inspect_copy_pool(@mutable pool[..], 0u64, "shared");
+    fill_distinct_name_pool(@mutable pool[..], 0u64);
+
+    mutable packages: [|prep|::InspectionPackageRecord; 128];
+    fill_reversed_display_packages(@mutable packages[..], 0u64);
+
+    mutable entries_out: [|prep|::PackageDisplayEntry; 128];
+    let built_count: u64 = |prep|::build_package_display_index(@packages[..], @pool[..], @mutable entries_out[..]);
+    assert_true(built_count == 128u64);
+    verify_sorted_display_entries(@entries_out[..], 0u64);
+
+    // Binary search locates both endpoints, ambiguous entries, and rejects absent digests.
+    let needle_low: [u8; 32] = inspect_make_digest(0u8);
+    let needle_amb: [u8; 32] = inspect_make_digest(116u8);
+    let needle_high: [u8; 32] = inspect_make_digest(127u8);
+    let needle_missing: [u8; 32] = inspect_make_digest(200u8);
+    assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_low) == 0u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_amb) == 116u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_high) == 127u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@entries_out[..], @needle_missing) == 128u64);
+}
