@@ -382,7 +382,7 @@ machine emit(
             _ -> {
                 let edge: |machine_decl|::SatisfiesClause = roots.clauses.realizations[clause - 1u64];
                 let ref_idx: u64 = edge.trait_reference.arena_index as u64;
-                let req_span: |rel|::ByteSpan = edge.requirement.source_span.span;
+                let req_span: |rel|::SyntaxSpan = edge.requirement.source_span.span;
                 transition {
                     ref_idx == 0u64 || ref_idx > resolved.type_syms.length -> |rside|::SYMBOL_NONE,
                     req_span.start >= req_span.end || req_span.end > source.length -> |rside|::SYMBOL_NONE,

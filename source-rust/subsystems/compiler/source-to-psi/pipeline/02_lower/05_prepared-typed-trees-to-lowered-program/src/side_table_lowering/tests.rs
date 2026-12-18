@@ -7613,3 +7613,159 @@ fn boundary_opaque_data_lowers_selected_carrier_or_stays_opaque() {
         "unselected BoundaryOpaque data must remain StructuralTypeShape::Opaque"
     );
 }
+
+#[test]
+fn module_qualified_contract_membership_domain_twins() {
+    let build_case = |domain_parts: &[&str]| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_carrier = make_named_type(&mut syntax, "u64");
+        let u64_field_ty = make_named_type(&mut syntax, "u64");
+
+        // domain u64::Small requires self <= 5;
+        let self_ref = make_name_expr(&mut syntax, &["self"]);
+        let lit_5 = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+        let pred = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::LessOrEqual,
+                left: self_ref,
+                right: lit_5,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let domain_fact = syntax
+            .items
+            .append_proof_fact(syntax_trees::item::ProofFact::Expression(pred));
+        let domain_item =
+            syntax.push_root_item(Item::Domain(syntax_trees::item::DomainDefinition {
+                name: make_ident("Small", 1),
+                is_public: true,
+                target_type: u64_carrier,
+                facts: HandleSpan::from_parts(domain_fact, 1),
+                ..Default::default()
+            }));
+
+        // data Wrapper { value: u64; requires self.value in |mod_alias|::Small; }
+        let member_start = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: make_ident("value", 20),
+                type_reference: u64_field_ty,
+                relevance: language_core::BindingRelevance::Relevant,
+                identity: None,
+                mathematical_type: None,
+            }));
+        let members = HandleSpan::from_parts(member_start, 1);
+
+        let self_in_req = make_name_expr(&mut syntax, &["self"]);
+        let self_value = syntax
+            .expressions
+            .insert(ExpressionNode::Member(TableMemberExpression {
+                receiver: self_in_req,
+                member: make_ident("value", 40),
+                case_variant: None,
+                access_source_span: dummy_span(35, 45),
+                position: None,
+                qualifier: None,
+            }));
+        let domain_path = make_ident_path(&mut syntax, domain_parts);
+        let membership_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Membership(TableMembershipExpression {
+                    value: self_value,
+                    domain: domain_path,
+                    domain_arguments: Default::default(),
+                }));
+        let req_fact = syntax
+            .items
+            .append_proof_fact(syntax_trees::item::ProofFact::Expression(membership_expr));
+        let requires_facts = HandleSpan::from_parts(req_fact, 1);
+
+        let data_item = syntax.push_root_item(Item::Data(DataDefinition {
+            name: make_ident("Wrapper", 10),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts,
+            members,
+        }));
+
+        let main_state = syntax.items.insert_state(&State {
+            name: make_ident("main", 90),
+            ..Default::default()
+        });
+        let main_states = push_states(&mut syntax, &[main_state]);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("main", 90),
+            is_public: true,
+            declares_no_crash_route: true,
+            states: main_states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let domain_sym = SymbolId::new(2).unwrap();
+        let data_sym = SymbolId::new(3).unwrap();
+        let main_sym = SymbolId::new(4).unwrap();
+        resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
+        resolved.bind_item_symbol(&dense_index, data_item, data_sym);
+        resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+        for ty_ref in [u64_carrier, u64_field_ty] {
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(ty_ref).unwrap(),
+                TypeId::U64,
+            );
+        }
+        for expr in [self_ref, lit_5, self_value] {
+            typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        }
+        typed.bind_expression_type(dense_index.expression_slot(pred).unwrap(), TypeId::BOOL);
+        prepared.register_monomorphic_specialization(
+            main_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    };
+
+    // Positive twin: module-qualified domain `|mod_alias|::Small` resolves and lowers its fact.
+    let positive = build_case(&["|mod_alias|", "Small"])
+        .expect("module-qualified domain membership must lower cleanly");
+    assert!(
+        positive
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|ty| !ty.requires.is_empty()),
+        "expanded domain fact from |mod_alias|::Small must populate structural type requires"
+    );
+
+    // Negative twin: unknown module-qualified domain must still fail closed.
+    let negative = build_case(&["|mod_alias|", "Missing"]);
+    assert!(
+        negative.is_err(),
+        "unknown module-qualified domain membership must be refused fail-closed"
+    );
+}
