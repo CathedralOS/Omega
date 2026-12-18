@@ -2,7 +2,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
-use lowering/ops_views_and_refs.omg as ovr;
+use lowering/operations/ops_views_and_refs.omg as ovr;
 use wasm_entrypoints.omg as entry;
 
 public data OpsViewsTestBufs {

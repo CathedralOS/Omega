@@ -1,7 +1,7 @@
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
-use lowering/coroutine_helpers.omg as ch;
+use lowering/functions/coroutine_helpers.omg as ch;
 use lowering/lower_activation.omg as lact;
 use wasm_entrypoints.omg as entry;
 

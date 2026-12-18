@@ -1,7 +1,7 @@
 // Function-local offsets are zero based. Stage 00's resolved targets are
 // one based across the program. Convert once, before either graph walk.
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use lowering/cfg_stackifier.omg as cfg;
+use lowering/cfg/cfg_stackifier.omg as cfg;
 
 public const MAX_CFG_BLOCKS: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
 public const MAX_CFG_EDGES: u64 = |ir|::MAX_ABSTRACT_BLOCKS * 2;

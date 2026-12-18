@@ -1,13 +1,13 @@
 use wasm_envelope_test.omg as wasm_env_test;
 use {omega}/build/dependency.omg;
 use components/component_validator_test.omg as cv_test;
-use lowering/coroutine_helpers_test.omg as ch_test;
-use lowering/entry_wrapper_test.omg as ew_test;
-use lowering/function_projections_test.omg as fp_test;
+use lowering/functions/coroutine_helpers_test.omg as ch_test;
+use lowering/functions/entry_wrapper_test.omg as ew_test;
+use lowering/functions/function_projections_test.omg as fp_test;
 use lowering/lower_activation_test.omg as act_test;
-use lowering/ops_boundary_and_records_test.omg as obr_test;
-use lowering/ops_calls_and_claims_test.omg as occ_test;
-use lowering/ops_views_and_refs_test.omg as ovr_test;
+use lowering/operations/ops_boundary_and_records_test.omg as obr_test;
+use lowering/operations/ops_calls_and_claims_test.omg as occ_test;
+use lowering/operations/ops_views_and_refs_test.omg as ovr_test;
 use simd/simd_emit_test.omg as simd_test;
 use wasm_test.omg as wtest;
 

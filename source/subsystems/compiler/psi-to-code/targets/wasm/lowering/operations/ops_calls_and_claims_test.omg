@@ -1,7 +1,7 @@
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
 use lowering/atomics_and_memory64.omg as am;
-use lowering/ops_calls_and_claims.omg as occ;
+use lowering/operations/ops_calls_and_claims.omg as occ;
 use wasm_entrypoints.omg as entry;
 
 public data OpsCallsClaimsTestBufs {
