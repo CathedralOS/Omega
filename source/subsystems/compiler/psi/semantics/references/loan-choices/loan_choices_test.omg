@@ -352,3 +352,292 @@ public machine test_joined_loan_authority_and_cycle_grounding()
     let ambig_res: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check(2u32, 20u32, @ambig_facts[..], @ambig_edges[..]);
     require_true(!ambig_res.valid);
 }
+
+public machine test_unbounded_loan_choices_slices()
+    satisfies LoanChoicesTests::run
+    crashes? Trap
+{
+    // 1. Returned-reference family with 72 alternatives (> 64-bit mask ceiling) in reverse order.
+    mutable cands72: [|lc|::ReturnedCandidate; 72];
+    fill_cands72(@mutable cands72[..], 0u64);
+    mutable seen72: [bool; 72];
+    require_true(|lc|::returned_family_valid_slice(@cands72[..], @mutable seen72[..]));
+    // Undersized seen slice (64 < 72) fails closed.
+    require_true(!|lc|::returned_family_valid_slice(@cands72[..], @mutable seen72[0u64..64u64]));
+    // Duplicate ordinal on dirty seen72 slice is rejected.
+    cands72[0u64].origin.source = 0u32;
+    require_true(!|lc|::returned_family_valid_slice(@cands72[..], @mutable seen72[..]));
+
+    // 2. CSR inductive grounding with 40 nodes (> MAX_NODES 16) and 40 edges (> MAX_EDGES 32) including cycle.
+    mutable kinds40: [u8; 40];
+    mutable arr_from40: [u32; 40];
+    mutable arr_to40: [u32; 40];
+    fill_grounding40(@mutable kinds40[..], @mutable arr_from40[..], @mutable arr_to40[..], 0u64);
+    mutable grounded40: [bool; 40];
+    mutable worklist40: [u64; 40];
+    mutable rev_counts40: [u64; 40];
+    mutable rev_offsets40: [u64; 41];
+    mutable write_pos40: [u64; 40];
+    mutable rev_deps40: [u64; 40];
+    require_true(|lc|::arrivals_grounded_slice(
+        @kinds40[..],
+        @arr_from40[..],
+        @arr_to40[..],
+        @mutable grounded40[..],
+        @mutable worklist40[..],
+        @mutable rev_counts40[..],
+        @mutable rev_offsets40[..],
+        @mutable write_pos40[..],
+        @mutable rev_deps40[..]
+    ));
+    // Negative twin: undersized rev_dependents fails closed.
+    require_true(!|lc|::arrivals_grounded_slice(
+        @kinds40[..],
+        @arr_from40[..],
+        @arr_to40[..],
+        @mutable grounded40[..],
+        @mutable worklist40[..],
+        @mutable rev_counts40[..],
+        @mutable rev_offsets40[..],
+        @mutable write_pos40[..],
+        @mutable rev_deps40[0u64..39u64]
+    ));
+    // Negative twin: remove base case (ungrounded 40-node cycle) on dirty scratch fails closed.
+    kinds40[0u64] = |lc|::NODE_ARRIVALS;
+    require_true(!|lc|::arrivals_grounded_slice(
+        @kinds40[..],
+        @arr_from40[..],
+        @arr_to40[..],
+        @mutable grounded40[..],
+        @mutable worklist40[..],
+        @mutable rev_counts40[..],
+        @mutable rev_offsets40[..],
+        @mutable write_pos40[..],
+        @mutable rev_deps40[..]
+    ));
+
+    // 3. Joined loan authority with 24 nodes (> MAX_NODES 16) and 44 edges (> MAX_EDGES 32).
+    mutable facts46: [|lc|::LifetimeFact; 46];
+    mutable edges44: [|lc|::TransportEdge; 44];
+    build_joined24(@mutable facts46[..], @mutable edges44[..]);
+
+    mutable node_pos32: [u32; 32];
+    mutable node_loc32: [u32; 32];
+    mutable node_kinds32: [u8; 32];
+    mutable arrival_from48: [u32; 48];
+    mutable arrival_to48: [u32; 48];
+    mutable handled_from8: [u32; 8];
+    mutable handled_edge8: [u32; 8];
+    mutable grounded32: [bool; 32];
+    mutable worklist32: [u64; 32];
+    mutable rev_counts32: [u64; 32];
+    mutable rev_offsets33: [u64; 33];
+    mutable write_pos32: [u64; 32];
+    mutable rev_deps48: [u64; 48];
+
+    let ok_joined: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check_slice(
+        24u32,
+        10u32,
+        @facts46[..],
+        @edges44[..],
+        @mutable node_pos32[..],
+        @mutable node_loc32[..],
+        @mutable node_kinds32[..],
+        @mutable arrival_from48[..],
+        @mutable arrival_to48[..],
+        @mutable handled_from8[..],
+        @mutable handled_edge8[..],
+        @mutable grounded32[..],
+        @mutable worklist32[..],
+        @mutable rev_counts32[..],
+        @mutable rev_offsets33[..],
+        @mutable write_pos32[..],
+        @mutable rev_deps48[..]
+    );
+    require_true(ok_joined.valid && ok_joined.node_count == 24u64 && ok_joined.arrival_edge_count == 44u64 && ok_joined.includes_incoming);
+
+    // Negative twin: undersized node slice (16 < 24) fails closed.
+    let short_nodes: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check_slice(
+        24u32,
+        10u32,
+        @facts46[..],
+        @edges44[..],
+        @mutable node_pos32[0u64..16u64],
+        @mutable node_loc32[..],
+        @mutable node_kinds32[..],
+        @mutable arrival_from48[..],
+        @mutable arrival_to48[..],
+        @mutable handled_from8[..],
+        @mutable handled_edge8[..],
+        @mutable grounded32[..],
+        @mutable worklist32[..],
+        @mutable rev_counts32[..],
+        @mutable rev_offsets33[..],
+        @mutable write_pos32[..],
+        @mutable rev_deps48[..]
+    );
+    require_true(!short_nodes.valid);
+
+    // Negative twin: undersized arrival slice (32 < 44) fails closed.
+    let short_edges: |lc|::JoinedAuthorityResult = |lc|::joined_loan_authority_check_slice(
+        24u32,
+        10u32,
+        @facts46[..],
+        @edges44[..],
+        @mutable node_pos32[..],
+        @mutable node_loc32[..],
+        @mutable node_kinds32[..],
+        @mutable arrival_from48[0u64..32u64],
+        @mutable arrival_to48[..],
+        @mutable handled_from8[..],
+        @mutable handled_edge8[..],
+        @mutable grounded32[..],
+        @mutable worklist32[..],
+        @mutable rev_counts32[..],
+        @mutable rev_offsets33[..],
+        @mutable write_pos32[..],
+        @mutable rev_deps48[..]
+    );
+    require_true(!short_edges.valid);
+
+    machine fill_cands72(
+        cands: @mutable [|lc|::ReturnedCandidate],
+        idx: u64
+    )
+        requires cands.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            true -> {
+                cands[idx] = |lc|::ReturnedCandidate {
+                    loan_id: (100u64 + idx) as u32,
+                    origin: |lc|::ReturnedOrigin {
+                        leaf_pos: 9u32,
+                        leaf_loc: 4u32,
+                        alternatives: 72u32,
+                        source: (71u64 - idx) as u32
+                    }
+                };
+                fill_cands72(cands, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine fill_grounding40(
+        kinds: @mutable [u8],
+        from: @mutable [u32],
+        to: @mutable [u32],
+        idx: u64
+    )
+        requires kinds.length == 40u64 && from.length == 40u64 && to.length == 40u64 && idx <= 40u64
+        terminates by 40u64 - idx
+    {
+        transition idx < 40u64 {
+            true -> {
+                kinds[idx] = match idx == 0u64 {
+                    true -> |lc|::NODE_INCOMING,
+                    false -> |lc|::NODE_ARRIVALS
+                };
+                match idx < 39u64 {
+                    true -> {
+                        from[idx] = idx as u32;
+                        to[idx] = (idx + 1u64) as u32;
+                    },
+                    false -> {
+                        from[idx] = 39u32;
+                        to[idx] = 1u32;
+                    }
+                };
+                fill_grounding40(kinds, from, to, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine build_joined24(
+        facts: @mutable [|lc|::LifetimeFact],
+        edges: @mutable [|lc|::TransportEdge]
+    )
+        requires facts.length == 46u64 && edges.length == 44u64
+    {
+        // Pos 1 (loc 1): authorized loan; Pos 2 (loc 2): authorized incoming.
+        facts[0u64] = |lc|::LifetimeFact {
+            pos: 1u32,
+            loc: 1u32,
+            source_id: 1u32,
+            is_incoming: false,
+            is_live: true,
+            is_authorized: true
+        };
+        facts[1u64] = |lc|::LifetimeFact {
+            pos: 2u32,
+            loc: 2u32,
+            source_id: 2u32,
+            is_incoming: true,
+            is_live: true,
+            is_authorized: true
+        };
+        fill_join_nodes(facts, edges, 0u64);
+
+        machine fill_join_nodes(
+            facts: @mutable [|lc|::LifetimeFact],
+            edges: @mutable [|lc|::TransportEdge],
+            step: u64
+        )
+            requires facts.length == 46u64 && edges.length == 44u64 && step <= 22u64
+            terminates by 22u64 - step
+        {
+            transition step < 22u64 {
+                true -> {
+                    let pos: u32 = (step + 3u64) as u32;
+                    let fi: u64 = 2u64 + step * 2u64;
+                    facts[fi] = |lc|::LifetimeFact {
+                        pos: pos,
+                        loc: 10u32,
+                        source_id: 1u32,
+                        is_incoming: false,
+                        is_live: true,
+                        is_authorized: false
+                    };
+                    facts[fi + 1u64] = |lc|::LifetimeFact {
+                        pos: pos,
+                        loc: 10u32,
+                        source_id: 2u32,
+                        is_incoming: true,
+                        is_live: true,
+                        is_authorized: false
+                    };
+                    let ei: u64 = step * 2u64;
+                    let p_prev1: u32 = (step + 2u64) as u32;
+                    let p_prev2: u32 = (step + 1u64) as u32;
+                    let loc1: u32 = match p_prev1 == 2u32 {
+                        true -> 2u32,
+                        false -> 10u32
+                    };
+                    let loc2: u32 = match {
+                        p_prev2 == 1u32 -> 1u32,
+                        p_prev2 == 2u32 -> 2u32,
+                        _ -> 10u32
+                    };
+                    edges[ei] = |lc|::TransportEdge {
+                        from_pos: p_prev1,
+                        to_pos: pos,
+                        edge_id: (ei + 1u64) as u32,
+                        src_loc: loc1,
+                        dst_loc: 10u32
+                    };
+                    edges[ei + 1u64] = |lc|::TransportEdge {
+                        from_pos: p_prev2,
+                        to_pos: pos,
+                        edge_id: (ei + 2u64) as u32,
+                        src_loc: loc2,
+                        dst_loc: 10u32
+                    };
+                    fill_join_nodes(facts, edges, step + 1u64)
+                },
+                false -> {}
+            }
+        }
+    }
+}

@@ -83,32 +83,70 @@ public machine bit_u64(
     }
 }
 
+machine clear_bools(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = false;
+            clear_bools(buf, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine clear_u64s(
+    buf: @mutable [u64],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64s(buf, count, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
 /// Checks whether a candidate set forms a complete returned-reference source
-/// family with distinct ordinals `0..alternatives` (1:1 port of
-/// `DescriptorLoanChoice::returned`).
-public machine returned_family_valid(
-    candidates: @[ReturnedCandidate]
+/// family with distinct ordinals `0..alternatives` using a caller-owned `seen`
+/// scratch slice (`seen.length >= alternatives`), lifting the 64-alternative limit.
+public machine returned_family_valid_slice(
+    candidates: @[ReturnedCandidate],
+    seen: @mutable [bool]
 ) -> bool {
     match candidates.length == 0u64 {
         true -> false,
         _ -> {
             let first: ReturnedOrigin = candidates[0u64].origin;
             let alts: u64 = first.alternatives as u64;
-            match alts == 0u64 || alts > 64u64 || candidates.length != alts {
+            match alts == 0u64 || candidates.length != alts || seen.length < alts {
                 true -> false,
-                _ -> check_family(candidates, first, alts, 0u64, 0u64)
+                _ -> {
+                    clear_bools(seen, alts, 0u64);
+                    check_family_slice(candidates, first, alts, seen, 0u64)
+                }
             }
         }
     }
 
-    machine check_family(
+    machine check_family_slice(
         candidates: @[ReturnedCandidate],
         first: ReturnedOrigin,
         alts: u64,
-        seen_mask: u64,
+        seen: @mutable [bool],
         idx: u64
     ) -> bool
-        requires idx <= candidates.length
+        requires alts == candidates.length && seen.length >= alts && idx <= candidates.length
         terminates by candidates.length - idx
     {
         transition idx < candidates.length {
@@ -117,10 +155,296 @@ public machine returned_family_valid(
                 let origin: ReturnedOrigin = candidates[idx].origin;
                 let same_family: bool = origin.leaf_pos == first.leaf_pos && origin.leaf_loc == first.leaf_loc && origin.alternatives == first.alternatives;
                 let ord: u64 = origin.source as u64;
-                let bit: u64 = bit_u64(ord);
-                match !same_family || ord >= alts || (seen_mask & bit) != 0u64 {
+                match !same_family || ord >= alts {
                     true -> false,
-                    _ -> check_family(candidates, first, alts, seen_mask | bit, idx + 1u64)
+                    _ ->
+                        match seen[ord] {
+                            true -> false,
+                            false -> {
+                                seen[ord] = true;
+                                check_family_slice(candidates, first, alts, seen, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// Checks whether a candidate set forms a complete returned-reference source
+/// family with distinct ordinals `0..alternatives` (1:1 port of
+/// `DescriptorLoanChoice::returned`).
+public machine returned_family_valid(
+    candidates: @[ReturnedCandidate]
+) -> bool {
+    mutable seen: [bool; 64];
+    returned_family_valid_slice(candidates, @mutable seen[..])
+}
+
+/// Inductively checks that every arrival node is grounded by at least one
+/// base-case `NODE_LOAN` or `NODE_INCOMING` node using a flat CSR reverse-BFS
+/// over caller-owned scratch slices (lifting `MAX_NODES = 16` / `MAX_EDGES = 32`).
+public machine arrivals_grounded_slice(
+    node_kinds: @[u8],
+    arrival_from: @[u32],
+    arrival_to: @[u32],
+    grounded: @mutable [bool],
+    worklist: @mutable [u64],
+    rev_counts: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    write_pos: @mutable [u64],
+    rev_dependents: @mutable [u64]
+) -> bool {
+    let node_count: u64 = node_kinds.length;
+    let arrival_count: u64 = arrival_from.length;
+    match node_count == 0u64 || arrival_to.length != arrival_count || grounded.length < node_count || worklist.length < node_count || rev_counts.length < node_count
+            || rev_offsets.length <= node_count || write_pos.length < node_count || rev_dependents.length < arrival_count {
+        true -> false,
+        _ -> {
+            clear_bools(grounded, node_count, 0u64);
+            let base_count: u64 = seed_base_slice(node_count, node_kinds, grounded, worklist, 0u64, 0u64);
+            match base_count == node_count {
+                true -> true,
+                _ -> {
+                    clear_u64s(rev_counts, node_count, 0u64);
+                    _ = count_rev_slice(node_count, arrival_from, arrival_to, arrival_count, rev_counts, 0u64);
+                    let total: u64 = prefix_offsets_slice(node_count, arrival_count, @rev_counts[..], rev_offsets, write_pos, 0u64, 0u64);
+                    rev_offsets[node_count] = total;
+                    _ = fill_rev_slice(node_count, arrival_from, arrival_to, arrival_count, write_pos, rev_dependents, 0u64);
+                    let final_grounded: u64 = propagate_slice(
+                        node_count,
+                        arrival_count,
+                        @rev_offsets[..],
+                        @rev_dependents[..],
+                        grounded,
+                        worklist,
+                        0u64,
+                        base_count
+                    );
+                    final_grounded == node_count
+                }
+            }
+        }
+    }
+
+    machine seed_base_slice(
+        node_count: u64,
+        node_kinds: @[u8],
+        grounded: @mutable [bool],
+        worklist: @mutable [u64],
+        idx: u64,
+        count: u64
+    ) -> u64
+        requires node_kinds.length >= node_count
+        requires grounded.length >= node_count
+        requires worklist.length >= node_count
+        requires idx <= node_count
+        requires count <= idx
+        ensures result <= node_count
+        terminates by node_count - idx
+    {
+        transition idx < node_count {
+            false -> count,
+            true -> {
+                let kind: u8 = node_kinds[idx];
+                match kind == NODE_LOAN || kind == NODE_INCOMING {
+                    true -> {
+                        grounded[idx] = true;
+                        worklist[count] = idx;
+                        seed_base_slice(node_count, node_kinds, grounded, worklist, idx + 1u64, count + 1u64)
+                    },
+                    _ -> seed_base_slice(node_count, node_kinds, grounded, worklist, idx + 1u64, count)
+                }
+            }
+        }
+    }
+
+    machine count_rev_slice(
+        node_count: u64,
+        arrival_from: @[u32],
+        arrival_to: @[u32],
+        arrival_count: u64,
+        rev_counts: @mutable [u64],
+        e: u64
+    ) -> u64
+        requires arrival_from.length >= arrival_count
+        requires arrival_to.length >= arrival_count
+        requires rev_counts.length >= node_count
+        requires e <= arrival_count
+        terminates by arrival_count - e
+    {
+        transition e < arrival_count {
+            false -> 0u64,
+            true -> {
+                let src: u64 = arrival_from[e] as u64;
+                let dep: u64 = arrival_to[e] as u64;
+                let _: u64 = match src < node_count && dep < node_count {
+                    true ->
+                        match rev_counts[src] < arrival_count {
+                            true -> {
+                                rev_counts[src] = rev_counts[src] + 1u64;
+                                1u64
+                            },
+                            _ -> 0u64
+                        },
+                    _ -> 0u64
+                };
+                count_rev_slice(node_count, arrival_from, arrival_to, arrival_count, rev_counts, e + 1u64)
+            }
+        }
+    }
+
+    machine prefix_offsets_slice(
+        node_count: u64,
+        arrival_count: u64,
+        rev_counts: @[u64],
+        rev_offsets: @mutable [u64],
+        write_pos: @mutable [u64],
+        n: u64,
+        total: u64
+    ) -> u64
+        requires rev_counts.length >= node_count
+        requires rev_offsets.length > node_count
+        requires write_pos.length >= node_count
+        requires n <= node_count
+        requires total <= arrival_count
+        ensures result <= arrival_count
+        terminates by node_count - n
+    {
+        transition n < node_count {
+            false -> total,
+            true -> {
+                rev_offsets[n] = total;
+                write_pos[n] = total;
+                let c: u64 = rev_counts[n];
+                transition c > arrival_count - total {
+                    true -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, n + 1u64, total),
+                    false -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, n + 1u64, total + c)
+                }
+            }
+        }
+    }
+
+    machine fill_rev_slice(
+        node_count: u64,
+        arrival_from: @[u32],
+        arrival_to: @[u32],
+        arrival_count: u64,
+        write_pos: @mutable [u64],
+        rev_dependents: @mutable [u64],
+        e: u64
+    ) -> u64
+        requires arrival_from.length >= arrival_count
+        requires arrival_to.length >= arrival_count
+        requires write_pos.length >= node_count
+        requires rev_dependents.length >= arrival_count
+        requires e <= arrival_count
+        terminates by arrival_count - e
+    {
+        transition e < arrival_count {
+            false -> 0u64,
+            true -> {
+                let src: u64 = arrival_from[e] as u64;
+                let dep: u64 = arrival_to[e] as u64;
+                let _: u64 = match src < node_count && dep < node_count {
+                    true -> {
+                        let slot: u64 = write_pos[src];
+                        match slot < arrival_count {
+                            true -> {
+                                rev_dependents[slot] = dep;
+                                write_pos[src] = slot + 1u64;
+                                1u64
+                            },
+                            _ -> 0u64
+                        }
+                    },
+                    _ -> 0u64
+                };
+                fill_rev_slice(node_count, arrival_from, arrival_to, arrival_count, write_pos, rev_dependents, e + 1u64)
+            }
+        }
+    }
+
+    machine visit_dependents_slice(
+        node_count: u64,
+        rev_dependents: @[u64],
+        grounded: @mutable [bool],
+        worklist: @mutable [u64],
+        cursor: u64,
+        end: u64,
+        work_len: u64
+    ) -> u64
+        requires grounded.length >= node_count
+        requires worklist.length >= node_count
+        requires cursor <= end
+        requires end <= rev_dependents.length
+        requires work_len <= node_count
+        ensures result <= node_count
+        terminates by end - cursor
+    {
+        transition cursor < end {
+            false -> work_len,
+            true -> {
+                let dep_idx: u64 = rev_dependents[cursor];
+                let next_len: u64 = match dep_idx < node_count {
+                    true ->
+                        match !grounded[dep_idx] {
+                            true -> {
+                                grounded[dep_idx] = true;
+                                match work_len < node_count {
+                                    true -> {
+                                        worklist[work_len] = dep_idx;
+                                        work_len + 1u64
+                                    },
+                                    _ -> work_len
+                                }
+                            },
+                            _ -> work_len
+                        },
+                    _ -> work_len
+                };
+                visit_dependents_slice(node_count, rev_dependents, grounded, worklist, cursor + 1u64, end, next_len)
+            }
+        }
+    }
+
+    machine propagate_slice(
+        node_count: u64,
+        arrival_count: u64,
+        rev_offsets: @[u64],
+        rev_dependents: @[u64],
+        grounded: @mutable [bool],
+        worklist: @mutable [u64],
+        head: u64,
+        work_len: u64
+    ) -> u64
+        requires rev_offsets.length > node_count
+        requires rev_dependents.length >= arrival_count
+        requires grounded.length >= node_count
+        requires worklist.length >= node_count
+        requires head <= work_len
+        requires work_len <= node_count
+        terminates by node_count - head
+    {
+        transition head < work_len {
+            false -> work_len,
+            true -> {
+                let src_idx: u64 = worklist[head];
+                let next_len: u64 = match src_idx < node_count {
+                    true -> {
+                        let start: u64 = rev_offsets[src_idx];
+                        let end: u64 = rev_offsets[src_idx + 1u64];
+                        match start <= end && end <= arrival_count {
+                            true -> visit_dependents_slice(node_count, rev_dependents, grounded, worklist, start, end, work_len),
+                            _ -> work_len
+                        }
+                    },
+                    _ -> work_len
+                };
+                let next_head: u64 = head + 1u64;
+                match next_head <= next_len {
+                    true -> propagate_slice(node_count, arrival_count, rev_offsets, rev_dependents, grounded, worklist, next_head, next_len),
+                    _ -> next_len
                 }
             }
         }
@@ -141,402 +465,48 @@ public machine arrivals_grounded(
             || arrival_count > MAX_EDGES {
         true -> false,
         _ -> {
-            mutable grounded: [bool; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
-            ];
-            mutable worklist: [u64; 16] = [
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64,
-                0u64
-            ];
-            let base_count: u64 = seed_base(node_count, node_kinds, @mutable grounded[..], @mutable worklist[..], 0u64, 0u64);
-            match base_count == node_count {
-                true -> true,
-                _ -> {
-                    mutable rev_counts: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    _ = count_rev(node_count, arrival_from, arrival_to, arrival_count, @mutable rev_counts[..], 0u64);
-                    mutable rev_offsets: [u64; 17] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    mutable write_pos: [u64; 16] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    let total: u64 = prefix_offsets(node_count, @rev_counts[..], @mutable rev_offsets[..], @mutable write_pos[..], 0u64, 0u64);
-                    rev_offsets[node_count] = total;
-
-                    mutable rev_dependents: [u64; 32] = [
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64,
-                        0u64
-                    ];
-                    _ = fill_rev(node_count, arrival_from, arrival_to, arrival_count, @mutable write_pos[..], @mutable rev_dependents[..], 0u64);
-                    let final_grounded: u64 = match base_count <= MAX_NODES {
-                        true ->
-                            propagate(
-                                node_count,
-                                @rev_offsets[..],
-                                @rev_dependents[..],
-                                @mutable grounded[..],
-                                @mutable worklist[..],
-                                0u64,
-                                base_count,
-                                base_count
-                            ),
-                        _ -> 0u64
-                    };
-                    final_grounded == node_count
-                }
-            }
-        }
-    }
-
-    machine seed_base(
-        node_count: u64,
-        node_kinds: @[u8],
-        grounded: @mutable [bool],
-        worklist: @mutable [u64],
-        idx: u64,
-        count: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires node_kinds.length >= node_count
-        requires grounded.length >= node_count
-        requires worklist.length >= node_count
-        requires idx <= node_count
-        requires count <= idx
-        terminates by node_count - idx
-    {
-        transition idx < node_count {
-            false -> count,
-            true -> {
-                let kind: u8 = node_kinds[idx];
-                match kind == NODE_LOAN || kind == NODE_INCOMING {
-                    true -> {
-                        grounded[idx] = true;
-                        worklist[count] = idx;
-                        seed_base(node_count, node_kinds, grounded, worklist, idx + 1u64, count + 1u64)
-                    },
-                    _ -> seed_base(node_count, node_kinds, grounded, worklist, idx + 1u64, count)
-                }
-            }
-        }
-    }
-
-    machine count_rev(
-        node_count: u64,
-        arrival_from: @[u32],
-        arrival_to: @[u32],
-        arrival_count: u64,
-        rev_counts: @mutable [u64],
-        e: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires arrival_count <= MAX_EDGES
-        requires arrival_from.length >= arrival_count
-        requires arrival_to.length >= arrival_count
-        requires rev_counts.length == MAX_NODES
-        requires e <= arrival_count
-        terminates by arrival_count - e
-    {
-        transition e < arrival_count {
-            false -> 0u64,
-            true -> {
-                let src: u64 = arrival_from[e] as u64;
-                let dep: u64 = arrival_to[e] as u64;
-                let _: u64 = match src < MAX_NODES {
-                    true ->
-                        match src < node_count && dep < node_count && rev_counts[src] < MAX_EDGES {
-                            true -> {
-                                rev_counts[src] = rev_counts[src] + 1u64;
-                                1u64
-                            },
-                            _ -> 0u64
-                        },
-                    _ -> 0u64
-                };
-                count_rev(node_count, arrival_from, arrival_to, arrival_count, rev_counts, e + 1u64)
-            }
-        }
-    }
-
-    machine prefix_offsets(
-        node_count: u64,
-        rev_counts: @[u64],
-        rev_offsets: @mutable [u64],
-        write_pos: @mutable [u64],
-        n: u64,
-        total: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires rev_counts.length >= node_count
-        requires rev_offsets.length > node_count
-        requires write_pos.length >= node_count
-        requires n <= node_count
-        requires total <= MAX_EDGES
-        terminates by node_count - n
-    {
-        transition n < node_count {
-            false -> total,
-            true -> {
-                rev_offsets[n] = total;
-                write_pos[n] = total;
-                let c: u64 = rev_counts[n];
-                let next_total: u64 = match c <= MAX_EDGES - total {
-                    true -> total + c,
-                    _ -> total
-                };
-                prefix_offsets(node_count, rev_counts, rev_offsets, write_pos, n + 1u64, next_total)
-            }
-        }
-    }
-
-    machine fill_rev(
-        node_count: u64,
-        arrival_from: @[u32],
-        arrival_to: @[u32],
-        arrival_count: u64,
-        write_pos: @mutable [u64],
-        rev_dependents: @mutable [u64],
-        e: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires arrival_count <= MAX_EDGES
-        requires arrival_from.length >= arrival_count
-        requires arrival_to.length >= arrival_count
-        requires write_pos.length == MAX_NODES
-        requires rev_dependents.length == MAX_EDGES
-        requires e <= arrival_count
-        terminates by arrival_count - e
-    {
-        transition e < arrival_count {
-            false -> 0u64,
-            true -> {
-                let src: u64 = arrival_from[e] as u64;
-                let dep: u64 = arrival_to[e] as u64;
-                let _: u64 = match src < MAX_NODES {
-                    true ->
-                        match src < node_count && dep < node_count {
-                            true -> {
-                                let slot: u64 = write_pos[src];
-                                match slot < MAX_EDGES {
-                                    true -> {
-                                        rev_dependents[slot] = dep;
-                                        write_pos[src] = slot + 1u64;
-                                        1u64
-                                    },
-                                    _ -> 0u64
-                                }
-                            },
-                            _ -> 0u64
-                        },
-                    _ -> 0u64
-                };
-                fill_rev(node_count, arrival_from, arrival_to, arrival_count, write_pos, rev_dependents, e + 1u64)
-            }
-        }
-    }
-
-    machine visit_dependents(
-        node_count: u64,
-        rev_dependents: @[u64],
-        grounded: @mutable [bool],
-        worklist: @mutable [u64],
-        cursor: u64,
-        end: u64,
-        work_len: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires grounded.length == MAX_NODES
-        requires worklist.length == MAX_NODES
-        requires rev_dependents.length == MAX_EDGES
-        requires cursor <= end
-        requires end <= MAX_EDGES
-        requires work_len <= MAX_NODES
-        terminates by end - cursor
-    {
-        transition cursor < end {
-            false -> work_len,
-            true -> {
-                let dep_idx: u64 = rev_dependents[cursor];
-                let next_len: u64 = match dep_idx < node_count {
-                    true ->
-                        match !grounded[dep_idx] {
-                            true -> {
-                                grounded[dep_idx] = true;
-                                match work_len < MAX_NODES {
-                                    true -> {
-                                        worklist[work_len] = dep_idx;
-                                        work_len + 1u64
-                                    },
-                                    _ -> work_len
-                                }
-                            },
-                            _ -> work_len
-                        },
-                    _ -> work_len
-                };
-                visit_dependents(node_count, rev_dependents, grounded, worklist, cursor + 1u64, end, next_len)
-            }
-        }
-    }
-
-    machine propagate(
-        node_count: u64,
-        rev_offsets: @[u64],
-        rev_dependents: @[u64],
-        grounded: @mutable [bool],
-        worklist: @mutable [u64],
-        head: u64,
-        work_len: u64,
-        fuel: u64
-    ) -> u64
-        requires node_count <= MAX_NODES
-        requires rev_offsets.length > node_count
-        requires rev_dependents.length == MAX_EDGES
-        requires grounded.length == MAX_NODES
-        requires worklist.length == MAX_NODES
-        requires head <= work_len
-        requires work_len <= MAX_NODES
-        terminates by MAX_NODES - head
-    {
-        transition head < work_len {
-            false -> work_len,
-            true -> {
-                let src_idx: u64 = worklist[head];
-                let next_len: u64 = match src_idx < node_count {
-                    true -> {
-                        let start: u64 = rev_offsets[src_idx];
-                        let end: u64 = rev_offsets[src_idx + 1u64];
-                        match start <= end && end <= MAX_EDGES {
-                            true -> visit_dependents(node_count, rev_dependents, grounded, worklist, start, end, work_len),
-                            _ -> work_len
-                        }
-                    },
-                    _ -> work_len
-                };
-                let next_head: u64 = head + 1u64;
-                match next_head <= next_len && next_len <= MAX_NODES {
-                    true -> propagate(node_count, rev_offsets, rev_dependents, grounded, worklist, next_head, next_len, fuel),
-                    _ -> next_len
-                }
-            }
+            mutable grounded: [bool; 16];
+            mutable worklist: [u64; 16];
+            mutable rev_counts: [u64; 16];
+            mutable rev_offsets: [u64; 17];
+            mutable write_pos: [u64; 16];
+            mutable rev_dependents: [u64; 32];
+            arrivals_grounded_slice(
+                @node_kinds[0u64..node_count],
+                @arrival_from[0u64..arrival_count],
+                @arrival_to[0u64..arrival_count],
+                @mutable grounded[..],
+                @mutable worklist[..],
+                @mutable rev_counts[..],
+                @mutable rev_offsets[..],
+                @mutable write_pos[..],
+                @mutable rev_dependents[..]
+            )
         }
     }
 }
 
 /// Checks whether a root `(root_pos, root_loc)` has valid joined loan
 /// authority across predecessor transport edges and inductive grounding
-/// (1:1 port of `joined_loan_authority`).
-public machine joined_loan_authority_check(
+/// using caller-owned node, arrival, predecessor-dedup, and CSR scratch slices.
+public machine joined_loan_authority_check_slice(
     root_pos: u32,
     root_loc: u32,
     facts: @[LifetimeFact],
-    edges: @[TransportEdge]
+    edges: @[TransportEdge],
+    node_pos: @mutable [u32],
+    node_loc: @mutable [u32],
+    node_kinds: @mutable [u8],
+    arrival_from: @mutable [u32],
+    arrival_to: @mutable [u32],
+    handled_from: @mutable [u32],
+    handled_edge: @mutable [u32],
+    grounded: @mutable [bool],
+    worklist: @mutable [u64],
+    rev_counts: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    write_pos: @mutable [u64],
+    rev_dependents: @mutable [u64]
 ) -> JoinedAuthorityResult {
     let invalid: JoinedAuthorityResult = JoinedAuthorityResult {
         valid: false,
@@ -545,159 +515,62 @@ public machine joined_loan_authority_check(
         includes_incoming: false
     };
 
-    mutable node_pos: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable node_loc: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable node_kinds: [u8; 16] = [
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS,
-        NODE_ARRIVALS
-    ];
-    mutable arrival_from: [u32; 32] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    mutable arrival_to: [u32; 32] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-
-    node_pos[0u64] = root_pos;
-    node_loc[0u64] = root_loc;
-
-    let built: NodeBuildState = build_graph(
-        facts,
-        edges,
-        @mutable node_pos[..],
-        @mutable node_loc[..],
-        @mutable node_kinds[..],
-        @mutable arrival_from[..],
-        @mutable arrival_to[..],
-        0u64,
-        1u64,
-        0u64,
-        false
-    );
-
-    match !built.ok {
+    let max_nodes: u64 = node_pos.length;
+    let max_edges: u64 = arrival_from.length;
+    let max_handled: u64 = handled_from.length;
+    transition max_nodes == 0u64 || max_nodes > 4294967295u64 || node_loc.length < max_nodes || node_kinds.length < max_nodes || arrival_to.length < max_edges
+            || handled_edge.length < max_handled || grounded.length < max_nodes || worklist.length < max_nodes || rev_counts.length < max_nodes
+            || rev_offsets.length <= max_nodes || write_pos.length < max_nodes || rev_dependents.length < max_edges {
         true -> invalid,
-        _ ->
-            match !arrivals_grounded(built.node_count, @node_kinds[..], @arrival_from[..], @arrival_to[..], built.arrival_count) {
+        false -> {
+            node_pos[0u64] = root_pos;
+            node_loc[0u64] = root_loc;
+            node_kinds[0u64] = NODE_ARRIVALS;
+
+            let built: NodeBuildState = build_graph_slice(
+                max_nodes,
+                max_edges,
+                max_handled,
+                facts,
+                edges,
+                node_pos,
+                node_loc,
+                node_kinds,
+                arrival_from,
+                arrival_to,
+                handled_from,
+                handled_edge,
+                0u64,
+                1u64,
+                0u64,
+                false
+            );
+
+            match !built.ok || built.node_count > max_nodes || built.arrival_count > max_edges {
                 true -> invalid,
                 _ ->
-                    JoinedAuthorityResult {
-                        valid: true,
-                        node_count: built.node_count,
-                        arrival_edge_count: built.arrival_count,
-                        includes_incoming: built.includes_incoming
+                    match !arrivals_grounded_slice(
+                            @node_kinds[0u64..built.node_count],
+                            @arrival_from[0u64..built.arrival_count],
+                            @arrival_to[0u64..built.arrival_count],
+                            grounded,
+                            worklist,
+                            rev_counts,
+                            rev_offsets,
+                            write_pos,
+                            rev_dependents
+                        ) {
+                        true -> invalid,
+                        _ ->
+                            JoinedAuthorityResult {
+                                valid: true,
+                                node_count: built.node_count,
+                                arrival_edge_count: built.arrival_count,
+                                includes_incoming: built.includes_incoming
+                            }
                     }
             }
+        }
     }
 
     machine scan_reaching(
@@ -758,7 +631,7 @@ public machine joined_loan_authority_check(
         }
     }
 
-    machine pred_seen(
+    machine pred_seen_slice(
         handled_from: @[u32],
         handled_edge: @[u32],
         count: u64,
@@ -766,7 +639,6 @@ public machine joined_loan_authority_check(
         edge_id: u32,
         idx: u64
     ) -> bool
-        requires count <= MAX_NODES
         requires handled_from.length >= count
         requires handled_edge.length >= count
         requires idx <= count
@@ -777,7 +649,7 @@ public machine joined_loan_authority_check(
             true ->
                 match handled_from[idx] == from_pos && handled_edge[idx] == edge_id {
                     true -> true,
-                    _ -> pred_seen(handled_from, handled_edge, count, from_pos, edge_id, idx + 1u64)
+                    _ -> pred_seen_slice(handled_from, handled_edge, count, from_pos, edge_id, idx + 1u64)
                 }
         }
     }
@@ -817,7 +689,7 @@ public machine joined_loan_authority_check(
         }
     }
 
-    machine find_node(
+    machine find_node_slice(
         node_pos: @[u32],
         node_loc: @[u32],
         node_count: u64,
@@ -825,23 +697,26 @@ public machine joined_loan_authority_check(
         loc: u32,
         idx: u64
     ) -> u64
-        requires node_count <= MAX_NODES
         requires node_pos.length >= node_count
         requires node_loc.length >= node_count
         requires idx <= node_count
+        ensures result <= node_count
         terminates by node_count - idx
     {
         transition idx < node_count {
-            false -> MAX_NODES,
+            false -> node_count,
             true ->
                 match node_pos[idx] == pos && node_loc[idx] == loc {
                     true -> idx,
-                    _ -> find_node(node_pos, node_loc, node_count, pos, loc, idx + 1u64)
+                    _ -> find_node_slice(node_pos, node_loc, node_count, pos, loc, idx + 1u64)
                 }
         }
     }
 
-    machine expand_predecessors(
+    machine expand_predecessors_slice(
+        max_nodes: u64,
+        max_edges: u64,
+        max_handled: u64,
         facts: @[LifetimeFact],
         edges: @[TransportEdge],
         cur_idx: u64,
@@ -858,17 +733,18 @@ public machine joined_loan_authority_check(
         node_count: u64,
         arrival_count: u64
     ) -> ExpandResult
-        requires cur_idx < MAX_NODES
-        requires node_pos.length >= MAX_NODES
-        requires node_loc.length >= MAX_NODES
-        requires arrival_from.length >= MAX_EDGES
-        requires arrival_to.length >= MAX_EDGES
-        requires handled_from.length >= MAX_NODES
-        requires handled_edge.length >= MAX_NODES
+        requires max_nodes <= 4294967295u64
+        requires cur_idx < max_nodes
+        requires node_pos.length >= max_nodes
+        requires node_loc.length >= max_nodes
+        requires arrival_from.length >= max_edges
+        requires arrival_to.length >= max_edges
+        requires handled_from.length >= max_handled
+        requires handled_edge.length >= max_handled
         requires ei <= edges.length
-        requires handled_count <= MAX_NODES
-        requires node_count <= MAX_NODES
-        requires arrival_count <= MAX_EDGES
+        requires handled_count <= max_handled
+        requires node_count <= max_nodes
+        requires arrival_count <= max_edges
         terminates by edges.length - ei
     {
         transition ei < edges.length {
@@ -882,7 +758,10 @@ public machine joined_loan_authority_check(
                 let edge: TransportEdge = edges[ei];
                 match edge.to_pos != at {
                     true ->
-                        expand_predecessors(
+                        expand_predecessors_slice(
+                            max_nodes,
+                            max_edges,
+                            max_handled,
                             facts,
                             edges,
                             cur_idx,
@@ -900,9 +779,12 @@ public machine joined_loan_authority_check(
                             arrival_count
                         ),
                     _ ->
-                        match pred_seen(handled_from, handled_edge, handled_count, edge.from_pos, edge.edge_id, 0u64) {
+                        match pred_seen_slice(@handled_from[..], @handled_edge[..], handled_count, edge.from_pos, edge.edge_id, 0u64) {
                             true ->
-                                expand_predecessors(
+                                expand_predecessors_slice(
+                                    max_nodes,
+                                    max_edges,
+                                    max_handled,
                                     facts,
                                     edges,
                                     cur_idx,
@@ -920,7 +802,7 @@ public machine joined_loan_authority_check(
                                     arrival_count
                                 ),
                             _ ->
-                                match handled_count >= MAX_NODES {
+                                match handled_count >= max_handled {
                                     true -> ExpandResult {
                                             ok: false,
                                             handled_count: handled_count,
@@ -940,7 +822,7 @@ public machine joined_loan_authority_check(
                                             0u64,
                                             MatchSummary { count: 0u64, src_loc: 0u32 }
                                         );
-                                        match m.count != 1u64 || arrival_count >= MAX_EDGES {
+                                        match m.count != 1u64 || arrival_count >= max_edges {
                                             true ->
                                                 ExpandResult {
                                                     ok: false,
@@ -949,12 +831,15 @@ public machine joined_loan_authority_check(
                                                     arrival_count: arrival_count
                                                 },
                                             _ -> {
-                                                let found: u64 = find_node(node_pos, node_loc, node_count, edge.from_pos, m.src_loc, 0u64);
+                                                let found: u64 = find_node_slice(@node_pos[..], @node_loc[..], node_count, edge.from_pos, m.src_loc, 0u64);
                                                 match found < node_count {
                                                     true -> {
                                                         arrival_from[arrival_count] = found as u32;
                                                         arrival_to[arrival_count] = cur_idx as u32;
-                                                        expand_predecessors(
+                                                        expand_predecessors_slice(
+                                                            max_nodes,
+                                                            max_edges,
+                                                            max_handled,
                                                             facts,
                                                             edges,
                                                             cur_idx,
@@ -973,7 +858,7 @@ public machine joined_loan_authority_check(
                                                         )
                                                     },
                                                     _ ->
-                                                        match node_count >= MAX_NODES {
+                                                        match node_count >= max_nodes {
                                                             true ->
                                                                 ExpandResult {
                                                                     ok: false,
@@ -986,7 +871,10 @@ public machine joined_loan_authority_check(
                                                                 node_loc[node_count] = m.src_loc;
                                                                 arrival_from[arrival_count] = node_count as u32;
                                                                 arrival_to[arrival_count] = cur_idx as u32;
-                                                                expand_predecessors(
+                                                                expand_predecessors_slice(
+                                                                    max_nodes,
+                                                                    max_edges,
+                                                                    max_handled,
                                                                     facts,
                                                                     edges,
                                                                     cur_idx,
@@ -1016,7 +904,10 @@ public machine joined_loan_authority_check(
         }
     }
 
-    machine build_graph(
+    machine build_graph_slice(
+        max_nodes: u64,
+        max_edges: u64,
+        max_handled: u64,
         facts: @[LifetimeFact],
         edges: @[TransportEdge],
         node_pos: @mutable [u32],
@@ -1024,20 +915,25 @@ public machine joined_loan_authority_check(
         node_kinds: @mutable [u8],
         arrival_from: @mutable [u32],
         arrival_to: @mutable [u32],
+        handled_from: @mutable [u32],
+        handled_edge: @mutable [u32],
         cur_idx: u64,
         node_count: u64,
         arrival_count: u64,
         includes_incoming: bool
     ) -> NodeBuildState
-        requires node_pos.length >= MAX_NODES
-        requires node_loc.length >= MAX_NODES
-        requires node_kinds.length >= MAX_NODES
-        requires arrival_from.length >= MAX_EDGES
-        requires arrival_to.length >= MAX_EDGES
+        requires max_nodes <= 4294967295u64
+        requires node_pos.length >= max_nodes
+        requires node_loc.length >= max_nodes
+        requires node_kinds.length >= max_nodes
+        requires arrival_from.length >= max_edges
+        requires arrival_to.length >= max_edges
+        requires handled_from.length >= max_handled
+        requires handled_edge.length >= max_handled
         requires cur_idx <= node_count
-        requires node_count <= MAX_NODES
-        requires arrival_count <= MAX_EDGES
-        terminates by MAX_NODES - cur_idx
+        requires node_count <= max_nodes
+        requires arrival_count <= max_edges
+        terminates by max_nodes - cur_idx
     {
         transition cur_idx < node_count {
             false -> NodeBuildState {
@@ -1081,7 +977,10 @@ public machine joined_loan_authority_check(
                                         includes_incoming
                                     }
                                 };
-                                build_graph(
+                                build_graph_slice(
+                                    max_nodes,
+                                    max_edges,
+                                    max_handled,
                                     facts,
                                     edges,
                                     node_pos,
@@ -1089,6 +988,8 @@ public machine joined_loan_authority_check(
                                     node_kinds,
                                     arrival_from,
                                     arrival_to,
+                                    handled_from,
+                                    handled_edge,
                                     cur_idx + 1u64,
                                     node_count,
                                     arrival_count,
@@ -1096,43 +997,10 @@ public machine joined_loan_authority_check(
                                 )
                             },
                             _ -> {
-                                mutable handled_from: [u32; 16] = [
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32
-                                ];
-                                mutable handled_edge: [u32; 16] = [
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32,
-                                    0u32
-                                ];
-                                let exp: ExpandResult = expand_predecessors(
+                                let exp: ExpandResult = expand_predecessors_slice(
+                                    max_nodes,
+                                    max_edges,
+                                    max_handled,
                                     facts,
                                     edges,
                                     cur_idx,
@@ -1142,14 +1010,14 @@ public machine joined_loan_authority_check(
                                     node_loc,
                                     arrival_from,
                                     arrival_to,
-                                    @mutable handled_from[..],
-                                    @mutable handled_edge[..],
+                                    handled_from,
+                                    handled_edge,
                                     0u64,
                                     0u64,
                                     node_count,
                                     arrival_count
                                 );
-                                match !exp.ok || exp.handled_count == 0u64 || exp.node_count > MAX_NODES || exp.arrival_count > MAX_EDGES || cur_idx + 1u64 > exp.node_count {
+                                match !exp.ok || exp.handled_count == 0u64 || exp.node_count > max_nodes || exp.arrival_count > max_edges || cur_idx + 1u64 > exp.node_count {
                                     true ->
                                         NodeBuildState {
                                             ok: false,
@@ -1159,7 +1027,10 @@ public machine joined_loan_authority_check(
                                         },
                                     _ -> {
                                         node_kinds[cur_idx] = NODE_ARRIVALS;
-                                        build_graph(
+                                        build_graph_slice(
+                                            max_nodes,
+                                            max_edges,
+                                            max_handled,
                                             facts,
                                             edges,
                                             node_pos,
@@ -1167,6 +1038,8 @@ public machine joined_loan_authority_check(
                                             node_kinds,
                                             arrival_from,
                                             arrival_to,
+                                            handled_from,
+                                            handled_edge,
                                             cur_idx + 1u64,
                                             exp.node_count,
                                             exp.arrival_count,
@@ -1180,4 +1053,47 @@ public machine joined_loan_authority_check(
             }
         }
     }
+}
+
+/// Checks whether a root `(root_pos, root_loc)` has valid joined loan
+/// authority across predecessor transport edges and inductive grounding
+/// (1:1 port of `joined_loan_authority`).
+public machine joined_loan_authority_check(
+    root_pos: u32,
+    root_loc: u32,
+    facts: @[LifetimeFact],
+    edges: @[TransportEdge]
+) -> JoinedAuthorityResult {
+    mutable node_pos: [u32; 16];
+    mutable node_loc: [u32; 16];
+    mutable node_kinds: [u8; 16];
+    mutable arrival_from: [u32; 32];
+    mutable arrival_to: [u32; 32];
+    mutable handled_from: [u32; 16];
+    mutable handled_edge: [u32; 16];
+    mutable grounded: [bool; 16];
+    mutable worklist: [u64; 16];
+    mutable rev_counts: [u64; 16];
+    mutable rev_offsets: [u64; 17];
+    mutable write_pos: [u64; 16];
+    mutable rev_dependents: [u64; 32];
+    joined_loan_authority_check_slice(
+        root_pos,
+        root_loc,
+        facts,
+        edges,
+        @mutable node_pos[..],
+        @mutable node_loc[..],
+        @mutable node_kinds[..],
+        @mutable arrival_from[..],
+        @mutable arrival_to[..],
+        @mutable handled_from[..],
+        @mutable handled_edge[..],
+        @mutable grounded[..],
+        @mutable worklist[..],
+        @mutable rev_counts[..],
+        @mutable rev_offsets[..],
+        @mutable write_pos[..],
+        @mutable rev_dependents[..]
+    )
 }
