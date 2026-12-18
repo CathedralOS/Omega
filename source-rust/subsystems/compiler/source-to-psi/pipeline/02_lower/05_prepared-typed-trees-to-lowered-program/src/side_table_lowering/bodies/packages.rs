@@ -57,7 +57,7 @@ impl BodyLowerer<'_, '_> {
             crate::reject(
                 self.machine_id,
                 source,
-                "package fields must agree on one concrete type per hidden binder",
+                "conflicting generic arguments: package fields must agree on one concrete type per hidden binder",
             )
         };
         let binders = schema.witnesses.clone();

@@ -1081,20 +1081,28 @@ fn lower_block_instructions(
                 for &imm_handle in &operand_handles[1 + primitive.inputs()..] {
                     let imm_expr = lowerer.lower_expression(imm_handle)?;
                     let imm_value = match imm_expr.kind {
-                        ExpressionKind::Integer(IntegerValue::Unsigned(value)) => Some(value),
+                        ExpressionKind::Integer(IntegerValue::Unsigned(value)) => value,
                         ExpressionKind::Integer(IntegerValue::Signed(value)) if value >= 0 => {
-                            Some(value as u128)
+                            value as u128
                         }
-                        _ => None,
+                        _ => {
+                            return Err(reject(
+                                lowerer.machine_id,
+                                instr_source,
+                                "packed operation immediate must be a concrete non-negative constant",
+                            ));
+                        }
                     };
-                    let index = imm_value
-                        .and_then(|value| u8::try_from(value).ok())
+                    let index = u8::try_from(imm_value)
+                        .ok()
                         .filter(|&index| u16::from(index) < max_imm)
                         .ok_or_else(|| {
                             reject(
                                 lowerer.machine_id,
                                 instr_source,
-                                "packed operation immediate must be a concrete in-range constant",
+                                format!(
+                                    "packed operation immediate out of range: {imm_value} must be < {max_imm}"
+                                ),
                             )
                         })?;
                     indices.push(index);

@@ -2584,7 +2584,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         value_type,
                         structural_access,
                     )?;
-                    value_type = ValueType::record(ref_record_id);
+                    let ref_qual = value_type.qualification();
+                    let ref_regions = match value_type {
+                        ValueType::Record(_, _, regions) => regions,
+                        _ => Default::default(),
+                    };
+                    value_type = ValueType::Record(ref_record_id, ref_qual, ref_regions);
                 }
                 let local_symbol = self
                     .context
@@ -5162,13 +5167,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .context
                         .resolved
                         .expression_symbol(self.context.dense_index, handle)
-                    && let Some(instance) = self.context.nominal_instance(
-                        self.machine_id,
-                        carrier,
-                        domain,
-                        cast.semantic_domain_arguments,
-                        self.spec_type_args,
-                    )?
+                    && let Some(instance) = {
+                        let nominal_carrier =
+                            match self.context.records.get(carrier).map(|row| &row.shape) {
+                                Some(StorageShape::Reference { referent, .. }) => *referent,
+                                _ => carrier,
+                            };
+                        self.context.nominal_instance(
+                            self.machine_id,
+                            nominal_carrier,
+                            domain,
+                            cast.semantic_domain_arguments,
+                            self.spec_type_args,
+                        )?
+                    }
                 {
                     qualification.domains = match entry.kind {
                         language_core::cast_form::CastEntryKind::Add => {
@@ -5297,6 +5309,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .collect::<Vec<_>>()
                             .join("::");
                         let raw = raw.as_str();
+                        let carrier_for_access = operand.result.map(|ty| match ty {
+                            ValueType::Record(record, qual, regions) => {
+                                if let Some(StorageShape::Reference { referent, .. }) =
+                                    self.context.records.get(record).map(|row| &row.shape)
+                                {
+                                    ValueType::Record(*referent, qual, regions)
+                                } else {
+                                    ty
+                                }
+                            }
+                            other => other,
+                        });
                         let definition = self
                             .context
                             .resolved
@@ -5306,7 +5330,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 syntax_trees::item::Item::Domain(domain) => Some(domain),
                                 _ => None,
                             })
-                            .or_else(|| match operand.result {
+                            .or_else(|| match carrier_for_access {
                                 Some(ty) => super::access::carrier_domain(self.context, ty, raw),
                                 None => self.context.domain_definition_by_name(raw),
                             });
@@ -5318,7 +5342,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 self.context,
                                 self.machine_id,
                                 definition,
-                                operand.result,
+                                carrier_for_access,
                                 entry.kind != CastEntryKind::Remove,
                             )?,
                             None => crate::body::DomainSet::EMPTY,
@@ -5399,14 +5423,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             if result == carrier && refinement.is_none() {
                                 return Ok(operand);
                             }
-                            if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
-                                return Err(refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Contract(
-                                        "a shared requalification must preserve the referent's issued domains",
-                                    ),
-                                ));
+                            let mut effective_result = result;
+                            if let ExpressionKind::Borrow { access, .. } = &operand.kind {
+                                if *access != language_core::ReferenceAccess::Shared {
+                                    return Err(refuse(
+                                        self.machine_id,
+                                        Construct::Machine,
+                                        Unserved::Contract(
+                                            "a shared requalification must preserve the referent's issued domains",
+                                        ),
+                                    ));
+                                }
+                                if let ValueType::Record(carrier_record, _, regions) = carrier
+                                    && !matches!(
+                                        self.context
+                                            .records
+                                            .get(carrier_record)
+                                            .map(|row| &row.shape),
+                                        Some(StorageShape::Reference { .. })
+                                    )
+                                {
+                                    let descriptor = self.context.intern_reference_record(
+                                        self.machine_id,
+                                        carrier,
+                                        terminal_psi::StructuralAccess::SharedBorrow,
+                                    )?;
+                                    operand.result = Some(ValueType::Record(
+                                        descriptor,
+                                        carrier.qualification(),
+                                        regions,
+                                    ));
+                                    effective_result =
+                                        ValueType::Record(descriptor, qualification, regions);
+                                }
                             }
                             let clauses = match (entry.kind, carrier) {
                                 (CastEntryKind::Add, _) if let Some(child) = refinement => {
@@ -5447,20 +5496,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 _ => None,
                             };
                             let kind = match clauses {
-                                Some(clauses) => ExpressionKind::Establish {
-                                    operand: Box::new(operand),
-                                    clauses,
-                                    const_values: Vec::new(),
-                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        domain_statement(self.context.syntax, definition, name),
-                                    ),
-                                },
+                                Some(clauses) => {
+                                    let carrier_label = match carrier {
+                                        ValueType::Scalar(scalar, _) => Some(
+                                            super::contracts::format_scalar_carrier_name(scalar),
+                                        ),
+                                        _ => None,
+                                    };
+                                    let const_args = self
+                                        .context
+                                        .literal_arguments(cast.semantic_domain_arguments)
+                                        .map(|args| {
+                                            args.into_iter()
+                                                .map(|v| v.to_string())
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default();
+                                    let stated_domain =
+                                        super::contracts::format_domain_membership_statement(
+                                            self.context.syntax,
+                                            definition,
+                                            carrier_label.as_deref(),
+                                            name,
+                                            &const_args,
+                                        );
+                                    ExpressionKind::Establish {
+                                        operand: Box::new(operand),
+                                        clauses,
+                                        const_values: Vec::new(),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
+                                            stated_domain,
+                                        ),
+                                    }
+                                }
                                 None => ExpressionKind::Requalify(Box::new(operand)),
                             };
                             return Ok(Expression {
                                 call_context: None,
                                 kind,
-                                result: Some(result),
+                                result: Some(effective_result),
                                 source,
                             });
                         }
@@ -5525,6 +5599,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             } else {
                                 operand.result
                             };
+                            let domain_def = definition
+                                .or_else(|| self.context.domain_definition_by_name(&domain_name));
+                            let carrier_label =
+                                super::contracts::format_scalar_carrier_name(scalar_type);
+                            let const_args = self
+                                .context
+                                .literal_arguments(cast.semantic_domain_arguments)
+                                .map(|args| {
+                                    args.into_iter().map(|v| v.to_string()).collect::<Vec<_>>()
+                                })
+                                .unwrap_or_default();
+                            let stated_domain =
+                                super::contracts::format_domain_membership_statement(
+                                    self.context.syntax,
+                                    domain_def,
+                                    Some(&carrier_label),
+                                    &domain_name,
+                                    &const_args,
+                                );
                             return Ok(Expression {
                                 call_context: None,
                                 kind: ExpressionKind::Establish {
@@ -5532,7 +5625,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     clauses,
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        domain_statement(self.context.syntax, definition, domain_name),
+                                        stated_domain,
                                     ),
                                 },
                                 result: effective,
@@ -11161,27 +11254,6 @@ fn extract_call_path(
         return first.as_str(context.syntax).to_owned();
     }
     target_name.to_owned()
-}
-
-fn domain_statement(
-    syntax: &syntax_trees::SyntaxTrees,
-    definition: Option<&syntax_trees::item::DomainDefinition>,
-    name: &str,
-) -> String {
-    let Some(definition) = definition else {
-        return format!("domain `{name}`");
-    };
-    let name = definition.name.as_str(syntax);
-    match syntax.items.proof_facts(definition.facts) {
-        [syntax_trees::item::ProofFact::Expression(predicate)] => {
-            let requirement = syntax
-                .expressions
-                .expression(*predicate)
-                .display_name(syntax);
-            format!("domain `{name}` requires `{requirement}`")
-        }
-        _ => format!("domain `{name}`"),
-    }
 }
 
 fn element_value_type_for_record(
