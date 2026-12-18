@@ -108,13 +108,17 @@ impl SingleRegClass {
             Self::X => Some(PairRegClass::X),
             Self::D => Some(PairRegClass::D),
             Self::Q => Some(PairRegClass::Q),
-            Self::W | Self::H | Self::B | Self::S => None,
+            Self::W => Some(PairRegClass::W),
+            Self::S => Some(PairRegClass::S),
+            Self::H | Self::B => None,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PairRegClass {
+    W,
+    S,
     X,
     D,
     Q,
@@ -123,6 +127,7 @@ pub(crate) enum PairRegClass {
 impl PairRegClass {
     pub(crate) const fn stride_bytes(self) -> i64 {
         match self {
+            Self::W | Self::S => 4,
             Self::X | Self::D => 8,
             Self::Q => 16,
         }
@@ -130,13 +135,14 @@ impl PairRegClass {
 
     pub(crate) const fn stride_shift(self) -> u32 {
         match self {
+            Self::W | Self::S => 2,
             Self::X | Self::D => 3,
             Self::Q => 4,
         }
     }
 
     pub(crate) const fn is_gpr(self) -> bool {
-        matches!(self, Self::X)
+        matches!(self, Self::X | Self::W)
     }
 }
 
@@ -425,6 +431,10 @@ pub(crate) fn match_signed_offset_pair_op(word: u32) -> Option<PairMemOp> {
     let rt2 = (word >> 10) & 0x1f;
     let simm7 = sign_extend((word >> 15) & 0x7f, 7);
     let (is_load, class) = match word & 0xffc0_0000 {
+        0x2940_0000 => (true, PairRegClass::W),
+        0x2900_0000 => (false, PairRegClass::W),
+        0x2d40_0000 => (true, PairRegClass::S),
+        0x2d00_0000 => (false, PairRegClass::S),
         0xa940_0000 => (true, PairRegClass::X),
         0xa900_0000 => (false, PairRegClass::X),
         0x6d40_0000 => (true, PairRegClass::D),
@@ -480,6 +490,10 @@ pub(crate) fn encode_ldp_stp(
     }
     let imm7 = (scaled as u32) & 0x7f;
     let base_op = match (is_load, class) {
+        (true, PairRegClass::W) => 0x2940_0000,
+        (false, PairRegClass::W) => 0x2900_0000,
+        (true, PairRegClass::S) => 0x2d40_0000,
+        (false, PairRegClass::S) => 0x2d00_0000,
         (true, PairRegClass::X) => 0xa940_0000,
         (false, PairRegClass::X) => 0xa900_0000,
         (true, PairRegClass::D) => 0x6d40_0000,
@@ -551,6 +565,10 @@ pub(crate) fn encode_post_index_pair(
     }
     let imm7 = (scaled as u32) & 0x7f;
     let base_op = match (is_load, class) {
+        (true, PairRegClass::W) => 0x28c0_0000,
+        (false, PairRegClass::W) => 0x2880_0000,
+        (true, PairRegClass::S) => 0x2cc0_0000,
+        (false, PairRegClass::S) => 0x2c80_0000,
         (true, PairRegClass::X) => 0xa8c0_0000,
         (false, PairRegClass::X) => 0xa880_0000,
         (true, PairRegClass::D) => 0x6cc0_0000,
@@ -691,7 +709,16 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
     // Post-index ldp/stp.
     if matches!(
         word & 0xffc0_0000,
-        0xa8c0_0000 | 0xa880_0000 | 0x6cc0_0000 | 0x6c80_0000 | 0xacc0_0000 | 0xac80_0000
+        0x28c0_0000
+            | 0x2880_0000
+            | 0x2cc0_0000
+            | 0x2c80_0000
+            | 0xa8c0_0000
+            | 0xa880_0000
+            | 0x6cc0_0000
+            | 0x6c80_0000
+            | 0xacc0_0000
+            | 0xac80_0000
     ) {
         let rt1 = word & 0x1f;
         let rn = (word >> 5) & 0x1f;

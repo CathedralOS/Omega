@@ -6,6 +6,7 @@
 //! deterministically by `frame_application::validate` under `--every-validator`.
 
 mod aarch64_arguments;
+mod aarch64_arithmetic;
 mod aarch64_bounds;
 mod aarch64_control;
 mod aarch64_decode;
@@ -696,11 +697,12 @@ fn optimize_region(
 ) -> bool {
     let mut changed = false;
 
-    // Pass 1 (AArch64): `ldp`/`stp` pairing + post-index addressing.
-    if architecture == Architecture::Aarch64 && region.len() >= 2 {
+    // AArch64: fold register operations before memory pairing and writeback.
+    if architecture == Architecture::Aarch64 {
         aarch64_words.clear();
         aarch64_words.extend(region.iter().map(|row| read_u32_le(&row.bytes)));
-        if optimize_aarch64_region(aarch64_words) {
+        let folded = aarch64_arithmetic::fold_register_operations(aarch64_words);
+        if optimize_aarch64_region(aarch64_words) || folded {
             changed = true;
             for (row, &maybe_word) in region.iter_mut().zip(aarch64_words.iter()) {
                 match maybe_word {
