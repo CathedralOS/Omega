@@ -1,0 +1,85 @@
+use {omega}/language/core/float/float_operations.omg;
+
+// exp(-distance) for nonnegative arguments. Reduce to [-0.5, 0],
+// use the degree-seven Taylor polynomial and square five times.
+// The omitted tail above 16 contributes less than 1.13e-7.
+machine decay(
+    distance: f32
+) -> f32 {
+    transition distance > 16.0f32 {
+        true -> 0.0f32,
+        _ -> series(distance)
+    }
+    machine series(
+        distance: f32
+    ) -> f32 {
+        let reduced: f32 = -distance * 0.03125f32;
+        let high: f32 = 1.0f32 + reduced / 6.0f32 * (1.0f32 + reduced / 7.0f32);
+        let middle: f32 = 1.0f32 + reduced / 4.0f32 * (1.0f32 + reduced / 5.0f32 * high);
+        let low: f32 = 1.0f32 + reduced / 2.0f32 * (1.0f32 + reduced / 3.0f32 * middle);
+        let base: f32 = 1.0f32 + reduced * low;
+        let squared: f32 = base * base;
+        let fourth: f32 = squared * squared;
+        let eighth: f32 = fourth * fourth;
+        let sixteenth: f32 = eighth * eighth;
+        sixteenth * sixteenth
+    }
+}
+
+machine maximum(
+    first: f32,
+    second: f32
+) -> f32 {
+    transition first > second {
+        true -> first,
+        _ -> second
+    }
+}
+
+// Scale by 1/sqrt(head width) after centering. At least one term is 1.
+public machine scaled_softmax(
+    row: @mutable [f32]
+)
+    requires row.length == 4
+{
+    let peak: f32 = maximum(maximum(row[0], row[1]), maximum(row[2], row[3]));
+    let first: f32 = decay((peak - row[0]) * 0.5f32);
+    let second: f32 = decay((peak - row[1]) * 0.5f32);
+    let third: f32 = decay((peak - row[2]) * 0.5f32);
+    let fourth: f32 = decay((peak - row[3]) * 0.5f32);
+    let total: f32 = first + second + third + fourth;
+    row[0] = first / total;
+    row[1] = second / total;
+    row[2] = third / total;
+    row[3] = fourth / total;
+}
+
+machine gelu(
+    value: f32
+) -> f32 {
+    let argument: f32 = 0.79788456f32 * (value + 0.044715f32 * value * value * value);
+    let ratio: f32 = decay(2.0f32 * maximum(argument, -argument));
+    // Evaluate (1 + tanh(argument))/2 without a positive exponential.
+    transition argument < 0.0f32 {
+        true -> (value * ratio / (1.0f32 + ratio)),
+        _ -> (value / (1.0f32 + ratio))
+    }
+}
+
+public machine normalize_and_activate(
+    row: @mutable [f32]
+)
+    requires row.length == 4
+{
+    let mean: f32 = (row[0] + row[1] + row[2] + row[3]) * 0.25f32;
+    let first: f32 = row[0] - mean;
+    let second: f32 = row[1] - mean;
+    let third: f32 = row[2] - mean;
+    let fourth: f32 = row[3] - mean;
+    let variance: f32 = (first * first + second * second + third * third + fourth * fourth) * 0.25f32;
+    let deviation: f32 = |float_operations|::F32::square_root(variance + 0.00001f32);
+    row[0] = gelu(first / deviation);
+    row[1] = gelu(second / deviation);
+    row[2] = gelu(third / deviation);
+    row[3] = gelu(fourth / deviation);
+}

@@ -1,0 +1,85 @@
+use {omega}/language/core/float/float_operations.omg;
+
+// Each right-hand row stores one output channel. Four products of
+// signed bytes have absolute sum at most 65536, safely inside i32.
+machine quantized_dot(
+    left: @[i8],
+    right: @[i8],
+    row: u64,
+    channel: u64
+) -> f32
+    requires left.length == 16 && right.length == 16 && row <= 12 && channel <= 12
+{
+    let total: i32 = (left[row + 0] as i32) * (right[channel + 0] as i32) + (left[row + 1] as i32) * (right[channel + 1] as i32) + (left[row + 2] as i32) * (right[channel + 2] as i32) + (left[row + 3] as i32) * (right[channel + 3] as i32);
+    |float_operations|::F32::from_i32(total) * 0.0625f32
+}
+
+machine quantized_tile(
+    left: @[i8],
+    right: @[i8],
+    output: @mutable [f32],
+    row: u64,
+    column: u64
+)
+    requires left.length == 16 && right.length == 16 && output.length == 16 && row <= 8 && column <= 2
+{
+    let channel: u64 = column * 4;
+    output[row + column] = quantized_dot(left, right, row, channel);
+    output[row + column + 1] = quantized_dot(left, right, row, channel + 4);
+    output[row + column + 4] = quantized_dot(left, right, row + 4, channel);
+    output[row + column + 5] = quantized_dot(left, right, row + 4, channel + 4);
+}
+
+public machine quantized(
+    left: @[i8],
+    right: @[i8],
+    output: @mutable [f32]
+)
+    requires left.length == 16 && right.length == 16 && output.length == 16
+{
+    quantized_tile(left, right, output, 0, 0);
+    quantized_tile(left, right, output, 0, 2);
+    quantized_tile(left, right, output, 8, 0);
+    quantized_tile(left, right, output, 8, 2);
+}
+
+machine dense_dot(
+    left: @[f32],
+    right: @[f32],
+    row: u64,
+    channel: u64
+) -> f32
+    requires left.length == 16 && right.length == 16 && row <= 12 && channel <= 12
+{
+    let total: f32 = left[row + 0] * right[channel + 0] + left[row + 1] * right[channel + 1] + left[row + 2] * right[channel + 2] + left[row + 3] * right[channel + 3];
+    total
+}
+
+machine dense_tile(
+    left: @[f32],
+    right: @[f32],
+    output: @mutable [f32],
+    row: u64,
+    column: u64
+)
+    requires left.length == 16 && right.length == 16 && output.length == 16 && row <= 8 && column <= 2
+{
+    let channel: u64 = column * 4;
+    output[row + column] = dense_dot(left, right, row, channel);
+    output[row + column + 1] = dense_dot(left, right, row, channel + 4);
+    output[row + column + 4] = dense_dot(left, right, row + 4, channel);
+    output[row + column + 5] = dense_dot(left, right, row + 4, channel + 4);
+}
+
+public machine dense(
+    left: @[f32],
+    right: @[f32],
+    output: @mutable [f32]
+)
+    requires left.length == 16 && right.length == 16 && output.length == 16
+{
+    dense_tile(left, right, output, 0, 0);
+    dense_tile(left, right, output, 0, 2);
+    dense_tile(left, right, output, 8, 0);
+    dense_tile(left, right, output, 8, 2);
+}

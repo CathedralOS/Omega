@@ -1,0 +1,157 @@
+// Expected exit: 0
+use attention.omg;
+use layers.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine close(
+    actual: f32,
+    expected: f32
+) -> bool {
+    actual >= expected - 0.00001f32 && actual <= expected + 0.00001f32
+}
+
+machine matches(
+    actual: @[f32],
+    expected: @[f32]
+) -> bool
+    requires actual.length == 16 && expected.length == 16
+    terminates?
+{
+    transition {
+        _ -> compare(actual, expected, 0)
+    }
+    machine compare(
+        actual: @[f32],
+        expected: @[f32],
+        index: u64
+    ) -> bool
+        requires actual.length == 16 && expected.length == 16
+        terminates?
+    {
+        transition index < 16 {
+            true -> element(actual, expected, index),
+            _ -> true
+        }
+    }
+    machine element(
+        actual: @[f32],
+        expected: @[f32],
+        index: u64
+    ) -> bool
+        requires actual.length == 16 && expected.length == 16 && index < 16
+        terminates?
+    {
+        transition close(actual[index], expected[index]) {
+            true -> compare(actual, expected, index + 1),
+            _ -> false
+        }
+    }
+}
+
+machine edge_cases(
+) -> bool {
+    mutable logits: [f32; 4] = [1000.0f32, 998.0f32, -1000.0f32, 1000.0f32];
+    |layers|::scaled_softmax(@mutable logits[..]);
+    mutable flat: [f32; 4] = [7.0f32, 7.0f32, 7.0f32, 7.0f32];
+    |layers|::normalize_and_activate(@mutable flat[..]);
+    close(logits[0], 0.42231880f32) && close(logits[1], 0.15536240f32) && logits[2] == 0.0f32 && logits[3] == logits[0] && flat[0] == 0.0f32 && flat[1] == 0.0f32
+        && flat[2] == 0.0f32 && flat[3] == 0.0f32
+}
+
+machine entry_start()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    let input: [i8; 16] = [
+        1i8,
+        -3i8,
+        4i8,
+        2i8,
+        -4i8,
+        2i8,
+        1i8,
+        5i8,
+        3i8,
+        1i8,
+        -2i8,
+        -4i8,
+        2i8,
+        4i8,
+        -3i8,
+        1i8
+    ];
+    let probabilities: [f32; 16] = [
+        0.13290217f32,
+        0.12509412f32,
+        0.31881574f32,
+        0.42318796f32,
+        0.52503720f32,
+        0.11354726f32,
+        0.23573019f32,
+        0.12568536f32,
+        0.17170208f32,
+        0.45325913f32,
+        0.15756268f32,
+        0.21747611f32,
+        0.48113950f32,
+        0.37034630f32,
+        0.06904448f32,
+        0.07946971f32
+    ];
+    let context: [f32; 16] = [
+        -0.36449951f32,
+        0.31838694f32,
+        0.31406622f32,
+        -0.10460253f32,
+        0.36638627f32,
+        -0.01140904f32,
+        0.28983131f32,
+        0.01626010f32,
+        -0.43564945f32,
+        0.57850126f32,
+        -0.34779503f32,
+        0.87494096f32,
+        0.11957943f32,
+        0.33136847f32,
+        -0.26564287f32,
+        0.85365803f32
+    ];
+    let output: [f32; 16] = [
+        -0.16556337f32,
+        -0.15003196f32,
+        1.45539959f32,
+        0.08913144f32,
+        -0.09480816f32,
+        0.05861811f32,
+        0.10504165f32,
+        1.12099978f32,
+        0.29654706f32,
+        1.14944962f32,
+        -0.10712143f32,
+        -0.10698863f32,
+        0.06556687f32,
+        0.72956354f32,
+        -0.08027671f32,
+        0.47985589f32
+    ];
+    mutable workspace: |attention|::Workspace;
+    |attention|::forward(@input[..], @mutable workspace);
+    let weights_ok: bool = matches(@workspace.probabilities[..], @probabilities[..]);
+    let context_ok: bool = matches(@workspace.context[..], @context[..]);
+    let output_ok: bool = matches(@workspace.output[..], @output[..]);
+    transition weights_ok && context_ok && output_ok && edge_cases() {
+        true -> success(),
+        _ -> failure()
+    }
+    machine success() {
+        |console|::Console::write_line("4 tokens x 4 channels: attention, context and GELU verified");
+        |process_exit|::ProcessExit::exit_process(0);
+    }
+    machine failure() {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+}

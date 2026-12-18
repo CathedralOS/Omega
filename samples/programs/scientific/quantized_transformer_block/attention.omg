@@ -1,0 +1,121 @@
+use gemm.omg;
+use layers.omg;
+use {omega}/language/core/float/float_operations.omg;
+
+public data Workspace {
+    queries: [f32; 16];
+    keys: [f32; 16];
+    values: [f32; 16];
+    transposed: [f32; 16];
+    probabilities: [f32; 16];
+    context: [f32; 16];
+    output: [f32; 16];
+}
+
+machine transpose_column(
+    values: @[f32],
+    column: u64,
+    destination: @mutable [f32]
+)
+    requires values.length == 16 && column < 4 && destination.length == 4
+{
+    destination[0] = values[column + 0];
+    destination[1] = values[column + 4];
+    destination[2] = values[column + 8];
+    destination[3] = values[column + 12];
+}
+
+machine residual(
+    input: @[i8],
+    context: @[f32],
+    output: @mutable [f32]
+)
+    requires input.length == 4 && context.length == 4 && output.length == 4
+{
+    output[0] = context[0] + |float_operations|::F32::from_i8(input[0]) * 0.25f32;
+    output[1] = context[1] + |float_operations|::F32::from_i8(input[1]) * 0.25f32;
+    output[2] = context[2] + |float_operations|::F32::from_i8(input[2]) * 0.25f32;
+    output[3] = context[3] + |float_operations|::F32::from_i8(input[3]) * 0.25f32;
+    |layers|::normalize_and_activate(output);
+}
+
+public machine forward(
+    input: @[i8],
+    workspace: @mutable Workspace
+)
+    requires input.length == 16
+{
+    let query_weights: [i8; 16] = [
+        3i8,
+        -1i8,
+        2i8,
+        0i8,
+        1i8,
+        4i8,
+        0i8,
+        -2i8,
+        -1i8,
+        2i8,
+        3i8,
+        1i8,
+        2i8,
+        0i8,
+        -1i8,
+        4i8
+    ];
+    let key_weights: [i8; 16] = [
+        1i8,
+        3i8,
+        -2i8,
+        1i8,
+        -2i8,
+        1i8,
+        4i8,
+        0i8,
+        3i8,
+        0i8,
+        1i8,
+        -2i8,
+        1i8,
+        -3i8,
+        2i8,
+        4i8
+    ];
+    let value_weights: [i8; 16] = [
+        2i8,
+        -4i8,
+        1i8,
+        0i8,
+        0i8,
+        2i8,
+        -1i8,
+        3i8,
+        4i8,
+        1i8,
+        2i8,
+        -2i8,
+        -3i8,
+        2i8,
+        1i8,
+        4i8
+    ];
+    |gemm|::quantized(input, @query_weights[..], @mutable workspace.queries[..]);
+    |gemm|::quantized(input, @key_weights[..], @mutable workspace.keys[..]);
+    |gemm|::quantized(input, @value_weights[..], @mutable workspace.values[..]);
+
+    |gemm|::dense(@workspace.queries[..], @workspace.keys[..], @mutable workspace.probabilities[..]);
+    |layers|::scaled_softmax(@mutable workspace.probabilities[0..4]);
+    |layers|::scaled_softmax(@mutable workspace.probabilities[4..8]);
+    |layers|::scaled_softmax(@mutable workspace.probabilities[8..12]);
+    |layers|::scaled_softmax(@mutable workspace.probabilities[12..16]);
+
+    transpose_column(@workspace.values[..], 0, @mutable workspace.transposed[0..4]);
+    transpose_column(@workspace.values[..], 1, @mutable workspace.transposed[4..8]);
+    transpose_column(@workspace.values[..], 2, @mutable workspace.transposed[8..12]);
+    transpose_column(@workspace.values[..], 3, @mutable workspace.transposed[12..16]);
+    |gemm|::dense(@workspace.probabilities[..], @workspace.transposed[..], @mutable workspace.context[..]);
+    residual(@input[0..4], @workspace.context[0..4], @mutable workspace.output[0..4]);
+    residual(@input[4..8], @workspace.context[4..8], @mutable workspace.output[4..8]);
+    residual(@input[8..12], @workspace.context[8..12], @mutable workspace.output[8..12]);
+    residual(@input[12..16], @workspace.context[12..16], @mutable workspace.output[12..16]);
+}
