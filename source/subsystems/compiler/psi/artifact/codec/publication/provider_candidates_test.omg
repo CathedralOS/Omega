@@ -268,7 +268,7 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     let end: u64 = tables.proof_scope_end;
     check(n <= ids.length && end <= bytes.length);
     mutable graph: |scope|::ScalarGraph;
-    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: module.first_table_offset };
+    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     mutable parameters: [u32; 32];
     check(|scope|::decode_declaration_graph(@bytes[..end], @mutable cursor, @ids[..n], @mutable parameters[..], @tables.boundary_machines[..1], @mutable graph));
     check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph.rows[0].call_count == 2);

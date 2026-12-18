@@ -1,0 +1,213 @@
+// Resolve the selected scalar machine's nominal arithmetic policies before
+// lowering to integer carriers. Unrestricted tags need no runtime operation.
+// Predicates, protected domains and membership replacement require additional
+// evidence and are outside this profile.
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as catalog;
+use codecs/values/semantic_prefix.omg as names;
+use {wire}/record_views.omg as views;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+
+public data Bindings {
+    changes: [|catalog|::Coercion; 512];
+    total: u64;
+}
+
+public machine resolve(
+    bytes: @[u8],
+    identities: @[|names|::IdentitySlot],
+    rows: @|catalog|::QualificationRows,
+    owner: u64,
+    bindings: @mutable Bindings
+) -> bool {
+    transition {
+        rows.set_count > rows.sets.length || rows.domain_count > rows.domains.length || rows.coercions_start > rows.coercions_end || rows.coercions_end > bytes.length ->
+            false,
+        !policies(bytes, identities, rows, rows.domain_count) || !valid_fields(rows, rows.field_count) -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: rows.coercions_start };
+            changes(@bytes[..rows.coercions_end], @mutable reader, owner, bindings, rows.coercions_end - rows.coercions_start)
+        }
+    }
+}
+
+machine policies(
+    bytes: @[u8],
+    ids: @[|names|::IdentitySlot],
+    rows: @|catalog|::QualificationRows,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> true,
+        left > rows.domains.length -> false,
+        _ -> {
+            let row: |catalog|::IntegerDomain = rows.domains[left - 1];
+            let index: u64 = row.identity as u64;
+            transition {
+                index == 0 || index >= ids.length || row.id == 0 -> false,
+                _ -> {
+                    let id: |names|::IdentitySlot = ids[index];
+                    let span: |views|::FieldSpan = |views|::FieldSpan { offset: id.start, length: id.end -| id.start };
+                    transition |views|::view_bytes_equal(bytes, span, "builtin:policy:Wrapping") || |views|::view_bytes_equal(
+                            bytes,
+                            span,
+                            "builtin:policy:Saturating"
+                        ) || |views|::view_bytes_equal(bytes, span, "builtin:policy:Trapping") {
+                        true -> policies(bytes, ids, rows, left - 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine admits(
+    rows: @|catalog|::QualificationRows,
+    set: u64,
+    ty: |places|::ScalarTypeWire
+) -> bool {
+    set == 0 || (ty.tag == |places|::SCALAR_INTEGER && (ty.sub_tag == 1 || ty.sub_tag == 2) && matches(rows, set, ty, rows.set_count))
+
+    machine matches(
+        rows: @|catalog|::QualificationRows,
+        set: u64,
+        ty: |places|::ScalarTypeWire,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 || left > rows.sets.length -> false,
+            rows.sets[left - 1].id == set -> carrier(rows, rows.sets[left - 1].domain, ty, rows.domain_count),
+            _ -> matches(rows, set, ty, left - 1)
+        }
+    }
+
+    machine carrier(
+        rows: @|catalog|::QualificationRows,
+        domain: u64,
+        ty: |places|::ScalarTypeWire,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 || left > rows.domains.length -> false,
+            rows.domains[left - 1].id != domain -> carrier(rows, domain, ty, left - 1),
+            _ -> {
+                let required: |places|::ScalarTypeWire = rows.domains[left - 1].carrier;
+                required.tag == ty.tag && required.sub_tag == ty.sub_tag && required.width_bits == ty.width_bits
+            }
+        }
+    }
+}
+
+machine changes(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    owner: u64,
+    bindings: @mutable Bindings,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        reader.offset == bytes.length -> true,
+        left == 0 -> false,
+        _ -> {
+            let row: |catalog|::Coercion = |catalog|::read_coercion(reader, bytes);
+            transition {
+                row.status != 0 -> false,
+                row.owner > owner -> true,
+                row.owner < owner -> changes(bytes, reader, owner, bindings, left - 1),
+                bindings.total >= bindings.changes.length -> false,
+                _ -> {
+                    bindings.changes[bindings.total] = row;
+                    bindings.total = bindings.total + 1;
+                    changes(bytes, reader, owner, bindings, left - 1)
+                }
+            }
+        }
+    }
+}
+
+public machine complete(
+    bindings: @Bindings
+) -> bool {
+    consumed(bindings, bindings.total)
+    machine consumed(
+        bindings: @Bindings,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            left > bindings.changes.length || bindings.changes[left - 1].owner != 0 -> false,
+            _ -> consumed(bindings, left - 1)
+        }
+    }
+}
+
+// The caller already checked the carrier and visibility at this edge.
+// Only Jump admits a change. Passing zero for other transfers requires
+// identical memberships.
+public machine transfer(
+    changes: @mutable [|catalog|::Coercion],
+    edge: u64,
+    ordinal: u64,
+    source: u64,
+    destination: u64,
+    before: u64,
+    after: u64
+) -> bool {
+    transition {
+        before == after -> true,
+        edge == 0 || source == destination || (before != 0 && after != 0) -> false,
+        _ -> consume(changes, edge, ordinal, source, destination, changes.length)
+    }
+
+    machine consume(
+        changes: @mutable [|catalog|::Coercion],
+        edge: u64,
+        ordinal: u64,
+        source: u64,
+        destination: u64,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 || left > changes.length -> false,
+            _ -> {
+                let row: |catalog|::Coercion = changes[left - 1];
+                transition {
+                    row.edge != edge || (row.ordinal as u64) != ordinal -> consume(changes, edge, ordinal, source, destination, left - 1),
+                    row.source != source || row.destination != destination || row.owner == 0 -> false,
+                    _ -> {
+                        // Wire owner IDs are nonzero. Retire this exact row once.
+                        changes[left - 1].owner = 0;
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_fields(
+    rows: @|catalog|::QualificationRows,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> true,
+        left > rows.fields.length -> false,
+        !admits(rows, rows.fields[left - 1].set, rows.fields[left - 1].carrier) -> false,
+        _ -> valid_fields(rows, left - 1)
+    }
+}

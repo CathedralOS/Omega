@@ -36,7 +36,39 @@ public data SectionCountResult [copy] {
     next: u64;
 }
 
+// The wire reader accepts arbitrary domain theories. Retain a bounded
+// projection of plain integer domains and singleton sets for native use.
+// Keys are wire IDs, never ordinal positions in either table.
+public data IntegerDomain [copy] {
+    id: u64;
+    identity: u32;
+    carrier: |places|::ScalarTypeWire;
+}
+
+public data Singleton [copy] {
+    id: u64;
+    domain: u64;
+}
+
+public data QualifiedField [copy] {
+    id: u64;
+    set: u64;
+    carrier: |places|::ScalarTypeWire;
+}
+
+public data QualificationRows [copy] {
+    fields: [QualifiedField; 64];
+    field_count: u64;
+    domains: [IntegerDomain; 32];
+    domain_count: u64;
+    sets: [Singleton; 32];
+    set_count: u64;
+    coercions_start: u64;
+    coercions_end: u64;
+}
+
 public data ScalarQualificationsResult [copy] {
+    rows: QualificationRows;
     status: u8;
     domain_count: u64;
     return_count: u64;
@@ -74,6 +106,7 @@ public data CallableAssociations [copy] {
 }
 
 public data ProofScopeResult [copy] {
+    start: u64;
     status: u8;
     declaration_count: u64;
     callable_header_count: u64;
@@ -98,6 +131,8 @@ public data ScalarApplicationsResult [copy] {
 }
 
 public data PreludeAndProofScopeResult [copy] {
+    rows: QualificationRows;
+    proof_scope_start: u64;
     status: u8;
     next: u64;
     theorem_parameter_count: u64;
@@ -194,6 +229,7 @@ machine failed_scalar_qualifications(
 ) -> ScalarQualificationsResult {
     ScalarQualificationsResult {
         status: status,
+        rows: QualificationRows { .. },
         domain_count: 0u64,
         return_count: 0u64,
         set_count: 0u64,
@@ -237,6 +273,7 @@ machine failed_proof_scope(
 ) -> ProofScopeResult {
     ProofScopeResult {
         status: status,
+        start: original_offset,
         declaration_count: 0u64,
         callable_header_count: 0u64,
         callable_association_count: 0u64,
@@ -271,6 +308,8 @@ machine failed_prelude_and_proof_scope(
 ) -> PreludeAndProofScopeResult {
     PreludeAndProofScopeResult {
         status: status,
+        rows: QualificationRows { .. },
+        proof_scope_start: original_offset,
         next: original_offset,
         theorem_parameter_count: 0u64,
         theorem_application_count: 0u64,
@@ -468,17 +507,40 @@ machine read_optional_package(
     }
 }
 
+data IdSequence [copy] {
+    status: u8;
+    count: u64;
+    first: u64;
+}
+
 machine read_ids_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     require_nonempty: bool,
     require_increasing: bool
 ) -> u8 {
+    read_sequence(reader, bytes, require_nonempty, require_increasing).status
+}
+
+machine read_sequence(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    require_nonempty: bool,
+    require_increasing: bool
+) -> IdSequence {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
     transition {
-        count.status != |codec|::CODEC_OK -> count.status,
-        require_nonempty && count.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
-        _ -> read_loop(reader, bytes, require_increasing, count.value, false, 0u64)
+        count.status != |codec|::CODEC_OK -> IdSequence { status: count.status, .. },
+        count.value == 0 && require_nonempty -> IdSequence { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, .. },
+        count.value == 0 -> IdSequence { status: |codec|::CODEC_OK, .. },
+        _ -> {
+            let first: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let status: u8 = match first.status == |codec|::CODEC_OK {
+                true -> read_loop(reader, bytes, require_increasing, count.value - 1, first.value),
+                false -> first.status
+            };
+            IdSequence { status: status, count: count.value, first: first.value }
+        }
     }
 
     machine read_loop(
@@ -486,7 +548,6 @@ machine read_ids_stream(
         bytes: @[u8],
         require_increasing: bool,
         remaining_ids: u64,
-        has_previous: bool,
         previous_id: u64
     ) -> u8
         terminates by remaining_ids
@@ -497,8 +558,8 @@ machine read_ids_stream(
                 let current_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 transition {
                     current_id.status != |codec|::CODEC_OK -> current_id.status,
-                    require_increasing && has_previous && current_id.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> read_loop(reader, bytes, require_increasing, remaining_ids - 1u64, true, current_id.value)
+                    require_increasing && current_id.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    _ -> read_loop(reader, bytes, require_increasing, remaining_ids - 1u64, current_id.value)
                 }
             }
         }
@@ -2323,15 +2384,57 @@ machine decode_domain_access_policy(
     }
 }
 
+public data Coercion [copy] {
+    status: u8;
+    owner: u64;
+    edge: u64;
+    ordinal: u32;
+    source: u64;
+    destination: u64;
+}
+
+public machine read_coercion(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> Coercion {
+    let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    let edge_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
+    };
+    let arg_ordinal: |wire|::ReadU32Result = match edge_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, bytes),
+        false -> |wire|::ReadU32Result { status: edge_id.status, value: 0u32 }
+    };
+    let source_id: |wire|::ReadU64Result = match arg_ordinal.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: arg_ordinal.status, value: 0u64 }
+    };
+    let destination_id: |wire|::ReadU64Result = match source_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: source_id.status, value: 0u64 }
+    };
+
+    Coercion {
+        status: destination_id.status,
+        owner: machine_id.value,
+        edge: edge_id.value,
+        ordinal: arg_ordinal.value,
+        source: source_id.value,
+        destination: destination_id.value
+    }
+}
+
 public machine decode_scalar_qualifications(
     bytes: @[u8],
     offset: u64,
     identity_count: u64
 ) -> ScalarQualificationsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+    mutable rows: QualificationRows;
     let domain_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     let domains_status: u8 = match domain_count.status == |codec|::CODEC_OK {
-        true -> read_domains(@mutable reader, bytes, identity_count, domain_count.value, false, 0u64),
+        true -> read_domains(@mutable rows, @mutable reader, bytes, identity_count, domain_count.value, false, 0u64),
         false -> domain_count.status
     };
     let return_count: |wire|::ReadU64Result = match domains_status == |codec|::CODEC_OK {
@@ -2347,7 +2450,7 @@ public machine decode_scalar_qualifications(
         false -> |wire|::ReadU64Result { status: returns_status, value: 0u64 }
     };
     let sets_status: u8 = match set_count.status == |codec|::CODEC_OK {
-        true -> read_sets(@mutable reader, bytes, set_count.value, false, 0u64),
+        true -> read_sets(@mutable rows, @mutable reader, bytes, set_count.value, false, 0u64),
         false -> set_count.status
     };
     let field_count: |wire|::ReadU64Result = match sets_status == |codec|::CODEC_OK {
@@ -2355,7 +2458,7 @@ public machine decode_scalar_qualifications(
         false -> |wire|::ReadU64Result { status: sets_status, value: 0u64 }
     };
     let fields_status: u8 = match field_count.status == |codec|::CODEC_OK {
-        true -> read_qualified_rows(@mutable reader, bytes, field_count.value, false, 0u64),
+        true -> read_qualified_rows(@mutable rows, true, @mutable reader, bytes, field_count.value, false, 0u64),
         false -> field_count.status
     };
     let primitive_count: |wire|::ReadU64Result = match fields_status == |codec|::CODEC_OK {
@@ -2363,17 +2466,19 @@ public machine decode_scalar_qualifications(
         false -> |wire|::ReadU64Result { status: fields_status, value: 0u64 }
     };
     let primitives_status: u8 = match primitive_count.status == |codec|::CODEC_OK {
-        true -> read_qualified_rows(@mutable reader, bytes, primitive_count.value, false, 0u64),
+        true -> read_qualified_rows(@mutable rows, false, @mutable reader, bytes, primitive_count.value, false, 0u64),
         false -> primitive_count.status
     };
     let coercion_count: |wire|::ReadU64Result = match primitives_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: primitives_status, value: 0u64 }
     };
+    rows.coercions_start = reader.offset;
     let coercions_status: u8 = match coercion_count.status == |codec|::CODEC_OK {
         true -> read_coercions(@mutable reader, bytes, coercion_count.value, false, 0u64, 0u64, 0u32),
         false -> coercion_count.status
     };
+    rows.coercions_end = reader.offset;
     let float_range_count: |wire|::ReadU64Result = match coercions_status == |codec|::CODEC_OK {
         true -> |wire|::read_bounded_count(@mutable reader, bytes, 1u64),
         false -> |wire|::ReadU64Result { status: coercions_status, value: 0u64 }
@@ -2395,6 +2500,7 @@ public machine decode_scalar_qualifications(
         false ->
             ScalarQualificationsResult {
                 status: |codec|::CODEC_OK,
+                rows: rows,
                 domain_count: domain_count.value,
                 return_count: return_count.value,
                 set_count: set_count.value,
@@ -2468,6 +2574,7 @@ public machine decode_scalar_qualifications(
     }
 
     machine read_domains(
+        rows: @mutable QualificationRows,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         identity_count: u64,
@@ -2490,19 +2597,21 @@ public machine decode_scalar_qualifications(
                             true -> |wire|::read_bool(reader, bytes),
                             false -> |wire|::ReadBoolResult { status: semantic_domain_id.status, value: false }
                         };
-                        let memberships_status: u8 = match {
-                            has_memberships.status != |codec|::CODEC_OK -> has_memberships.status,
-                            has_memberships.value -> read_ids_stream(reader, bytes, false, false),
-                            _ -> |codec|::CODEC_OK
+                        let memberships: IdSequence = match has_memberships.status == |codec|::CODEC_OK && has_memberships.value {
+                            true -> read_sequence(reader, bytes, false, false),
+                            false -> IdSequence { status: has_memberships.status, .. }
                         };
+                        let memberships_status: u8 = memberships.status;
+                        let unrestricted: bool = has_memberships.value && memberships.count == 0;
                         let domain_ident: |wire|::ReadU32Result = match memberships_status == |codec|::CODEC_OK {
                             true -> read_checked_identity_index(reader, bytes, identity_count, false),
                             false -> |wire|::ReadU32Result { status: memberships_status, value: 0u32 }
                         };
-                        let carrier_status: u8 = match domain_ident.status == |codec|::CODEC_OK {
-                            true -> |places|::decode_scalar_type_wire(reader, bytes).status,
-                            false -> domain_ident.status
+                        let carrier: |places|::ReadScalarTypeResult = match domain_ident.status == |codec|::CODEC_OK {
+                            true -> |places|::decode_scalar_type_wire(reader, bytes),
+                            false -> |places|::ReadScalarTypeResult { status: domain_ident.status, .. }
                         };
+                        let carrier_status: u8 = carrier.status;
                         let has_predicate: |wire|::ReadBoolResult = match carrier_status == |codec|::CODEC_OK {
                             true -> |wire|::read_bool(reader, bytes),
                             false -> |wire|::ReadBoolResult { status: carrier_status, value: false }
@@ -2533,13 +2642,26 @@ public machine decode_scalar_qualifications(
                             },
                             _ -> |codec|::CODEC_OK
                         };
+                        let policy_start: u64 = reader.offset;
                         let policy_status: u8 = match routes_status == |codec|::CODEC_OK {
                             true -> decode_domain_access_policy(reader, bytes, identity_count),
                             false -> routes_status
                         };
+                        match policy_status == |codec|::CODEC_OK && unrestricted && !has_predicate.value && !has_routes.value && policy_start < bytes.length
+                                && bytes[policy_start] == 0 && carrier.value.tag == |places|::SCALAR_INTEGER && rows.domain_count < rows.domains.length {
+                            true -> {
+                                rows.domains[rows.domain_count] = IntegerDomain {
+                                    id: domain_id.value,
+                                    identity: domain_ident.value,
+                                    carrier: carrier.value
+                                };
+                                rows.domain_count = rows.domain_count + 1;
+                            },
+                            false -> {}
+                        };
                         match policy_status != |codec|::CODEC_OK {
                             true -> policy_status,
-                            false -> read_domains(reader, bytes, identity_count, remaining_domains - 1u64, true, domain_id.value)
+                            false -> read_domains(rows, reader, bytes, identity_count, remaining_domains - 1u64, true, domain_id.value)
                         }
                     }
                 }
@@ -2657,6 +2779,7 @@ public machine decode_scalar_qualifications(
     }
 
     machine read_sets(
+        rows: @mutable QualificationRows,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_sets: u64,
@@ -2674,10 +2797,18 @@ public machine decode_scalar_qualifications(
                     set_id.value == 0u64 -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                     has_previous && set_id.value <= previous_set_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
-                        let domains_status: u8 = read_ids_stream(reader, bytes, true, true);
+                        let domains: IdSequence = read_sequence(reader, bytes, true, true);
+                        let domains_status: u8 = domains.status;
+                        match domains_status == |codec|::CODEC_OK && domains.count == 1 && rows.set_count < rows.sets.length {
+                            true -> {
+                                rows.sets[rows.set_count] = Singleton { id: set_id.value, domain: domains.first };
+                                rows.set_count = rows.set_count + 1;
+                            },
+                            false -> {}
+                        };
                         match domains_status != |codec|::CODEC_OK {
                             true -> domains_status,
-                            false -> read_sets(reader, bytes, remaining_sets - 1u64, true, set_id.value)
+                            false -> read_sets(rows, reader, bytes, remaining_sets - 1u64, true, set_id.value)
                         }
                     }
                 }
@@ -2686,6 +2817,8 @@ public machine decode_scalar_qualifications(
     }
 
     machine read_qualified_rows(
+        rows: @mutable QualificationRows,
+        field: bool,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_rows: u64,
@@ -2702,14 +2835,22 @@ public machine decode_scalar_qualifications(
                     key_id.status != |codec|::CODEC_OK -> key_id.status,
                     has_previous && key_id.value <= previous_key_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
-                        let scalar_status: u8 = |places|::decode_scalar_type_wire(reader, bytes).status;
+                        let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+                        let scalar_status: u8 = ty.status;
                         let qual_set: |wire|::ReadU64Result = match scalar_status == |codec|::CODEC_OK {
                             true -> |wire|::read_u64(reader, bytes),
                             false -> |wire|::ReadU64Result { status: scalar_status, value: 0u64 }
                         };
+                        match field && qual_set.status == |codec|::CODEC_OK && qual_set.value != 0 && rows.field_count < rows.fields.length {
+                            true -> {
+                                rows.fields[rows.field_count] = QualifiedField { id: key_id.value, carrier: ty.value, set: qual_set.value };
+                                rows.field_count = rows.field_count + 1;
+                            },
+                            false -> {}
+                        };
                         match qual_set.status != |codec|::CODEC_OK {
                             true -> qual_set.status,
-                            false -> read_qualified_rows(reader, bytes, remaining_rows - 1u64, true, key_id.value)
+                            false -> read_qualified_rows(rows, field, reader, bytes, remaining_rows - 1u64, true, key_id.value)
                         }
                     }
                 }
@@ -2731,28 +2872,12 @@ public machine decode_scalar_qualifications(
         match remaining_coercions == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                let edge_id: |wire|::ReadU64Result = match machine_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
-                };
-                let arg_ordinal: |wire|::ReadU32Result = match edge_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_u32(reader, bytes),
-                    false -> |wire|::ReadU32Result { status: edge_id.status, value: 0u32 }
-                };
-                let source_id: |wire|::ReadU64Result = match arg_ordinal.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: arg_ordinal.status, value: 0u64 }
-                };
-                let destination_id: |wire|::ReadU64Result = match source_id.status == |codec|::CODEC_OK {
-                    true -> |wire|::read_id(reader, bytes),
-                    false -> |wire|::ReadU64Result { status: source_id.status, value: 0u64 }
-                };
+                let row: Coercion = read_coercion(reader, bytes);
                 transition {
-                    destination_id.status != |codec|::CODEC_OK -> destination_id.status,
-                    has_previous && !triple_u64_strictly_after(prev_machine, prev_edge, prev_ordinal as u64, machine_id.value, edge_id.value, arg_ordinal.value as u64) ->
+                    row.status != |codec|::CODEC_OK -> row.status,
+                    has_previous && !triple_u64_strictly_after(prev_machine, prev_edge, prev_ordinal as u64, row.owner, row.edge, row.ordinal as u64) ->
                         |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
-                    _ -> read_coercions(reader, bytes, remaining_coercions - 1u64, true, machine_id.value, edge_id.value, arg_ordinal.value)
+                    _ -> read_coercions(reader, bytes, remaining_coercions - 1u64, true, row.owner, row.edge, row.ordinal)
                 }
             }
         }
@@ -3331,6 +3456,7 @@ public machine decode_proof_scope(
         false ->
             ProofScopeResult {
                 status: |codec|::CODEC_OK,
+                start: offset,
                 declaration_count: decl_count.value,
                 callable_header_count: header_count.value,
                 callable_association_count: callable_count.value,
@@ -4549,6 +4675,8 @@ public machine decode_prelude_and_proof_scope(
         false ->
             PreludeAndProofScopeResult {
                 status: |codec|::CODEC_OK,
+                rows: qualifications.rows,
+                proof_scope_start: applications.proof_scope.start,
                 next: applications.next,
                 theorem_parameter_count: theorem_params.count,
                 theorem_application_count: theorem_apps.count,

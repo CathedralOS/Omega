@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
 use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as record_types;
@@ -238,6 +239,7 @@ machine close_scalar(
         selected && (root == 0 || !matches_entry(module.entry, root)) -> InspectionStatus::UnsupportedShape,
         module.sections.pub_evidence_start > artifact.length || module.sections.pub_evidence_len > artifact.length - module.sections.pub_evidence_start ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !native_admission && module.counts.scalar_domain_count != 0 -> InspectionStatus::UnsupportedShape,
         record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
         installed > bindings.length -> InspectionStatus::UnsupportedShape,
         installed != 0 && !|selected_providers|::install(bytes, target, identities, @module.counts, @scratch.tables, @mutable bindings[..installed]) ->
@@ -260,7 +262,7 @@ machine close_scalar(
                 module.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: module.identity.program_fingerprint },
                 !|report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) ->
                     InspectionStatus::UnsupportedShape,
-                !bodies(bytes, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, @scratch.tables.qualifications, native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -283,6 +285,7 @@ machine matches_entry(
 
 machine bodies(
     bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
     native_admission: bool,
     section: @[u8],
     keys: @[|prefix|::IdentitySlot],
@@ -321,6 +324,7 @@ machine bodies(
                 _ -> {
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
+                        qualifications,
                         native_admission,
                         storage,
                         machine_row.decl,
@@ -364,6 +368,7 @@ machine bodies(
                             };
                             bodies(
                                 bytes,
+                                qualifications,
                                 native_admission,
                                 section,
                                 keys,
@@ -463,6 +468,7 @@ machine bind_operation_seals(
 
 machine checked_body(
     bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
     native_admission: bool,
     storage: @[|record_types|::StructuralRow],
     decl: |scope|::ScalarDeclarationLayout,
@@ -479,6 +485,7 @@ machine checked_body(
     mutable types: [u32; 1024];
     mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_records(
         bytes,
+        qualifications,
         identities,
         start,
         decl.machine,
@@ -601,7 +608,7 @@ machine linked_heads(
                                 callee.body.layout.parameters.span.count != 0 || callee.body.requirements.count != 0 -> false,
                                 first > params.length || (caller.body.crash_mask & callee.body.crash_mask) != callee.body.crash_mask -> false,
                                 caller.body.record_result.storage != callee.body.record_result.storage -> false,
-                                !|scalar|::same_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
+                                !|scalar|::same_qualified_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
                                     false,
                                 _ -> linked_heads(graph, reach, summary, params, owner, remaining - 1)

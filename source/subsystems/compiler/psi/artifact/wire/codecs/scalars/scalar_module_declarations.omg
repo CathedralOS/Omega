@@ -54,16 +54,6 @@ machine locate(
     }
 }
 
-machine prelude(
-    bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
-) -> bool {
-    // Proof, identity formation, scalar qualification and quotient catalogs.
-    empty_lists(bytes, pos, 5) && empty_lists(bytes, pos, 2) && empty_lists(bytes, pos, 8) && empty_lists(bytes, pos, 3)
-        // Folded-constant target and dependencies, scalar applications and their conditions.
-        && byte_is(bytes, pos, 0) && empty_lists(bytes, pos, 1) && empty_lists(bytes, pos, 4)
-}
-
 machine checked_row(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -581,7 +571,7 @@ machine admissible_tables(
         && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0
         && c.calling_policy_request_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
         && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count <= c.structural_type_count;
-    (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
+    supported_prelude(c, selected) && (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
         && (c.concrete_reach_count == 0 || (selected && installed && c.service_parent_count == 0)) && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0
         && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
         && c.calling_signature_count == 0 && (installed || (c.provider_selection_count == 0 && c.provider_candidate_count == 0)) && c.provider_export_count == 0
@@ -592,6 +582,20 @@ machine admissible_tables(
         && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0
         && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0
         && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
+}
+
+// The selected native reader checks integer policy memberships against
+// each value and jump. Other readers cannot consume qualified declarations.
+machine supported_prelude(
+    c: @|catalog|::ModuleSectionCounts,
+    policies: bool
+) -> bool {
+    c.theorem_parameter_count == 0 && c.theorem_application_count == 0 && c.theorem_citation_count == 0 && c.indexed_theorem_count == 0 && c.mathematical_carrier_count == 0
+        && c.identity_formation_count == 0 && c.scalar_float_entry_range_count == 0 && c.scalar_integer_entry_range_count == 0 && c.quotient_representation_count == 0
+        && c.quotient_operation_count == 0 && c.quotient_adaptation_count == 0 && !c.folded_constant_has_target && c.folded_constant_dependency_count == 0
+        && c.scalar_application_count == 0 && c.scalar_range_condition_count == 0 && c.scalar_predicate_condition_count == 0 && c.scalar_completion_condition_count == 0
+        && ((policies && c.scalar_domain_count != 0 && c.scalar_qualification_set_count != 0) || (c.scalar_domain_count == 0 && c.scalar_qualification_set_count == 0
+        && c.scalar_coercion_count == 0 && c.scalar_field_qualification_count == 0 && c.scalar_primitive_qualification_count == 0 && c.scalar_return_count == 0))
 }
 
 // Boundary declarations are sorted by ID. Optional envelopes are indexed
@@ -675,10 +679,13 @@ public machine bind_program_graph(
 ) -> bool {
     let count: u64 = counts.machine_count;
     mutable all: Selection;
-    mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
+    mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     transition {
         bodies.length != 0 && bodies.length != counts.boundary_machine_count -> false,
-        !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph.rows.length -> false,
+        counts.scalar_primitive_qualification_count != 0 || counts.scalar_field_qualification_count != tables.qualifications.field_count || counts.scalar_domain_count != tables.qualifications.domain_count || counts.scalar_qualification_set_count != tables.qualifications.set_count ->
+            false,
+        first_table > p.offset || p.offset >= tables.proof_scope_end || tables.proof_scope_end > bytes.length -> false,
         counts.boundary_machine_count > tables.boundary_machines.length || counts.boundary_envelope_count > tables.boundary_envelopes.length -> false,
         !boundary_declarations(@tables.boundary_machines[..counts.boundary_machine_count], @tables.boundary_envelopes[..counts.boundary_envelope_count], identities.length) ->
             false,
@@ -863,6 +870,8 @@ public machine select_closure(
 
 // Stop at the structural type count. A decoded graph identifies the owners
 // of obligations, but does not establish that any obligation was discharged.
+// The catalog owns the variable-length prelude. Enter at its checked
+// proof scope and bound the input at the end of that section.
 public machine decode_declaration_graph(
     bytes: @[u8],
     p: @mutable |cursor|::Cursor,
@@ -881,7 +890,7 @@ public machine decode_declaration_graph(
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
     transition {
-        p.offset > bytes.length || !prelude(bytes, p) -> false,
+        p.offset >= bytes.length -> false,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
             let total: u64 = count.value as u64;
