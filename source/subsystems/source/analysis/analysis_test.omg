@@ -335,7 +335,7 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                 @mutable dec_sparse_fields[..]
             );
             require_true(dec_out.status == |wire|::WIRE_OK && dec_out.report.finding_count == 3u32);
-            require_true(|model|::text_slices_equal(@dec_pool[..], dec_out.report.target, @pool[..], report.target));
+            require_true(|entrypoints|::text_slices_equal(@dec_pool[..], dec_out.report.target, @pool[..], report.target));
             require_true(|model|::findings_equal(
                 @dec_pool[..],
                 @dec_pad_fields[..],
@@ -420,7 +420,7 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                 @mutable dec_sparse_fields[..]
             );
             require_true(g_dec.status == |wire|::WIRE_OK);
-            require_true(|model|::text_slice_equals_bytes(@dec_pool[..], g_dec.report.target, "t"));
+            require_true(|entrypoints|::text_slice_equals_bytes(@dec_pool[..], g_dec.report.target, "t"));
             require_true(g_dec.report.config.min_padding == 8u32 && g_dec.report.config.min_padding_percent == 25u32);
             let g_enc: |wire_encode|::EncodeOutcome = |wire_encode|::encode_report(
                 g_dec.report,
@@ -1211,13 +1211,13 @@ public machine test_layout_ordering_constraints_and_standalone_padding()
     require_true(res.status == |analysis|::ANALYZE_OK && res.report.finding_count == 1u32);
     require_true(res.timings.layout.calls == 1u64 && res.timings.padding.calls == 1u64 && res.timings.report.calls == 1u64);
     let f0: |model|::Finding = findings_out[0u64];
-    require_true(|model|::text_slice_equals_bytes(@pool[..], f0.subject, "Frame"));
+    require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], f0.subject, "Frame"));
     require_true(!f0.has_location);
     require_true(f0.padding.size == 48u32 && f0.padding.alternative == 32u32 && f0.padding.storage == 27u32);
     require_true(f0.padding.interior == 14u32 && f0.padding.trailing == 7u32);
     require_true(pad_orders_out[0u64] == 0u32 && pad_orders_out[1u64] == 2u32 && pad_orders_out[2u64] == 4u32 && pad_orders_out[3u64] == 1u32
         && pad_orders_out[4u64] == 3u32 && pad_orders_out[5u64] == 5u32);
-    require_true(|model|::text_slice_equals_bytes(@pool[..], pad_fields_out[2u64].name, "member2"));
+    require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], pad_fields_out[2u64].name, "member2"));
     require_true(pad_fields_out[2u64].offset == 16u32);
 
     // Fixed/authored storage suppresses padding findings.
@@ -1800,7 +1800,7 @@ public machine test_access_induction_and_sparse_findings()
             );
             require_true(sp_out.finding_count == 1u32 && sp_out.sparse_fields_used == 1u32);
             require_true(findings_out[0u64].rule == |model|::RULE_SPARSE && findings_out[0u64].sparse.element_size == 80u32 && findings_out[0u64].sparse.accessed_bytes == 8u32);
-            require_true(|model|::text_slice_equals_bytes(@pool[..], sparse_fields_out[0u64], "width"));
+            require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], sparse_fields_out[0u64], "width"));
         }
     }
 }
@@ -2157,7 +2157,7 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     require_true(af.allocation.kind == |model|::ALLOCATION_ACTIVATION && af.allocation.lifetime == |model|::LIFETIME_CALL);
     require_true(af.allocation.has_requested && af.allocation.requested == 16u64 && af.allocation.has_bound && af.allocation.bound == 1024u64);
     require_true(af.allocation.has_max_visits && af.allocation.max_visits == 13u64);
-    require_true(af.allocation.has_via && |model|::text_slice_equals_bytes(@pool[..], af.allocation.via, "helper (operation 42)"));
+    require_true(af.allocation.has_via && |entrypoints|::text_slice_equals_bytes(@pool[..], af.allocation.via, "helper (operation 42)"));
 }
 
 // Mirrors `analysis.rs::duplicate` and `timings.rs` behavior.
@@ -2319,6 +2319,24 @@ public machine test_wired_source_analysis_entrypoints()
 
     let t: |timings|::Timings = |entrypoints|::timings_default();
     require_true(t.layout.elapsed_nanos == 0u64 && t.report.calls == 0u64);
+
+    let empty_ts: |model|::TextSlice = |entrypoints|::empty_text_slice();
+    require_true(empty_ts.offset == 0u32 && empty_ts.length == 0u32);
+    let pool: [u8; 6] = [97u8, 98u8, 99u8, 97u8, 98u8, 100u8];
+    let s_abc: |model|::TextSlice = |model|::TextSlice { offset: 0u32, length: 3u32 };
+    let s_abd: |model|::TextSlice = |model|::TextSlice { offset: 3u32, length: 3u32 };
+    let s_oob: |model|::TextSlice = |model|::TextSlice { offset: 4u32, length: 3u32 };
+    require_true(|entrypoints|::text_slice_in_bounds(6u64, s_abc));
+    require_true(!|entrypoints|::text_slice_in_bounds(6u64, s_oob));
+    require_true(|entrypoints|::compare_text_slices(@pool[..], s_abc, @pool[..], s_abd) == -1i8);
+    require_true(|entrypoints|::compare_text_slices(@pool[..], s_abc, @pool[..], s_abc) == 0i8);
+    require_true(|entrypoints|::text_slices_equal(@pool[..], s_abc, @pool[..], s_abc));
+    require_true(!|entrypoints|::text_slices_equal(@pool[..], s_abc, @pool[..], s_abd));
+    require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], s_abc, "abc"));
+    require_true(!|entrypoints|::text_slice_equals_bytes(@pool[..], s_abc, "abd"));
+    require_true(|entrypoints|::text_slice_starts_with(@pool[..], s_abd, "ab"));
+    require_true(!|entrypoints|::text_slice_starts_with(@pool[..], s_abd, "ac"));
+    require_true(|entrypoints|::buffer_scratch_bytes(16u64, 24u64) == 384u64);
 }
 
 machine fill_rev_induction_ops_loop(

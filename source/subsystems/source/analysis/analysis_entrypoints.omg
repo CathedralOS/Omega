@@ -28,3 +28,56 @@ public machine timings_default(
 ) -> |timings|::Timings {
     |timings|::timings_default()
 }
+
+public machine empty_text_slice(
+) -> |model|::TextSlice {
+    |model|::empty_text_slice()
+}
+
+public machine text_slice_in_bounds(
+    pool_length: u64,
+    slice: |model|::TextSlice
+) -> bool {
+    |model|::text_slice_in_bounds(pool_length, slice)
+}
+
+public machine compare_text_slices(
+    left_pool: @[u8],
+    left: |model|::TextSlice,
+    right_pool: @[u8],
+    right: |model|::TextSlice
+) -> i8 {
+    |model|::compare_text_slices(left_pool, left, right_pool, right)
+}
+
+public machine text_slices_equal(
+    left_pool: @[u8],
+    left: |model|::TextSlice,
+    right_pool: @[u8],
+    right: |model|::TextSlice
+) -> bool {
+    |model|::text_slices_equal(left_pool, left, right_pool, right)
+}
+
+public machine text_slice_equals_bytes(
+    pool: @[u8],
+    slice: |model|::TextSlice,
+    literal_bytes: @[u8]
+) -> bool {
+    |model|::text_slice_equals_bytes(pool, slice, literal_bytes)
+}
+
+public machine text_slice_starts_with(
+    pool: @[u8],
+    slice: |model|::TextSlice,
+    prefix: @[u8]
+) -> bool {
+    |model|::text_slice_starts_with(pool, slice, prefix)
+}
+
+public machine buffer_scratch_bytes(
+    element_capacity: u64,
+    element_size_bytes: u64
+) -> u64 {
+    |timings|::buffer_scratch_bytes(element_capacity, element_size_bytes)
+}
