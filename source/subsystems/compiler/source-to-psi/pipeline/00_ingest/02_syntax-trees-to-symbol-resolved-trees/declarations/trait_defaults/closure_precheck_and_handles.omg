@@ -46,6 +46,7 @@ machine push_matching_parents_step(
     edge_idx: u64,
     edge_end: u64,
     stack: @mutable [u64],
+    visited: @mutable [bool],
     sp: u64
 ) -> u64
     requires edge_idx <= edge_end && edge_end <= edges.length && sp <= stack.length
@@ -56,12 +57,13 @@ machine push_matching_parents_step(
         true -> sp,
         false -> {
             let edge: |td|::ParentEdge = edges[edge_idx];
-            let next_sp: u64 = match edge.parent_trait_idx < nodes.length {
+            let next_sp: u64 = match edge.parent_trait_idx < nodes.length && edge.parent_trait_idx < visited.length {
                 false -> sp,
                 true -> {
                     let target: TraitDefaultMeta = nodes[edge.parent_trait_idx];
-                    match edge.supplied_arg_count == target.param_count && sp < stack.length {
+                    match edge.supplied_arg_count == target.param_count && !visited[edge.parent_trait_idx] && sp < stack.length {
                         true -> {
+                            visited[edge.parent_trait_idx] = true;
                             stack[sp] = edge.parent_trait_idx;
                             sp + 1u64
                         },
@@ -69,7 +71,7 @@ machine push_matching_parents_step(
                     }
                 }
             };
-            push_matching_parents_step(nodes, edges, edge_idx + 1u64, edge_end, stack, next_sp)
+            push_matching_parents_step(nodes, edges, edge_idx + 1u64, edge_end, stack, visited, next_sp)
         }
     }
 }
@@ -90,38 +92,34 @@ machine closure_has_defaults_dfs_step(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let node_idx: u64 = stack[top_idx];
-            match node_idx < nodes.length && node_idx < visited.length {
+            match node_idx < nodes.length {
                 false -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_idx, budget - 1u64),
-                true ->
-                    match visited[node_idx] {
-                        true -> closure_has_defaults_dfs_step(nodes, edges, stack, visited, top_idx, budget - 1u64),
+                true -> {
+                    let node: TraitDefaultMeta = nodes[node_idx];
+                    match node.has_own_default {
+                        true -> true,
                         false -> {
-                            visited[node_idx] = true;
-                            let node: TraitDefaultMeta = nodes[node_idx];
-                            match node.has_own_default {
-                                true -> true,
-                                false -> {
-                                    let next_sp: u64 = match node.parent_start <= edges.length {
+                            let next_sp: u64 = match node.parent_start <= edges.length {
+                                false -> top_idx,
+                                true ->
+                                    match node.parent_count <= edges.length - node.parent_start {
                                         false -> top_idx,
                                         true ->
-                                            match node.parent_count <= edges.length - node.parent_start {
-                                                false -> top_idx,
-                                                true ->
-                                                    push_matching_parents_step(
-                                                        nodes,
-                                                        edges,
-                                                        node.parent_start,
-                                                        node.parent_start + node.parent_count,
-                                                        stack,
-                                                        top_idx
-                                                    )
-                                            }
-                                    };
-                                    closure_has_defaults_dfs_step(nodes, edges, stack, visited, next_sp, budget - 1u64)
-                                }
-                            }
+                                            push_matching_parents_step(
+                                                nodes,
+                                                edges,
+                                                node.parent_start,
+                                                node.parent_start + node.parent_count,
+                                                stack,
+                                                visited,
+                                                top_idx
+                                            )
+                                    }
+                            };
+                            closure_has_defaults_dfs_step(nodes, edges, stack, visited, next_sp, budget - 1u64)
                         }
                     }
+                }
             }
         }
     }
@@ -130,6 +128,7 @@ machine closure_has_defaults_dfs_step(
 /*
     Cycle-safe zero-allocation precheck over a trait's inheritance closure
     returning whether any reachable trait declares a default machine body.
+    Uses O(1) push-time visited deduplication so each trait enters `stack` at most once.
 */
 public machine trait_closure_has_defaults(
     nodes: @[TraitDefaultMeta],
@@ -139,17 +138,14 @@ public machine trait_closure_has_defaults(
     visited: @mutable [bool]
 ) -> bool {
     _ = clear_visited_step(visited, 0u64);
-    match root_idx < nodes.length && stack.length > 0u64 {
+    match root_idx < nodes.length && root_idx < visited.length && stack.length > 0u64 {
         false -> false,
         true -> {
+            visited[root_idx] = true;
             stack[0u64] = root_idx;
             let budget: u64 = match nodes.length <= 1000000u64 {
                 false -> 1000000u64,
-                true ->
-                    match edges.length <= 1000000u64 {
-                        false -> 1000000u64,
-                        true -> nodes.length + edges.length + 1u64
-                    }
+                true -> nodes.length
             };
             closure_has_defaults_dfs_step(nodes, edges, stack, visited, 1u64, budget)
         }

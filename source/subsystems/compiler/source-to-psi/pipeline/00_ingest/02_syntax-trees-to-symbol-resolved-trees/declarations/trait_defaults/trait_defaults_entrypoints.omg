@@ -29,3 +29,26 @@ public machine needs_implementation_param_filter(
 ) -> bool {
     |td|::needs_implementation_param_filter(roles)
 }
+
+public machine trait_closure_has_defaults(
+    nodes: @[|cph|::TraitDefaultMeta],
+    edges: @[|td|::ParentEdge],
+    root_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool]
+) -> bool {
+    |cph|::trait_closure_has_defaults(nodes, edges, root_idx, stack, visited)
+}
+
+public machine collect_requirement_closure_checked(
+    traits: @[|td|::TraitNode],
+    edges: @[|td|::ParentEdge],
+    root_idx: u64,
+    stack: @mutable [u64],
+    visited: @mutable [bool],
+    seen: @mutable [|td|::RequirementKey]
+) -> |td|::ClosureCollectResult
+    ensures result.count <= seen.length
+{
+    |td|::collect_requirement_closure_checked(traits, edges, root_idx, stack, visited, seen)
+}
