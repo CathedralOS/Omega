@@ -1,13 +1,13 @@
 use {function_identity}/function_identity.omg as fi;
 use {wire}/hashes/digest_encoder.omg as de;
-use dominance.omg as dom;
-use proof_and_graph.omg as pg;
-use graph_queries.omg as gq;
-use seed_construction.omg as sc;
-use identity_and_unoptimized.omg as iu;
-use proposition_identity.omg as pi;
-use operation_and_unit_identity.omg as oui;
-use optimization_unit_entrypoints.omg as ou_ep;
+use graph/dominance.omg as dom;
+use graph/proof_and_graph.omg as pg;
+use graph/graph_queries.omg as gq;
+use graph/seed_construction.omg as sc;
+use identity/identity_and_unoptimized.omg as iu;
+use identity/proposition_identity.omg as pi;
+use identity/operation_and_unit_identity.omg as oui;
+use optimization_unit.omg as ou_ep;
 
 public data OuTestBufs {
     sets: |dom|::DominatorSets;

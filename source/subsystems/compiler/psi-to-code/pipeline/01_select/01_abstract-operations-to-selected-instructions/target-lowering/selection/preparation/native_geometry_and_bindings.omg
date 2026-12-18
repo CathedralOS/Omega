@@ -1,4 +1,4 @@
-use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 // Native geometry closed-module ownership, obligation fact lookup, runtime
 // index resolution, callable binding/invocation sealing, boundary call-origin
 // verification, installed-interrupt authorization, and normalized foreign

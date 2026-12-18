@@ -3,7 +3,7 @@
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
 
-use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;

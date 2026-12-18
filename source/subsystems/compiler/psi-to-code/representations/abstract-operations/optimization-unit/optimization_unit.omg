@@ -1,16 +1,21 @@
-// Canonical entrypoint facade for `abstract_operations_optimization_unit`,
-// wiring all 7 direct modules (`dominance`, `graph_queries`,
-// `identity_and_unoptimized`, `operation_and_unit_identity`,
-// `proof_and_graph`, `proposition_identity`, and `seed_construction`).
+// Canonical entry point for `native_optimization_unit`.
+//
+// Directory map:
+// - `optimization_unit.omg` -- package entry point wiring graph and identity modules
+// - `graph/`                -- CFG dominance (`dominance.omg`), graph queries (`graph_queries.omg`),
+//                              proof/graph structures (`proof_and_graph.omg`), and seed construction (`seed_construction.omg`)
+// - `identity/`             -- unoptimized identity (`identity_and_unoptimized.omg`),
+//                              operation/unit identity (`operation_and_unit_identity.omg`),
+//                              and proposition identity (`proposition_identity.omg`)
 
 use {wire}/hashes/digest_encoder.omg as de;
-use dominance.omg as ou_dom;
-use graph_queries.omg as ou_gq;
-use identity_and_unoptimized.omg as ou_iu;
-use operation_and_unit_identity.omg as ou_oui;
-use proof_and_graph.omg as ou_pg;
-use proposition_identity.omg as ou_pi;
-use seed_construction.omg as ou_sc;
+use graph/dominance.omg as ou_dom;
+use graph/graph_queries.omg as ou_gq;
+use graph/proof_and_graph.omg as ou_pg;
+use graph/seed_construction.omg as ou_sc;
+use identity/identity_and_unoptimized.omg as ou_iu;
+use identity/operation_and_unit_identity.omg as ou_oui;
+use identity/proposition_identity.omg as ou_pi;
 
 public machine ou_dom_contains(
     sets: @|ou_dom|::DominatorSets,

@@ -1,6 +1,6 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
