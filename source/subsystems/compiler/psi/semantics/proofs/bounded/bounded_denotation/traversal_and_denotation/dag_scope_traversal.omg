@@ -58,6 +58,9 @@ machine is_verified_in(
     }
 }
 
+public const MAX_TRAVERSAL_EXPANSIONS: u64 = 1073741824u64;
+public const MAX_WORK_STACK_LEN: u64 = 1073741824u64;
+
 machine run_traversal(
     nodes: @[ProofDagNode],
     ambient_count: u64,
@@ -75,8 +78,8 @@ machine run_traversal(
     hits: u64,
     rem_expansions: u64
 ) -> TraversalResult
-    requires work_len <= 256u64 && rem_expansions <= 256u64
-    terminates by 257u64 * rem_expansions + work_len
+    requires work_len <= MAX_WORK_STACK_LEN && rem_expansions <= MAX_TRAVERSAL_EXPANSIONS
+    terminates by 4u64 * rem_expansions + work_len
 {
     match work_len == 0u64 {
         true -> TraversalResult {
@@ -177,8 +180,7 @@ machine run_traversal(
                                                                 true -> {
                                                                     local_flags[local_len - 1u64] = true;
                                                                 },
-                                                                false -> {
-                                                                }
+                                                                false -> {}
                                                             };
                                                             let next_hits: u64 = match hits <= 4294967295u64 {
                                                                 true -> hits + 1u64,
@@ -205,7 +207,7 @@ machine run_traversal(
                                                         false ->
                                                             match rem_expansions == 0u64 || local_len >= local_flags.length || work_node.length < 4u64
                                                                     || top > work_node.length - 4u64 || work_kind.length < 4u64 || top > work_kind.length - 4u64
-                                                                    || top > 252u64 {
+                                                                    || top > MAX_WORK_STACK_LEN - 4u64 {
                                                                 true ->
                                                                     TraversalResult {
                                                                         ok: false,
@@ -244,33 +246,23 @@ machine run_traversal(
                                                                         }
                                                                     };
                                                                     let next_rem: u64 = rem_expansions - 1u64;
-                                                                    match pushed_len <= 256u64 && 257u64 * next_rem + pushed_len < 257u64 * rem_expansions + work_len {
-                                                                        false ->
-                                                                            TraversalResult {
-                                                                                ok: false,
-                                                                                nodes_checked: checked,
-                                                                                cache_hits: hits,
-                                                                                used_leaf_fast_path: false
-                                                                            },
-                                                                        true ->
-                                                                            run_traversal(
-                                                                                nodes,
-                                                                                ambient_count,
-                                                                                visited_scope,
-                                                                                visited_flag,
-                                                                                work_node,
-                                                                                work_kind,
-                                                                                pushed_len,
-                                                                                scope_stack,
-                                                                                scope_len,
-                                                                                next_scope,
-                                                                                local_flags,
-                                                                                local_len + 1u64,
-                                                                                checked,
-                                                                                hits,
-                                                                                next_rem
-                                                                            )
-                                                                    }
+                                                                    run_traversal(
+                                                                        nodes,
+                                                                        ambient_count,
+                                                                        visited_scope,
+                                                                        visited_flag,
+                                                                        work_node,
+                                                                        work_kind,
+                                                                        pushed_len,
+                                                                        scope_stack,
+                                                                        scope_len,
+                                                                        next_scope,
+                                                                        local_flags,
+                                                                        local_len + 1u64,
+                                                                        checked,
+                                                                        hits,
+                                                                        next_rem
+                                                                    )
                                                                 }
                                                             }
                                                     }
@@ -331,7 +323,7 @@ machine run_traversal(
     }
 }
 
-public machine check_proof_dag(
+public machine check_proof_dag_with_budget(
     nodes: @[ProofDagNode],
     root: u64,
     ambient_count: u64,
@@ -340,9 +332,10 @@ public machine check_proof_dag(
     work_node: @mutable [u64],
     work_kind: @mutable [u8],
     scope_stack: @mutable [u64],
-    local_flags: @mutable [bool]
+    local_flags: @mutable [bool],
+    max_expansions: u64
 ) -> TraversalResult {
-    match root >= nodes.length {
+    match root >= nodes.length || max_expansions > MAX_TRAVERSAL_EXPANSIONS {
         true -> TraversalResult {
                 ok: false,
                 nodes_checked: 0u64,
@@ -386,11 +379,33 @@ public machine check_proof_dag(
                                 1u64,
                                 0u64,
                                 0u64,
-                                256u64
+                                max_expansions
                             )
                         }
                     }
             }
         }
     }
+}
+
+public machine check_proof_dag(
+    nodes: @[ProofDagNode],
+    root: u64,
+    ambient_count: u64,
+    visited_scope: @mutable [u64],
+    visited_flag: @mutable [bool],
+    work_node: @mutable [u64],
+    work_kind: @mutable [u8],
+    scope_stack: @mutable [u64],
+    local_flags: @mutable [bool]
+) -> TraversalResult {
+    let budget: u64 = match nodes.length <= 64u64 {
+        true -> 256u64,
+        false ->
+            match nodes.length <= 268435456u64 {
+                true -> nodes.length * 4u64,
+                false -> MAX_TRAVERSAL_EXPANSIONS
+            }
+    };
+    check_proof_dag_with_budget(nodes, root, ambient_count, visited_scope, visited_flag, work_node, work_kind, scope_stack, local_flags, budget)
 }
