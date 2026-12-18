@@ -754,3 +754,46 @@ public machine test_call_route_data_layout_query_twins(
     require_true(!|ste|::symt_call_route_is_data_layout_query(|side|::CallRoute { kind: |side|::CALL_ORDINARY, operation: |side|::DATA_LAYOUT_SIZE_OF }));
     require_true(!|ste|::symt_call_route_is_data_layout_query(|side|::CallRoute { kind: |side|::CALL_PRODUCT, operation: |side|::DATA_LAYOUT_ALIGN_OF }));
 }
+
+public machine test_installed_contract_keeps_each_declaring_revision(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable symbols);
+    let scope: u32 = |side|::insert_symbol_raw(@mutable symbols, |side|::KIND_MODULE, |side|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let entry: u32 = |side|::intern_name(@mutable symbols.names, "targets/linux_x86_64/entry.omg");
+    let helper: u32 = |side|::intern_name(@mutable symbols.names, "entry_shapes.omg");
+    mutable revision: [u8; 32];
+    revision[0] = 7;
+    let root: |side|::ModuleFile = |side|::ModuleFile {
+        scope: |side|::ROOT_SYMBOL,
+        filename: entry,
+        owner: |side|::FileOwner::Toolchain { revision: revision }
+    };
+    require_true(|side|::retain_file(@mutable symbols, root));
+    revision[0] = 11;
+    mutable other: |side|::ModuleFile = |side|::ModuleFile {
+        scope: scope,
+        filename: entry,
+        owner: |side|::FileOwner::Toolchain { revision: revision }
+    };
+    require_true(!|side|::retain_file(@mutable symbols, other));
+    other.filename = helper;
+    require_true(|side|::retain_file(@mutable symbols, other));
+    require_true(!|side|::retain_file(@mutable symbols, root));
+    let page: |side|::ModuleFile = |side|::declaration_file(@symbols, scope);
+    require_true(page.filename == helper);
+    match page.owner {
+        |side|::FileOwner::Toolchain { revision as digest } -> require_true(digest[0] == 11),
+        _ -> require_true(false)
+    };
+    match |side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).owner {
+        |side|::FileOwner::Toolchain { revision as digest } -> require_true(digest[0] == 7),
+        _ -> require_true(false)
+    };
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::declaration_file(@symbols, |side|::ROOT_SYMBOL).filename == 0);
+}

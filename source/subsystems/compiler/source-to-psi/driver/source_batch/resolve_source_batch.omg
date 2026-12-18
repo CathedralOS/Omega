@@ -1613,7 +1613,19 @@ machine resolve_imports(
                 let slot: u64 = (id as u64) -| 1;
                 transition {
                     id == 0 || slot >= seen.length -> ModuleResult::Capacity,
-                    !local -> retain_import(resolved, |rside|::ModuleFile { scope: owner, filename: id, package: file.package_identity }, index),
+                    !local && resolved.imported_file_count >= resolved.imported_files.length -> ModuleResult::Capacity,
+                    !local ->
+                        match |rside|::retain_file(
+                                resolved,
+                                |rside|::ModuleFile {
+                                    scope: owner,
+                                    filename: id,
+                                    owner: |rside|::FileOwner::Package { key: file.package_identity }
+                                }
+                            ) {
+                            true -> ModuleResult::Complete,
+                            false -> ModuleResult::InvalidPage { index: index }
+                        },
                     seen[slot] -> ModuleResult::InvalidPage { index: index },
                     _ -> {
                         seen[slot] = true;
@@ -1621,38 +1633,6 @@ machine resolve_imports(
                         ModuleResult::Complete
                     }
                 }
-            }
-        }
-    }
-
-    machine retain_import(
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        file: |rside|::ModuleFile,
-        index: u64
-    ) -> ModuleResult {
-        let count: u64 = resolved.imported_file_count;
-        transition {
-            count >= resolved.imported_files.length -> ModuleResult::Capacity,
-            duplicate_file(@resolved.imported_files[..count], file, 0) -> ModuleResult::InvalidPage { index: index },
-            _ -> {
-                resolved.imported_files[count] = file;
-                resolved.imported_file_count = count + 1;
-                ModuleResult::Complete
-            }
-        }
-
-        machine duplicate_file(
-            files: @[|rside|::ModuleFile],
-            file: |rside|::ModuleFile,
-            at: u64
-        ) -> bool
-            requires at <= files.length
-            terminates by files.length - at
-        {
-            transition {
-                at == files.length -> false,
-                files[at].filename == file.filename && |provenance|::package_key_eq(files[at].package, file.package) -> true,
-                _ -> duplicate_file(files, file, at + 1)
             }
         }
     }

@@ -190,16 +190,20 @@ public data Name [copy] {
     len: u64;
     full: bool;
     product_path: bool;
-    package: |provenance|::PackageKeyIdentity;
+    owner: |resolved_table|::FileOwner;
 }
 
 public machine declaration_key(
     path: Name,
     fallback: [u8; 32]
 ) -> [u8; 32] {
-    match |provenance|::package_key_is_valid(path.package) {
-        true -> path.package.digest,
-        false -> fallback
+    match path.owner {
+        |resolved_table|::FileOwner::Toolchain { revision } -> revision,
+        |resolved_table|::FileOwner::Package { key } ->
+            match |provenance|::package_key_is_valid(key) {
+                true -> key.digest,
+                false -> fallback
+            }
     }
 }
 
@@ -234,10 +238,21 @@ public machine push_declaration_path(
             },
             depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE && !named_conformance(resolved, symbol) -> Name { .. },
             _ -> {
-                let outer: Name = outer_name(resolved, symbol, resolved.symbol_parent[slot], input);
-                transition outer.len == 0 {
-                    true -> outer,
-                    false -> append(resolved, @path[..depth], outer, input)
+                let owner: u32 = resolved.symbol_parent[slot];
+                let file: |resolved_table|::ModuleFile = |resolved_table|::declaration_file(resolved, owner);
+                // Rust nominal_source uses the declaring file and leaf
+                // spelling for installed bodies. The callable ID separates
+                // equal leaf names in different lexical scopes.
+                transition {
+                    owner > resolved.symbol_count -> Name { .. },
+                    depth > 0 && depth <= path.length && file.owner in |resolved_table|::FileOwner::Toolchain -> outer_name(resolved, path[0], file, input),
+                    _ -> {
+                        let outer: Name = outer_name(resolved, symbol, file, input);
+                        transition outer.len == 0 {
+                            true -> outer,
+                            false -> append(resolved, @path[..depth], outer, input)
+                        }
+                    }
                 }
             }
         }
@@ -257,12 +272,10 @@ public machine push_declaration_path(
     machine outer_name(
         resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         symbol: u32,
-        owner: u32,
+        source: |resolved_table|::ModuleFile,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> Name {
-        let source: |resolved_table|::ModuleFile = |resolved_table|::declaration_file(resolved, owner);
         transition {
-            owner > resolved.symbol_count -> Name { .. },
             source.filename == 0 -> push_name(resolved, symbol, "root::", input),
             _ -> {
                 let file: Name = push_interned(resolved, source.filename, "", input);
@@ -272,11 +285,12 @@ public machine push_declaration_path(
                         let tail: Name = push_name(resolved, symbol, "::", input);
                         transition tail.len == 0 {
                             true -> tail,
-                            false -> Name {
+                            false ->
+                                Name {
                                     start: file.start,
                                     len: input.name_len -| file.start,
-                                    product_path: true,
-                                    package: source.package,
+                                    product_path: source.owner in |resolved_table|::FileOwner::Package,
+                                    owner: source.owner,
                                     ..
                                 }
                         }
@@ -299,7 +313,7 @@ public machine push_declaration_path(
                     start: outer.start,
                     len: input.name_len -| outer.start,
                     product_path: outer.product_path,
-                    package: outer.package,
+                    owner: outer.owner,
                     ..
                 },
             false -> {

@@ -215,7 +215,7 @@ public machine project_installed_entry(
                             @mutable surface.types,
                             workspace,
                             helpers
-                        ))) {
+                        ) || !|identity|::retain_source(@mutable workspace.symbols, helpers.binding.module_scope, input, shapes).ok)) {
                         true -> {
                             |plans|::clear_shapes(helpers);
                             |identity|::clear(names);

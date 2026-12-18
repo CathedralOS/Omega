@@ -497,6 +497,8 @@ public data PublishedMachineSpec [copy] {
     // changing the declaration or its contract digest.
     derived_termination: bool;
     declared_must_crash: bool;
+    // For members of an installed policy the wire carries no package
+    // key. The declaration owner is the consumed toolchain file revision.
     package_key: [u8; 32];
     promises: ScalarPromises;
     id: u64;
@@ -5962,6 +5964,82 @@ machine intern_declaration(
     }
 }
 
+// Match PlannedDeclaration for a retained side-table body. Its
+// nominal machine and state identify the installed unit. Its callable
+// uses the final machine ordinal, including the preceding Product.
+machine intern_helper(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    index: u64,
+    path: @[u8]
+) -> bool
+    requires index < CANONICAL_MAX_MACHINES
+{
+    let leaf: u64 = leaf_start(path, path.length);
+    mutable bytes: [u8; 8192];
+    mutable entry: [u8; 8192];
+    mutable state: |identity|::Writer = |identity|::start();
+    |identity|::append(@mutable entry[..], @mutable state, path);
+    |identity|::append(@mutable entry[..], @mutable state, "::entry");
+    transition {
+        !state.ok || state.length > entry.length || leaf >= path.length -> false,
+        _ -> {
+            let revision: @[u8; 32] = @input.machines[index].package_key;
+            mutable name: |identity|::Writer = |identity|::start();
+            |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, path);
+            let machine_name: u32 = save(scratch, @bytes[..], name);
+            name = |identity|::start();
+            |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length]);
+            let entry_name: u32 = save(scratch, @bytes[..], name);
+            name = |identity|::start();
+            |identity|::append(@mutable bytes[..], @mutable name, "machine ");
+            let prefix: u64 = name.length;
+            |identity|::append(@mutable bytes[..], @mutable name, "side_table::");
+            |identity|::append(@mutable bytes[..], @mutable name, @path[leaf..]);
+            |identity|::append(@mutable bytes[..], @mutable name, "#");
+            |identity|::decimal(@mutable bytes[..], @mutable name, input.machines[index].id);
+            transition {
+                !name.ok || prefix >= name.length || name.length > bytes.length || machine_name == 0 || entry_name == 0 -> false,
+                !intern_formals(input, scratch, index) -> false,
+                _ -> {
+                    let declaration: u32 = intern_identity(scratch, @bytes[prefix..name.length]);
+                    let signature: u32 = intern_identity(scratch, @bytes[..name.length]);
+                    scratch.machine_id_idx[index] = machine_name;
+                    scratch.state_id_idx[index] = entry_name;
+                    scratch.semantic_decl_idx[index] = declaration;
+                    scratch.callable_id_idx[index] = signature;
+                    declaration != 0 && signature != 0
+                }
+            }
+        }
+    }
+
+    machine save(
+        scratch: @mutable CanonicalPublishScratch,
+        bytes: @[u8],
+        writer: |identity|::Writer
+    ) -> u32 {
+        match writer.ok && writer.length <= bytes.length {
+            true -> intern_identity(scratch, @bytes[..writer.length]),
+            false -> 0
+        }
+    }
+
+    machine leaf_start(
+        path: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= path.length
+        terminates by end
+    {
+        transition {
+            end == 0 -> 0,
+            path[end - 1] == 58 -> end,
+            _ -> leaf_start(path, end - 1)
+        }
+    }
+}
+
 machine intern_policy(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
@@ -7745,9 +7823,11 @@ machine build_identities(
                     _ -> {
                         let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                         let policy: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, input.interfaces.entry_count);
-                        let identified: bool = match policy < input.interfaces.entry_count {
-                            true -> intern_policy(input, scratch, machine_index, policy),
-                            false -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
+                        let identified: bool = match {
+                            policy < input.interfaces.entry_count -> intern_policy(input, scratch, machine_index, policy),
+                            |interfaces|::policy_member(@input.interfaces, spec.id, input.interfaces.entry_count) ->
+                                intern_helper(input, scratch, machine_index, name),
+                            _ -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
                         };
                         let res_idx: u32 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && res_type_slot < CANONICAL_MAX_STRUCTURAL_TYPES {
                             true -> scratch.structural_type_id_idx[res_type_slot],

@@ -158,8 +158,27 @@ public machine nominal(
     owner: @[u8; 32],
     path: @[u8]
 ) {
+    owned(output, writer, "package-owner", owner, path)
+}
+
+public machine toolchain_nominal(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    revision: @[u8; 32],
+    path: @[u8]
+) {
+    owned(output, writer, "toolchain-source-owner", revision, path)
+}
+
+machine owned(
+    output: @mutable [u8],
+    writer: @mutable Writer,
+    kind: @[u8],
+    owner: @[u8; 32],
+    path: @[u8]
+) {
     append(output, writer, "nominal(");
-    byte_atom(output, writer, "package-owner", @owner[..]);
+    byte_atom(output, writer, kind, @owner[..]);
     put(output, writer, 44);
     atom(output, writer, "path", path);
     put(output, writer, 41);

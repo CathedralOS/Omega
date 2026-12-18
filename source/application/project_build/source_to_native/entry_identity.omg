@@ -76,21 +76,13 @@ public machine retain(
     names: @mutable Names
 ) -> bool {
     clear(names);
-    let route: u64 = file.relative_source.offset;
-    let length: u64 = file.relative_source.length;
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
     transition {
-        !file.is_selected || !file.relative_path_matches_root || file.has_package_identity || file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT ->
-            false,
-        !calling_file.is_selected || !calling_file.relative_path_matches_root || calling_file.has_package_identity || calling_file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT ->
-            false,
-        calling_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || calling_file.resolution_stratum != |custody|::STRATUM_BASE -> false,
-        file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE || generation == 0 || path.length == 0 ->
-            false,
-        route > input.length || length > input.length - route || length > 1048576 || start > input.length || size > input.length - start -> false,
+        !selected(calling_file) || generation == 0 || path.length == 0 -> false,
+        start > input.length || size > input.length - start -> false,
         _ -> {
-            let owner: |provenance|::DigestResult = revision(@input[route..route + length], @input[start..start + size]);
+            let owner: |provenance|::DigestResult = retain_source(@mutable workspace.symbols, |symbols|::ROOT_SYMBOL, input, file);
             transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
                     @input[start..start + size],
                     file.source_id,
@@ -163,6 +155,48 @@ public machine retain(
                     clear(names);
                     false
                 }
+            }
+        }
+    }
+}
+
+machine selected(
+    file: |driver|::EntryContractSourceFile
+) -> bool {
+    file.is_selected && file.relative_path_matches_root && !file.has_package_identity && file.origin_kind == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT
+        && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && file.resolution_stratum == |custody|::STRATUM_BASE
+}
+
+// The helper page and the forwarding machine share a contract root.
+// Retain each revision with its own defining scope and relative path.
+public machine retain_source(
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile
+) -> |provenance|::DigestResult {
+    let route: u64 = file.relative_source.offset;
+    let length: u64 = file.relative_source.length;
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    let failed: |provenance|::DigestResult = |provenance|::DigestResult { .. };
+    transition {
+        !selected(file) || length == 0 || length > 1048576 -> failed,
+        route > input.length || length > input.length - route || start > input.length || size > input.length - start -> failed,
+        _ -> {
+            let path: @[u8] = @input[route..route + length];
+            let owner: |provenance|::DigestResult = revision(path, @input[start..start + size]);
+            let name: u32 = |symbols|::intern_name(@mutable table.names, path);
+            transition owner.ok && |symbols|::retain_file(
+                    table,
+                    |symbols|::ModuleFile {
+                        scope: scope,
+                        filename: name,
+                        owner: |symbols|::FileOwner::Toolchain { revision: owner.digest }
+                    }
+                ) {
+                true -> owner,
+                false -> failed
             }
         }
     }
@@ -246,11 +280,7 @@ machine exact_name(
     out: @mutable Text
 ) -> bool {
     mutable exact: |encoding|::Writer = |encoding|::start();
-    |encoding|::append(@mutable out.bytes[..], @mutable exact, "nominal(");
-    |encoding|::byte_atom(@mutable out.bytes[..], @mutable exact, "toolchain-source-owner", @owner[..]);
-    |encoding|::append(@mutable out.bytes[..], @mutable exact, ",");
-    |encoding|::atom(@mutable out.bytes[..], @mutable exact, "path", path);
-    |encoding|::append(@mutable out.bytes[..], @mutable exact, ")");
+    |encoding|::toolchain_nominal(@mutable out.bytes[..], @mutable exact, owner, path);
     out.length = exact.length;
     exact.ok
 }
