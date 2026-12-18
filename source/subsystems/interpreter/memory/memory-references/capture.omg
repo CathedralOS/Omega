@@ -299,14 +299,14 @@ public machine compare_qualification_rows(
     }
 }
 
-machine binary_search_qualification_loop(
-    projected: @[PathQualificationRow; 8],
+machine binary_search_qualification_slice_loop(
+    projected: @[PathQualificationRow],
     count: u64,
     lower_bound: u64,
     span: u64,
     target: @PathQualificationRow
 ) -> bool
-    requires count <= CAPTURE_MAX_QUALIFICATIONS
+    requires count <= projected.length
     requires lower_bound <= count
     requires span <= count - lower_bound
     terminates by span
@@ -325,8 +325,8 @@ machine binary_search_qualification_loop(
                         true -> true,
                         false ->
                             match order == CMP_LESS {
-                                true -> binary_search_qualification_loop(projected, count, middle_index + 1u64, span_minus_one - half, target),
-                                false -> binary_search_qualification_loop(projected, count, lower_bound, half, target)
+                                true -> binary_search_qualification_slice_loop(projected, count, middle_index + 1u64, span_minus_one - half, target),
+                                false -> binary_search_qualification_slice_loop(projected, count, lower_bound, half, target)
                             }
                     }
                 }
@@ -335,13 +335,13 @@ machine binary_search_qualification_loop(
     }
 }
 
-// Mirrors `contains_sorted_qualification` with boundary fast paths and interior binary search.
-public machine contains_sorted_qualification(
-    projected: @[PathQualificationRow; 8],
+// Mirrors `contains_sorted_qualification` with boundary fast paths and interior binary search over caller slices.
+public machine contains_sorted_qualification_slice(
+    projected: @[PathQualificationRow],
     count: u64,
     target: @PathQualificationRow
 ) -> bool
-    requires count <= CAPTURE_MAX_QUALIFICATIONS
+    requires count <= projected.length
 {
     transition (count == 0u64) {
         true -> false,
@@ -354,7 +354,7 @@ public machine contains_sorted_qualification(
                     let last_order: u8 = compare_qualification_rows(target, @projected[last_index]);
                     transition (last_order != CMP_LESS || last_index == 1u64) {
                         true -> last_order == CMP_EQUAL,
-                        false -> binary_search_qualification_loop(projected, count, 1u64, last_index - 1u64, target)
+                        false -> binary_search_qualification_slice_loop(projected, count, 1u64, last_index - 1u64, target)
                     }
                 }
             }
@@ -362,14 +362,24 @@ public machine contains_sorted_qualification(
     }
 }
 
-machine binary_search_domain_loop(
-    domains: @[StructuralDomainRecord; 8],
+public machine contains_sorted_qualification(
+    projected: @[PathQualificationRow; 8],
+    count: u64,
+    target: @PathQualificationRow
+) -> bool
+    requires count <= CAPTURE_MAX_QUALIFICATIONS
+{
+    contains_sorted_qualification_slice(@projected[..], count, target)
+}
+
+machine binary_search_domain_slice_loop(
+    domains: @[StructuralDomainRecord],
     count: u64,
     lower_bound: u64,
     span: u64,
     domain_identity: u64
 ) -> DomainLookupResult
-    requires count <= CAPTURE_MAX_DOMAINS
+    requires count <= domains.length
     requires lower_bound <= count
     requires span <= count - lower_bound
     terminates by span
@@ -388,8 +398,8 @@ machine binary_search_domain_loop(
                         true -> DomainLookupResult { found: true, index: middle_index, record: candidate },
                         false ->
                             match candidate.domain_id < domain_identity {
-                                true -> binary_search_domain_loop(domains, count, middle_index + 1u64, span_minus_one - half, domain_identity),
-                                false -> binary_search_domain_loop(domains, count, lower_bound, half, domain_identity)
+                                true -> binary_search_domain_slice_loop(domains, count, middle_index + 1u64, span_minus_one - half, domain_identity),
+                                false -> binary_search_domain_slice_loop(domains, count, lower_bound, half, domain_identity)
                             }
                     }
                 }
@@ -398,13 +408,13 @@ machine binary_search_domain_loop(
     }
 }
 
-// Mirrors `lookup_structural_domain`: first/last checks, dense index fast path, and binary search.
-public machine lookup_structural_domain(
-    domains: @[StructuralDomainRecord; 8],
+// Mirrors `lookup_structural_domain`: first/last checks, dense index fast path, and binary search over caller slices.
+public machine lookup_structural_domain_slice(
+    domains: @[StructuralDomainRecord],
     count: u64,
     domain_identity: u64
 ) -> DomainLookupResult
-    requires count <= CAPTURE_MAX_DOMAINS
+    requires count <= domains.length
 {
     transition (count == 0u64) {
         true -> DomainLookupResult { found: false, index: 0u64, record: empty_domain_record() },
@@ -437,10 +447,17 @@ public machine lookup_structural_domain(
                                                                     transition (dense_candidate.domain_id == domain_identity) {
                                                                         true -> DomainLookupResult { found: true, index: dense_index, record: dense_candidate },
                                                                         false ->
-                                                                            binary_search_domain_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
+                                                                            binary_search_domain_slice_loop(
+                                                                                domains,
+                                                                                count,
+                                                                                1u64,
+                                                                                last_index - 1u64,
+                                                                                domain_identity
+                                                                            )
                                                                     }
                                                                 },
-                                                                false -> binary_search_domain_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
+                                                                false ->
+                                                                    binary_search_domain_slice_loop(domains, count, 1u64, last_index - 1u64, domain_identity)
                                                             }
                                                         }
                                                     }
@@ -458,15 +475,25 @@ public machine lookup_structural_domain(
     }
 }
 
-// Mirrors the `observable` closure for shared borrow capture in `capture_reference`.
-public machine domain_is_observable_for_shared_borrow(
+public machine lookup_structural_domain(
     domains: @[StructuralDomainRecord; 8],
     count: u64,
     domain_identity: u64
-) -> bool
+) -> DomainLookupResult
     requires count <= CAPTURE_MAX_DOMAINS
 {
-    let lookup: DomainLookupResult = lookup_structural_domain(domains, count, domain_identity);
+    lookup_structural_domain_slice(@domains[..], count, domain_identity)
+}
+
+// Mirrors the `observable` closure for shared borrow capture in `capture_reference` over caller slices.
+public machine domain_is_observable_for_shared_borrow_slice(
+    domains: @[StructuralDomainRecord],
+    count: u64,
+    domain_identity: u64
+) -> bool
+    requires count <= domains.length
+{
+    let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, count, domain_identity);
     transition (!lookup.found) {
         true -> false,
         false -> {
@@ -484,6 +511,16 @@ public machine domain_is_observable_for_shared_borrow(
             }
         }
     }
+}
+
+public machine domain_is_observable_for_shared_borrow(
+    domains: @[StructuralDomainRecord; 8],
+    count: u64,
+    domain_identity: u64
+) -> bool
+    requires count <= CAPTURE_MAX_DOMAINS
+{
+    domain_is_observable_for_shared_borrow_slice(@domains[..], count, domain_identity)
 }
 
 // Mirrors `owns_unrestricted_carrier`.
@@ -510,12 +547,12 @@ public machine owns_unrestricted_carrier(
     }
 }
 
-machine path_prefix_before_referent_loop(
-    path: @[PathSegmentEntry; 4],
+machine path_prefix_before_referent_slice_loop(
+    path: @[PathSegmentEntry],
     path_length: u64,
     segment_index: u64
 ) -> u64
-    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS && segment_index <= path_length
+    requires path_length <= path.length && segment_index <= path_length
     ensures result <= path_length
     terminates by path_length - segment_index
 {
@@ -524,7 +561,7 @@ machine path_prefix_before_referent_loop(
         false -> {
             transition (path[segment_index].kind == PATH_SEGMENT_REFERENT) {
                 true -> segment_index,
-                false -> path_prefix_before_referent_loop(path, path_length, segment_index + 1u64)
+                false -> path_prefix_before_referent_slice_loop(path, path_length, segment_index + 1u64)
             }
         }
     }
@@ -553,8 +590,8 @@ machine raw_segment_at(
     }
 }
 
-machine prefix_starts_with_segments_loop(
-    path: @[PathSegmentEntry; 4],
+machine prefix_starts_with_segments_slice_loop(
+    path: @[PathSegmentEntry],
     prefix_length: u64,
     candidate_length: u64,
     segment_0: u64,
@@ -563,7 +600,7 @@ machine prefix_starts_with_segments_loop(
     segment_3: u64,
     segment_index: u64
 ) -> bool
-    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires prefix_length <= path.length
     requires candidate_length <= prefix_length
     requires segment_index <= candidate_length
     terminates by candidate_length - segment_index
@@ -575,37 +612,46 @@ machine prefix_starts_with_segments_loop(
             transition (path[segment_index].value != expected_value) {
                 true -> false,
                 false ->
-                    prefix_starts_with_segments_loop(path, prefix_length, candidate_length, segment_0, segment_1, segment_2, segment_3, segment_index + 1u64)
+                    prefix_starts_with_segments_slice_loop(
+                        path,
+                        prefix_length,
+                        candidate_length,
+                        segment_0,
+                        segment_1,
+                        segment_2,
+                        segment_3,
+                        segment_index + 1u64
+                    )
             }
         }
     }
 }
 
-machine frontier_covers_prefix_loop(
-    frontier: @[FrontierEntryRecord; 8],
+machine frontier_covers_prefix_slice_loop(
+    frontier: @[FrontierEntryRecord],
     frontier_count: u64,
     entry_index: u64,
     place_id: u64,
     structural_type: u64,
-    path: @[PathSegmentEntry; 4],
+    path: @[PathSegmentEntry],
     prefix_length: u64
 ) -> bool
-    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
+    requires frontier_count <= frontier.length
     requires entry_index <= frontier_count
-    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires prefix_length <= path.length
     terminates by frontier_count - entry_index
 {
     transition (entry_index == frontier_count) {
         true -> false,
         false -> {
             let entry: @FrontierEntryRecord = @frontier[entry_index];
-            let matches_place_and_len: bool = entry.place_id == place_id && entry.path_length <= prefix_length && (entry.path_length > 0u64 || entry.structural_type == structural_type);
-            transition (matches_place_and_len) {
+            let candidate_length: u64 = entry.path_length;
+            transition (entry.place_id == place_id && candidate_length <= prefix_length && (candidate_length > 0u64 || entry.structural_type == structural_type)) {
                 true -> {
-                    transition (prefix_starts_with_segments_loop(
+                    transition (prefix_starts_with_segments_slice_loop(
                             path,
                             prefix_length,
-                            entry.path_length,
+                            candidate_length,
                             entry.segment_0,
                             entry.segment_1,
                             entry.segment_2,
@@ -613,39 +659,39 @@ machine frontier_covers_prefix_loop(
                             0u64
                         )) {
                         true -> true,
-                        false -> frontier_covers_prefix_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
+                        false -> frontier_covers_prefix_slice_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
                     }
                 },
-                false -> frontier_covers_prefix_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
+                false -> frontier_covers_prefix_slice_loop(frontier, frontier_count, entry_index + 1u64, place_id, structural_type, path, prefix_length)
             }
         }
     }
 }
 
-machine claims_cover_prefix_loop(
-    claims: @[LiveClaimRecord; 8],
+machine claims_cover_prefix_slice_loop(
+    claims: @[LiveClaimRecord],
     claim_count: u64,
     claim_index: u64,
     place_id: u64,
-    path: @[PathSegmentEntry; 4],
+    path: @[PathSegmentEntry],
     prefix_length: u64
 ) -> bool
-    requires claim_count <= CAPTURE_MAX_CLAIMS
+    requires claim_count <= claims.length
     requires claim_index <= claim_count
-    requires prefix_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires prefix_length <= path.length
     terminates by claim_count - claim_index
 {
     transition (claim_index == claim_count) {
         true -> false,
         false -> {
             let claim: @LiveClaimRecord = @claims[claim_index];
-            let matches_claim: bool = claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && claim.path_length <= prefix_length;
-            transition (matches_claim) {
+            let candidate_length: u64 = claim.path_length;
+            transition (claim.has_place && claim.place_id == place_id && claim.multiplicity == MULTIPLICITY_LINEAR && candidate_length <= prefix_length) {
                 true -> {
-                    transition (prefix_starts_with_segments_loop(
+                    transition (prefix_starts_with_segments_slice_loop(
                             path,
                             prefix_length,
-                            claim.path_length,
+                            candidate_length,
                             claim.segment_0,
                             claim.segment_1,
                             claim.segment_2,
@@ -653,20 +699,20 @@ machine claims_cover_prefix_loop(
                             0u64
                         )) {
                         true -> true,
-                        false -> claims_cover_prefix_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
+                        false -> claims_cover_prefix_slice_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
                     }
                 },
-                false -> claims_cover_prefix_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
+                false -> claims_cover_prefix_slice_loop(claims, claim_count, claim_index + 1u64, place_id, path, prefix_length)
             }
         }
     }
 }
 
-// Mirrors `storage_carrier_access`.
-public machine storage_carrier_access(
+// Mirrors `storage_carrier_access` over caller slices.
+public machine storage_carrier_access_slice(
     place_id: u64,
     structural_type: u64,
-    path: @[PathSegmentEntry; 4],
+    path: @[PathSegmentEntry],
     path_length: u64,
     has_parameter: bool,
     parameter_structural_type: u64,
@@ -677,15 +723,15 @@ public machine storage_carrier_access(
     producer_result_place_matches: bool,
     producer_result_type: u64,
     producer_result_multiplicity: u8,
-    frontier: @[FrontierEntryRecord; 8],
+    frontier: @[FrontierEntryRecord],
     frontier_count: u64,
-    claims: @[LiveClaimRecord; 8],
+    claims: @[LiveClaimRecord],
     claim_count: u64,
     resident_storage_region_covered: bool
 ) -> CarrierAccessResult
-    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
-    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
-    requires claim_count <= CAPTURE_MAX_CLAIMS
+    requires path_length <= path.length
+    requires frontier_count <= frontier.length
+    requires claim_count <= claims.length
 {
     let borrowed: bool = has_parameter && parameter_access != |origin_backings|::ACCESS_OWNED;
     let valid_access: bool = parameter_access == |origin_backings|::ACCESS_SHARED_BORROW || parameter_access == |origin_backings|::ACCESS_MUTABLE_BORROW
@@ -716,8 +762,8 @@ public machine storage_carrier_access(
             let covered: bool = match unrestricted {
                 true -> true,
                 false -> {
-                    let prefix_length: u64 = path_prefix_before_referent_loop(path, path_length, 0u64);
-                    frontier_covers_prefix_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length) || claims_cover_prefix_loop(
+                    let prefix_length: u64 = path_prefix_before_referent_slice_loop(path, path_length, 0u64);
+                    frontier_covers_prefix_slice_loop(frontier, frontier_count, 0u64, place_id, structural_type, path, prefix_length) || claims_cover_prefix_slice_loop(
                         claims,
                         claim_count,
                         0u64,
@@ -733,6 +779,52 @@ public machine storage_carrier_access(
             }
         }
     }
+}
+
+public machine storage_carrier_access(
+    place_id: u64,
+    structural_type: u64,
+    path: @[PathSegmentEntry; 4],
+    path_length: u64,
+    has_parameter: bool,
+    parameter_structural_type: u64,
+    parameter_multiplicity: u8,
+    parameter_access: u8,
+    has_producing_operation: bool,
+    producer_declared_type: u64,
+    producer_result_place_matches: bool,
+    producer_result_type: u64,
+    producer_result_multiplicity: u8,
+    frontier: @[FrontierEntryRecord; 8],
+    frontier_count: u64,
+    claims: @[LiveClaimRecord; 8],
+    claim_count: u64,
+    resident_storage_region_covered: bool
+) -> CarrierAccessResult
+    requires path_length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires frontier_count <= CAPTURE_MAX_FRONTIER_ENTRIES
+    requires claim_count <= CAPTURE_MAX_CLAIMS
+{
+    storage_carrier_access_slice(
+        place_id,
+        structural_type,
+        @path[..],
+        path_length,
+        has_parameter,
+        parameter_structural_type,
+        parameter_multiplicity,
+        parameter_access,
+        has_producing_operation,
+        producer_declared_type,
+        producer_result_place_matches,
+        producer_result_type,
+        producer_result_multiplicity,
+        @frontier[..],
+        frontier_count,
+        @claims[..],
+        claim_count,
+        resident_storage_region_covered
+    )
 }
 
 // Mirrors `reference_carrier_access`.
@@ -1011,13 +1103,13 @@ public machine validate_aggregate_storage_view(
     }
 }
 
-machine path_prefix_matches(
-    left: @[PathSegmentEntry; 4],
-    right: @[PathSegmentEntry; 4],
+machine path_prefix_matches_slice(
+    left: @[PathSegmentEntry],
+    right: @[PathSegmentEntry],
     length: u64,
     position: u64
 ) -> bool
-    requires position <= length && length <= CAPTURE_MAX_PATH_SEGMENTS
+    requires position <= length && length <= left.length && length <= right.length
     terminates by length - position
 {
     transition (position == length) {
@@ -1025,10 +1117,32 @@ machine path_prefix_matches(
         false -> {
             let same: bool = left[position].kind == right[position].kind && left[position].value == right[position].value && left[position].range_end == right[position].range_end;
             transition (same) {
-                true -> path_prefix_matches(left, right, length, position + 1u64),
+                true -> path_prefix_matches_slice(left, right, length, position + 1u64),
                 false -> false
             }
         }
+    }
+}
+
+public machine resident_array_cell_matches_slice(
+    backing_identity: u64,
+    backing_path: @[PathSegmentEntry],
+    element_index: u64,
+    cell_identity: u64,
+    cell_path: @[PathSegmentEntry],
+    referent_identity: u64,
+    referent_path: @[PathSegmentEntry]
+) -> bool {
+    transition (backing_identity == cell_identity && cell_identity == referent_identity && backing_path.length < CAPTURE_U64_MAX && cell_path.length == backing_path.length + 1u64
+            && cell_path.length == referent_path.length) {
+        false -> false,
+        true ->
+            cell_path[backing_path.length].kind == PATH_SEGMENT_FIXED_INDEX && cell_path[backing_path.length].value == element_index && path_prefix_matches_slice(
+                backing_path,
+                cell_path,
+                backing_path.length,
+                0u64
+            ) && path_prefix_matches_slice(cell_path, referent_path, cell_path.length, 0u64)
     }
 }
 
@@ -1038,10 +1152,19 @@ public machine resident_array_cell_matches(
     cell: @ResidentPlace,
     referent: @ResidentPlace
 ) -> bool {
-    backing.opaque_identity == cell.opaque_identity && cell.opaque_identity == referent.opaque_identity && backing.path_length < CAPTURE_MAX_PATH_SEGMENTS
-        && cell.path_length == backing.path_length + 1u64 && cell.path_length == referent.path_length && cell.path[backing.path_length].kind == PATH_SEGMENT_FIXED_INDEX
-        && cell.path[backing.path_length].value == element_index && path_prefix_matches(@backing.path, @cell.path, backing.path_length, 0u64)
-        && path_prefix_matches(@cell.path, @referent.path, cell.path_length, 0u64)
+    transition (backing.path_length < CAPTURE_MAX_PATH_SEGMENTS && cell.path_length <= CAPTURE_MAX_PATH_SEGMENTS && referent.path_length <= CAPTURE_MAX_PATH_SEGMENTS) {
+        false -> false,
+        true ->
+            resident_array_cell_matches_slice(
+                backing.opaque_identity,
+                @backing.path[0u64..backing.path_length],
+                element_index,
+                cell.opaque_identity,
+                @cell.path[0u64..cell.path_length],
+                referent.opaque_identity,
+                @referent.path[0u64..referent.path_length]
+            )
+    }
 }
 
 // Mirrors `capture_resident_array_region` bounds and cell ownership checks.
@@ -1101,12 +1224,12 @@ public machine validate_resident_array_region(
     }
 }
 
-machine all_requested_start_with_referent_loop(
-    requested: @[PathQualificationRow; 8],
+machine all_requested_start_with_referent_slice_loop(
+    requested: @[PathQualificationRow],
     requested_count: u64,
     row_index: u64
 ) -> bool
-    requires requested_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= requested_count
+    requires requested_count <= requested.length && row_index <= requested_count
     terminates by requested_count - row_index
 {
     transition (row_index == requested_count) {
@@ -1114,56 +1237,56 @@ machine all_requested_start_with_referent_loop(
         false -> {
             transition (!requested[row_index].first_is_referent) {
                 true -> false,
-                false -> all_requested_start_with_referent_loop(requested, requested_count, row_index + 1u64)
+                false -> all_requested_start_with_referent_slice_loop(requested, requested_count, row_index + 1u64)
             }
         }
     }
 }
 
-machine all_required_in_observed_loop(
-    required_rows: @[PathQualificationRow; 8],
+machine all_required_in_observed_slice_loop(
+    required_rows: @[PathQualificationRow],
     required_count: u64,
     row_index: u64,
-    observed_rows: @[PathQualificationRow; 8],
+    observed_rows: @[PathQualificationRow],
     observed_count: u64
 ) -> bool
-    requires required_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= required_count
-    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
+    requires required_count <= required_rows.length && row_index <= required_count
+    requires observed_count <= observed_rows.length
     terminates by required_count - row_index
 {
     transition (row_index == required_count) {
         true -> true,
         false -> {
-            transition (!contains_sorted_qualification(observed_rows, observed_count, @required_rows[row_index])) {
+            transition (!contains_sorted_qualification_slice(observed_rows, observed_count, @required_rows[row_index])) {
                 true -> false,
-                false -> all_required_in_observed_loop(required_rows, required_count, row_index + 1u64, observed_rows, observed_count)
+                false -> all_required_in_observed_slice_loop(required_rows, required_count, row_index + 1u64, observed_rows, observed_count)
             }
         }
     }
 }
 
-machine extra_observed_are_pure_predicates_loop(
-    observed_rows: @[PathQualificationRow; 8],
-    observed_carrier_matches: @[bool; 8],
+machine extra_observed_are_pure_predicates_slice_loop(
+    observed_rows: @[PathQualificationRow],
+    observed_carrier_matches: @[bool],
     observed_count: u64,
     row_index: u64,
-    required_rows: @[PathQualificationRow; 8],
+    required_rows: @[PathQualificationRow],
     required_count: u64,
-    domains: @[StructuralDomainRecord; 8],
+    domains: @[StructuralDomainRecord],
     domain_count: u64
 ) -> bool
-    requires observed_count <= CAPTURE_MAX_QUALIFICATIONS && row_index <= observed_count
-    requires required_count <= CAPTURE_MAX_QUALIFICATIONS
-    requires domain_count <= CAPTURE_MAX_DOMAINS
+    requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length && row_index <= observed_count
+    requires required_count <= required_rows.length
+    requires domain_count <= domains.length
     terminates by observed_count - row_index
 {
     transition (row_index == observed_count) {
         true -> true,
         false -> {
             let candidate: @PathQualificationRow = @observed_rows[row_index];
-            transition (contains_sorted_qualification(required_rows, required_count, candidate)) {
+            transition (contains_sorted_qualification_slice(required_rows, required_count, candidate)) {
                 true ->
-                    extra_observed_are_pure_predicates_loop(
+                    extra_observed_are_pure_predicates_slice_loop(
                         observed_rows,
                         observed_carrier_matches,
                         observed_count,
@@ -1174,11 +1297,11 @@ machine extra_observed_are_pure_predicates_loop(
                         domain_count
                     ),
                 false -> {
-                    let lookup: DomainLookupResult = lookup_structural_domain(domains, domain_count, candidate.domain_id);
+                    let lookup: DomainLookupResult = lookup_structural_domain_slice(domains, domain_count, candidate.domain_id);
                     transition (!lookup.found || !lookup.record.is_pure_predicate || !observed_carrier_matches[row_index]) {
                         true -> false,
                         false ->
-                            extra_observed_are_pure_predicates_loop(
+                            extra_observed_are_pure_predicates_slice_loop(
                                 observed_rows,
                                 observed_carrier_matches,
                                 observed_count,
@@ -1195,7 +1318,59 @@ machine extra_observed_are_pure_predicates_loop(
     }
 }
 
-// Mirrors the final captured reference contract validation in `capture_reference`.
+// Mirrors the final captured reference contract validation in `capture_reference` over caller slices.
+public machine validate_captured_reference_contract_slice(
+    source_access: u8,
+    reference_access: u8,
+    requested_rows: @[PathQualificationRow],
+    requested_count: u64,
+    required_rows: @[PathQualificationRow],
+    required_count: u64,
+    observed_rows: @[PathQualificationRow],
+    observed_carrier_matches: @[bool],
+    observed_count: u64,
+    domains: @[StructuralDomainRecord],
+    domain_count: u64,
+    has_aggregate_view: bool,
+    field_compatible: bool,
+    source_compatible: bool
+) -> CaptureContractCheck
+    requires requested_count <= requested_rows.length
+    requires required_count <= required_rows.length
+    requires observed_count <= observed_rows.length && observed_count <= observed_carrier_matches.length
+    requires domain_count <= domains.length
+{
+    let base_ok: bool = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_slice_loop(
+        requested_rows,
+        requested_count,
+        0u64
+    ) && all_required_in_observed_slice_loop(required_rows, required_count, 0u64, observed_rows, observed_count) && (has_aggregate_view || field_compatible
+        || source_compatible);
+    transition (!base_ok) {
+        true -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION },
+        false -> {
+            transition (reference_access == |origin_backings|::ACCESS_SHARED_BORROW) {
+                true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
+                false -> {
+                    transition (extra_observed_are_pure_predicates_slice_loop(
+                            observed_rows,
+                            observed_carrier_matches,
+                            observed_count,
+                            0u64,
+                            required_rows,
+                            required_count,
+                            domains,
+                            domain_count
+                        )) {
+                        true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
+                        false -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine validate_captured_reference_contract(
     source_access: u8,
     reference_access: u8,
@@ -1217,35 +1392,22 @@ public machine validate_captured_reference_contract(
     requires observed_count <= CAPTURE_MAX_QUALIFICATIONS
     requires domain_count <= CAPTURE_MAX_DOMAINS
 {
-    let base_ok: bool = |origin_backings|::access_covers(source_access, reference_access) && all_requested_start_with_referent_loop(
-        requested_rows,
+    validate_captured_reference_contract_slice(
+        source_access,
+        reference_access,
+        @requested_rows[..],
         requested_count,
-        0u64
-    ) && all_required_in_observed_loop(required_rows, required_count, 0u64, observed_rows, observed_count) && (has_aggregate_view || field_compatible
-        || source_compatible);
-    transition (!base_ok) {
-        true -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION },
-        false -> {
-            transition (reference_access == |origin_backings|::ACCESS_SHARED_BORROW) {
-                true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
-                false -> {
-                    transition (extra_observed_are_pure_predicates_loop(
-                            observed_rows,
-                            observed_carrier_matches,
-                            observed_count,
-                            0u64,
-                            required_rows,
-                            required_count,
-                            domains,
-                            domain_count
-                        )) {
-                        true -> CaptureContractCheck { ok: true, error_code: CAPTURE_ERR_OK },
-                        false -> CaptureContractCheck { ok: false, error_code: CAPTURE_ERR_REFERENCE_FORMATION }
-                    }
-                }
-            }
-        }
-    }
+        @required_rows[..],
+        required_count,
+        @observed_rows[..],
+        @observed_carrier_matches[..],
+        observed_count,
+        @domains[..],
+        domain_count,
+        has_aggregate_view,
+        field_compatible,
+        source_compatible
+    )
 }
 
 // Mirrors `upgrade_mutability` contract checks.
