@@ -2014,6 +2014,20 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
             (self.prove_place_bound(source, state_index, before, arg_root, arg_offset,
                 bound.field, self.field_types[bound.field], 0, lit - strict, guard, truth) == 1) {
             true -> 1
+            _ -> try_reflexive_field(place, arg_root, arg_offset, allow_local, self.immutable_value_source(other))
+        }
+    }
+    machine try_reflexive_field(place: i32, arg_root: i32, arg_offset: i32, allow_local: i32, osrc: i32) {
+        transition self.value_kinds[osrc] {
+            OmegaCheckedValueKind::Place -> try_reflexive_place(place, arg_root, arg_offset, allow_local, osrc)
+            _ -> try_local_init(place, arg_root, allow_local)
+        }
+    }
+    machine try_reflexive_place(place: i32, arg_root: i32, arg_offset: i32, allow_local: i32, osrc: i32) {
+        transition (strict == 0) && (self.place_indirect[osrc] == 0) &&
+            (self.place_roots[osrc] == arg_root) && (self.place_offsets[osrc] == arg_offset) &&
+            (self.place_fields[osrc] == bound.field) {
+            true -> 1
             _ -> try_local_init(place, arg_root, allow_local)
         }
     }
@@ -2095,6 +2109,29 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
             (b.param_offset >= 0) && (b.param_offset <= 2147483647 - strict) &&
             (self.prove_bound(source, state_index, before, other, b.param_offset + strict, -1, guard, truth) == 1) {
             true -> 1
+            _ -> call_bound_param_field(callee, crow, offset, b)
+        }
+    }
+    machine call_bound_param_field(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.is_slice_len == 19) && (b.field == bound.field) && (b.guard_value == 0) &&
+            (b.outer_field >= 0) && (b.outer_field < crow.argument_count) && (b.param_offset >= 0) &&
+            (bound.offset == self.field_offsets[bound.field]) && (self.derived_order_depth < 4) {
+            true -> call_bound_param_field_arg(callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.outer_field])
+            _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine call_bound_param_field_arg(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        b: OmegaResultFieldBound, arg: i32) {
+        let next_bound: OmegaEntryBound = bound;
+        next_bound.offset = self.field_offsets[b.param_offset];
+        next_bound.field = b.param_offset;
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_record_field_scalar_order(source, state_index, before, arg,
+            next_bound, other, guard, truth, strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> call_scan(callee, crow, offset + 1)
         }
     }
@@ -2117,7 +2154,7 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
             (other_root < first_p + self.state_parameter_count(state_index)) &&
             (omega_unsigned_width(self.parameter_types[other_root]) > 0) {
             true -> self.prove_result_field_param_upper(source, state_index, before, argument,
-                bound.field, other_root, 0, strict, guard, truth, 8)
+                bound.field, other_root, 0, strict, guard, truth, 24)
             _ -> 0
         }
     }
@@ -2295,7 +2332,7 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         transition (target_slot >= first_p) && (target_slot < first_p + self.state_parameter_count(state_index)) &&
             (omega_slice_element(self.parameter_types[target_slot]) > 0) {
             true -> self.prove_result_field_param_upper(source, state_index, before, argument,
-                bound.field, target_slot, 1, strict, guard, truth, 8)
+                bound.field, target_slot, 1, strict, guard, truth, 24)
             _ -> 0
         }
     }

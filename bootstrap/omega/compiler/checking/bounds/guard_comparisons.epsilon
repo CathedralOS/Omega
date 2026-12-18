@@ -182,21 +182,34 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         transition (cond >= 0) && (self.value_states[cond] >= 0) &&
             (self.pure_value(cond) == 1) &&
             (self.stable_predicate(self.value_states[cond], cond) == 1) {
-            true -> match_bool_known_true(cond, body, fallback)
+            true -> match_bool_check_arms(cond, body, fallback)
             _ -> 0
         }
     }
-    machine match_bool_known_true(cond: i32, body: i32, fallback: i32) {
-        transition self.match_bool_cond_holds(cond, 1, use_active) {
-            1 -> self.predicate_implies_in_scope(goal, body, truth, body, truth, depth, use_active, stable_only)
-            _ -> match_bool_known_false(cond, body, fallback)
+    machine match_bool_check_arms(cond: i32, body: i32, fallback: i32) {
+        transition (scope < 0) && (depth == 0) {
+            true -> (self.predicate_implies_in_scope(goal, body, truth, -1, 0, 0, 0, stable_only) == 1) &&
+                (self.predicate_implies_in_scope(goal, fallback, truth, -1, 0, 0, 0, stable_only) == 1)
+            _ -> match_bool_body_first(cond, body, fallback,
+                self.predicate_implies_in_scope(goal, body, truth, body, truth, depth, use_active, stable_only))
         }
     }
-    machine match_bool_known_false(cond: i32, body: i32, fallback: i32) {
-        transition self.match_bool_cond_holds(cond, 0, use_active) {
-            1 -> self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only)
-            _ -> (self.predicate_implies_in_scope(goal, body, truth, body, truth, depth, use_active, stable_only) == 1) &&
-                (self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only) == 1)
+    machine match_bool_body_first(cond: i32, body: i32, fallback: i32, body_ok: i32) {
+        transition body_ok {
+            1 -> match_bool_both_or_true(cond, fallback)
+            _ -> match_bool_only_fallback(cond, fallback)
+        }
+    }
+    machine match_bool_both_or_true(cond: i32, fallback: i32) {
+        transition self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only) {
+            1 -> 1
+            _ -> self.match_bool_cond_holds(cond, 1, use_active)
+        }
+    }
+    machine match_bool_only_fallback(cond: i32, fallback: i32) {
+        transition self.predicate_implies_in_scope(goal, fallback, truth, fallback, truth, depth, use_active, stable_only) {
+            1 -> self.match_bool_cond_holds(cond, 0, use_active)
+            _ -> 0
         }
     }
     machine match_bool_pair(cond: i32, cond_truth: i32, branch: i32, branch_truth: i32) {
@@ -238,9 +251,14 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     }
     machine unfold(origin: i32) {
         transition (origin != expression) && (self.cell_types[98304 + origin] == 1) {
-            true -> self.predicate_implies_in_scope(
-                goal, origin, truth, origin, truth, depth, use_active, 1)
+            true -> unfold_scoped(origin)
             _ -> 0
+        }
+    }
+    machine unfold_scoped(origin: i32) {
+        transition scope < 0 {
+            true -> self.predicate_implies_in_scope(goal, origin, truth, -1, 0, depth, use_active, 1)
+            _ -> self.predicate_implies_in_scope(goal, origin, truth, origin, truth, depth, use_active, 1)
         }
     }
     machine signed() {
@@ -281,33 +299,55 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     }
     // Narrow the transitive scope to each disjunct so sibling branches cannot combine.
     machine both(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition (self.predicate_implies_in_scope(goal, row.left, value, row.left, value, depth, use_active, stable_only) == 1) &&
-            (self.predicate_implies_in_scope(goal, row.right, value, row.right, value, depth, use_active, stable_only) == 1) {
-            true -> 1
-            _ -> modus_tollens(row, value)
+        transition self.predicate_implies_in_scope(goal, row.left, value, row.left, value, depth, use_active, stable_only) {
+            1 -> both_right(row, value)
+            _ -> mt_when_left_missed(row, value)
         }
     }
-    machine modus_tollens(row: OmegaBinaryExpressionSyntax, value: i32) {
+    machine both_right(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition self.predicate_implies_in_scope(goal, row.right, value, row.right, value, depth, use_active, stable_only) {
+            1 -> 1
+            _ -> mt_left_held(row, value)
+        }
+    }
+    machine mt_left_held(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition use_active == 1 {
-            true -> mt_left(row, value)
+            true -> mt_left_held_check(row, value)
             _ -> 0
         }
     }
-    machine mt_left(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition self.active_scope_proves(row.left, 1 - value, stable_only) {
-            1 -> mt_right_goal(row, value)
-            _ -> mt_right(row, value)
-        }
-    }
-    machine mt_right_goal(row: OmegaBinaryExpressionSyntax, value: i32) {
-        transition self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) {
-            1 -> 1
-            _ -> mt_right(row, value)
-        }
-    }
-    machine mt_right(row: OmegaBinaryExpressionSyntax, value: i32) {
+    machine mt_left_held_check(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition self.active_scope_proves(row.right, 1 - value, stable_only) {
-            1 -> self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active, stable_only)
+            1 -> 1
+            _ -> mt_try_right_outer(row, value)
+        }
+    }
+    machine mt_when_left_missed(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition use_active == 1 {
+            true -> mt_try_right_first(row, value)
+            _ -> 0
+        }
+    }
+    machine mt_try_right_first(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
+            (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) {
+            true -> 1
+            _ -> mt_try_left_outer(row, value)
+        }
+    }
+    machine mt_try_right_outer(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition (depth > 0) && (scope >= 0) && (scope != row.right) &&
+            (self.predicate_implies_in_scope(goal, row.right, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
+            (self.active_scope_proves(row.left, 1 - value, stable_only) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+    machine mt_try_left_outer(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition (depth > 0) && (scope >= 0) && (scope != row.left) &&
+            (self.predicate_implies_in_scope(goal, row.left, value, scope, scope_truth, depth, use_active, stable_only) == 1) &&
+            (self.active_scope_proves(row.right, 1 - value, stable_only) == 1) {
+            true -> 1
             _ -> 0
         }
     }
@@ -791,6 +831,166 @@ machine OmegaScalarCompiler::guard_sum_below_cell(
     machine difference(row: OmegaBinaryExpressionSyntax) {
         return (self.ordered_right_read(row.left, limit_slot, limit_offset) == 1) &&
             (self.same_variable_addends(state, a, b, subject, row.right) == 1);
+    }
+}
+
+// Extract an upper midpoint expression `hi` from a guard proving `a + b <=/< hi`
+// or `a <=/< hi - b` (or symmetric addend order), so callers can chain `hi <= limit`.
+machine OmegaScalarCompiler::predicate_sum_upper_expr(
+    @mutable self, state: i32, a: i32, b: i32,
+    expr: i32, truth: i32, strict: i32, stable_only: i32
+) -> i32 {
+    transition expr >= 0 {
+        true -> kind()
+        _ -> -1
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::LogicalNot -> self.predicate_sum_upper_expr(
+                state, a, b, self.value_payloads[expr], 1 - truth, strict, stable_only)
+            OmegaCheckedValueKind::BooleanBinary -> bin(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::Place -> place_unfold(self.immutable_value_source(expr))
+            _ -> -1
+        }
+    }
+    machine place_unfold(origin: i32) {
+        transition (origin >= 0) && (origin != expr) && (self.cell_types[98304 + origin] == 1) {
+            true -> self.predicate_sum_upper_expr(state, a, b, origin, truth, strict, 1)
+            _ -> -1
+        }
+    }
+    machine bin(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> and_op(row)
+            OmegaBinaryOperatorKind::Or -> or_op(row)
+            OmegaBinaryOperatorKind::Less -> cmp(row.left, row.right, 1, row.right, row.left, 0)
+            OmegaBinaryOperatorKind::LessEqual -> cmp(row.left, row.right, 0, row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Greater -> cmp(row.right, row.left, 1, row.left, row.right, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> cmp(row.right, row.left, 0, row.left, row.right, 1)
+            _ -> -1
+        }
+    }
+    machine and_op(row: OmegaBinaryExpressionSyntax) {
+        transition truth {
+            1 -> try_both(row.left, row.right, 1)
+            _ -> -1
+        }
+    }
+    machine or_op(row: OmegaBinaryExpressionSyntax) {
+        transition truth {
+            0 -> try_both(row.left, row.right, 0)
+            _ -> -1
+        }
+    }
+    machine try_both(first: i32, second: i32, want: i32) {
+        let found: i32 = self.predicate_sum_upper_expr(state, a, b, first, want, strict, stable_only);
+        transition found >= 0 {
+            true -> found
+            _ -> self.predicate_sum_upper_expr(state, a, b, second, want, strict, stable_only)
+        }
+    }
+    machine cmp(tl: i32, tr: i32, ts: i32, fl: i32, fr: i32, fs: i32) {
+        transition truth {
+            1 -> check_cmp(tl, tr, ts)
+            _ -> check_cmp(fl, fr, fs)
+        }
+    }
+    machine check_cmp(subj: i32, other: i32, cmp_strict: i32) {
+        transition cmp_strict >= strict {
+            true -> check_add(subj, other, self.immutable_value_source(subj))
+            _ -> -1
+        }
+    }
+    machine check_add(subj: i32, other: i32, sum: i32) {
+        transition self.value_kinds[sum] {
+            OmegaCheckedValueKind::ExactAddition -> add_row(subj, other, self.parser.binary_expressions[self.value_payloads[sum]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> add_word(subj, other, self.parser.binary_expressions[self.parser.expressions[sum].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> add_word(subj, other, self.parser.binary_expressions[self.parser.expressions[sum].payload0])
+            _ -> check_diff(subj, self.immutable_value_source(other))
+        }
+    }
+    machine add_word(subj: i32, other: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_row(subj, other, row)
+            _ -> check_diff(subj, self.immutable_value_source(other))
+        }
+    }
+    machine add_row(subj: i32, other: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_variable_addends(state, a, b, row.left, row.right) == 1) &&
+            ((stable_only == 0) ||
+             ((self.stable_predicate(state, other) == 1) &&
+              (self.stable_predicate(state, row.left) == 1) &&
+              (self.stable_predicate(state, row.right) == 1))) {
+            true -> other
+            _ -> check_diff(subj, self.immutable_value_source(other))
+        }
+    }
+    machine check_diff(subj: i32, high: i32) {
+        transition self.value_kinds[high] {
+            OmegaCheckedValueKind::ExactSubtraction -> diff_row(subj, self.parser.binary_expressions[self.value_payloads[high]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_word(subj, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_word(subj, self.parser.binary_expressions[self.parser.expressions[high].payload0])
+            _ -> -1
+        }
+    }
+    machine diff_word(subj: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_row(subj, row)
+            _ -> -1
+        }
+    }
+    machine diff_row(subj: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_variable_addends(state, a, b, subj, row.right) == 1) &&
+            ((stable_only == 0) ||
+             ((self.stable_predicate(state, row.left) == 1) &&
+              (self.stable_predicate(state, subj) == 1) &&
+              (self.stable_predicate(state, row.right) == 1))) {
+            true -> row.left
+            _ -> -1
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_sum_upper_expr(
+    @mutable self, state: i32, before: i32, a: i32, b: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition guard >= 0 {
+        true -> check_guard()
+        _ -> walk_arms()
+    }
+    machine check_guard() {
+        let found: i32 = self.predicate_sum_upper_expr(state, a, b, guard, truth, strict, self.pure_value(guard) == 0);
+        transition found >= 0 {
+            true -> found
+            _ -> walk_arms()
+        }
+    }
+    machine walk_arms() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next(self.enclosing_match_edges[body.first_statement + before])
+            _ -> -1
+        }
+    }
+    machine next(edge: i32) {
+        transition edge > 0 {
+            true -> inspect(edge - 1, 1)
+            _ -> fallback(edge)
+        }
+    }
+    machine fallback(edge: i32) {
+        transition edge < 0 {
+            true -> inspect(-1 - edge, 0)
+            _ -> -1
+        }
+    }
+    machine inspect(test: i32, arm_truth: i32) {
+        let found: i32 = self.predicate_sum_upper_expr(state, a, b,
+            self.parser.statements[test].item_index, arm_truth, strict, 1);
+        transition found >= 0 {
+            true -> found
+            _ -> next(self.enclosing_match_edges[test])
+        }
     }
 }
 
@@ -2846,6 +3046,14 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
     machine diff_kind(diff: i32) {
         transition self.value_kinds[diff] {
             OmegaCheckedValueKind::ExactSubtraction -> diff_stable(diff, self.parser.binary_expressions[self.value_payloads[diff]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_word(diff, self.parser.binary_expressions[self.parser.expressions[diff].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_word(diff, self.parser.binary_expressions[self.parser.expressions[diff].payload0])
+            _ -> 0
+        }
+    }
+    machine diff_word(diff: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_stable(diff, row)
             _ -> 0
         }
     }
@@ -4629,15 +4837,12 @@ machine OmegaScalarCompiler::guard_proves_bool_predicate(
     @mutable self, cond: i32, want_truth: i32, guard_expr: i32, guard_truth: i32, budget: i32
 ) -> i32 {
     transition (guard_expr >= 0) && (budget > 0) {
-        true -> direct()
+        true -> decompose()
         _ -> 0
     }
     machine direct() {
-        transition (self.same_bool_predicate(cond, guard_expr, want_truth != guard_truth, 8) == 1) ||
-            (self.distinct_eq_contradicts(cond, want_truth, guard_expr, guard_truth) == 1) {
-            true -> 1
-            _ -> decompose()
-        }
+        return (self.same_bool_predicate(cond, guard_expr, want_truth != guard_truth, 8) == 1) ||
+            (self.distinct_eq_contradicts(cond, want_truth, guard_expr, guard_truth) == 1);
     }
     machine decompose() {
         transition self.value_kinds[guard_expr] {
@@ -4645,31 +4850,38 @@ machine OmegaScalarCompiler::guard_proves_bool_predicate(
                 cond, want_truth, self.value_payloads[guard_expr], 1 - guard_truth, budget - 1)
             OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[guard_expr]])
             OmegaCheckedValueKind::Place -> unfold(self.immutable_value_source(guard_expr))
-            _ -> 0
+            _ -> direct()
         }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> conj(row)
             OmegaBinaryOperatorKind::Or -> disj(row)
-            _ -> 0
+            _ -> direct()
         }
     }
     machine conj(row: OmegaBinaryExpressionSyntax) {
         transition guard_truth == 1 {
             true -> (self.guard_proves_bool_predicate(cond, want_truth, row.left, 1, budget - 1) == 1) ||
                 (self.guard_proves_bool_predicate(cond, want_truth, row.right, 1, budget - 1) == 1)
-            _ -> 0
+            _ -> direct()
         }
     }
     machine disj(row: OmegaBinaryExpressionSyntax) {
         transition guard_truth == 0 {
             true -> (self.guard_proves_bool_predicate(cond, want_truth, row.left, 0, budget - 1) == 1) ||
                 (self.guard_proves_bool_predicate(cond, want_truth, row.right, 0, budget - 1) == 1)
-            _ -> 0
+            _ -> direct()
         }
     }
     machine unfold(origin: i32) {
+        transition (self.same_bool_predicate(cond, guard_expr, want_truth != guard_truth, 8) == 1) ||
+            (self.distinct_eq_contradicts(cond, want_truth, guard_expr, guard_truth) == 1) {
+            true -> 1
+            _ -> unfold_origin(origin)
+        }
+    }
+    machine unfold_origin(origin: i32) {
         transition (origin != guard_expr) && (self.cell_types[98304 + guard_expr] == 1) &&
             (self.value_states[origin] >= 0) && (self.value_states[origin] == self.value_states[guard_expr]) &&
             (self.stable_predicate(self.value_states[origin], origin) == 1) {

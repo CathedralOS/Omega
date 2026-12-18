@@ -244,7 +244,7 @@ machine OmegaScalarCompiler::prove_local_or_call_field_pair_order(
                 self.order_initializer(init_expr, loff, lfield),
                 self.order_initializer(init_expr, roff, rfield),
                 self.parser.struct_literals[self.parser.expressions[init_expr].payload0].has_omission)
-            _ -> 0
+            _ -> local_decl_pair_fallback(init_expr)
         }
     }
     machine local_decl_fields(init_expr: i32, lval: i32, rval: i32, has_om: i32) {
@@ -259,6 +259,52 @@ machine OmegaScalarCompiler::prove_local_or_call_field_pair_order(
             (self.stable_bound_argument(state, rval) == 1) {
             true -> self.prove_actual_scalar_order(source, state, before, lval, rval, guard, truth, strict)
             _ -> 0
+        }
+    }
+    machine local_decl_pair_fallback(init_expr: i32) {
+        transition (lfield >= 0) && (rfield >= 0) &&
+            (loff == self.field_offsets[lfield]) && (roff == self.field_offsets[rfield]) &&
+            (self.derived_order_depth < 4) {
+            true -> local_decl_pair_run(root - 65536, init_expr)
+            _ -> 0
+        }
+    }
+    machine local_decl_pair_run(lslot: i32, init_expr: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_result_field_pair_order(source, state, self.local_befores[lslot],
+            init_expr, lfield, rfield, strict,
+            self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 24);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> local_decl_cond_pair(init_expr)
+        }
+    }
+    machine local_decl_cond_pair(init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::Call -> local_decl_cond_call(self.value_payloads[init_expr])
+            _ -> 0
+        }
+    }
+    machine local_decl_cond_call(callee: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> local_decl_cond_scan(callee, 0)
+            _ -> 0
+        }
+    }
+    machine local_decl_cond_scan(callee: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> local_decl_cond_row(callee, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine local_decl_cond_row(callee: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.outer_field >= 0) && (b.is_slice_len == 15) &&
+            (b.field == lfield) && (b.param_offset == rfield) && (b.strict >= strict) &&
+            (self.result_cond_guard_discharged(state, before, root, b, guard, truth) == 1) {
+            true -> 1
+            _ -> local_decl_cond_scan(callee, offset + 1)
         }
     }
     machine local_init_call(base: i32, cursor: i32, active_edge: i32, lrow: OmegaLocalDataStatementSyntax) {
