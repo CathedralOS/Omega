@@ -874,57 +874,94 @@ public machine collect_borrowed_block_params(
     }
 
     machine sort_u64s(
-        buf: @mutable [u64],
-        len: u64
+        values: @mutable [u64],
+        count: u64
     )
-        requires len <= buf.length
+        requires count <= values.length
     {
-        match len <= 1u64 {
+        transition count <= 1u64 {
             true -> {},
-            false -> outer_u64(buf, len, 1u64)
+            false -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(values, count, last_parent);
+                drain_max_heap(values, count);
+            }
         }
 
-        machine outer_u64(
-            buf: @mutable [u64],
-            len: u64,
-            i: u64
+        machine sift_down(
+            heap: @mutable [u64],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
         )
-            requires len <= buf.length && i <= len
-            terminates by len - i
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: u64 = buf[i];
-                    shift_u64(buf, key, i);
-                    outer_u64(buf, len, i + 1u64)
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match heap[left_child] < heap[right_child] {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match heap[root_index] < heap[largest_child] {
+                                true -> {
+                                    let saved: u64 = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_u64(
-            buf: @mutable [u64],
-            key: u64,
-            j: u64
+        machine build_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64,
+            parent_index: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
         {
-            match j == 0u64 {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: u64 = buf[j - 1u64];
-                    match prev > key {
-                        true -> {
-                            buf[j] = prev;
-                            shift_u64(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: u64 = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
                 }
             }
         }
@@ -1038,57 +1075,94 @@ public machine collect_borrowed_block_params(
     }
 
     machine sort_candidates_by_place(
-        buf: @mutable [BorrowedBlockParamCandidate],
-        len: u64
+        values: @mutable [BorrowedBlockParamCandidate],
+        count: u64
     )
-        requires len <= buf.length
+        requires count <= values.length
     {
-        match len <= 1u64 {
+        transition count <= 1u64 {
             true -> {},
-            false -> outer_cand(buf, len, 1u64)
+            false -> {
+                let last_parent: u64 = (count - 2u64) / 2u64;
+                build_max_heap(values, count, last_parent);
+                drain_max_heap(values, count);
+            }
         }
 
-        machine outer_cand(
-            buf: @mutable [BorrowedBlockParamCandidate],
-            len: u64,
-            i: u64
+        machine sift_down(
+            heap: @mutable [BorrowedBlockParamCandidate],
+            heap_size: u64,
+            root_index: u64,
+            remaining_depth: u64
         )
-            requires len <= buf.length && i <= len
-            terminates by len - i
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by remaining_depth
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: BorrowedBlockParamCandidate = buf[i];
-                    shift_cand(buf, key, i);
-                    outer_cand(buf, len, i + 1u64)
+            transition remaining_depth > 0u64 {
+                false -> {},
+                true -> {
+                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+                    match root_index < remaining_after_root {
+                        false -> {},
+                        true -> {
+                            let tail_count: u64 = remaining_after_root - root_index;
+                            let left_child: u64 = heap_size - tail_count;
+                            let largest_child: u64 = match tail_count > 1u64 {
+                                true -> {
+                                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                                    match heap[left_child].place < heap[right_child].place {
+                                        true -> right_child,
+                                        false -> left_child
+                                    }
+                                },
+                                false -> left_child
+                            };
+                            match heap[root_index].place < heap[largest_child].place {
+                                true -> {
+                                    let saved: BorrowedBlockParamCandidate = heap[root_index];
+                                    heap[root_index] = heap[largest_child];
+                                    heap[largest_child] = saved;
+                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_cand(
-            buf: @mutable [BorrowedBlockParamCandidate],
-            key: BorrowedBlockParamCandidate,
-            j: u64
+        machine build_max_heap(
+            heap: @mutable [BorrowedBlockParamCandidate],
+            heap_size: u64,
+            parent_index: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires heap_size <= heap.length && parent_index < heap_size
+            terminates by parent_index
         {
-            match j == 0u64 {
+            sift_down(heap, heap_size, parent_index, 64u64);
+            transition parent_index > 0u64 {
+                false -> {},
+                true -> build_max_heap(heap, heap_size, parent_index - 1u64)
+            }
+        }
+
+        machine drain_max_heap(
+            heap: @mutable [BorrowedBlockParamCandidate],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length && heap_size >= 1u64
+            terminates by heap_size
+        {
+            transition heap_size > 1u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: BorrowedBlockParamCandidate = buf[j - 1u64];
-                    match prev.place > key.place {
-                        true -> {
-                            buf[j] = prev;
-                            shift_cand(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let next_size: u64 = heap_size - 1u64;
+                    let saved: BorrowedBlockParamCandidate = heap[0u64];
+                    heap[0u64] = heap[next_size];
+                    heap[next_size] = saved;
+                    sift_down(heap, next_size, 0u64, 64u64);
+                    drain_max_heap(heap, next_size)
                 }
             }
         }
