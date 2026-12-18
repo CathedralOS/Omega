@@ -383,21 +383,33 @@ public data MathIntCheckResult [copy] {
     is_math_int: bool;
 }
 
-// Mirrors `contracts.rs::mathematical_integer`: returns `CONTRACT_OK` with
-// `is_math_int == true` iff the node is `IntegerEmbed`, `AddressBound`, or
-// `Add`/`Subtract`/`Multiply` over at least one mathematical-integer operand,
-// failing closed with `CONTRACT_ERR_INVALID_OR_DEEP` on invalid indices,
-// unknown node kinds, stack overflow, or budget exhaustion.
+// Mirrors `contracts.rs::mathematical_integer` using a 128-frame stack wrapper
+// over `expr_is_mathematical_integer_with_scratch`.
 public machine expr_is_mathematical_integer(
     nodes: @[ContractExprNode],
     root_index: u64,
     step_budget: u64
 ) -> MathIntCheckResult {
-    match root_index < nodes.length {
+    mutable stack: [u64; 128];
+    expr_is_mathematical_integer_with_scratch(nodes, root_index, @mutable stack[..], step_budget)
+}
+
+// Mirrors `contracts.rs::mathematical_integer`: returns `CONTRACT_OK` with
+// `is_math_int == true` iff the node is `IntegerEmbed`, `AddressBound`, or
+// `Add`/`Subtract`/`Multiply` over at least one mathematical-integer operand,
+// using caller-supplied `stack` scratch and failing closed with
+// `CONTRACT_ERR_INVALID_OR_DEEP` on invalid indices, empty stack, unknown node
+// kinds, stack overflow, or budget exhaustion.
+public machine expr_is_mathematical_integer_with_scratch(
+    nodes: @[ContractExprNode],
+    root_index: u64,
+    stack: @mutable [u64],
+    step_budget: u64
+) -> MathIntCheckResult {
+    match root_index < nodes.length && stack.length > 0u64 {
         true -> {
-            mutable stack: [u64; 128];
             stack[0u64] = root_index;
-            walk(nodes, @mutable stack[..], 1u64, step_budget)
+            walk(nodes, stack, 1u64, step_budget)
         },
         _ -> MathIntCheckResult { status: CONTRACT_ERR_INVALID_OR_DEEP, is_math_int: false }
     }
