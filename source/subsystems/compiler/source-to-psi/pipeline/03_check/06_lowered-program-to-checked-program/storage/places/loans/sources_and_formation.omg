@@ -3532,52 +3532,119 @@ machine position_loan_pair_eq(
     left_pair.block_identifier == right_pair.block_identifier && left_pair.operation_position == right_pair.operation_position && left_pair.loan_index == right_pair.loan_index
 }
 
-machine sort_position_pairs_shift(
-    pairs: @mutable [PositionLoanPair],
-    insert_position: u64,
-    key_pair: PositionLoanPair
-) -> u64
-    requires insert_position < pairs.length
-    terminates by insert_position
+machine position_pairs_is_sorted_loop(
+    pairs: @[PositionLoanPair],
+    pair_count: u64,
+    idx: u64
+) -> bool
+    requires pair_count <= pairs.length
+    requires idx <= pair_count
+    terminates by pair_count - idx
 {
-    match insert_position == 0u64 {
-        true -> {
-            pairs[0u64] = key_pair;
-            0u64
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_pair: PositionLoanPair = pairs[previous_index];
-            match position_loan_pair_less(key_pair, previous_pair) {
-                true -> {
-                    pairs[insert_position] = previous_pair;
-                    sort_position_pairs_shift(pairs, previous_index, key_pair)
-                },
-                false -> {
-                    pairs[insert_position] = key_pair;
-                    insert_position
-                }
+    transition idx >= pair_count {
+        true -> true,
+        false ->
+            match idx > 0u64 && position_loan_pair_less(pairs[idx], pairs[idx - 1u64]) {
+                true -> false,
+                false -> position_pairs_is_sorted_loop(pairs, pair_count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine position_pairs_sift_down(
+    pairs: @mutable [PositionLoanPair],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= pairs.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match position_loan_pair_less(pairs[root], pairs[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match position_loan_pair_less(pairs[best_left], pairs[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: PositionLoanPair = pairs[root];
+                    pairs[root] = pairs[best];
+                    pairs[best] = tmp;
+                    position_pairs_sift_down(pairs, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine position_pairs_heapify_loop(
+    pairs: @mutable [PositionLoanPair],
+    idx: u64,
+    pair_count: u64
+)
+    requires pair_count <= pairs.length && idx <= pair_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            position_pairs_sift_down(pairs, parent, pair_count, 64u64);
+            position_pairs_heapify_loop(pairs, parent, pair_count)
+        },
+        false -> {}
+    }
+}
+
+machine position_pairs_extract_loop(
+    pairs: @mutable [PositionLoanPair],
+    end: u64
+)
+    requires end <= pairs.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: PositionLoanPair = pairs[0u64];
+            pairs[0u64] = pairs[last];
+            pairs[last] = tmp;
+            position_pairs_sift_down(pairs, 0u64, last, 64u64);
+            position_pairs_extract_loop(pairs, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_position_pairs_step(
     pairs: @mutable [PositionLoanPair],
     pair_count: u64,
-    pair_index: u64
+    _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires pair_index <= pair_count
-    terminates by pair_count - pair_index
+    requires _pair_index <= pair_count
 {
-    match pair_index < pair_count {
-        false -> pair_index,
+    match pair_count > 1u64 && !position_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
-            let key_pair: PositionLoanPair = pairs[pair_index];
-            let _inserted: u64 = sort_position_pairs_shift(pairs, pair_index, key_pair);
-            sort_position_pairs_step(pairs, pair_count, pair_index + 1u64)
-        }
+            position_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
+            position_pairs_extract_loop(pairs, pair_count);
+            pair_count
+        },
+        false -> pair_count
     }
 }
 
@@ -4129,52 +4196,119 @@ machine invocation_pair_less(
     }
 }
 
-machine sort_invocation_pairs_shift(
-    pairs: @mutable [InvocationLoanPair],
-    insert_position: u64,
-    key_pair: InvocationLoanPair
-) -> u64
-    requires insert_position < pairs.length
-    terminates by insert_position
+machine invocation_pairs_is_sorted_loop(
+    pairs: @[InvocationLoanPair],
+    pair_count: u64,
+    idx: u64
+) -> bool
+    requires pair_count <= pairs.length
+    requires idx <= pair_count
+    terminates by pair_count - idx
 {
-    match insert_position == 0u64 {
-        true -> {
-            pairs[0u64] = key_pair;
-            0u64
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_pair: InvocationLoanPair = pairs[previous_index];
-            match invocation_pair_less(key_pair, previous_pair) {
-                true -> {
-                    pairs[insert_position] = previous_pair;
-                    sort_invocation_pairs_shift(pairs, previous_index, key_pair)
-                },
-                false -> {
-                    pairs[insert_position] = key_pair;
-                    insert_position
-                }
+    transition idx >= pair_count {
+        true -> true,
+        false ->
+            match idx > 0u64 && invocation_pair_less(pairs[idx], pairs[idx - 1u64]) {
+                true -> false,
+                false -> invocation_pairs_is_sorted_loop(pairs, pair_count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine invocation_pairs_sift_down(
+    pairs: @mutable [InvocationLoanPair],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= pairs.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match invocation_pair_less(pairs[root], pairs[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match invocation_pair_less(pairs[best_left], pairs[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: InvocationLoanPair = pairs[root];
+                    pairs[root] = pairs[best];
+                    pairs[best] = tmp;
+                    invocation_pairs_sift_down(pairs, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine invocation_pairs_heapify_loop(
+    pairs: @mutable [InvocationLoanPair],
+    idx: u64,
+    pair_count: u64
+)
+    requires pair_count <= pairs.length && idx <= pair_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            invocation_pairs_sift_down(pairs, parent, pair_count, 64u64);
+            invocation_pairs_heapify_loop(pairs, parent, pair_count)
+        },
+        false -> {}
+    }
+}
+
+machine invocation_pairs_extract_loop(
+    pairs: @mutable [InvocationLoanPair],
+    end: u64
+)
+    requires end <= pairs.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: InvocationLoanPair = pairs[0u64];
+            pairs[0u64] = pairs[last];
+            pairs[last] = tmp;
+            invocation_pairs_sift_down(pairs, 0u64, last, 64u64);
+            invocation_pairs_extract_loop(pairs, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_invocation_pairs_step(
     pairs: @mutable [InvocationLoanPair],
     pair_count: u64,
-    pair_index: u64
+    _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires pair_index <= pair_count
-    terminates by pair_count - pair_index
+    requires _pair_index <= pair_count
 {
-    match pair_index < pair_count {
-        false -> pair_index,
+    match pair_count > 1u64 && !invocation_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
-            let key_pair: InvocationLoanPair = pairs[pair_index];
-            let _inserted: u64 = sort_invocation_pairs_shift(pairs, pair_index, key_pair);
-            sort_invocation_pairs_step(pairs, pair_count, pair_index + 1u64)
-        }
+            invocation_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
+            invocation_pairs_extract_loop(pairs, pair_count);
+            pair_count
+        },
+        false -> pair_count
     }
 }
 
@@ -4781,52 +4915,119 @@ machine append_formed_at_surviving_positions_step(
     }
 }
 
-machine sort_u64_shift(
-    values: @mutable [u64],
-    insert_position: u64,
-    key_value: u64
-) -> u64
-    requires insert_position < values.length
-    terminates by insert_position
+machine u64_is_sorted_loop(
+    values: @[u64],
+    value_count: u64,
+    idx: u64
+) -> bool
+    requires value_count <= values.length
+    requires idx <= value_count
+    terminates by value_count - idx
 {
-    match insert_position == 0u64 {
-        true -> {
-            values[0u64] = key_value;
-            0u64
-        },
-        false -> {
-            let previous_index: u64 = insert_position - 1u64;
-            let previous_value: u64 = values[previous_index];
-            match key_value < previous_value {
-                true -> {
-                    values[insert_position] = previous_value;
-                    sort_u64_shift(values, previous_index, key_value)
-                },
-                false -> {
-                    values[insert_position] = key_value;
-                    insert_position
-                }
+    transition idx >= value_count {
+        true -> true,
+        false ->
+            match idx > 0u64 && values[idx] < values[idx - 1u64] {
+                true -> false,
+                false -> u64_is_sorted_loop(values, value_count, idx + 1u64)
             }
-        }
+    }
+}
+
+machine u64_sift_down(
+    values: @mutable [u64],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= values.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match values[root] < values[left] {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match values[best_left] < values[right] {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
+                true -> {
+                    let tmp: u64 = values[root];
+                    values[root] = values[best];
+                    values[best] = tmp;
+                    u64_sift_down(values, best, heap_len, steps_remaining - 1u64)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine u64_heapify_loop(
+    values: @mutable [u64],
+    idx: u64,
+    value_count: u64
+)
+    requires value_count <= values.length && idx <= value_count
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            u64_sift_down(values, parent, value_count, 64u64);
+            u64_heapify_loop(values, parent, value_count)
+        },
+        false -> {}
+    }
+}
+
+machine u64_extract_loop(
+    values: @mutable [u64],
+    end: u64
+)
+    requires end <= values.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = tmp;
+            u64_sift_down(values, 0u64, last, 64u64);
+            u64_extract_loop(values, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_u64_step(
     values: @mutable [u64],
     value_count: u64,
-    value_index: u64
+    _value_index: u64
 ) -> u64
     requires value_count <= values.length
-    requires value_index <= value_count
-    terminates by value_count - value_index
+    requires _value_index <= value_count
 {
-    match value_index < value_count {
-        false -> value_index,
+    match value_count > 1u64 && !u64_is_sorted_loop(values, value_count, 1u64) {
         true -> {
-            let key_value: u64 = values[value_index];
-            let _inserted: u64 = sort_u64_shift(values, value_index, key_value);
-            sort_u64_step(values, value_count, value_index + 1u64)
-        }
+            u64_heapify_loop(values, value_count / 2u64, value_count);
+            u64_extract_loop(values, value_count);
+            value_count
+        },
+        false -> value_count
     }
 }
 
