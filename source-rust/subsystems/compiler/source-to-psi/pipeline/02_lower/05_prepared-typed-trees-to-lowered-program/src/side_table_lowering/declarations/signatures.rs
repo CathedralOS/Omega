@@ -290,6 +290,40 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
     if matches!(signature.crashes, CrashCeiling::Inferred) {
         signature.crashes = CrashCeiling::DeclaredNone;
     }
+    let lifecycle_op = match machine_decl.name.as_str(context.syntax) {
+        "initialize_from_profile" => {
+            Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
+        }
+        "extract_resident" => Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut),
+        _ => None,
+    };
+    let lifecycle_info = if let Some(operation) = lifecycle_op
+        && context.sources.and_then(|sources| {
+            sources.bundled_core_file(machine_decl.name.source_span().source_id)
+        }) == Some(language_core::bundled_files::BundledFile::CoreAccess)
+        && spec_type_args.len() == 4
+        && let Some(crate::body::ValueType::Record(extent_carrier, ..)) =
+            signature.parameters.first().copied()
+        && let Some(crate::body::ValueType::Record(profile_carrier, ..)) =
+            signature.parameters.last().copied()
+        && let Some(schema_ty_id) = typed_trees::side_table::TypeId::new(spec_type_args[1])
+        && let Some(crate::body::ValueType::Record(schema, ..)) =
+            context.lower_type(machine_id, schema_ty_id, &[])?
+    {
+        let profile_carrier = match context.records.get(profile_carrier).map(|row| &row.shape) {
+            Some(StorageShape::Reference { referent, .. }) => *referent,
+            _ => profile_carrier,
+        };
+        Some((
+            operation,
+            extent_carrier,
+            profile_carrier,
+            schema,
+            spec_type_args[3],
+        ))
+    } else {
+        None
+    };
     let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
     let boundary_id = context.register_boundary(
         symbol_id,
@@ -300,6 +334,24 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
             machine_decl.name.source_span().source_id,
         ),
     );
+    let has_lifecycle_plan = lifecycle_info.is_some();
+    if let Some((operation, extent_carrier, profile_carrier, schema, role_type)) = lifecycle_info
+        && !context
+            .access_lifecycles
+            .iter()
+            .any(|existing| existing.boundary == boundary_id)
+    {
+        context
+            .access_lifecycles
+            .push(crate::read::access_views::ReadAccessLifecycle {
+                boundary: boundary_id,
+                operation,
+                extent_carrier,
+                profile_carrier,
+                schema,
+                role_type,
+            });
+    }
     if let Some(state) = first_state {
         let syntax = context.syntax;
         let lifetime_inputs = boundary_result_lifetime_inputs(
@@ -310,6 +362,22 @@ pub(in crate::side_table_lowering) fn register_specialized_boundary_machine(
         if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
             boundary.result_lifetime_inputs = lifetime_inputs;
         }
+    }
+    if let Some(intrinsic) = SymbolId::new(symbol_id)
+        .and_then(|symbol| context.resolved.sealed_boundary_intrinsic(symbol))
+        && let Some(execution) =
+            super::boundary_methods::checked_boundary_execution_from_intrinsic(intrinsic, None)
+        && (has_lifecycle_plan
+            || !matches!(
+                execution,
+                terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                    | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                    | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+                    | terminal_psi::CheckedBoundaryExecution::AccessView
+            ))
+        && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+    {
+        boundary.execution = Some(execution);
     }
     if machine_decl.terminates_guarantee
         && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)

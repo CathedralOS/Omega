@@ -486,7 +486,19 @@ pub(crate) fn lower_declarations_and_signatures(
             .to_vec();
         for sig_handle in sig_handles {
             let state_sig = context.syntax.items.state_signature(sig_handle);
-            if !trait_def.type_parameters.is_empty() || !state_sig.type_parameters.is_empty() {
+            let trait_params = context
+                .syntax
+                .items
+                .type_parameters(trait_def.type_parameters);
+            let skip_generic_trait = !trait_params.is_empty()
+                && (declaration_roots
+                    || !selected_service
+                    || state_signature_mentions_type_params(
+                        context.syntax,
+                        state_sig,
+                        trait_params,
+                    ));
+            if skip_generic_trait || !state_sig.type_parameters.is_empty() {
                 if selected_service
                     && let Some(member) = context.resolved.boundary_member(sig_handle)
                 {
@@ -942,4 +954,73 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
     Ok(signatures)
+}
+
+fn state_signature_mentions_type_params(
+    syntax: &syntax_trees::SyntaxTrees,
+    signature: &syntax_trees::item::StateSignature,
+    type_params: &[syntax_trees::item::TypeParameter],
+) -> bool {
+    fn type_ref_mentions(
+        syntax: &syntax_trees::SyntaxTrees,
+        handle: syntax_trees::types::TypeReferenceHandle,
+        type_params: &[syntax_trees::item::TypeParameter],
+    ) -> bool {
+        use syntax_trees::types::TypeReferenceNode;
+        if !handle.is_valid() {
+            return false;
+        }
+        match syntax.type_references.type_reference(handle) {
+            TypeReferenceNode::Named(ident) => {
+                let name = ident.as_str(syntax);
+                type_params.iter().any(|tp| tp.name.as_str(syntax) == name)
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                type_ref_mentions(syntax, *referee, type_params)
+            }
+            TypeReferenceNode::Slice { element_type }
+            | TypeReferenceNode::FixedArray { element_type, .. } => {
+                type_ref_mentions(syntax, *element_type, type_params)
+            }
+            TypeReferenceNode::Generic { arguments, .. } => syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .any(|&arg| type_ref_mentions(syntax, arg, type_params)),
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                type_ref_mentions(syntax, *base_type, type_params)
+                    || syntax
+                        .type_references
+                        .constraints(*constraints)
+                        .iter()
+                        .any(|constraint| {
+                            syntax
+                                .type_references
+                                .type_reference_handles(constraint.arguments)
+                                .iter()
+                                .any(|&arg| type_ref_mentions(syntax, arg, type_params))
+                        })
+            }
+            TypeReferenceNode::StaticSelection(inner)
+            | TypeReferenceNode::ConstructorCarrier(inner) => {
+                type_ref_mentions(syntax, inner.type_reference, type_params)
+            }
+            _ => false,
+        }
+    }
+
+    if type_ref_mentions(syntax, signature.return_type, type_params) {
+        return true;
+    }
+    syntax
+        .items
+        .state_parameters(signature.parameters)
+        .iter()
+        .any(|&param| {
+            let formal = syntax.items.state_parameter(param);
+            type_ref_mentions(syntax, formal.type_reference, type_params)
+        })
 }

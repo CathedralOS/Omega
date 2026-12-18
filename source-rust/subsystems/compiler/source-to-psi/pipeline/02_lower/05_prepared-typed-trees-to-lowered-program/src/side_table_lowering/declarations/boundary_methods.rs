@@ -599,12 +599,16 @@ pub(super) fn register_specialized_generic_boundary_methods(
         }
     }
     for plan in &context.machine_plans {
-        let Some(synthetic_index) = plan.synthetic_spec else {
-            continue;
-        };
         if plan.state_index != 0 {
             continue;
         }
+        let scope = if let Some(synthetic_index) = plan.synthetic_spec {
+            super::super::context::BoundaryCallSiteScope::SyntheticConformance(synthetic_index)
+        } else if let Some(spec_id) = plan.spec_id {
+            super::super::context::BoundaryCallSiteScope::Spec(spec_id)
+        } else {
+            super::super::context::BoundaryCallSiteScope::Unspecialized
+        };
         let Some(machine_decl) = context.machine_decl(plan.source) else {
             continue;
         };
@@ -619,12 +623,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     syntax_trees::expression::ExpressionNode::Call(_)
                 ) && let Some(slot) = context.dense_index.expression_slot(expr_handle)
                 {
-                    callers.push((
-                        slot,
-                        super::super::context::BoundaryCallSiteScope::SyntheticConformance(
-                            synthetic_index,
-                        ),
-                    ));
+                    callers.push((slot, scope));
                 }
             },
         );
@@ -681,6 +680,12 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     .resolved
                     .expression_symbol(context.dense_index, call.callee)
             })
+            .or_else(|| {
+                context
+                    .typed
+                    .call_target_for_expression(call_slot)
+                    .and_then(SymbolId::new)
+            })
         else {
             continue;
         };
@@ -722,52 +727,6 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     }
                 };
 
-            let mut type_args: Vec<u32> = vec![0; total_params];
-            let receiver_args = if call.target_is_static
-                && call.receiver.is_valid()
-                && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
-                    context.syntax.expressions.expression(call.receiver)
-                && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
-                    context.syntax.type_references.type_reference(*reference)
-            {
-                context
-                    .syntax
-                    .type_references
-                    .type_reference_handles(*arguments)
-            } else {
-                &[]
-            };
-            if receiver_args.len() > total_params {
-                continue;
-            }
-            for (position, &reference) in receiver_args.iter().enumerate() {
-                if let Some(raw) = context.type_reference_type(reference) {
-                    let concrete =
-                        substitute_caller_generic_param(context.typed, raw, &caller_spec_args);
-                    if context.typed.type_pool.kind(concrete)
-                        != Some(typed_trees::side_table::TypeKind::GenericParam)
-                    {
-                        type_args[position] = concrete.raw();
-                    }
-                }
-            }
-            let mut const_overrides: Vec<(usize, u64)> = Vec::new();
-            let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
-
-            let explicit_static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
-                if !call.machine_arguments.is_empty() {
-                    call.machine_arguments.to_vec()
-                } else if call.callee.is_valid()
-                    && let syntax_trees::expression::ExpressionNode::Name {
-                        application: Some(app),
-                        ..
-                    } = context.syntax.expressions.expression(call.callee)
-                {
-                    app.arguments.to_vec()
-                } else {
-                    Vec::new()
-                };
-
             let caller_parameters: Vec<&syntax_trees::item::TypeParameter> = match scope {
                 super::super::context::BoundaryCallSiteScope::Spec(spec_id) => context
                     .prepared
@@ -776,14 +735,30 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     .and_then(|entry| {
                         context.machine_source_for_symbol(entry.declaration_symbol_id)
                     })
-                    .and_then(|source| context.machine_decl(source))
-                    .map(|declaration| {
-                        context
-                            .syntax
-                            .items
-                            .type_parameters(declaration.type_parameters)
-                            .iter()
-                            .collect()
+                    .map(|source| {
+                        let mut parameters = Vec::new();
+                        if let Some(conformance_item) = source.conformance()
+                            && let Item::Conformance(conformance_def) =
+                                context.syntax.items.item(conformance_item)
+                        {
+                            parameters.extend(
+                                context
+                                    .syntax
+                                    .items
+                                    .type_parameters(conformance_def.type_parameters)
+                                    .iter(),
+                            );
+                        }
+                        if let Some(declaration) = context.machine_decl(source) {
+                            parameters.extend(
+                                context
+                                    .syntax
+                                    .items
+                                    .type_parameters(declaration.type_parameters)
+                                    .iter(),
+                            );
+                        }
+                        parameters
                     })
                     .unwrap_or_default(),
                 super::super::context::BoundaryCallSiteScope::SyntheticConformance(
@@ -822,6 +797,75 @@ pub(super) fn register_specialized_generic_boundary_methods(
                     .unwrap_or_default(),
                 super::super::context::BoundaryCallSiteScope::Unspecialized => Vec::new(),
             };
+
+            let mut type_args: Vec<u32> = vec![0; total_params];
+            let receiver_args = if call.target_is_static
+                && call.receiver.is_valid()
+                && let syntax_trees::expression::ExpressionNode::TypeExpression(reference) =
+                    context.syntax.expressions.expression(call.receiver)
+                && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                    context.syntax.type_references.type_reference(*reference)
+            {
+                context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+            } else {
+                &[]
+            };
+            if receiver_args.len() > total_params {
+                continue;
+            }
+            for (position, &reference) in receiver_args.iter().enumerate() {
+                if let Some(raw) = context.type_reference_type(reference) {
+                    let concrete =
+                        substitute_caller_generic_param(context.typed, raw, &caller_spec_args);
+                    if context.typed.type_pool.kind(concrete)
+                        != Some(typed_trees::side_table::TypeKind::GenericParam)
+                    {
+                        type_args[position] = concrete.raw();
+                        continue;
+                    }
+                }
+                if let syntax_trees::types::TypeReferenceNode::Named(name) =
+                    context.syntax.type_references.type_reference(reference)
+                    && let Some(caller_idx) = caller_parameters.iter().position(|parameter| {
+                        parameter.name.as_str(context.syntax) == name.as_str(context.syntax)
+                    })
+                    && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
+                    && let Some(cid) = TypeId::new(caller_raw)
+                    && !matches!(
+                        context.typed.type_pool.kind(cid),
+                        Some(typed_trees::side_table::TypeKind::GenericParam)
+                    )
+                {
+                    type_args[position] = cid.raw();
+                }
+            }
+            let mut const_overrides: Vec<(usize, u64)> = Vec::new();
+            let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
+
+            let mut explicit_static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                Vec::new();
+            if call.target_is_static
+                && call.receiver.is_valid()
+                && let syntax_trees::expression::ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = context.syntax.expressions.expression(call.receiver)
+            {
+                explicit_static_args.extend(app.arguments.iter().cloned());
+            }
+            if !call.machine_arguments.is_empty() {
+                explicit_static_args.extend(call.machine_arguments.iter().cloned());
+            } else if call.callee.is_valid()
+                && let syntax_trees::expression::ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = context.syntax.expressions.expression(call.callee)
+            {
+                explicit_static_args.extend(app.arguments.iter().cloned());
+            }
 
             let decode_caller_const = |caller_raw: u32| -> Option<u64> {
                 if let Some(const_id) =

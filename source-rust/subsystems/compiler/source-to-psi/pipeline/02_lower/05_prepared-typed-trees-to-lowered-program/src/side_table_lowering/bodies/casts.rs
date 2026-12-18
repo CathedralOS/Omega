@@ -39,7 +39,107 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             return self.remove_marker(&cast);
         }
         if let Some(access) = cast.form.recast_access() {
-            return self.recast_reference(cast.value, result_type, access, source);
+            let mut target = result_type;
+            if !cast.semantic_domain.is_empty()
+                && let Some(ValueType::Record(carrier, mut qualification, regions)) = target
+            {
+                let nominal_carrier = match self.context.records.get(carrier).map(|row| &row.shape)
+                {
+                    Some(StorageShape::Reference { referent, .. }) => *referent,
+                    _ => carrier,
+                };
+                let carrier_for_access =
+                    Some(ValueType::Record(nominal_carrier, qualification, regions));
+                let path = self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain);
+                let raw = path
+                    .iter()
+                    .map(|part| part.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let raw = raw.as_str();
+                let definition = self
+                    .context
+                    .resolved
+                    .expression_symbol(self.context.dense_index, handle)
+                    .and_then(|symbol| self.context.item_for_symbol(symbol.raw()))
+                    .and_then(|item| match self.context.syntax.items.item(item) {
+                        syntax_trees::item::Item::Domain(domain) => Some(domain),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        let locator = self
+                            .context
+                            .resolved
+                            .product_path(path.first()?.source_span().source_id, raw)?;
+                        let selected = locator.source?;
+                        let mut candidates =
+                            self.context
+                                .domain_items
+                                .iter()
+                                .filter_map(|&(_, _, item)| {
+                                    let syntax_trees::item::Item::Domain(domain) =
+                                        self.context.syntax.items.item(item)
+                                    else {
+                                        return None;
+                                    };
+                                    (domain.name.source_span().source_id == selected
+                                        && super::super::contracts::format_domain_qualified_name(
+                                            self.context.syntax,
+                                            domain,
+                                        ) == locator.declaration)
+                                        .then_some(domain)
+                                });
+                        let domain = candidates.next()?;
+                        candidates.next().is_none().then_some(domain)
+                    })
+                    .or_else(|| match carrier_for_access {
+                        Some(ty) => super::super::access::carrier_domain(self.context, ty, raw),
+                        None => self.context.domain_definition_by_name(raw),
+                    });
+                let routed = match definition {
+                    Some(definition) => super::super::access::application_for_definition(
+                        self.context,
+                        self.machine_id,
+                        definition,
+                        carrier_for_access,
+                        true,
+                    )?,
+                    None => crate::body::DomainSet::EMPTY,
+                };
+                for instance in routed.members() {
+                    if !qualification.domains.contains(instance) {
+                        qualification.domains = qualification
+                            .domains
+                            .with(instance)
+                            .ok_or_else(|| self.index_error())?;
+                    }
+                }
+                if routed.is_empty()
+                    && let Some(domain) = self
+                        .context
+                        .resolved
+                        .expression_symbol(self.context.dense_index, handle)
+                    && let Some(instance) = self.context.nominal_instance(
+                        self.machine_id,
+                        nominal_carrier,
+                        domain,
+                        cast.semantic_domain_arguments,
+                        self.spec_type_args,
+                    )?
+                    && !qualification.domains.contains(instance)
+                {
+                    qualification.domains = qualification
+                        .domains
+                        .with(instance)
+                        .ok_or_else(|| self.index_error())?;
+                }
+                target = Some(ValueType::Record(carrier, qualification, regions));
+            }
+            return self.recast_reference(cast.value, target, access, source);
         }
         let mut operand = self.lower_expression(cast.value)?;
         // Removing a policy from a call constrains the overload before
