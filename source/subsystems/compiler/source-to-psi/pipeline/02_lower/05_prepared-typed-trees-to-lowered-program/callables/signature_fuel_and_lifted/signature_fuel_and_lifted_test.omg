@@ -261,3 +261,152 @@ public machine test_signature_fuel_and_lifted_entrypoints_wiring()
     let lres: |lo|::LiftFunctionResult = |entry|::plan_lifted_function(@empty_lifted);
     assert_true(lres.status != |lo|::lift_ok());
 }
+
+machine fill_12_lift_formals_and_args(
+    formals: @mutable [|lo|::LiftFormalSpec],
+    param_entries: @mutable [u64],
+    args: @mutable [|lo|::LiftArgSpec],
+    received: @mutable [bool],
+    class_seen: @mutable [bool],
+    i: u64
+)
+    requires formals.length == 12u64 && param_entries.length == 12u64 && args.length == 12u64
+    requires received.length == 12u64 && class_seen.length == 12u64 && i <= 12u64
+    terminates by 12u64 - i
+{
+    transition i < 12u64 {
+        false -> {},
+        true -> {
+            // Slots 3 and 9 are quotient formals; all other 10 formals are plain values.
+            let is_q: bool = i == 3u64 || i == 9u64;
+            formals[i] = |lo|::LiftFormalSpec {
+                entry: match is_q {
+                    true -> 500u64 + i,
+                    false -> 100u64 + i
+                },
+                is_quotient: is_q,
+                carrier: 100u64 + i,
+                relation: 900u64
+            };
+            param_entries[i] = 100u64 + i;
+            args[i] = |lo|::LiftArgSpec {
+                is_formal: true,
+                formal_slot: i,
+                computed_entry: 0u64
+            };
+            // Pre-dirty scratch buffers to verify clearing on entry.
+            received[i] = true;
+            class_seen[i] = true;
+            fill_12_lift_formals_and_args(formals, param_entries, args, received, class_seen, i + 1u64)
+        }
+    }
+}
+
+machine fill_12_fuel_cases_and_arms(
+    arities: @mutable [u64],
+    arms: @mutable [|rf|::UnfoldingArmSpec],
+    i: u64
+)
+    requires arities.length == 12u64 && arms.length == 12u64 && i <= 12u64
+    terminates by 12u64 - i
+{
+    transition i < 12u64 {
+        false -> {},
+        true -> {
+            // Zero case at slot 8 (arity 0), succ case at slot 11 (arity 1); others arity 2.
+            arities[i] = match i == 8u64 {
+                true -> 0u64,
+                false ->
+                    match i == 11u64 {
+                        true -> 1u64,
+                        false -> 2u64
+                    }
+            };
+            arms[i] = |rf|::UnfoldingArmSpec {
+                case_id: i,
+                has_condition: false,
+                is_crash: false,
+                has_value_expr: i == 11u64
+            };
+            fill_12_fuel_cases_and_arms(arities, arms, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_lifted_slices_and_fuel_case_arms()
+    satisfies Stage05SignatureFuelAndLiftedTests::run
+    crashes? Trap
+{
+    // 1. 12-formal / 12-arg lifted operation (> 4 cap) with pre-dirtied scratch reuse.
+    mutable formals: [|lo|::LiftFormalSpec; 12];
+    mutable param_entries: [u64; 12];
+    mutable args: [|lo|::LiftArgSpec; 12];
+    mutable received: [bool; 12];
+    mutable class_seen: [bool; 12];
+    fill_12_lift_formals_and_args(@mutable formals[..], @mutable param_entries[..], @mutable args[..], @mutable received[..], @mutable class_seen[..], 0u64);
+
+    let meta: |lo|::LiftShapeMeta = |lo|::LiftShapeMeta {
+        public_has_ensures: false,
+        public_has_structural: false,
+        public_has_result: true,
+        private_has_result: true,
+        private_requires_count: 0u64,
+        private_has_membership_requires: false,
+        is_define: false,
+        result_spec: |lo|::LiftFormalSpec {
+            entry: 700u64,
+            is_quotient: true,
+            carrier: 70u64,
+            relation: 900u64
+        },
+        result_is_data_set: false,
+        value_entry: 70u64
+    };
+    let sr: |lo|::LiftShapeResult = |entry|::analyze_lift_shape_with_slices(
+        @meta,
+        @formals[..],
+        @param_entries[..],
+        @args[..],
+        @mutable received[..],
+        @mutable class_seen[..]
+    );
+    assert_true(sr.status == |lo|::lift_ok());
+    assert_true(sr.bijective && sr.class_param_count == 2u64 && sr.distinct_class_formals == 2u64 && sr.result_is_class);
+
+    let fn_res: |lo|::LiftFunctionResult = |entry|::plan_lifted_function_from_shape(sr, 0u64, false, false, 1u64, false, 2u64);
+    assert_true(fn_res.status == |lo|::lift_ok() && fn_res.used_pair_lift && fn_res.reused_inner_sections);
+
+    // Obligation count above old 1000 clamp: 1200 private requires -> 2400 transport laws -> 2401 sealed laws!
+    let ob_res: |lo|::LiftFunctionResult = |entry|::plan_lifted_obligations_from_shape(sr, 1200u64, false, 1u64, true, 2400u64, 0u64);
+    assert_true(ob_res.status == |lo|::lift_ok() && ob_res.sealed_laws == 2401u64);
+
+    // Negative twin: undersized scratch fails closed with lift_err_capacity().
+    mutable small_scratch: [bool; 4];
+    let bad_cap: |lo|::LiftShapeResult = |entry|::analyze_lift_shape_with_slices(
+        @meta,
+        @formals[..],
+        @param_entries[..],
+        @args[..],
+        @mutable small_scratch[..],
+        @mutable class_seen[..]
+    );
+    assert_true(bad_cap.status == |lo|::lift_err_capacity());
+
+    // 2. 12-case fuel data shape & 12-arm unfolding dispatch (> 4 cap) + > 1000 formals/callables!
+    mutable arities: [u64; 12];
+    mutable arms: [|rf|::UnfoldingArmSpec; 12];
+    fill_12_fuel_cases_and_arms(@mutable arities[..], @mutable arms[..], 0u64);
+
+    let fplan: |rf|::FuelPlanResult = |entry|::plan_by_fuel_with_cases(1500u64, 1200u64, 1100u64, true, true, true, false, @arities[..]);
+    assert_true(fplan.status == |rf|::fuel_ok());
+    assert_true(fplan.zero_case == 8u64 && fplan.succ_case == 11u64);
+    assert_true(fplan.over_fuel_arity == 2701u64 && fplan.equation_formal_index == 2600u64);
+
+    let ures: |rf|::UnfoldingResult = |entry|::plan_unfolding_case_slice(true, 11u64, 1u64, 0u64, 5u64, true, 5u64, false, @arms[..]);
+    assert_true(ures.status == |rf|::fuel_ok() && ures.matched_ranked_arm && ures.cites_arm_value && ures.skipped_zero_depth_shift);
+
+    // Negative twin: duplicate matching arm among 12 arms fails closed with fuel_err_bad_dispatch_arm().
+    arms[0u64].case_id = 11u64;
+    let udup: |rf|::UnfoldingResult = |entry|::plan_unfolding_case_slice(true, 11u64, 1u64, 0u64, 5u64, true, 5u64, false, @arms[..]);
+    assert_true(udup.status == |rf|::fuel_err_bad_dispatch_arm());
+}

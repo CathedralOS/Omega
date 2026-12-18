@@ -19,10 +19,69 @@ public machine plan_lifted_obligations(
     |lo|::plan_lifted_obligations(input)
 }
 
+public machine analyze_lift_shape_with_slices(
+    meta: @|lo|::LiftShapeMeta,
+    formals: @[|lo|::LiftFormalSpec],
+    param_entries: @[u64],
+    args: @[|lo|::LiftArgSpec],
+    received_scratch: @mutable [bool],
+    class_seen_scratch: @mutable [bool]
+) -> |lo|::LiftShapeResult {
+    |lo|::analyze_lift_shape_with_slices(meta, formals, param_entries, args, received_scratch, class_seen_scratch)
+}
+
+public machine plan_lifted_function_from_shape(
+    sr: |lo|::LiftShapeResult,
+    private_requires_count: u64,
+    private_has_membership_requires: bool,
+    result_is_data_set: bool,
+    congruence_law_count: u64,
+    congruence_pointwise: bool,
+    congruence_premise_count: u64
+) -> |lo|::LiftFunctionResult {
+    |lo|::plan_lifted_function_from_shape(
+        sr,
+        private_requires_count,
+        private_has_membership_requires,
+        result_is_data_set,
+        congruence_law_count,
+        congruence_pointwise,
+        congruence_premise_count
+    )
+}
+
+public machine plan_lifted_obligations_from_shape(
+    sr: |lo|::LiftShapeResult,
+    private_requires_count: u64,
+    is_define: bool,
+    congruence_law_count: u64,
+    has_transport: bool,
+    transport_law_count: u64,
+    public_requires_count: u64
+) -> |lo|::LiftFunctionResult {
+    |lo|::plan_lifted_obligations_from_shape(
+        sr,
+        private_requires_count,
+        is_define,
+        congruence_law_count,
+        has_transport,
+        transport_law_count,
+        public_requires_count
+    )
+}
+
 public machine validate_fuel_shape(
     shape: @|rf|::FuelDataShape
 ) -> |rf|::FuelShapeCheck {
     |rf|::validate_fuel_shape(shape)
+}
+
+public machine validate_fuel_shape_slice(
+    is_data: bool,
+    is_mutual: bool,
+    case_arities: @[u64]
+) -> |rf|::FuelShapeCheck {
+    |rf|::validate_fuel_shape_slice(is_data, is_mutual, case_arities)
 }
 
 public machine plan_by_fuel(
@@ -31,8 +90,45 @@ public machine plan_by_fuel(
     |rf|::plan_by_fuel(input)
 }
 
+public machine plan_by_fuel_with_cases(
+    callable_count: u64,
+    formal_count: u64,
+    measure_slot: u64,
+    has_natural_order: bool,
+    has_inhabitant: bool,
+    is_data: bool,
+    is_mutual: bool,
+    case_arities: @[u64]
+) -> |rf|::FuelPlanResult {
+    |rf|::plan_by_fuel_with_cases(callable_count, formal_count, measure_slot, has_natural_order, has_inhabitant, is_data, is_mutual, case_arities)
+}
+
 public machine plan_unfolding_case(
     input: @|rf|::UnfoldingInput
 ) -> |rf|::UnfoldingResult {
     |rf|::plan_unfolding_case(input)
+}
+
+public machine plan_unfolding_case_slice(
+    has_ranked: bool,
+    ranked_case: u64,
+    ranked_arity: u64,
+    depth: u64,
+    measure_slot: u64,
+    has_dispatch: bool,
+    dispatch_subject_slot: u64,
+    dispatch_has_default: bool,
+    arms: @[|rf|::UnfoldingArmSpec]
+) -> |rf|::UnfoldingResult {
+    |rf|::plan_unfolding_case_slice(
+        has_ranked,
+        ranked_case,
+        ranked_arity,
+        depth,
+        measure_slot,
+        has_dispatch,
+        dispatch_subject_slot,
+        dispatch_has_default,
+        arms
+    )
 }
