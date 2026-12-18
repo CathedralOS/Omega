@@ -1683,7 +1683,7 @@ machine fixed_scalar_array(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool {
-    scalar_value(|tside|::type_data_a(@typed.pool, ty)) && |tside|::scalar_array_extent(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
+    |field_storage|::scalar_referent(typed, |tside|::type_data_a(@typed.pool, ty)) && |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
 }
 
 machine fixed_nested_scalar_array(

@@ -2602,6 +2602,32 @@ public machine test_check_case_tag_and_payload_order()
     require_ok(!workspace.verdict.admitted);
 }
 
+public machine test_checked_integer_widths_reach_array_publication()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let words: [u24; 2] = [9u24, 11u24]; transition words[1u64] == 11u24 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.structural_type_count == 2);
+    let start: u64 = publication.publication.input.structural_types[0].name_start;
+    let size: u64 = publication.publication.input.structural_types[0].name_len;
+    let element: @[u8] = "named(name(u24))";
+    require_ok(|text|::source_bytes_eq(
+        @publication.publication.input.name_pool[..],
+        |text|::SourceByteRange { start: start, end: start +| size },
+        element,
+        |text|::SourceByteRange { start: 0, end: element.length }
+    ));
+    require_ok(publication.publication.input.structural_types[1].target_type == 1 && publication.publication.input.structural_types[1].array_length == 2);
+    require_ok(publication.publication.input.path_seg_count == 1 && publication.publication.input.path_segs[0].u64_a == 1);
+    |verify|::verify_published_envelope(@bytes[..result.written]);
+}
+
 public machine test_checked_integer_widths_reach_reference_publication()
     satisfies ResolvePipelineTests::run
     crashes? Trap

@@ -510,10 +510,9 @@ machine leaf(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
-    let element: u32 = match {
-        array -> fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, ty)),
-        reference && scalar_referent(typed, ty) -> ty,
-        _ -> |typed_table|::TYPE_NONE
+    let element: u32 = match array {
+        true -> |typed_table|::type_data_a(@typed.pool, ty),
+        false -> ty
     };
     let extent: |typed_table|::FixedArrayLength = |typed_table|::array_length(@typed.pool, ty);
     let length: u64 = match extent {
@@ -521,7 +520,8 @@ machine leaf(
         _ -> 0
     };
     transition {
-        element == |typed_table|::TYPE_NONE || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) -> Declaration::Unsupported,
+        (!array && !reference) || !scalar_referent(typed, element) || (array && !(extent in |typed_table|::FixedArrayLength::Literal)) ->
+            Declaration::Unsupported,
         _ -> {
             let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
             match id == 0 {
