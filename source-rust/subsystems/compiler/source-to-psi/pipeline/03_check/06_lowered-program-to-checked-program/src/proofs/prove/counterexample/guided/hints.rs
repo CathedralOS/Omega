@@ -1,0 +1,1104 @@
+//! Hint extraction from hypotheses, bitfield views, integer relations,
+//! negated goals, and unit disjunctions.
+
+use super::*;
+
+impl Prover<'_> {
+    pub(in super::super) fn definition_rhs(&self, id: ValueId) -> Option<&ScalarTerm> {
+        let equation_index = (*self.definitions.get(id)?)?;
+        let fact_index = *self.equations.get(equation_index)?;
+        let (left, right) = self.facts[fact_index].proposition().as_equal()?;
+        match (left, right) {
+            (ScalarTerm::Value { id: lhs, .. }, rhs) if *lhs == id => Some(rhs),
+            (lhs, ScalarTerm::Value { id: rhs, .. }) if *rhs == id => Some(lhs),
+            _ => None,
+        }
+    }
+
+    pub(super) fn resolve_const_scalar(
+        &self,
+        term: &ScalarTerm,
+        forced: &ValueRows<Option<ScalarTerm>>,
+        depth: u8,
+    ) -> Option<ScalarTerm> {
+        if depth == 0 {
+            return None;
+        }
+        match term {
+            ScalarTerm::Boolean(_) | semantic_vocabulary::scalar_integer_literal!() => {
+                Some(term.clone())
+            }
+            ScalarTerm::Value { id, .. } => {
+                if let Some(Some(lit)) = forced.get(*id) {
+                    return Some(lit.clone());
+                }
+                let rhs = self.definition_rhs(*id)?;
+                self.resolve_const_scalar(rhs, forced, depth - 1)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn resolve_const_u128(
+        &self,
+        term: &ScalarTerm,
+        forced: &ValueRows<Option<ScalarTerm>>,
+        depth: u8,
+    ) -> Option<(IntegerType, u128)> {
+        let lit = self.resolve_const_scalar(term, forced, depth)?;
+        let (integer, value) = lit.integer_value()?;
+        let width = u32::from(integer.bits()?);
+        if width == 0 || width > 128 {
+            return None;
+        }
+        let all = width_mask_u128(width);
+        let raw = match value {
+            semantic_vocabulary::IntegerValue::Unsigned(v) => v & all,
+            semantic_vocabulary::IntegerValue::Signed(v) => (v as u128) & all,
+        };
+        Some((integer, raw))
+    }
+
+    /// Recognize bitfield extractions like `v`, `v & mask`, `v >> shift`, and
+    /// `(v >> shift) & mask` through SSA definitions. Returns
+    /// `(base_value, integer_type, shift, post_shift_mask)`.
+    pub(super) fn extract_bitfield_view(
+        &self,
+        term: &ScalarTerm,
+        forced: &ValueRows<Option<ScalarTerm>>,
+        depth: u8,
+    ) -> Option<(ValueId, IntegerType, u32, u128)> {
+        if depth == 0 {
+            return None;
+        }
+        match term {
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Integer(integer),
+            } => {
+                let width = u32::from(integer.bits()?);
+                if width == 0 || width > 128 {
+                    return None;
+                }
+                if let Some(rhs) = self.definition_rhs(*id)
+                    && let Some(inner) = self.extract_bitfield_view(rhs, forced, depth - 1)
+                    && inner.1 == *integer
+                {
+                    return Some(inner);
+                }
+                Some((*id, *integer, 0, width_mask_u128(width)))
+            }
+            ScalarTerm::IntegerBitwiseAnd {
+                scalar_type,
+                left,
+                right,
+            } => {
+                let width = u32::from(scalar_type.bits()?);
+                if width == 0 || width > 128 {
+                    return None;
+                }
+                if let Some((ty, mask)) = self.resolve_const_u128(right, forced, depth - 1)
+                    && ty == *scalar_type
+                    && let Some((id, base_ty, shift, base_mask)) =
+                        self.extract_bitfield_view(left, forced, depth - 1)
+                    && base_ty == *scalar_type
+                {
+                    return Some((id, base_ty, shift, base_mask & mask));
+                }
+                if let Some((ty, mask)) = self.resolve_const_u128(left, forced, depth - 1)
+                    && ty == *scalar_type
+                    && let Some((id, base_ty, shift, base_mask)) =
+                        self.extract_bitfield_view(right, forced, depth - 1)
+                    && base_ty == *scalar_type
+                {
+                    return Some((id, base_ty, shift, base_mask & mask));
+                }
+                None
+            }
+            ScalarTerm::ExactIntegerShiftRight {
+                value_type,
+                value,
+                count,
+                ..
+            } => {
+                let width = u32::from(value_type.bits()?);
+                if width == 0 || width > 128 || is_signed_integer(*value_type) {
+                    return None;
+                }
+                let (_, shift_raw) = self.resolve_const_u128(count, forced, depth - 1)?;
+                let shift = u32::try_from(shift_raw).ok()?;
+                if shift >= width {
+                    return None;
+                }
+                let (id, base_ty, base_shift, base_mask) =
+                    self.extract_bitfield_view(value, forced, depth - 1)?;
+                if base_ty != *value_type {
+                    return None;
+                }
+                let total_shift = base_shift.checked_add(shift)?;
+                if total_shift >= width {
+                    return None;
+                }
+                Some((id, base_ty, total_shift, base_mask >> shift))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn collect_term_truth(
+        &self,
+        term: &ScalarTerm,
+        polarity: bool,
+        hints: &mut GuidedHints,
+        depth: u8,
+    ) -> bool {
+        if depth == 0 {
+            return true;
+        }
+        match term {
+            ScalarTerm::Boolean(value) => *value == polarity,
+            ScalarTerm::Value {
+                id,
+                scalar_type: ScalarType::Boolean,
+            } => {
+                if let Some(rhs) = self.definition_rhs(*id) {
+                    return self.collect_term_truth(rhs, polarity, hints, depth - 1);
+                }
+                hints.force_value(*id, ScalarTerm::Boolean(polarity))
+            }
+            ScalarTerm::BooleanNot { operand } => {
+                self.collect_term_truth(operand, !polarity, hints, depth - 1)
+            }
+            ScalarTerm::BooleanEqual { left, right } => {
+                if let Some(ScalarTerm::Boolean(lit)) =
+                    self.resolve_const_scalar(right, &hints.forced, depth - 1)
+                {
+                    return self.collect_term_truth(left, polarity == lit, hints, depth - 1);
+                }
+                if let Some(ScalarTerm::Boolean(lit)) =
+                    self.resolve_const_scalar(left, &hints.forced, depth - 1)
+                {
+                    return self.collect_term_truth(right, polarity == lit, hints, depth - 1);
+                }
+                if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
+                    (left.as_ref(), right.as_ref())
+                {
+                    let a = self.unwrap_value_alias(*a);
+                    let b = self.unwrap_value_alias(*b);
+                    if a != b {
+                        if polarity {
+                            if !hints.add_equal_boolean_pair(a, b) {
+                                return false;
+                            }
+                        } else if hints.distinct_booleans.len() < 16 {
+                            if hints
+                                .equal_pairs
+                                .iter()
+                                .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+                            {
+                                return false;
+                            }
+                            hints.distinct_booleans.push((a, b));
+                        }
+                    }
+                }
+                true
+            }
+            ScalarTerm::IntegerEqual {
+                scalar_type,
+                left,
+                right,
+            } => self.collect_integer_equality_hint(
+                *scalar_type,
+                left,
+                right,
+                polarity,
+                hints,
+                depth - 1,
+            ),
+            ScalarTerm::IntegerLessThan {
+                scalar_type,
+                left,
+                right,
+            } => {
+                if polarity {
+                    self.collect_integer_order_hint(
+                        *scalar_type,
+                        left,
+                        right,
+                        true,
+                        hints,
+                        depth - 1,
+                    )
+                } else {
+                    self.collect_integer_order_hint(
+                        *scalar_type,
+                        right,
+                        left,
+                        false,
+                        hints,
+                        depth - 1,
+                    )
+                }
+            }
+            ScalarTerm::IntegerLessOrEqual {
+                scalar_type,
+                left,
+                right,
+            } => {
+                if polarity {
+                    self.collect_integer_order_hint(
+                        *scalar_type,
+                        left,
+                        right,
+                        false,
+                        hints,
+                        depth - 1,
+                    )
+                } else {
+                    self.collect_integer_order_hint(
+                        *scalar_type,
+                        right,
+                        left,
+                        true,
+                        hints,
+                        depth - 1,
+                    )
+                }
+            }
+            _ => true,
+        }
+    }
+
+    pub(super) fn unwrap_value_alias(&self, mut id: ValueId) -> ValueId {
+        for _ in 0..8 {
+            if let Some(ScalarTerm::Value { id: next, .. }) = self.definition_rhs(id) {
+                id = *next;
+            } else {
+                break;
+            }
+        }
+        id
+    }
+
+    pub(super) fn extract_variable_bitand(
+        &self,
+        term: &ScalarTerm,
+        depth: u8,
+    ) -> Option<(ValueId, ValueId)> {
+        if depth == 0 {
+            return None;
+        }
+        match term {
+            ScalarTerm::Value { id, .. } => {
+                let rhs = self.definition_rhs(*id)?;
+                self.extract_variable_bitand(rhs, depth - 1)
+            }
+            ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
+                let ScalarTerm::Value { id: a, .. } = left.as_ref() else {
+                    return None;
+                };
+                let ScalarTerm::Value { id: b, .. } = right.as_ref() else {
+                    return None;
+                };
+                Some((self.unwrap_value_alias(*a), self.unwrap_value_alias(*b)))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_computed_definition(&self, id: ValueId) -> bool {
+        self.definition_rhs(id)
+            .is_some_and(|rhs| !matches!(rhs, ScalarTerm::Value { .. }))
+    }
+
+    pub(super) fn is_assignable_structural_read_target(&self, id: ValueId) -> bool {
+        self.definition_rhs(id).is_none_or(|rhs| {
+            matches!(
+                rhs,
+                ScalarTerm::Value { .. } | ScalarTerm::StructuralRead { .. }
+            )
+        })
+    }
+
+    pub(super) fn collect_integer_equality_hint(
+        &self,
+        integer: IntegerType,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        equal: bool,
+        hints: &mut GuidedHints,
+        depth: u8,
+    ) -> bool {
+        let Some(width) = integer.bits().map(u32::from) else {
+            return true;
+        };
+        if width == 0 || width > 128 {
+            return true;
+        }
+        let all = width_mask_u128(width);
+        for (expr, other) in [(left, right), (right, left)] {
+            let Some((ty, raw)) = self.resolve_const_u128(other, &hints.forced, depth) else {
+                continue;
+            };
+            if ty != integer {
+                continue;
+            }
+            if let ScalarTerm::Value { id, .. } = expr {
+                let target = self.unwrap_value_alias(*id);
+                if self.is_assignable_structural_read_target(target) {
+                    if equal {
+                        if let Some(lit) = scalar_from_raw(integer, raw) {
+                            return hints.force_value(target, lit);
+                        }
+                    } else {
+                        hints.require_not_equal(target, integer, raw);
+                    }
+                    return true;
+                }
+            }
+            if let Some((base_id, base_ty, shift, mask)) =
+                self.extract_bitfield_view(expr, &hints.forced, depth)
+                && base_ty == integer
+            {
+                let shifted_mask = (mask << shift) & all;
+                if equal {
+                    if (raw & !mask) != 0 {
+                        return false;
+                    }
+                    let shifted_val = ((raw & mask) << shift) & shifted_mask;
+                    return hints.require_bits(base_id, integer, shifted_mask, shifted_val);
+                } else if raw == 0 && shifted_mask != 0 {
+                    return hints.require_nonzero(base_id, integer, shifted_mask);
+                } else if shift == 0 && mask == all {
+                    hints.require_not_equal(base_id, integer, raw);
+                }
+                return true;
+            }
+            if raw == 0
+                && let Some((a_id, b_id)) = self.extract_variable_bitand(expr, depth)
+            {
+                if !equal {
+                    let ok_a = hints.require_nonzero(a_id, integer, 1);
+                    let ok_b = a_id == b_id || hints.require_nonzero(b_id, integer, 1);
+                    return ok_a && ok_b;
+                } else if !self.has_computed_definition(a_id)
+                    && hints.require_bits(a_id, integer, 1, 0)
+                {
+                    return true;
+                } else if a_id != b_id && !self.has_computed_definition(b_id) {
+                    return hints.require_bits(b_id, integer, 1, 0);
+                }
+                return true;
+            }
+        }
+        if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) = (left, right) {
+            let a = self.unwrap_value_alias(*a);
+            let b = self.unwrap_value_alias(*b);
+            if a != b {
+                if equal {
+                    if !hints.add_equal_integer_pair(a, b, integer) {
+                        return false;
+                    }
+                } else {
+                    if hints
+                        .equal_pairs
+                        .iter()
+                        .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+                    {
+                        return false;
+                    }
+                    if hints.distinct_pairs.len() < 16 {
+                        hints.distinct_pairs.push((a, b, integer));
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn unwrap_order_value_term(
+        &self,
+        term: &ScalarTerm,
+        integer: IntegerType,
+    ) -> Option<(ValueId, IntegerType)> {
+        match term {
+            ScalarTerm::Value { id, .. } => {
+                let target = self.unwrap_value_alias(*id);
+                if !self.is_assignable_structural_read_target(target) {
+                    return None;
+                }
+                Some((target, integer))
+            }
+            ScalarTerm::IntegerWiden {
+                source_type,
+                target_type,
+                operand,
+            } if *target_type == integer => {
+                if let ScalarTerm::Value { id, .. } = operand.as_ref() {
+                    let target = self.unwrap_value_alias(*id);
+                    if self.is_assignable_structural_read_target(target) {
+                        return Some((target, *source_type));
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn collect_integer_order_hint(
+        &self,
+        integer: IntegerType,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+        strict: bool,
+        hints: &mut GuidedHints,
+        depth: u8,
+    ) -> bool {
+        let Some(width) = integer.bits().map(u32::from) else {
+            return true;
+        };
+        if width == 0 || width > 128 {
+            return true;
+        }
+        let all = width_mask_u128(width);
+        // `left < right` or `left <= right` with constant `right` -> upper bound on `left`.
+        if let Some((ty, raw)) = self.resolve_const_u128(right, &hints.forced, depth)
+            && ty == integer
+        {
+            if let Some((target, target_ty)) = self.unwrap_order_value_term(left, integer) {
+                if let Some(narrowed) = narrow_bound_raw(integer, target_ty, raw, true, strict) {
+                    return hints.tighten_upper(target, target_ty, narrowed.0, narrowed.1);
+                }
+                return true;
+            }
+            if !is_signed_integer(integer)
+                && let ScalarTerm::ExactIntegerAdd {
+                    scalar_type,
+                    left: a,
+                    right: b,
+                } = left
+                && *scalar_type == integer
+            {
+                let mut ok = true;
+                if let Some((a_id, a_ty)) = self.unwrap_order_value_term(a, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, a_ty, raw, true, strict)
+                {
+                    ok &= hints.tighten_upper(a_id, a_ty, bound, s);
+                }
+                if let Some((b_id, b_ty)) = self.unwrap_order_value_term(b, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, b_ty, raw, true, strict)
+                {
+                    ok &= hints.tighten_upper(b_id, b_ty, bound, s);
+                }
+                return ok;
+            }
+        }
+        // `left < right` or `left <= right` with constant `left` -> lower bound on `right`.
+        if let Some((ty, raw)) = self.resolve_const_u128(left, &hints.forced, depth)
+            && ty == integer
+        {
+            if let Some((target, target_ty)) = self.unwrap_order_value_term(right, integer) {
+                if let Some(narrowed) = narrow_bound_raw(integer, target_ty, raw, false, strict) {
+                    return hints.tighten_lower(target, target_ty, narrowed.0, narrowed.1);
+                }
+                return true;
+            }
+            if !is_signed_integer(integer) {
+                let expanded_right = match right {
+                    ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(right),
+                    other => other,
+                };
+                if let ScalarTerm::ExactIntegerSubtract {
+                    scalar_type,
+                    left: sub_left,
+                    right: sub_right,
+                } = expanded_right
+                    && *scalar_type == integer
+                {
+                    if let Some((ty, c2)) = self.resolve_const_u128(sub_left, &hints.forced, depth)
+                        && ty == integer
+                    {
+                        let Some(room) = c2.checked_sub(raw) else {
+                            return false;
+                        };
+                        if strict && room == 0 {
+                            return false;
+                        }
+                        if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
+                            && let Some((bound, s)) =
+                                narrow_bound_raw(integer, r_ty, room, true, strict)
+                        {
+                            return hints.tighten_upper(r_id, r_ty, bound, s);
+                        }
+                        return true;
+                    }
+                    // Unsigned `raw <(=) sub_left - sub_right` implies `sub_right + raw + strict <= sub_left`.
+                    if let (Some((l_id, l_ty)), Some((r_id, r_ty))) = (
+                        self.unwrap_order_value_term(sub_left, integer),
+                        self.unwrap_order_value_term(sub_right, integer),
+                    ) && l_ty == integer
+                        && r_ty == integer
+                    {
+                        let Some(gap) = raw.checked_add(u128::from(strict)) else {
+                            return false;
+                        };
+                        if l_id == r_id {
+                            return gap == 0;
+                        }
+                        hints.add_var_order_gap(r_id, l_id, integer, gap);
+                        return true;
+                    }
+                }
+            }
+            if raw == 0
+                && strict
+                && !is_signed_integer(integer)
+                && let Some((base_id, base_ty, shift, mask)) =
+                    self.extract_bitfield_view(right, &hints.forced, depth)
+                && base_ty == integer
+            {
+                let shifted_mask = (mask << shift) & all;
+                if shifted_mask != 0 {
+                    return hints.require_nonzero(base_id, integer, shifted_mask);
+                }
+            }
+            return true;
+        }
+        // Unsigned `left <= C - rhs` implies `left <= C` (or `<`) and `rhs <= C` (or `<`).
+        if !is_signed_integer(integer) {
+            let expanded_right = match right {
+                ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(right),
+                other => other,
+            };
+            if let ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left: sub_left,
+                right: sub_right,
+            } = expanded_right
+                && *scalar_type == integer
+                && let Some((ty, raw)) = self.resolve_const_u128(sub_left, &hints.forced, depth)
+                && ty == integer
+            {
+                let mut ok = true;
+                if let Some((l_id, l_ty)) = self.unwrap_order_value_term(left, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, l_ty, raw, true, strict)
+                {
+                    ok &= hints.tighten_upper(l_id, l_ty, bound, s);
+                }
+                if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, r_ty, raw, true, strict)
+                {
+                    ok &= hints.tighten_upper(r_id, r_ty, bound, s);
+                }
+                return ok;
+            }
+        }
+        // Unsigned `(MAX - sub) < right` requires `sub >= 1` and `right >= 1`.
+        if strict && !is_signed_integer(integer) {
+            let expanded_left = match left {
+                ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(left),
+                other => other,
+            };
+            if let ScalarTerm::ExactIntegerSubtract {
+                scalar_type,
+                left: sub_left,
+                right: sub_right,
+            } = expanded_left
+                && *scalar_type == integer
+                && let Some((ty, c_raw)) = self.resolve_const_u128(sub_left, &hints.forced, depth)
+                && ty == integer
+                && c_raw == all
+            {
+                let mut ok = true;
+                if let Some((s_id, s_ty)) = self.unwrap_order_value_term(sub_right, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, s_ty, 0, false, true)
+                {
+                    ok &= hints.tighten_lower(s_id, s_ty, bound, s);
+                }
+                if let Some((r_id, r_ty)) = self.unwrap_order_value_term(right, integer)
+                    && let Some((bound, s)) = narrow_bound_raw(integer, r_ty, 0, false, true)
+                {
+                    ok &= hints.tighten_lower(r_id, r_ty, bound, s);
+                }
+                return ok;
+            }
+        }
+        // Unsigned `a + c <(=) b` (including through a single SSA definition on `left`).
+        if !is_signed_integer(integer)
+            && let Some((b_id, b_ty)) = self.unwrap_order_value_term(right, integer)
+            && b_ty == integer
+        {
+            let expanded_left = match left {
+                ScalarTerm::Value { id, .. } => self.definition_rhs(*id).unwrap_or(left),
+                other => other,
+            };
+            if let ScalarTerm::ExactIntegerAdd {
+                scalar_type,
+                left: add_left,
+                right: add_right,
+            } = expanded_left
+                && *scalar_type == integer
+            {
+                let pair = if let Some((ty, c_raw)) =
+                    self.resolve_const_u128(add_right, &hints.forced, depth)
+                    && ty == integer
+                    && let Some((a_id, a_ty)) = self.unwrap_order_value_term(add_left, integer)
+                    && a_ty == integer
+                {
+                    Some((a_id, c_raw))
+                } else if let Some((ty, c_raw)) =
+                    self.resolve_const_u128(add_left, &hints.forced, depth)
+                    && ty == integer
+                    && let Some((a_id, a_ty)) = self.unwrap_order_value_term(add_right, integer)
+                    && a_ty == integer
+                {
+                    Some((a_id, c_raw))
+                } else {
+                    None
+                };
+                if let Some((a_id, c_raw)) = pair {
+                    let Some(gap) = c_raw.checked_add(u128::from(strict)) else {
+                        return false;
+                    };
+                    if a_id == b_id {
+                        return gap == 0;
+                    }
+                    hints.add_var_order_gap(a_id, b_id, integer, gap);
+                    return true;
+                }
+            }
+        }
+        // Two-variable ordering `a < b` or `a <= b`.
+        if let (Some((a_id, a_ty)), Some((b_id, b_ty))) = (
+            self.unwrap_order_value_term(left, integer),
+            self.unwrap_order_value_term(right, integer),
+        ) && a_ty == integer
+            && b_ty == integer
+        {
+            if a_id == b_id {
+                return !strict;
+            }
+            if strict
+                && hints
+                    .equal_pairs
+                    .iter()
+                    .any(|&(x, y)| (x == a_id && y == b_id) || (x == b_id && y == a_id))
+            {
+                return false;
+            }
+            hints.add_var_order(a_id, b_id, integer, strict);
+        }
+        true
+    }
+
+    pub(super) fn collect_proposition_hints(
+        &self,
+        prop: &Proposition,
+        hints: &mut GuidedHints,
+        expand_nested_disj: bool,
+        depth: u8,
+    ) -> bool {
+        if depth == 0 {
+            return true;
+        }
+        match prop {
+            Proposition::Falsehood => false,
+            Proposition::Truth => true,
+            Proposition::Conjunction(parts) => parts.iter().all(|part| {
+                self.collect_proposition_hints(part, hints, expand_nested_disj, depth - 1)
+            }),
+            Proposition::Disjunction(parts) => {
+                if let [Proposition::LessThan(a1, b1), Proposition::LessThan(a2, b2)] =
+                    parts.as_slice()
+                    && a1 == b2
+                    && b1 == a2
+                    && let Some(integer) = a1.scalar_type().as_integer()
+                {
+                    if !is_signed_integer(integer) {
+                        if let Some((ty, raw)) =
+                            self.resolve_const_u128(a1, &hints.forced, depth - 1)
+                            && ty == integer
+                            && raw == 0
+                        {
+                            return self.collect_integer_order_hint(
+                                integer,
+                                a1,
+                                b1,
+                                true,
+                                hints,
+                                depth - 1,
+                            );
+                        }
+                        if let Some((ty, raw)) =
+                            self.resolve_const_u128(b1, &hints.forced, depth - 1)
+                            && ty == integer
+                            && raw == 0
+                        {
+                            return self.collect_integer_order_hint(
+                                integer,
+                                b1,
+                                a1,
+                                true,
+                                hints,
+                                depth - 1,
+                            );
+                        }
+                    }
+                    return self.collect_integer_equality_hint(
+                        integer,
+                        a1,
+                        b1,
+                        false,
+                        hints,
+                        depth - 1,
+                    );
+                }
+                if !expand_nested_disj {
+                    return true;
+                }
+                for part in parts {
+                    let mut branch_hints = hints.clone();
+                    if self.collect_proposition_hints(part, &mut branch_hints, true, depth - 1) {
+                        *hints = branch_hints;
+                        return true;
+                    }
+                }
+                false
+            }
+            Proposition::Equal(left, right) => {
+                if let ScalarTerm::Integer { scalar_type, .. }
+                | ScalarTerm::Value {
+                    scalar_type: ScalarType::Integer(scalar_type),
+                    ..
+                } = left
+                {
+                    let integer = *scalar_type;
+                    if let (
+                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::ExactIntegerMultiply {
+                            left: a, right: b, ..
+                        },
+                    )
+                    | (
+                        ScalarTerm::ExactIntegerMultiply {
+                            left: a, right: b, ..
+                        },
+                        ScalarTerm::Value { id: res, .. },
+                    ) = (left, right)
+                        && let (
+                            ScalarTerm::Value { id: a_id, .. },
+                            ScalarTerm::Value { id: b_id, .. },
+                        ) = (a.as_ref(), b.as_ref())
+                    {
+                        hints.join_arith.push(JoinArithmeticHint {
+                            kind: JoinArithmeticKind::Multiply,
+                            result: *res,
+                            left: *a_id,
+                            right: *b_id,
+                            integer,
+                        });
+                    } else if let (
+                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::ExactIntegerAdd {
+                            left: a, right: b, ..
+                        },
+                    )
+                    | (
+                        ScalarTerm::ExactIntegerAdd {
+                            left: a, right: b, ..
+                        },
+                        ScalarTerm::Value { id: res, .. },
+                    ) = (left, right)
+                        && let (
+                            ScalarTerm::Value { id: a_id, .. },
+                            ScalarTerm::Value { id: b_id, .. },
+                        ) = (a.as_ref(), b.as_ref())
+                    {
+                        hints.join_arith.push(JoinArithmeticHint {
+                            kind: JoinArithmeticKind::Add,
+                            result: *res,
+                            left: *a_id,
+                            right: *b_id,
+                            integer,
+                        });
+                    } else if let (
+                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::ExactIntegerSubtract {
+                            left: a, right: b, ..
+                        },
+                    )
+                    | (
+                        ScalarTerm::ExactIntegerSubtract {
+                            left: a, right: b, ..
+                        },
+                        ScalarTerm::Value { id: res, .. },
+                    ) = (left, right)
+                        && let (
+                            ScalarTerm::Value { id: a_id, .. },
+                            ScalarTerm::Value { id: b_id, .. },
+                        ) = (a.as_ref(), b.as_ref())
+                    {
+                        hints.join_arith.push(JoinArithmeticHint {
+                            kind: JoinArithmeticKind::Subtract,
+                            result: *res,
+                            left: *a_id,
+                            right: *b_id,
+                            integer,
+                        });
+                    }
+                    return self.collect_integer_equality_hint(
+                        integer,
+                        left,
+                        right,
+                        true,
+                        hints,
+                        depth - 1,
+                    );
+                }
+                if left.scalar_type() == ScalarType::Boolean {
+                    if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(right, &hints.forced, depth - 1)
+                    {
+                        return self.collect_term_truth(left, lit, hints, depth - 1);
+                    }
+                    if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(left, &hints.forced, depth - 1)
+                    {
+                        return self.collect_term_truth(right, lit, hints, depth - 1);
+                    }
+                    if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
+                        (left, right)
+                    {
+                        let a = self.unwrap_value_alias(*a);
+                        let b = self.unwrap_value_alias(*b);
+                        if a != b {
+                            return hints.add_equal_boolean_pair(a, b);
+                        }
+                    }
+                }
+                if let Some(integer) = left.scalar_type().as_integer() {
+                    return self.collect_integer_equality_hint(
+                        integer,
+                        left,
+                        right,
+                        true,
+                        hints,
+                        depth - 1,
+                    );
+                }
+                true
+            }
+            Proposition::LessThan(left, right) => {
+                if let Some(integer) = left.scalar_type().as_integer() {
+                    return self.collect_integer_order_hint(
+                        integer,
+                        left,
+                        right,
+                        true,
+                        hints,
+                        depth - 1,
+                    );
+                }
+                true
+            }
+            Proposition::LessOrEqual(left, right) => {
+                if let Some(integer) = left.scalar_type().as_integer() {
+                    return self.collect_integer_order_hint(
+                        integer,
+                        left,
+                        right,
+                        false,
+                        hints,
+                        depth - 1,
+                    );
+                }
+                true
+            }
+            Proposition::Implication {
+                premise,
+                conclusion,
+            } if **conclusion == Proposition::Falsehood => match premise.as_ref() {
+                Proposition::Equal(left, right) => {
+                    if let Some(integer) = left.scalar_type().as_integer() {
+                        return self.collect_integer_equality_hint(
+                            integer,
+                            left,
+                            right,
+                            false,
+                            hints,
+                            depth - 1,
+                        );
+                    }
+                    if left.scalar_type() == ScalarType::Boolean {
+                        if let Some(ScalarTerm::Boolean(lit)) =
+                            self.resolve_const_scalar(right, &hints.forced, depth - 1)
+                        {
+                            return self.collect_term_truth(left, !lit, hints, depth - 1);
+                        }
+                        if let Some(ScalarTerm::Boolean(lit)) =
+                            self.resolve_const_scalar(left, &hints.forced, depth - 1)
+                        {
+                            return self.collect_term_truth(right, !lit, hints, depth - 1);
+                        }
+                    }
+                    true
+                }
+                Proposition::LessThan(left, right) => {
+                    if let Some(integer) = left.scalar_type().as_integer() {
+                        return self.collect_integer_order_hint(
+                            integer,
+                            right,
+                            left,
+                            false,
+                            hints,
+                            depth - 1,
+                        );
+                    }
+                    true
+                }
+                Proposition::LessOrEqual(left, right) => {
+                    if let Some(integer) = left.scalar_type().as_integer() {
+                        return self.collect_integer_order_hint(
+                            integer,
+                            right,
+                            left,
+                            true,
+                            hints,
+                            depth - 1,
+                        );
+                    }
+                    true
+                }
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    pub(super) fn collect_negated_goal_hints(
+        &self,
+        goal: &Proposition,
+        hints: &mut GuidedHints,
+    ) -> bool {
+        match goal {
+            Proposition::Falsehood => true,
+            Proposition::Truth => false,
+            Proposition::LessOrEqual(left, right) => self.collect_proposition_hints(
+                &Proposition::LessThan(right.clone(), left.clone()),
+                hints,
+                false,
+                8,
+            ),
+            Proposition::LessThan(left, right) => self.collect_proposition_hints(
+                &Proposition::LessOrEqual(right.clone(), left.clone()),
+                hints,
+                false,
+                8,
+            ),
+            Proposition::Equal(left, right) => match left.scalar_type() {
+                ScalarType::Boolean => {
+                    if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(right, &hints.forced, 8)
+                    {
+                        self.collect_term_truth(left, !lit, hints, 8)
+                    } else if let Some(ScalarTerm::Boolean(lit)) =
+                        self.resolve_const_scalar(left, &hints.forced, 8)
+                    {
+                        self.collect_term_truth(right, !lit, hints, 8)
+                    } else {
+                        if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
+                            (left, right)
+                        {
+                            let a = self.unwrap_value_alias(*a);
+                            let b = self.unwrap_value_alias(*b);
+                            if a != b && hints.distinct_booleans.len() < 16 {
+                                hints.distinct_booleans.push((a, b));
+                            }
+                        }
+                        true
+                    }
+                }
+                ScalarType::Integer(integer) => {
+                    self.collect_integer_equality_hint(integer, left, right, false, hints, 8)
+                }
+                _ => true,
+            },
+            Proposition::Disjunction(parts) => parts
+                .iter()
+                .all(|part| self.collect_negated_goal_hints(part, hints)),
+            _ => true,
+        }
+    }
+
+    pub(super) fn propagate_unit_disjunction_hints(&self, hints: &mut GuidedHints) {
+        let mut resolved: Vec<usize> = Vec::new();
+        for _ in 0..4 {
+            let mut changed = false;
+            let mut disj_id = 0usize;
+            for assumption in self.assumptions.iter().chain(self.axioms) {
+                for_each_conjunctive_disjunction(assumption, 6, &mut |_, arms| {
+                    let current_id = disj_id;
+                    disj_id += 1;
+                    if arms.len() < 2
+                        || arms.len() > 12
+                        || resolved.contains(&current_id)
+                        || distinct_positive_boolean_choice(arms).is_some()
+                    {
+                        return;
+                    }
+                    let mut live_indices: [usize; 5] = [0; 5];
+                    let mut live_count = 0usize;
+                    for (arm_idx, arm) in arms.iter().enumerate() {
+                        if eval_prop_fast(
+                            arm,
+                            &|id| hints.forced.get(id)?.clone(),
+                            &[],
+                            None,
+                            false,
+                        ) == Some(false)
+                            || !arm_compatible_with_intervals(arm, &hints.intervals, 4)
+                        {
+                            continue;
+                        }
+                        if live_count < live_indices.len() {
+                            live_indices[live_count] = arm_idx;
+                        }
+                        live_count += 1;
+                        if live_count > 4 {
+                            return;
+                        }
+                    }
+                    if live_count == 0 || (live_count > 1 && hints.var_orders.is_empty()) {
+                        return;
+                    }
+                    let mut surviving: Option<GuidedHints> = None;
+                    for &arm_idx in &live_indices[..live_count] {
+                        let mut candidate = hints.clone();
+                        if !self.collect_proposition_hints(
+                            &arms[arm_idx],
+                            &mut candidate,
+                            false,
+                            12,
+                        ) {
+                            continue;
+                        }
+                        if surviving.is_some() {
+                            return;
+                        }
+                        surviving = Some(candidate);
+                    }
+                    if let Some(unit_hints) = surviving {
+                        *hints = unit_hints;
+                        resolved.push(current_id);
+                        changed = true;
+                    }
+                });
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+}
