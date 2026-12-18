@@ -1024,32 +1024,61 @@ public machine test_primitive_homes_use_checked_scalar_slots()
     );
     require_true(storage.status == |codec|::CODEC_OK && storage.type_count == 1);
     require_true(|homes|::natural_inventory(@data [..], @rows[..], @layouts[..], false));
+    let none: |body|::CallSite = |body|::CallSite { .. };
+    let direct: |body|::CallSite = |body|::CallSite {
+        block: 1,
+        location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 3 },
+        callee: 1,
+        ..
+    };
     mutable ops: [|body|::ScalarOperation; 3];
-    let take: |body|::ScalarBodyResult = decode(@data [..], @rows[..], @mutable ops[..], false);
+    let take: |body|::ScalarBodyResult = decode(@data [..], @rows[..], @mutable ops[..], none);
     require_true(take.ok && take.next_offset == 3401 && take.layout.fields[0].width == 64);
     require_true(ops[0].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[0].left == 1 && ops[0].constant == 0);
     require_true(ops[2].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[2].left == 1 && ops[2].right == 3);
-    let caller: |body|::ScalarBodyResult = decode(@data [..], @rows[..], @mutable ops[..], true);
+    let caller: |body|::ScalarBodyResult = decode(@data [..], @rows[..], @mutable ops[..], direct);
     require_true(caller.ok && caller.argument_end == 1 && caller.layout.fields[0].width == 64);
     require_true(ops[1].kind == |structural|::OP_ESTABLISH_RECORD && ops[1].argument_count == 1 && ops[1].constant == 1);
 
+    // Replace the call to take with a boundary request. Retain the
+    // mutable borrow and omit the two erased lists and crash routes.
+    mutable request: [u8; 3914];
+    require_true(|bytes|::write_bytes(@mutable request[..], 0, @data [..3668]).ok);
+    require_true(|bytes|::write_bytes(@mutable request[..], 3668, @data [3676..3701]).ok);
+    require_true(|bytes|::write_bytes(@mutable request[..], 3693, @data [3705..]).ok);
+    request[3655] = |structural|::OP_BOUNDARY_CALL;
+    request[3656] = 7;
+    mutable bound: |body|::CallSite = direct;
+    bound.boundary = 7;
+    let installed: |body|::ScalarBodyResult = decode(@request[..], @rows[..], @mutable ops[..], bound);
+    require_true(installed.ok && installed.next_offset +| 12 == caller.next_offset && installed.argument_end == caller.argument_end);
+    require_true(ops[2].kind == |body|::SCALAR_CALL && ops[2].callee == 1 && ops[2].record_arguments.count == 1);
+    bound.callee = 0;
+    require_true(!decode(@request[..], @rows[..], @mutable ops[..], bound).ok);
+    bound.callee = 1;
+    bound.boundary = 1;
+    require_true(!decode(@request[..], @rows[..], @mutable ops[..], bound).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], bound).ok);
+    request[3656] = 1;
+    require_true(!decode(@request[..], @rows[..], @mutable ops[..], direct).ok);
+
     data [3291] = |tags|::ACCESS_SHARED_BORROW;
-    require_true(!decode(@data [..], @rows[..], @mutable ops[..], false).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], none).ok);
     data [3291] = |tags|::ACCESS_MUTABLE_BORROW;
     data [3153] = 4; // No such scalar value.
-    require_true(!decode(@data [..], @rows[..], @mutable ops[..], false).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], none).ok);
     data [3622] = 1; // No range evidence.
-    require_true(!decode(@data [..], @rows[..], @mutable ops[..], true).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], direct).ok);
     data [3622] = 0;
     data [2674] = 32; // Same declaration ID, wrong scalar width.
-    require_true(!decode(@data [..], @rows[..], @mutable ops[..], false).ok);
-    require_true(!decode(@data [..], @rows[..], @mutable ops[..], true).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], none).ok);
+    require_true(!decode(@data [..], @rows[..], @mutable ops[..], direct).ok);
 
     machine decode(
         raw: @[u8],
         records: @[|catalog|::StructuralRow],
         operations: @mutable [|body|::ScalarOperation],
-        caller: bool
+        site: |body|::CallSite
     ) -> |body|::ScalarBodyResult {
         mutable types: [u32; 1];
         mutable identities: [|names|::IdentitySlot; 12];
@@ -1057,8 +1086,8 @@ public machine test_primitive_homes_use_checked_scalar_slots()
         mutable args: [u64; 1];
         mutable table: |body|::ScalarBlocks;
         mutable heads: [u64; 2];
-        let sites: [|body|::CallSite; 1] = [|body|::CallSite { block: 1, location: |formation|::CallSiteRecord { tag: |formation|::TAG_CALL_SITE_OPERATION, id: 3 }, callee: 1, boundary: 0 }];
-        transition caller {
+        let sites: [|body|::CallSite; 1] = [site];
+        transition site.block != 0 {
             true ->
                 |body|::read_with_records(
                     raw,

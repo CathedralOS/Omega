@@ -1315,10 +1315,19 @@ machine read_operations(
                         true -> sites[next_site],
                         _ -> CallSite { .. }
                     };
+                    // A boundary has one wire opcode for all three result
+                    // shapes. Reuse the same place and value handling as a
+                    // direct call, keeping the wire target on the proof site.
+                    let boundary: bool = kind.value == |structural|::OP_BOUNDARY_CALL;
                     mutable op: ScalarOperation = ScalarOperation {
                         id: prefix.value.operation_id,
                         result: result,
-                        kind: kind.value,
+                        kind: match {
+                            !boundary -> kind.value,
+                            storage -> |structural|::OP_CALL_STRUCTURAL_WITH_SCALARS,
+                            unit -> UNIT_CALL,
+                            _ -> SCALAR_CALL
+                        },
                         obligation: 0,
                         constant: 0,
                         constant_high: 0,
@@ -1332,7 +1341,7 @@ machine read_operations(
                     let call: bool = direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR || returns_record(op.kind);
                     transition {
                         !kind.ok || unit != unit_operation(op.kind) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) -> false,
-                        (call && (site.block != block_id || next_site >= sites.length)) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !read_operands(bytes, pos, @mutable op, site, records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) || !byte_is(bytes, pos, 0) ->
                             false,
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         op.requirements.count != 0 && body.last_call_obligation != 0 && op.requirements.first <= body.last_call_obligation -> false,
@@ -1658,13 +1667,22 @@ machine call_operands(
         },
         false -> read_target(bytes, pos, arguments, op.argument_start)
     };
-    op.callee = target.id;
+    let boundary: bool = site.boundary != 0;
+    let expected: u64 = match boundary {
+        true -> site.boundary,
+        false -> site.callee
+    };
+    op.callee = site.callee;
     op.argument_count = target.count;
     transition {
-        site.boundary != 0 || target.id == 0 || target.id != site.callee || site.location.tag != |formation|::TAG_CALL_SITE_OPERATION || site.location.id != op.id || (!compact && !empty_lists(bytes, pos, 2)) ->
+        site.callee == 0 || target.id == 0 || target.id != expected || site.location.tag != |formation|::TAG_CALL_SITE_OPERATION || site.location.id != op.id ->
             false,
-        op.kind != SCALAR_CALL && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
+        !boundary && !compact && !empty_lists(bytes, pos, 2) -> false,
+        (boundary || op.kind != SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !count_is(bytes, pos, 0)) -> false,
         !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
+        // BoundaryCall ends after requirement obligations. No erased
+        // arguments or direct-call crash continuations are encoded.
+        boundary -> true,
         _ -> {
             let mask: u8 = read_crash_routes_mask(bytes, pos);
             op.constant = mask as u64;
@@ -1684,7 +1702,7 @@ machine record_arguments(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !count.ok -> false,
-        count.value == 0 -> op.kind == UNIT_CALL || returns_record(op.kind),
+        count.value == 0 -> direct_call(op.kind) || returns_record(op.kind),
         count.value > 64 -> false,
         !read_record_arguments(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
         _ -> {
