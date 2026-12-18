@@ -643,3 +643,42 @@ public machine test_package_name_table_bulk_finalize_slices(
         }
     }
 }
+
+public machine test_scope_owner_count_swar_64_packages(
+    bufs: @mutable ScopeTestBufs
+)
+    satisfies DeclarationScopeTests::run
+    crashes? Trap
+{
+    mutable pkgs: [|prov|::PackageKeyIdentity; 64];
+    mutable reqs: [|prov|::PackageKeyIdentity; 64];
+    fill_64_pkgs(@mutable pkgs[..], @mutable reqs[..], 0u64);
+
+    // Requester pkg 0 depends on all 64 packages -> allow_mask[0] == 0xffffffffffffffff -> count 64.
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_a, @pkgs[..], @reqs[..], @pkgs[..]));
+    require_true(|ds|::scope_owner_count(@bufs.scope_a, pkgs[0u64]) == 64u64);
+    // Pkg 63 only has self-dependency -> count 1.
+    require_true(|ds|::scope_owner_count(@bufs.scope_a, pkgs[63u64]) == 1u64);
+
+    // Requester pkg 0 depends on the first 33 packages -> count 33.
+    require_true(|ds|::scope_from_direct_dependencies(@mutable bufs.scope_b, @pkgs[..], @reqs[0u64..33u64], @pkgs[0u64..33u64]));
+    require_true(|ds|::scope_owner_count(@bufs.scope_b, pkgs[0u64]) == 33u64);
+
+    machine fill_64_pkgs(
+        out_pkgs: @mutable [|prov|::PackageKeyIdentity],
+        out_reqs: @mutable [|prov|::PackageKeyIdentity],
+        idx: u64
+    )
+        requires idx <= 64u64 && out_pkgs.length >= 64u64 && out_reqs.length >= 64u64
+        terminates by 64u64 - idx
+    {
+        transition idx < 64u64 {
+            false -> {},
+            true -> {
+                out_pkgs[idx] = fill_pkg((idx + 1u64) as u8);
+                out_reqs[idx] = fill_pkg(1u8);
+                fill_64_pkgs(out_pkgs, out_reqs, idx + 1u64)
+            }
+        }
+    }
+}
