@@ -107,32 +107,25 @@ public machine contains_u64(
 machine binary_search_u64_step(
     sorted: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64,
     limit: u64,
-    steps: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> u64
-    requires lo <= hi && hi <= limit && limit <= sorted.length
+    requires limit <= sorted.length && low_index <= limit && remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by steps
+    terminates by remaining_span
 {
-    match steps == 0u64 {
-        true -> lo,
+    match remaining_span == 0u64 {
+        true -> low_index,
         false -> {
-            match lo >= hi {
-                true -> lo,
-                false -> {
-                    let span: u64 = hi - lo;
-                    let half: u64 = span / 2u64;
-                    match half < span {
-                        false -> lo,
-                        true -> {
-                            let mid: u64 = lo + half;
-                            match sorted[mid] < target {
-                                true -> binary_search_u64_step(sorted, target, mid + 1u64, hi, limit, steps - 1u64),
-                                false -> binary_search_u64_step(sorted, target, lo, mid, limit, steps - 1u64)
-                            }
-                        }
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span <= limit - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match sorted[mid_index] < target {
+                        true -> binary_search_u64_step(sorted, target, limit, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                        false -> binary_search_u64_step(sorted, target, limit, low_index, half_span)
                     }
                 }
             }
@@ -148,7 +141,7 @@ public machine lower_bound_u64(
     requires len <= sorted.length
     ensures result <= len
 {
-    binary_search_u64_step(sorted, target, 0u64, len, len, 65u64)
+    binary_search_u64_step(sorted, target, len, 0u64, len)
 }
 
 machine shift_right_step(
@@ -551,40 +544,34 @@ machine dt_u64_strictly_ascending(
 machine dt_sift_down_u64(
     values: @mutable [u64],
     root_index: u64,
-    heap_size: u64,
-    remaining_depth: u64
+    heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by remaining_depth
+    terminates by heap_size - root_index
 {
-    transition remaining_depth == 0u64 {
-        true -> {},
-        false -> {
-            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            match root_index < remaining_after_root {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
-                    let tail_count: u64 = remaining_after_root - root_index;
-                    let left_child: u64 = heap_size - tail_count;
-                    let largest_child: u64 = match tail_count > 1u64 {
-                        true -> {
-                            let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match values[right_child] > values[left_child] {
-                                true -> right_child,
-                                false -> left_child
-                            }
-                        },
-                        false -> left_child
-                    };
-                    match values[largest_child] > values[root_index] {
-                        false -> {},
-                        true -> {
-                            let tmp: u64 = values[root_index];
-                            values[root_index] = values[largest_child];
-                            values[largest_child] = tmp;
-                            dt_sift_down_u64(values, largest_child, heap_size, remaining_depth - 1u64)
-                        }
-                    }
+                    let tmp: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = tmp;
+                    dt_sift_down_u64(values, largest_child, heap_size)
                 }
             }
         }
@@ -603,7 +590,7 @@ machine dt_heapify_u64(
         true -> {},
         false -> {
             let root: u64 = next_count - 1u64;
-            dt_sift_down_u64(values, root, len, 64u64);
+            dt_sift_down_u64(values, root, len);
             dt_heapify_u64(values, root, len)
         }
     }
@@ -623,7 +610,7 @@ machine dt_drain_heap_u64(
             let top: u64 = values[0u64];
             values[0u64] = values[last];
             values[last] = top;
-            dt_sift_down_u64(values, 0u64, last, 64u64);
+            dt_sift_down_u64(values, 0u64, last);
             dt_drain_heap_u64(values, last)
         }
     }

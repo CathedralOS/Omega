@@ -579,34 +579,32 @@ public machine is_standalone_noncall_machine_selection(
         sorted: @[u64],
         target: u64
     ) -> bool {
-        bsearch(sorted, target, 0u64, sorted.length, 65u64)
+        bsearch(sorted, target, 0u64, sorted.length)
     }
 
     machine bsearch(
         sorted: @[u64],
         target: u64,
-        lo: u64,
-        hi: u64,
-        steps: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> bool
-        requires lo <= hi && hi <= sorted.length
-        terminates by steps
+        requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
+        terminates by remaining_span
     {
-        match lo == hi || steps == 0u64 {
+        match remaining_span == 0u64 {
             true -> false,
             false -> {
-                let span: u64 = hi - lo;
-                let half: u64 = span / 2u64;
-                match half < span {
+                let half_span: u64 = remaining_span / 2u64;
+                match half_span < remaining_span && half_span <= sorted.length - low_index {
                     true -> {
-                        let mid: u64 = lo + half;
-                        let val: u64 = sorted[mid];
+                        let mid_index: u64 = low_index + half_span;
+                        let val: u64 = sorted[mid_index];
                         match val == target {
                             true -> true,
                             false ->
                                 match val < target {
-                                    true -> bsearch(sorted, target, mid + 1u64, hi, steps - 1u64),
-                                    false -> bsearch(sorted, target, lo, mid, steps - 1u64)
+                                    true -> bsearch(sorted, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
+                                    false -> bsearch(sorted, target, low_index, half_span)
                                 }
                         }
                     },
