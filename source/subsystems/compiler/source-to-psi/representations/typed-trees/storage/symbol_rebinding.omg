@@ -27,6 +27,462 @@ public machine rebinding_init(
     rb.authored.len = 0u64;
 }
 
+public data RebindInsertOutcome [copy] {
+    ok: bool;
+    previous: u64;
+}
+
+// Linear lookup over caller-owned slice `pairs[0..count]`.
+public machine rebinding_lookup_slice(
+    pairs: @[SymbolPair],
+    count: u64,
+    source: u64
+) -> u64 {
+    match count <= pairs.length {
+        false -> REBIND_NONE,
+        true -> scan(pairs, source, 0u64, count)
+    }
+
+    machine scan(
+        items: @[SymbolPair],
+        target_source: u64,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= items.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> REBIND_NONE,
+            true ->
+                match items[index].source == target_source {
+                    true -> items[index].target,
+                    false -> scan(items, target_source, index + 1u64, limit)
+                }
+        }
+    }
+}
+
+public machine rebinding_remapped_slice(
+    pairs: @[SymbolPair],
+    count: u64,
+    source: u64
+) -> u64 {
+    let mapped: u64 = rebinding_lookup_slice(pairs, count, source);
+    match mapped != REBIND_NONE {
+        true -> mapped,
+        false -> source
+    }
+}
+
+// First-match-wins insertion into caller-owned slice `pairs[0..*count]`.
+// Fails closed (`ok: false`) if `*count > pairs.length` or slice is full on a new key.
+public machine rebinding_insert_slice(
+    pairs: @mutable [SymbolPair],
+    count: @mutable u64,
+    source: u64,
+    target: u64
+) -> RebindInsertOutcome {
+    let n: u64 = $count;
+    match n <= pairs.length {
+        false -> RebindInsertOutcome { ok: false, previous: REBIND_NONE },
+        true -> {
+            let prev: u64 = rebinding_lookup_slice(@pairs[..], n, source);
+            match prev != REBIND_NONE {
+                true -> RebindInsertOutcome { ok: true, previous: prev },
+                false ->
+                    match n < pairs.length {
+                        true -> {
+                            pairs[n] = SymbolPair { source: source, target: target };
+                            $count = n + 1u64;
+                            RebindInsertOutcome { ok: true, previous: REBIND_NONE }
+                        },
+                        false -> RebindInsertOutcome { ok: false, previous: REBIND_NONE }
+                    }
+            }
+        }
+    }
+}
+
+machine init_iota_indices(
+    order: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= order.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            order[index] = index;
+            init_iota_indices(order, count, index + 1u64)
+        }
+    }
+}
+
+machine order_by_source_less(
+    pairs: @[SymbolPair],
+    left_idx: u64,
+    right_idx: u64
+) -> bool {
+    match left_idx < pairs.length && right_idx < pairs.length {
+        false -> left_idx < right_idx,
+        true -> {
+            let ls: u64 = pairs[left_idx].source;
+            let rs: u64 = pairs[right_idx].source;
+            ls < rs || (ls == rs && left_idx < right_idx)
+        }
+    }
+}
+
+machine sift_down_by_source(
+    pairs: @[SymbolPair],
+    order: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= order.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match order_by_source_less(pairs, order[left], order[right]) {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match order_by_source_less(pairs, order[root], order[best_child]) {
+                                true -> {
+                                    let saved: u64 = order[root];
+                                    order[root] = order[best_child];
+                                    order[best_child] = saved;
+                                    sift_down_by_source(pairs, order, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_by_source(
+    pairs: @[SymbolPair],
+    order: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= order.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_by_source(pairs, order, count, node_index, 64u64);
+            build_heap_by_source(pairs, order, count, node_index)
+        }
+    }
+}
+
+machine drain_heap_by_source(
+    pairs: @[SymbolPair],
+    order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= order.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_idx: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = max_idx;
+            sift_down_by_source(pairs, order, last_index, 0u64, 64u64);
+            drain_heap_by_source(pairs, order, last_index)
+        }
+    }
+}
+
+machine sift_down_u64_asc(
+    order: @mutable [u64],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= order.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let half_limit: u64 = 9223372036854775807u64;
+            match root < half_limit {
+                false -> {},
+                true -> {
+                    let left: u64 = (root * 2u64) + 1u64;
+                    match left < heap_len {
+                        false -> {},
+                        true -> {
+                            let right: u64 = left + 1u64;
+                            let best_child: u64 = match right < heap_len {
+                                true ->
+                                    match order[left] < order[right] {
+                                        true -> right,
+                                        false -> left
+                                    },
+                                false -> left
+                            };
+                            match order[root] < order[best_child] {
+                                true -> {
+                                    let saved: u64 = order[root];
+                                    order[root] = order[best_child];
+                                    order[best_child] = saved;
+                                    sift_down_u64_asc(order, heap_len, best_child, fuel - 1u64)
+                                },
+                                false -> {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_heap_u64_asc(
+    order: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= order.length && remaining <= count
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_u64_asc(order, count, node_index, 64u64);
+            build_heap_u64_asc(order, count, node_index)
+        }
+    }
+}
+
+machine drain_heap_u64_asc(
+    order: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= order.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let max_val: u64 = order[0u64];
+            order[0u64] = order[last_index];
+            order[last_index] = max_val;
+            sift_down_u64_asc(order, last_index, 0u64, 64u64);
+            drain_heap_u64_asc(order, last_index)
+        }
+    }
+}
+
+machine dedup_first_wins_order(
+    pairs: @[SymbolPair],
+    order: @mutable [u64],
+    count: u64,
+    read_index: u64,
+    write_count: u64
+) -> u64
+    requires count <= order.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
+    ensures result <= count
+    terminates by count - read_index
+{
+    transition read_index < count {
+        false -> write_count,
+        true -> {
+            let prev_slot: u64 = order[write_count - 1u64];
+            let curr_slot: u64 = order[read_index];
+            let same_source: bool = prev_slot < pairs.length && curr_slot < pairs.length && pairs[prev_slot].source == pairs[curr_slot].source;
+            match same_source {
+                true -> dedup_first_wins_order(pairs, order, count, read_index + 1u64, write_count),
+                false -> {
+                    order[write_count] = curr_slot;
+                    dedup_first_wins_order(pairs, order, count, read_index + 1u64, write_count + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine pack_pairs_in_declaration_order(
+    pairs: @mutable [SymbolPair],
+    order: @[u64],
+    unique_count: u64,
+    index: u64
+)
+    requires unique_count <= pairs.length && unique_count <= order.length && index <= unique_count
+    terminates by unique_count - index
+{
+    transition index < unique_count {
+        false -> {},
+        true -> {
+            let src_slot: u64 = order[index];
+            match src_slot < pairs.length {
+                true -> {
+                    pairs[index] = pairs[src_slot];
+                },
+                false -> {}
+            };
+            pack_pairs_in_declaration_order(pairs, order, unique_count, index + 1u64)
+        }
+    }
+}
+
+// Bulk-finalizes an arbitrary batch of `pairs[0..*count]` in O(N log N):
+// compacts duplicate `source` keys with first-match-wins semantics while preserving
+// exact original declaration order in `pairs[0..unique]`, and writes the sorted-by-source
+// permutation into `sorted_order[0..unique]` for O(log N) binary lookup.
+public machine rebinding_finalize_first_wins_slices(
+    pairs: @mutable [SymbolPair],
+    count: @mutable u64,
+    sorted_order: @mutable [u64]
+) -> bool {
+    let n: u64 = $count;
+    match n <= pairs.length && n <= sorted_order.length {
+        false -> false,
+        true ->
+            match n == 0u64 {
+                true -> true,
+                false ->
+                    match n == 1u64 {
+                        true -> {
+                            sorted_order[0u64] = 0u64;
+                            true
+                        },
+                        false -> {
+                            init_iota_indices(sorted_order, n, 0u64);
+                            build_heap_by_source(@pairs[..], sorted_order, n, n / 2u64);
+                            drain_heap_by_source(@pairs[..], sorted_order, n);
+                            let unique_count: u64 = dedup_first_wins_order(@pairs[..], sorted_order, n, 1u64, 1u64);
+                            match unique_count < n {
+                                true -> {
+                                    match unique_count > 1u64 {
+                                        true -> {
+                                            build_heap_u64_asc(sorted_order, unique_count, unique_count / 2u64);
+                                            drain_heap_u64_asc(sorted_order, unique_count);
+                                        },
+                                        false -> {}
+                                    };
+                                    pack_pairs_in_declaration_order(pairs, @sorted_order[..], unique_count, 0u64);
+                                    init_iota_indices(sorted_order, unique_count, 0u64);
+                                    match unique_count > 1u64 {
+                                        true -> {
+                                            build_heap_by_source(@pairs[..], sorted_order, unique_count, unique_count / 2u64);
+                                            drain_heap_by_source(@pairs[..], sorted_order, unique_count);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            $count = unique_count;
+                            true
+                        }
+                    }
+            }
+    }
+}
+
+// O(log N) binary lookup over finalized `pairs[0..count]` indexed by `sorted_order[0..count]`.
+public machine rebinding_lookup_sorted_slice(
+    pairs: @[SymbolPair],
+    sorted_order: @[u64],
+    count: u64,
+    source: u64
+) -> u64 {
+    match count <= pairs.length && count <= sorted_order.length {
+        false -> REBIND_NONE,
+        true -> bsearch_sorted(pairs, sorted_order, 0u64, count, source)
+    }
+
+    machine bsearch_sorted(
+        items: @[SymbolPair],
+        order: @[u64],
+        low: u64,
+        high: u64,
+        target_source: u64
+    ) -> u64
+        requires low <= high && high <= order.length
+        terminates by high - low
+    {
+        transition low < high {
+            false -> REBIND_NONE,
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let slot: u64 = order[mid];
+                match slot < items.length {
+                    false -> REBIND_NONE,
+                    true -> {
+                        let key: u64 = items[slot].source;
+                        match key == target_source {
+                            true -> items[slot].target,
+                            false ->
+                                match key < target_source {
+                                    true -> {
+                                        let next_low: u64 = mid + 1u64;
+                                        match next_low <= high && high - next_low < high - low {
+                                            true -> bsearch_sorted(items, order, next_low, high, target_source),
+                                            false -> REBIND_NONE
+                                        }
+                                    },
+                                    false ->
+                                        match mid - low < high - low {
+                                            true -> bsearch_sorted(items, order, low, mid, target_source),
+                                            false -> REBIND_NONE
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebinding_remapped_sorted_slice(
+    pairs: @[SymbolPair],
+    sorted_order: @[u64],
+    count: u64,
+    source: u64
+) -> u64 {
+    let mapped: u64 = rebinding_lookup_sorted_slice(pairs, sorted_order, count, source);
+    match mapped != REBIND_NONE {
+        true -> mapped,
+        false -> source
+    }
+}
+
 machine indexed_lookup(
     tbl: @IndexedPairs,
     source: u64
@@ -35,27 +491,7 @@ machine indexed_lookup(
         true -> tbl.len,
         _ -> REBIND_MAX_PAIRS
     };
-    scan(tbl, source, 0u64, limit)
-
-    machine scan(
-        tbl: @IndexedPairs,
-        source: u64,
-        i: u64,
-        limit: u64
-    ) -> u64
-        requires i <= limit && limit <= REBIND_MAX_PAIRS
-        terminates by limit - i
-    {
-        transition i < limit {
-            true -> {
-                transition tbl.pairs[i].source == source {
-                    true -> tbl.pairs[i].target,
-                    _ -> scan(tbl, source, i + 1u64, limit)
-                }
-            },
-            _ -> REBIND_NONE
-        }
-    }
+    rebinding_lookup_slice(@tbl.pairs[..], limit, source)
 }
 
 // Returns the previous target (non-zero) if `source` was already bound,
@@ -65,20 +501,17 @@ machine indexed_insert(
     source: u64,
     target: u64
 ) -> u64 {
-    let prev: u64 = indexed_lookup(tbl, source);
-    match prev != REBIND_NONE {
-        true -> prev,
-        _ -> {
-            let n: u64 = tbl.len;
-            match n < REBIND_MAX_PAIRS {
-                true -> {
-                    tbl.pairs[n] = SymbolPair { source: source, target: target };
-                    tbl.len = n + 1u64;
-                    REBIND_NONE
-                },
-                _ -> REBIND_NONE
-            }
-        }
+    mutable n: u64 = match tbl.len <= REBIND_MAX_PAIRS {
+        true -> tbl.len,
+        _ -> REBIND_MAX_PAIRS
+    };
+    let outcome: RebindInsertOutcome = rebinding_insert_slice(@mutable tbl.pairs[..], @mutable n, source, target);
+    match outcome.ok {
+        true -> {
+            tbl.len = n;
+            outcome.previous
+        },
+        false -> REBIND_NONE
     }
 }
 
