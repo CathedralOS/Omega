@@ -1052,31 +1052,81 @@ pub fn settle_layout_storage_plans_from_side_tables(
     prepared: &mut PreparedSideTable,
     targets: &[LayoutTargetFacts],
 ) -> Result<(), Vec<Diagnostic>> {
+    settle_demanded_layout_storage_plans_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        prepared,
+        targets,
+        None,
+    )
+}
+
+/// Evaluates closed `LayoutStorage<Value, Policy>` fixed-layout policies in
+/// topological dependency order, restricted to `demanded_types` when provided
+/// (consumer builds) or all closed `LayoutStorage` types when `None` (library
+/// validation / package review). Reuses compiled policy `plan` invocations
+/// across structs so each distinct policy specialization is lowered and
+/// proof-checked at most once.
+pub fn settle_demanded_layout_storage_plans_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    targets: &[LayoutTargetFacts],
+    demanded_types: Option<&[TypeId]>,
+) -> Result<(), Vec<Diagnostic>> {
     if resolved.layout_storage_symbols.is_empty() || targets.is_empty() {
         return Ok(());
     }
     let mut candidates = Vec::new();
-    for row_index in 0..typed.type_pool.rows.len() {
-        let row = typed.type_pool.rows[row_index];
-        if row.kind != TypeKind::GenericInstance
-            || !resolved
-                .layout_storage_symbols
-                .iter()
-                .any(|sym| sym.raw() == row.data_first)
-        {
-            continue;
+    if let Some(demanded) = demanded_types {
+        for &type_id in demanded {
+            let Some(row) = typed.type_pool.row(type_id) else {
+                continue;
+            };
+            if row.kind != TypeKind::GenericInstance
+                || !resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|sym| sym.raw() == row.data_first)
+                || type_has_unresolved_generic_param(typed, type_id, 0)
+            {
+                continue;
+            }
+            if !candidates.contains(&type_id) {
+                candidates.push(type_id);
+            }
         }
-        let Some(type_id) = TypeId::new((row_index + 1) as u32) else {
-            continue;
-        };
-        if type_has_unresolved_generic_param(typed, type_id, 0) {
-            continue;
+    } else {
+        for row_index in 0..typed.type_pool.rows.len() {
+            let row = typed.type_pool.rows[row_index];
+            if row.kind != TypeKind::GenericInstance
+                || !resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|sym| sym.raw() == row.data_first)
+            {
+                continue;
+            }
+            let Some(type_id) = TypeId::new((row_index + 1) as u32) else {
+                continue;
+            };
+            if type_has_unresolved_generic_param(typed, type_id, 0) {
+                continue;
+            }
+            candidates.push(type_id);
         }
-        candidates.push(type_id);
     }
     if candidates.is_empty() {
         return Ok(());
     }
+    let mut compiled_plans: Vec<(
+        prepared_source::side_table::SpecId,
+        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
+    )> = Vec::new();
     for target in targets {
         let mut visiting = Vec::new();
         for &layout_type_id in &candidates {
@@ -1089,6 +1139,7 @@ pub fn settle_layout_storage_plans_from_side_tables(
                 target,
                 layout_type_id,
                 &mut visiting,
+                &mut compiled_plans,
             )?;
         }
     }
@@ -1104,6 +1155,10 @@ fn settle_one_layout_storage_type(
     target: &LayoutTargetFacts,
     layout_type_id: TypeId,
     visiting: &mut Vec<u32>,
+    compiled_plans: &mut Vec<(
+        prepared_source::side_table::SpecId,
+        crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
+    )>,
 ) -> Result<(), Vec<Diagnostic>> {
     if prepared.fixed_layouts.iter().any(|entry| {
         entry.layout_storage_type == layout_type_id.raw() && entry.target_name == target.profile
@@ -1197,6 +1252,7 @@ fn settle_one_layout_storage_type(
                 target,
                 nested_ty,
                 visiting,
+                compiled_plans,
             )?;
         }
     }
@@ -1289,13 +1345,23 @@ fn settle_one_layout_storage_type(
             Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
         ]
     })?;
-    let returned =
-        crate::compile_time_invocations::calls::side_table::execute_side_table_invocation(
-            &context,
-            plan_spec_id,
-            &[],
-            &[schema_argument],
-        )?;
+    let plan_index = if let Some(existing) = compiled_plans
+        .iter()
+        .position(|(cached_spec, _)| *cached_spec == plan_spec_id)
+    {
+        existing
+    } else {
+        let compiled =
+            crate::compile_time_invocations::calls::side_table::compile_side_table_invocation(
+                &context,
+                plan_spec_id,
+            )?;
+        compiled_plans.push((plan_spec_id, compiled));
+        compiled_plans.len() - 1
+    };
+    let returned = compiled_plans[plan_index]
+        .1
+        .execute(&[], &[schema_argument])?;
     let entry = validate_to_prepared_entry(
         layout_type_id.raw(),
         value_symbol_id,

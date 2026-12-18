@@ -34,6 +34,7 @@ pub use super::constants::side_table::prepare_constants_from_side_tables;
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
 pub use super::domain_access_plans::side_table::prepare_domain_access_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::prepare_fixed_layouts_from_side_tables;
+pub use super::fixed_layouts::side_table::settle_demanded_layout_storage_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::settle_layout_storage_plans_from_side_tables;
 pub use super::fixed_layouts::side_table::validate_returned_layout_from_side_tables as validate_layout_from_side_tables;
 

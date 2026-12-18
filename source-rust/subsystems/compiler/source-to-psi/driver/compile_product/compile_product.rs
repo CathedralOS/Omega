@@ -1276,16 +1276,6 @@ fn compile_product_for_extent_target(
             little_endian: true,
         });
     }
-    crate::compile_time_invocations::settle_layout_storage_plans_from_side_tables(
-        &typed.ast,
-        &typed.dense_index,
-        &typed.resolved,
-        &typed.typed,
-        &mut prepared_side_table,
-        &layout_targets,
-    )?;
-    stats.record_prepared_side_table(&prepared_side_table);
-
     if let Some(usage) = declaration_usage {
         usage.observe_side_tables(
             &typed.ast,
@@ -1785,6 +1775,32 @@ fn compile_product_for_extent_target(
             });
         }
     }
+    // Settle only LayoutStorage<Value, Policy> types reachable from the
+    // selected product roots (or all of them during full package review /
+    // declaration-only library checks).
+    let demanded_layout_types =
+        if !review_all && (entry_specialization.is_some() || !extra_root_symbols.is_empty()) {
+            Some(collect_demanded_layout_storage_types(
+                &typed,
+                &prepared_side_table,
+                entry_specialization,
+                &extra_root_symbols,
+                &prepared_provider_selections,
+            ))
+        } else {
+            None
+        };
+    crate::compile_time_invocations::settle_demanded_layout_storage_plans_from_side_tables(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        &mut prepared_side_table,
+        &layout_targets,
+        demanded_layout_types.as_deref(),
+    )?;
+    stats.record_prepared_side_table(&prepared_side_table);
+
     let (
         mut elaboration,
         mathematics,
@@ -2632,6 +2648,267 @@ fn collect_supplied_provider_declarations(
         }
     }
     rows
+}
+
+fn collect_demanded_layout_storage_types(
+    typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    entry_specialization: Option<prepared_source::side_table::SpecId>,
+    extra_root_symbols: &[u32],
+    prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+) -> Vec<typed_trees::side_table::TypeId> {
+    use prepared_source::side_table::{PreparedCallTarget, SpecId};
+    use syntax_trees::item::{DataMember, Item};
+    use typed_trees::side_table::{TypeId, TypeKind};
+
+    if typed.resolved.layout_storage_symbols.is_empty() {
+        return Vec::new();
+    }
+
+    let spec_count = prepared.specs.len();
+    let mut visited_specs = vec![false; spec_count];
+    let mut spec_worklist: Vec<SpecId> = Vec::new();
+    let mut visited_types = vec![false; typed.typed.type_pool.rows.len()];
+    let mut type_worklist: Vec<TypeId> = Vec::new();
+    let mut visited_data_symbols: Vec<u32> = Vec::new();
+
+    let enqueue_spec = |spec_id: SpecId, visited: &mut [bool], queue: &mut Vec<SpecId>| {
+        let index = spec_id.raw().saturating_sub(1) as usize;
+        if index < visited.len() && !visited[index] {
+            visited[index] = true;
+            queue.push(spec_id);
+        }
+    };
+    let enqueue_symbol_specs = |symbol_raw: u32, visited: &mut [bool], queue: &mut Vec<SpecId>| {
+        for (slot_index, spec) in prepared.specs.iter().enumerate() {
+            if spec.declaration_symbol_id == symbol_raw {
+                let spec_id = SpecId::from_zero_based(slot_index);
+                enqueue_spec(spec_id, visited, queue);
+            }
+        }
+    };
+    let enqueue_type = |type_id: TypeId, visited: &mut [bool], queue: &mut Vec<TypeId>| {
+        let index = type_id.raw().saturating_sub(1) as usize;
+        if index < visited.len() && !visited[index] {
+            visited[index] = true;
+            queue.push(type_id);
+        }
+    };
+    let enqueue_provider_trait_members =
+        |trait_symbol_raw: u32, visited: &mut [bool], queue: &mut Vec<SpecId>| {
+            for selection in prepared_provider_selections {
+                if selection.trait_symbol_id != trait_symbol_raw {
+                    continue;
+                }
+                let conformance_raw = selection.conformance_symbol_id;
+                enqueue_symbol_specs(conformance_raw, visited, queue);
+                for ordinal in 0..selection.methods.len() {
+                    if let Some(member_sym) = typed
+                        .resolved
+                        .conformance_member_symbol(conformance_raw, ordinal)
+                    {
+                        enqueue_symbol_specs(member_sym.raw(), visited, queue);
+                    }
+                }
+            }
+        };
+
+    if let Some(entry_spec) = entry_specialization {
+        enqueue_spec(entry_spec, &mut visited_specs, &mut spec_worklist);
+    }
+    for &symbol_raw in extra_root_symbols {
+        enqueue_symbol_specs(symbol_raw, &mut visited_specs, &mut spec_worklist);
+    }
+
+    // Build flat lookup from spec index -> closed_calls indices for O(1) traversal.
+    let mut spec_call_counts = vec![0usize; spec_count];
+    for entry in &prepared.closed_calls {
+        let index = entry.caller_spec.raw().saturating_sub(1) as usize;
+        if index < spec_count {
+            spec_call_counts[index] += 1;
+        }
+    }
+    let mut spec_call_offsets = vec![0usize; spec_count + 1];
+    for index in 0..spec_count {
+        spec_call_offsets[index + 1] = spec_call_offsets[index] + spec_call_counts[index];
+    }
+    let mut spec_call_targets = vec![PreparedCallTarget::Missing; prepared.closed_calls.len()];
+    let mut spec_call_cursors = spec_call_offsets[..spec_count].to_vec();
+    for entry in &prepared.closed_calls {
+        let index = entry.caller_spec.raw().saturating_sub(1) as usize;
+        if index < spec_count {
+            let cursor = spec_call_cursors[index];
+            spec_call_targets[cursor] = entry.target;
+            spec_call_cursors[index] = cursor + 1;
+        }
+    }
+
+    while let Some(spec_id) = spec_worklist.pop() {
+        let spec_index = spec_id.raw().saturating_sub(1) as usize;
+        let entry = prepared.specs[spec_index];
+
+        let arg_start = entry.type_args.offset as usize;
+        let arg_end = arg_start + entry.type_args.length as usize;
+        for &raw_type in &prepared.spec_type_args[arg_start..arg_end] {
+            if let Some(type_id) = TypeId::new(raw_type) {
+                enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+            }
+        }
+
+        let type_start = entry.specialized_types.offset as usize;
+        let type_end = type_start + entry.specialized_types.length as usize;
+        for &raw_type in &prepared.spec_expr_types[type_start..type_end] {
+            if let Some(type_id) = TypeId::new(raw_type) {
+                enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+            }
+        }
+
+        let sym_start = entry.specialized_symbols.offset as usize;
+        let sym_end = sym_start + entry.specialized_symbols.length as usize;
+        for &symbol_raw in &prepared.spec_expr_symbols[sym_start..sym_end] {
+            if symbol_raw != 0 {
+                enqueue_symbol_specs(symbol_raw, &mut visited_specs, &mut spec_worklist);
+                enqueue_provider_trait_members(symbol_raw, &mut visited_specs, &mut spec_worklist);
+            }
+        }
+
+        let expr_base = entry.body_expression_base;
+        let expr_end = expr_base.saturating_add(entry.body_expression_count);
+        for expr_slot in expr_base..expr_end {
+            if let Some(type_id) = typed.typed.expression_type(expr_slot) {
+                enqueue_type(type_id, &mut visited_types, &mut type_worklist);
+            }
+            if let Some(symbol_raw) = typed.resolved.expr_syms.get_raw_slot(expr_slot as usize) {
+                enqueue_symbol_specs(symbol_raw, &mut visited_specs, &mut spec_worklist);
+                enqueue_provider_trait_members(symbol_raw, &mut visited_specs, &mut spec_worklist);
+            }
+        }
+
+        let call_start = spec_call_offsets[spec_index];
+        let call_end = spec_call_offsets[spec_index + 1];
+        for &target in &spec_call_targets[call_start..call_end] {
+            match target {
+                PreparedCallTarget::Machine { spec_id: callee } => {
+                    enqueue_spec(callee, &mut visited_specs, &mut spec_worklist);
+                }
+                PreparedCallTarget::Provider { binding_index } => {
+                    if let Some(binding) = prepared.provider_bindings.get(binding_index as usize) {
+                        enqueue_symbol_specs(
+                            binding.provider_symbol_id,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                        enqueue_provider_trait_members(
+                            binding.requirement_symbol_id,
+                            &mut visited_specs,
+                            &mut spec_worklist,
+                        );
+                    }
+                }
+                PreparedCallTarget::Boundary { .. }
+                | PreparedCallTarget::Selection { .. }
+                | PreparedCallTarget::Missing => {}
+            }
+        }
+    }
+
+    let mut demanded = Vec::new();
+    while let Some(type_id) = type_worklist.pop() {
+        let Some(row) = typed.typed.type_pool.row(type_id) else {
+            continue;
+        };
+        match row.kind {
+            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => {
+                if let Some(inner) = TypeId::new(row.data_first) {
+                    enqueue_type(inner, &mut visited_types, &mut type_worklist);
+                }
+            }
+            TypeKind::Tuple => {
+                for &arg in typed
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                {
+                    if let Some(arg_type) = TypeId::new(arg) {
+                        enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
+                    }
+                }
+            }
+            TypeKind::GenericInstance => {
+                if typed
+                    .resolved
+                    .layout_storage_symbols
+                    .iter()
+                    .any(|sym| sym.raw() == row.data_first)
+                    && !demanded.contains(&type_id)
+                {
+                    demanded.push(type_id);
+                }
+                for &arg in typed
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                {
+                    if let Some(arg_type) = TypeId::new(arg) {
+                        enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
+                    }
+                }
+                let data_sym = row.data_first;
+                if !visited_data_symbols.contains(&data_sym) {
+                    visited_data_symbols.push(data_sym);
+                    for &item_handle in typed.ast.root_item_handles() {
+                        if let Item::Data(data) = typed.ast.root_item(item_handle)
+                            && typed
+                                .resolved
+                                .item_symbol(&typed.dense_index, item_handle)
+                                .map(|sym| sym.raw())
+                                == Some(data_sym)
+                        {
+                            for member in typed.ast.items.data_members(data.members) {
+                                if let DataMember::Field(field) = member
+                                    && let Some(slot) =
+                                        typed.dense_index.type_reference_slot(field.type_reference)
+                                    && let Some(field_ty) = typed.typed.type_reference_type(slot)
+                                {
+                                    enqueue_type(field_ty, &mut visited_types, &mut type_worklist);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            TypeKind::Data => {
+                let data_sym = row.data_first;
+                if !visited_data_symbols.contains(&data_sym) {
+                    visited_data_symbols.push(data_sym);
+                    for &item_handle in typed.ast.root_item_handles() {
+                        if let Item::Data(data) = typed.ast.root_item(item_handle)
+                            && typed
+                                .resolved
+                                .item_symbol(&typed.dense_index, item_handle)
+                                .map(|sym| sym.raw())
+                                == Some(data_sym)
+                        {
+                            for member in typed.ast.items.data_members(data.members) {
+                                if let DataMember::Field(field) = member
+                                    && let Some(slot) =
+                                        typed.dense_index.type_reference_slot(field.type_reference)
+                                    && let Some(field_ty) = typed.typed.type_reference_type(slot)
+                                {
+                                    enqueue_type(field_ty, &mut visited_types, &mut type_worklist);
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    demanded
 }
 
 #[cfg(test)]

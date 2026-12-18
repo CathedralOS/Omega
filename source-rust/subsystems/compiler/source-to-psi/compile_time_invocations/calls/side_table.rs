@@ -138,6 +138,50 @@ fn lower_invocation(
     })
 }
 
+/// A lowered, proof-checked, and published pure compile-time specialization
+/// ready to be executed repeatedly with different arguments without re-running
+/// Stage 05 lowering, Stage 06 checking, or Stage 07 publication.
+pub struct CompiledSideTableInvocation {
+    produced: checked_program_to_psi::ProducedTerminalProgram,
+}
+
+impl CompiledSideTableInvocation {
+    fn from_elaboration(elaboration: Elaboration) -> Result<Self, Vec<Diagnostic>> {
+        let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
+        let (checked, _advisories) = judge_publication(
+            compilation,
+            PsiOptimizationSelections::default(),
+            ProofWorkPolicy::default(),
+        )?;
+        let mut timings = CompileTimings::default();
+        let produced = publish_checked_program(
+            checked.program(),
+            terminal_codec::TerminalPublication::default(),
+            &mut timings,
+        )?;
+        Ok(Self { produced })
+    }
+
+    pub fn execute(
+        &self,
+        scalar_arguments: &[TerminalScalarValue],
+        structural_inputs: &[BuildTimeValue],
+    ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
+        execute_produced(&self.produced, scalar_arguments, structural_inputs)
+    }
+}
+
+/// Compiles a pure compile-time entry specialization through Stage 05 -> Stage 06 ->
+/// Stage 07 once so callers (such as fixed-layout policy planners) can execute it
+/// across many inputs without repeating lowering and proof checking.
+pub fn compile_side_table_invocation(
+    context: &SideTableContext<'_>,
+    entry_specialization: SpecId,
+) -> Result<CompiledSideTableInvocation, Vec<Diagnostic>> {
+    let elaboration = lower_side_table_invocation(context, entry_specialization)?;
+    CompiledSideTableInvocation::from_elaboration(elaboration)
+}
+
 /// Executes a pure compile-time entry specialization end-to-end through
 /// Stage 05 (`lower_side_table_invocation`) -> Stage 06 (`judge_publication`) ->
 /// Stage 07 (`publish_checked_program`) -> `terminal_interpreter` without
@@ -148,8 +192,8 @@ pub fn execute_side_table_invocation(
     scalar_arguments: &[TerminalScalarValue],
     structural_inputs: &[BuildTimeValue],
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
-    let elaboration = lower_side_table_invocation(context, entry_specialization)?;
-    execute_lowered(elaboration, scalar_arguments, structural_inputs)
+    compile_side_table_invocation(context, entry_specialization)?
+        .execute(scalar_arguments, structural_inputs)
 }
 
 pub(crate) fn execute_initializer(
@@ -158,11 +202,11 @@ pub(crate) fn execute_initializer(
     item: syntax_trees::item::ItemHandle,
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
     let elaboration = lower_invocation(context, entry_specialization, Some(item))?;
-    execute_lowered(elaboration, &[], &[])
+    CompiledSideTableInvocation::from_elaboration(elaboration)?.execute(&[], &[])
 }
 
-fn execute_lowered(
-    elaboration: Elaboration,
+fn execute_produced(
+    produced: &checked_program_to_psi::ProducedTerminalProgram,
     scalar_arguments: &[TerminalScalarValue],
     structural_inputs: &[BuildTimeValue],
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
@@ -172,19 +216,6 @@ fn execute_lowered(
                 .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
         ]
     };
-
-    let compilation = SideTableInvocationCompilation::from_elaboration(elaboration);
-    let (checked, _advisories) = judge_publication(
-        compilation,
-        PsiOptimizationSelections::default(),
-        ProofWorkPolicy::default(),
-    )?;
-    let mut timings = CompileTimings::default();
-    let produced = publish_checked_program(
-        checked.program(),
-        terminal_codec::TerminalPublication::default(),
-        &mut timings,
-    )?;
 
     let view = produced.view();
     let program =
