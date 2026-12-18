@@ -1590,3 +1590,271 @@ public machine test_return_transport_unbounded_slices(
     ));
     require_true(!|rt|::save_position_slice(@vregs[0u64..44u64], @slots[0u64..24u64], @mem_ids[0u64..20u64], @insts[0u64..48u64], @rec, 41u64, @rows).found);
 }
+
+public machine test_return_transport_resolve_into_slice_beyond_caps(
+    bufs: @mutable ForeignCallTestBufs
+)
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    let _touch: u16 = bufs.fixup.kind;
+    // Exercises resolve_into_slice with 10 structural return registers (> MAX_RESULT_REGISTERS=8)
+    // and 12 call operands (> MAX_OPERANDS=8), plus floating-control restore, post-restore copies,
+    // and save_position_slice duplicate-after-call rejection.
+    mutable vregs: [|rt|::VirtualRegister; 16];
+    mutable insts: [|rt|::SelectedInstruction; 8];
+    mutable slots: [|rt|::LocalStorageSlot; 2];
+    mutable mem_ids: [u32; 1];
+    mutable locs: [|rt|::ValueLocation; 10];
+    mutable call_ops: [|rt|::RegisterOperand; 12];
+    mutable out_regs: [u32; 12];
+    mutable rows: |rt|::SpillRows;
+    mutable term: |rt|::SelectedBlockTerminator;
+
+    // 2 input operands + 10 ABI transport output operands on call id 2001.
+    call_ops[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 14u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    call_ops[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 15u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    init_ten_structural_outputs(@mutable vregs[0u64..16u64], @mutable locs[0u64..10u64], @mutable call_ops[0u64..12u64], 0u64);
+
+    // Copy destinations v10 (from v0 at byte_offset 0) and v11 (from v9 at byte_offset 72).
+    vregs[10u64] = |rt|::VirtualRegister {
+        id: 10u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 5u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_ABI_TRANSPORT,
+            instruction: 2002u32,
+            source_value: 0u32,
+            place: 91u32,
+            byte_offset: 0u32,
+            operand: 0u32
+        }
+    };
+    vregs[11u64] = |rt|::VirtualRegister {
+        id: 11u32,
+        scalar_type: |rt|::SCALAR_TYPE_I64,
+        class: 1u8,
+        definition_site: 5u32,
+        has_entry_fixed_view: false,
+        origin: |rt|::VirtualRegisterOrigin {
+            kind: |rt|::ORIGIN_ABI_TRANSPORT,
+            instruction: 2004u32,
+            source_value: 0u32,
+            place: 91u32,
+            byte_offset: 72u32,
+            operand: 0u32
+        }
+    };
+
+    // [0] SaveFloatingControl (op 50)
+    insts[0u64].id = 2000u32;
+    insts[0u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
+    insts[0u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 50u32,
+        register: 0u32
+    };
+    insts[0u64].provenance.operation_count = 1u64;
+    insts[0u64].provenance.operations[0u64] = 50u32;
+
+    // [1] ForeignCall (id 2001)
+    insts[1u64].id = 2001u32;
+    insts[1u64].kind = |rt|::KIND_FOREIGN_CALL;
+
+    // [2] CopyI64 v0 -> v10 (pre-restore)
+    insts[2u64].id = 2002u32;
+    insts[2u64].kind = |rt|::KIND_COPY_I64;
+    insts[2u64].operand_count = 2u64;
+    insts[2u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 0u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[2u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 10u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [3] RestoreFloatingControl (op 50)
+    insts[3u64].id = 2003u32;
+    insts[3u64].kind = |rt|::KIND_RESTORE_FLOATING_CONTROL;
+    insts[3u64].slot = |rt|::FrameSlotRef {
+        is_local: true,
+        local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
+        operation: 50u32,
+        register: 0u32
+    };
+    insts[3u64].provenance.operation_count = 1u64;
+    insts[3u64].provenance.operations[0u64] = 50u32;
+
+    // [4] CopyI64 v9 -> v11 (post-restore)
+    insts[4u64].id = 2004u32;
+    insts[4u64].kind = |rt|::KIND_COPY_I64;
+    insts[4u64].operand_count = 2u64;
+    insts[4u64].operands[0u64] = |rt|::RegisterOperand {
+        operand: 0u32,
+        virtual_register: 9u32,
+        access: |rt|::ACCESS_USE,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+    insts[4u64].operands[1u64] = |rt|::RegisterOperand {
+        operand: 1u32,
+        virtual_register: 11u32,
+        access: |rt|::ACCESS_DEF,
+        class: 1u8,
+        has_fixed_view: false,
+        has_tied_to: false,
+        early_clobber: false
+    };
+
+    // [5] Trailing unrelated instruction
+    insts[5u64].id = 2005u32;
+    insts[5u64].kind = |rt|::KIND_OTHER;
+
+    mutable rec: |rt|::SelectedNormalizedForeignCall;
+    rec.instruction = 2001u32;
+    rec.invocation_site_kind = |rt|::INVOCATION_SITE_OPERATION;
+    rec.invocation_site_operation = 50u32;
+    rec.result_kind = |rt|::RESULT_KIND_STRUCTURAL;
+    rec.structural_place = 91u32;
+    rec.has_result_placement = true;
+    rec.requires_floating_control_preservation = true;
+
+    let hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+        @vregs[0u64..16u64],
+        @slots[0u64..0u64],
+        @insts[0u64..6u64],
+        @term,
+        @rec,
+        @locs[0u64..10u64],
+        @call_ops[0u64..12u64],
+        @mutable out_regs[0u64..12u64]
+    );
+    require_true(|rt|::transport_header_is_valid(hdr) && |rt|::transport_header_has_restore(hdr) && hdr.call_position == 1u64 && hdr.restore_position == 3u64
+        && hdr.normalization_position == 5u64 && hdr.result_register_count == 10u64);
+    require_true(out_regs[0u64] == 10u32 && out_regs[1u64] == 1u32 && out_regs[8u64] == 8u32 && out_regs[9u64] == 11u32);
+
+    // save_position_slice finds unique pre-call save at index 0.
+    let saved_ok: |rt|::LookupU64 = |rt|::save_position_slice(
+        @vregs[0u64..16u64],
+        @slots[0u64..0u64],
+        @mem_ids[0u64..0u64],
+        @insts[0u64..6u64],
+        @rec,
+        1u64,
+        @rows
+    );
+    require_true(saved_ok.found && saved_ok.value == 0u64);
+
+    // Negative twin 1: caller output buffer too small (9 < 10) fails closed.
+    let small_hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+        @vregs[0u64..16u64],
+        @slots[0u64..0u64],
+        @insts[0u64..6u64],
+        @term,
+        @rec,
+        @locs[0u64..10u64],
+        @call_ops[0u64..12u64],
+        @mutable out_regs[0u64..9u64]
+    );
+    require_true(!|rt|::transport_header_is_valid(small_hdr));
+
+    // Negative twin 2: duplicate register produced by copy fails closed.
+    insts[4u64].operands[1u64].virtual_register = 1u32;
+    vregs[1u64].origin.instruction = 2004u32;
+    vregs[1u64].origin.byte_offset = 72u32;
+    let dup_hdr: |rt|::ReturnTransportHeader = |rt|::resolve_into_slice(
+        @vregs[0u64..16u64],
+        @slots[0u64..0u64],
+        @insts[0u64..6u64],
+        @term,
+        @rec,
+        @locs[0u64..10u64],
+        @call_ops[0u64..12u64],
+        @mutable out_regs[0u64..12u64]
+    );
+    require_true(!|rt|::transport_header_is_valid(dup_hdr));
+
+    // Negative twin 3: duplicate SaveFloatingControl after call_position fails save_position_slice closed.
+    insts[5u64].kind = |rt|::KIND_SAVE_FLOATING_CONTROL;
+    insts[5u64].slot = insts[0u64].slot;
+    require_true(!|rt|::save_position_slice(@vregs[0u64..16u64], @slots[0u64..0u64], @mem_ids[0u64..0u64], @insts[0u64..6u64], @rec, 1u64, @rows).found);
+
+    machine init_ten_structural_outputs(
+        vregs: @mutable [|rt|::VirtualRegister],
+        locs: @mutable [|rt|::ValueLocation],
+        call_ops: @mutable [|rt|::RegisterOperand],
+        idx: u64
+    )
+        requires vregs.length >= 10u64
+        requires locs.length >= 10u64
+        requires call_ops.length >= 12u64
+        requires idx <= 10u64
+        terminates by 10u64 - idx
+    {
+        match idx < 10u64 {
+            false -> {},
+            true -> {
+                let offset: u32 = (idx * 8u64) as u32;
+                vregs[idx] = |rt|::VirtualRegister {
+                    id: idx as u32,
+                    scalar_type: |rt|::SCALAR_TYPE_I64,
+                    class: 1u8,
+                    definition_site: 5u32,
+                    has_entry_fixed_view: false,
+                    origin: |rt|::VirtualRegisterOrigin {
+                        kind: |rt|::ORIGIN_ABI_TRANSPORT,
+                        instruction: 2001u32,
+                        source_value: 0u32,
+                        place: 91u32,
+                        byte_offset: offset,
+                        operand: 0u32
+                    }
+                };
+                locs[idx] = |rt|::ValueLocation { kind: |rt|::LOCATION_REGISTER, value_byte_offset: offset };
+                call_ops[2u64 + idx] = |rt|::RegisterOperand {
+                    operand: (2u64 + idx) as u32,
+                    virtual_register: idx as u32,
+                    access: |rt|::ACCESS_DEF,
+                    class: 1u8,
+                    has_fixed_view: false,
+                    has_tied_to: false,
+                    early_clobber: false
+                };
+                init_ten_structural_outputs(vregs, locs, call_ops, idx + 1u64)
+            }
+        }
+    }
+}
