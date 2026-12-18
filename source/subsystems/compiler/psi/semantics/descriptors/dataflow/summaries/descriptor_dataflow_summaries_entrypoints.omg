@@ -34,6 +34,21 @@ public machine input_contents_step(
     |idp|::input_contents_step(unknown_kind, formal_access, ends_with_unknown_contents, is_fixed_array, formal_type, element_prefix, element_type)
 }
 
+public machine substitute_provider_chain_slices(
+    caller_site: u64,
+    callee_sites: @[u64],
+    out_sites: @mutable [u64]
+) -> |idp|::ProviderChainSliceResult {
+    |idp|::substitute_provider_chain_slices(caller_site, callee_sites, out_sites)
+}
+
+public machine union_dep_words_slices(
+    dst: @mutable [u64],
+    src: @[u64]
+) -> bool {
+    |idp|::union_dep_words_slices(dst, src)
+}
+
 public machine substitute_provider_chain(
     caller_site: u64,
     callee_chain: |idp|::ProviderChain,
@@ -46,6 +61,13 @@ public machine substitute_provider_chain(
 
 // --- module_summaries.omg ---
 
+public machine lookup_machine_rank_slice(
+    ids: @[u64],
+    target: u64
+) -> |ms|::MachineRankLookup {
+    |ms|::lookup_machine_rank_slice(ids, target)
+}
+
 public machine lookup_machine_rank(
     roster: |ms|::MachineRoster,
     target: u64
@@ -53,6 +75,34 @@ public machine lookup_machine_rank(
     requires roster.len <= 8u64
 {
     |ms|::lookup_machine_rank(roster, target)
+}
+
+public machine surviving_summaries_after_mutation_csr(
+    published: @[bool],
+    mutated: @[bool],
+    callee_offsets: @[u64],
+    callee_edges: @[u64],
+    rev_counts: @mutable [u64],
+    rev_offsets: @mutable [u64],
+    rev_cursor: @mutable [u64],
+    rev_callers: @mutable [u64],
+    worklist: @mutable [u64],
+    invalidated: @mutable [bool],
+    surviving_out: @mutable [bool]
+) -> |ms|::SurvivingSummariesResult {
+    |ms|::surviving_summaries_after_mutation_csr(
+        published,
+        mutated,
+        callee_offsets,
+        callee_edges,
+        rev_counts,
+        rev_offsets,
+        rev_cursor,
+        rev_callers,
+        worklist,
+        invalidated,
+        surviving_out
+    )
 }
 
 public machine surviving_summaries_after_mutation(
