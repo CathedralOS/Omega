@@ -1529,3 +1529,196 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
         }
     }
 }
+
+public machine test_traffic_dp_unbounded_slices()
+    satisfies RuntimeSpillRecoveryTests::run
+    crashes? Trap
+{
+    // 1. 260-request (> TRAFFIC_MAX_WINDOW = 256) write-then-read stream over 130 distinct slots
+    //    in descending slot order (exercises heapsort > 256 and DP carry-register optimization).
+    mutable reqs_260: [|tr|::SpillRequest; 260];
+    fill_pairs_260(@mutable reqs_260[..], 0u64);
+
+    mutable slots_270: [u32; 270];
+    mutable cur_541: [|tr|::TrafficEntry; 541];
+    mutable next_541: [|tr|::TrafficEntry; 541];
+
+    let opt_260: |tr|::TrafficOptimumResult = |rsre|::spill_recovery_minimum_spill_traffic_slice(
+        @reqs_260[..],
+        260u64,
+        @mutable slots_270[0u64..260u64],
+        @mutable cur_541[0u64..261u64],
+        @mutable next_541[0u64..261u64]
+    );
+    require_true(opt_260.supported && opt_260.stores == 130u64 && opt_260.reloads == 0u64);
+
+    // Legacy 256-request workspace fails closed on 260 requests.
+    mutable legacy_ws: |tr|::TrafficDpWorkspace;
+    let legacy_opt: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic(@reqs_260[..], 260u64, @mutable legacy_ws);
+    require_true(!legacy_opt.supported);
+
+    // Fail-closed on undersized caller slices (`slots` 259 < 260, `current` 260 < 261, `next` 260 < 261).
+    let bad_slots: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @reqs_260[..],
+        260u64,
+        @mutable slots_270[0u64..259u64],
+        @mutable cur_541[0u64..261u64],
+        @mutable next_541[0u64..261u64]
+    );
+    require_true(!bad_slots.supported);
+    let bad_cur: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @reqs_260[..],
+        260u64,
+        @mutable slots_270[0u64..260u64],
+        @mutable cur_541[0u64..260u64],
+        @mutable next_541[0u64..261u64]
+    );
+    require_true(!bad_cur.supported);
+    let bad_next: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @reqs_260[..],
+        260u64,
+        @mutable slots_270[0u64..260u64],
+        @mutable cur_541[0u64..261u64],
+        @mutable next_541[0u64..260u64]
+    );
+    require_true(!bad_next.supported);
+
+    // 2. 270 distinct slots (> TRAFFIC_MAX_WINDOW = 256 AND 541 states > TRAFFIC_MAX_STATES = 513).
+    mutable reqs_270: [|tr|::SpillRequest; 270];
+    fill_distinct_reads_270(@mutable reqs_270[..], 0u64);
+    let opt_270: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @reqs_270[..],
+        270u64,
+        @mutable slots_270[..],
+        @mutable cur_541[..],
+        @mutable next_541[..]
+    );
+    require_true(opt_270.supported && opt_270.stores == 0u64 && opt_270.reloads == 270u64);
+    let bad_540: |tr|::TrafficOptimumResult = |tr|::minimum_spill_traffic_slice(
+        @reqs_270[..],
+        270u64,
+        @mutable slots_270[..],
+        @mutable cur_541[0u64..540u64],
+        @mutable next_541[..]
+    );
+    require_true(!bad_540.supported);
+
+    // 3. Block-level measurement over 260 direct i64 spill instructions via slice entrypoint vs legacy cap.
+    mutable insts_260: [|tr|::TrafficInstruction; 260];
+    fill_block_insts_260(@mutable insts_260[..], 0u64);
+    mutable win_260: [|tr|::SpillRequest; 260];
+
+    mutable slice_totals: |tr|::TrafficTotals = |rsre|::spill_recovery_zero_traffic_totals();
+    |rsre|::spill_recovery_measure_block_traffic_slice(
+        @insts_260[..],
+        260u64,
+        false,
+        @mutable slice_totals,
+        @mutable slots_270[0u64..260u64],
+        @mutable cur_541[0u64..261u64],
+        @mutable next_541[0u64..261u64],
+        @mutable win_260[..]
+    );
+    require_true(slice_totals.windows == 1u64 && slice_totals.unsupported == 0u64);
+    require_true(slice_totals.spill_stores == 130u64 && slice_totals.spill_reloads == 130u64 && slice_totals.spill_bytes == 2080u64);
+    require_true(slice_totals.model_stores == 130u64 && slice_totals.model_reloads == 130u64);
+    require_true(slice_totals.opt_stores == 130u64 && slice_totals.opt_reloads == 0u64);
+
+    // Legacy 256-request workspace marks the 260-instruction window unsupported.
+    mutable legacy_totals: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
+    |tr|::measure_block_traffic(@insts_260[..], 260u64, false, @mutable legacy_totals, @mutable legacy_ws);
+    require_true(legacy_totals.windows == 1u64 && legacy_totals.unsupported == 1u64);
+    require_true(legacy_totals.opt_stores == 0u64 && legacy_totals.opt_reloads == 0u64);
+
+    // Undersized `window_requests` slice (259 < 260) marks the window unsupported.
+    mutable small_win_totals: |tr|::TrafficTotals = |tr|::zero_traffic_totals();
+    |tr|::measure_block_traffic_slice(
+        @insts_260[..],
+        260u64,
+        false,
+        @mutable small_win_totals,
+        @mutable slots_270[0u64..260u64],
+        @mutable cur_541[0u64..261u64],
+        @mutable next_541[0u64..261u64],
+        @mutable win_260[0u64..259u64]
+    );
+    require_true(small_win_totals.windows == 1u64 && small_win_totals.unsupported == 1u64);
+
+    machine fill_pairs_260(
+        dst: @mutable [|tr|::SpillRequest],
+        k: u64
+    )
+        requires dst.length == 260u64 && k <= 130u64
+        terminates by 130u64 - k
+    {
+        transition k < 130u64 {
+            true -> {
+                let slot: u32 = (129u64 - k) as u32;
+                let base: u64 = k + k;
+                dst[base] = |tr|::SpillRequest { slot: slot, writes: true };
+                dst[base + 1u64] = |tr|::SpillRequest { slot: slot, writes: false };
+                fill_pairs_260(dst, k + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_distinct_reads_270(
+        dst: @mutable [|tr|::SpillRequest],
+        i: u64
+    )
+        requires dst.length == 270u64 && i <= 270u64
+        terminates by 270u64 - i
+    {
+        transition i < 270u64 {
+            true -> {
+                dst[i] = |tr|::SpillRequest { slot: (269u64 - i) as u32, writes: false };
+                fill_distinct_reads_270(dst, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_block_insts_260(
+        dst: @mutable [|tr|::TrafficInstruction],
+        k: u64
+    )
+        requires dst.length == 260u64 && k <= 130u64
+        terminates by 130u64 - k
+    {
+        transition k < 130u64 {
+            true -> {
+                let slot: u32 = (129u64 - k) as u32;
+                let base: u64 = k + k;
+                dst[base] = |tr|::TrafficInstruction {
+                    kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
+                    slot: slot,
+                    writes: true,
+                    is_spill_slot: true,
+                    is_direct_i64_window: true,
+                    byte_offset: 0u64,
+                    bytes: 8u64,
+                    has_def: false,
+                    def_vreg: 0u32,
+                    has_use: false,
+                    use_vreg: 0u32
+                };
+                dst[base + 1u64] = |tr|::TrafficInstruction {
+                    kind: |tr|::TRAFFIC_INST_DIRECT_FRAME,
+                    slot: slot,
+                    writes: false,
+                    is_spill_slot: true,
+                    is_direct_i64_window: true,
+                    byte_offset: 0u64,
+                    bytes: 8u64,
+                    has_def: false,
+                    def_vreg: 0u32,
+                    has_use: false,
+                    use_vreg: 0u32
+                };
+                fill_block_insts_260(dst, k + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
