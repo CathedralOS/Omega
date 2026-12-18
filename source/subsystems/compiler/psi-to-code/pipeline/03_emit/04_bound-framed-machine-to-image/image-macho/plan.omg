@@ -23,6 +23,11 @@ public const MACHO_HEADER_FLAGS_DYLDLINK: u32 = 0x4u32;
 public const MACHO_HEADER_FLAGS_TWOLEVEL: u32 = 0x80u32;
 public const MACHO_HEADER_FLAGS_PIE: u32 = 0x200000u32;
 
+public const MAX_MACHO_DYLIB_COMMAND_PATH_LEN: u64 = 2147483615u64;
+public const MAX_MACHO_DYLIB_PATH_LEN: u64 = 1048576u64;
+public const MAX_MACHO_DYLIB_COMMANDS_SIZE: u64 = 16777216u64;
+public const MAX_MACHO_IDENTITY_COMMAND_SIZE: u64 = 1048608u64;
+
 const MAX_PLAN_EXTENT: u64 = 67108864u64;
 
 public data MachOPlanInputs [copy] {
@@ -75,7 +80,8 @@ public data MachOImagePlan [copy] {
 public machine macho_dylib_command_size(
     path_len: u64
 ) -> u64
-    requires path_len <= 4096u64
+    requires path_len <= MAX_MACHO_DYLIB_COMMAND_PATH_LEN
+    ensures result >= MACHO_DYLIB_HEADER_SIZE + path_len + 1u64 && result <= 2147483648u64
     reaches none
 {
     |cs|::align_up(MACHO_DYLIB_HEADER_SIZE + path_len + 1u64, 8u64)
@@ -111,10 +117,10 @@ public machine plan_macho_container(
         && inp.export_size <= MAX_PLAN_EXTENT
         && inp.symtab_size <= MAX_PLAN_EXTENT
         && inp.strtab_size <= MAX_PLAN_EXTENT
-        && inp.dylib_count <= 4096u64
-        && inp.dylib_commands_size <= 1048576u64
-        && inp.identity_command_size <= 4096u64
-        && inp.code_signature_identifier_len <= 4096u64
+        && inp.dylib_count <= 65536u64
+        && inp.dylib_commands_size <= MAX_MACHO_DYLIB_COMMANDS_SIZE
+        && inp.identity_command_size <= MAX_MACHO_IDENTITY_COMMAND_SIZE
+        && inp.code_signature_identifier_len <= |cs|::MAX_IDENT_LEN
     reaches none
 {
     let page_size: u64 = |misa|::macho_isa_page_size(inp.isa);

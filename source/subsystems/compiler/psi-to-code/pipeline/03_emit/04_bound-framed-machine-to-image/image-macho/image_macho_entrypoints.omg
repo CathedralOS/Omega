@@ -99,9 +99,44 @@ public machine macho_validate_executable_mapping(
 public machine macho_dylib_cmd_size(
     path_len: u64
 ) -> u64
-    requires path_len <= 4096u64
+    requires path_len <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
 {
     |im_plan|::macho_dylib_command_size(path_len)
+}
+
+public machine macho_write_load_dylib_command(
+    out: @mutable [u8],
+    pos: u64,
+    path: @[u8],
+    meta: |im_lc|::MachoDylibMeta
+) -> u64
+    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
+    ensures result <= out.length
+{
+    |im_lc|::write_macho_load_dylib_command(out, pos, path, meta)
+}
+
+public machine macho_write_id_dylib_command(
+    out: @mutable [u8],
+    pos: u64,
+    path: @[u8],
+    meta: |im_lc|::MachoDylibMeta
+) -> u64
+    requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
+    ensures result <= out.length
+{
+    |im_lc|::write_macho_id_dylib_command(out, pos, path, meta)
+}
+
+public machine macho_code_signature_size(
+    code_limit: u64,
+    identifier_len: u64,
+    isa: u8
+) -> u64
+    requires code_limit <= 268435456u64 && identifier_len <= |im_cs|::MAX_IDENT_LEN
+    ensures result <= 67108864u64
+{
+    |im_cs|::code_signature_size(code_limit, identifier_len, isa)
 }
 
 public machine macho_write_uleb128(

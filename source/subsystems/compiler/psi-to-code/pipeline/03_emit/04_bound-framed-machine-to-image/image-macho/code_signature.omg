@@ -13,7 +13,7 @@ public const SUPER_BLOB_HEADER_SIZE: u64 = 36u64;
 public const REQUIREMENTS_BLOB_LEN: u64 = 12u64;
 public const EMPTY_ENTITLEMENTS_BLOB_LEN: u64 = 8u64;
 const MAX_CODE_LIMIT: u64 = 268435456u64;
-const MAX_IDENT_LEN: u64 = 4096u64;
+public const MAX_IDENT_LEN: u64 = 1048576u64;
 
 // Precomputed SHA-256 of the constant 12-byte empty requirements blob:
 // `\xfa\xde\x0c\x01\0\0\0\x0c\0\0\0\0`.

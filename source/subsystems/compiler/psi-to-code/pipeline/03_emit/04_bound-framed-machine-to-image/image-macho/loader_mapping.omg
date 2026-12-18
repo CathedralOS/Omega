@@ -367,7 +367,7 @@ public machine validate_macho_container_mapping(
     reaches none
 {
     let valid_isa: bool = isa == |misa|::MACHO_ISA_AARCH64 || isa == |misa|::MACHO_ISA_X86_64;
-    let valid_install: bool = expected_install_name.length <= 4096u64 && (!is_dylib || expected_install_name.length >= 1u64);
+    let valid_install: bool = expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && (!is_dylib || expected_install_name.length >= 1u64);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let expected_file_type: u32 = match is_dylib {
         true -> 6u32,
@@ -434,10 +434,11 @@ public machine validate_macho_container_mapping(
         st: ScanState
     ) -> ScanState
         requires idx <= cmd_count
+            && st.dylib_count <= idx
             && cursor <= cmds_end
             && cmds_end <= bytes.length
             && (page_size == 0x4000u64 || page_size == 0x1000u64)
-            && expected_install_name.length <= 4096u64
+            && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
         reaches none
         terminates by cmd_count - idx
     {
@@ -461,7 +462,7 @@ public machine validate_macho_container_mapping(
                                     0x19u32 -> handle_segment(bytes, cursor, sz, page_size, st),
                                     0xcu32 ->
                                         match sz < 32u64 || bytes.length < 25u64 || cursor > bytes.length - 25u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
-                                                || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_cur) || st.dylib_count >= 1024u64 {
+                                                || bytes[cursor + 24u64] == 0u8 || !contains_nul(bytes, cursor + 24u64, next_cur) {
                                             true -> fail_state(),
                                             false ->
                                                 ScanState {
@@ -480,7 +481,7 @@ public machine validate_macho_container_mapping(
                                     0x80000033u32 -> handle_exports_trie(bytes, cursor, sz, is_dylib, st),
                                     _ -> handle_singleton(bytes, cmd, cursor, sz, is_dylib, st)
                                 };
-                                match !next_st.ok {
+                                match !next_st.ok || next_st.dylib_count > idx + 1u64 {
                                     true -> next_st,
                                     false -> scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, is_dylib, expected_install_name, next_st)
                                 }
@@ -499,7 +500,10 @@ public machine validate_macho_container_mapping(
             expected_install_name: @[u8],
             st: ScanState
         ) -> ScanState
-            requires sz <= bytes.length && cursor <= bytes.length - sz && next_cur == cursor + sz && expected_install_name.length <= 4096u64
+            requires sz <= bytes.length
+                && cursor <= bytes.length - sz
+                && next_cur == cursor + sz
+                && expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
             reaches none
         {
             let expected_size: u64 = |mplan|::macho_dylib_command_size(expected_install_name.length);

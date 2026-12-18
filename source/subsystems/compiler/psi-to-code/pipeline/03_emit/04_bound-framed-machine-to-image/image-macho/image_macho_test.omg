@@ -2603,3 +2603,164 @@ public machine test_macho_export_trie_unbounded_slices(
         }
     }
 }
+
+public machine test_macho_lifted_4096_path_install_and_ident_caps(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. Dylib command size and writers accept paths > 4096 bytes (and > 4200 cmd_size).
+    assert_true(|m_ep|::macho_dylib_cmd_size(4072u64) == 4104u64);
+    assert_true(|m_ep|::macho_dylib_cmd_size(4200u64) == 4232u64);
+    assert_true(|m_ep|::macho_dylib_cmd_size(8192u64) == 8224u64);
+
+    // Fill a 4200-byte non-NUL path in bufs.arm64_code[0..4200].
+    fill_ascii_path(@mutable bufs.arm64_code[0u64..4200u64], 0u64);
+    let long_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(@bufs.arm64_code[0u64..4200u64]);
+
+    let load_end: u64 = |m_ep|::macho_write_load_dylib_command(@mutable bufs.emit_out[..], 0u64, @bufs.arm64_code[0u64..4200u64], long_meta);
+    assert_true(load_end == 4232u64);
+    assert_true(bufs.emit_out[24u64] == 47u8 && bufs.emit_out[4223u64] == 97u8 && bufs.emit_out[4224u64] == 0u8);
+
+    let id_end: u64 = |m_ep|::macho_write_id_dylib_command(@mutable bufs.emit_out[..], 4232u64, @bufs.arm64_code[0u64..4200u64], long_meta);
+    assert_true(id_end == 8464u64);
+
+    // Negative twin: undersized buffer (4231 bytes for 4232-byte command) returns pos unchanged.
+    assert_true(|m_ep|::macho_write_load_dylib_command(@mutable bufs.emit_out[0u64..4231u64], 0u64, @bufs.arm64_code[0u64..4200u64], long_meta) == 0u64);
+
+    // 2. Code signature layout/emission accepts >4096-byte signing identifier (4200 bytes).
+    let expected_sig_sz: u64 = |m_ep|::macho_code_signature_size(4096u64, 4200u64, |misa|::MACHO_ISA_X86_64);
+    assert_true(expected_sig_sz > 4300u64 && expected_sig_sz <= 16384u64);
+    let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.code[0u64..4096u64],
+        4096u64,
+        @bufs.arm64_code[0u64..4200u64],
+        |misa|::MACHO_ISA_X86_64,
+        true,
+        @mutable bufs.emit_out[..]
+    );
+    assert_true(sig_written == expected_sig_sz);
+    assert_true(bufs.emit_out[124u64] == 47u8 && bufs.emit_out[4323u64] == 97u8 && bufs.emit_out[4324u64] == 0u8);
+
+    // Negative twin: embedded NUL at tail of 4200-byte identifier is rejected.
+    bufs.arm64_code[4199u64] = 0u8;
+    assert_true(|cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.code[0u64..4096u64],
+        4096u64,
+        @bufs.arm64_code[0u64..4200u64],
+        |misa|::MACHO_ISA_X86_64,
+        true,
+        @mutable bufs.emit_out[..]
+    ) == 0u64);
+    bufs.arm64_code[4199u64] = 97u8;
+
+    // 3. Full dylib emission + mapping validation with 4072-byte (previously rejected by id_cmd_sz > 4096)
+    //    and 4200-byte install_name + 4200-byte code_sig_identifier + 4200-byte dylib load path.
+    let exp_sym: @[u8] = "_long_export";
+    copy_slice(exp_sym, @mutable bufs.export_pool[..], 0u64);
+    bufs.export_entries[0u64] = |mexp|::ExportEntry { name_start: 0u64, name_len: exp_sym.length, address: 0u64 };
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0u64..1u64],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written >= 1u64 && enc.bytes_written <= 512u64);
+
+    let text_bytes: [u8; 4] = [0xc3u8, 0x90u8, 0x90u8, 0x90u8];
+    let empty_u8: [u8; 0] = [];
+    bufs.dylib_roster[0u64] = |mimp|::TextSpan { start: 0u64, len: 4200u64 };
+
+    let dylib_4072: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.emit_out[..],
+        @text_bytes[..],
+        @empty_u8[..],
+        0u64,
+        1u64,
+        @empty_u8[..],
+        @empty_u8[..],
+        0u64,
+        @bufs.arm64_code[0u64..4200u64],
+        @bufs.dylib_roster[0u64..1u64],
+        @bufs.arm64_code[0u64..4072u64],
+        @bufs.trie_buf[0u64..enc.bytes_written],
+        @bufs.arm64_code[0u64..4200u64],
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(dylib_4072.status == |memit|::EMIT_OK && dylib_4072.bytes_written > 0u64 && dylib_4072.bytes_written <= 65536u64);
+
+    let dylib_4200: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.emit_out[..],
+        @text_bytes[..],
+        @empty_u8[..],
+        0u64,
+        1u64,
+        @empty_u8[..],
+        @empty_u8[..],
+        0u64,
+        @bufs.arm64_code[0u64..4200u64],
+        @bufs.dylib_roster[0u64..1u64],
+        @bufs.arm64_code[0u64..4200u64],
+        @bufs.trie_buf[0u64..enc.bytes_written],
+        @bufs.arm64_code[0u64..4200u64],
+        |misa|::MACHO_ISA_X86_64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(dylib_4200.status == |memit|::EMIT_OK && dylib_4200.bytes_written > 0u64 && dylib_4200.bytes_written <= 65536u64);
+
+    let parsed_long_id: |cs|::IdentifierSpanResult = |cs|::parse_code_signature_identifier(@bufs.arm64_out[0u64..dylib_4200.bytes_written]);
+    assert_true(parsed_long_id.found && parsed_long_id.len == 4200u64 && parsed_long_id.len <= dylib_4200.bytes_written && parsed_long_id.start <= dylib_4200.bytes_written - parsed_long_id.len);
+    assert_true(bytes_eq(@bufs.arm64_out[parsed_long_id.start..parsed_long_id.start + parsed_long_id.len], @bufs.arm64_code[0u64..4200u64]));
+
+    let layout_4200: |mmap|::FinalImageLayout = |mmap|::FinalImageLayout {
+        text_address: dylib_4200.plan.text_address,
+        data_address: dylib_4200.plan.data_address,
+        bss_address: dylib_4200.plan.bss_address
+    };
+    assert_true(|m_ep|::macho_validate_dylib_mapping(
+        @bufs.arm64_out[0u64..dylib_4200.bytes_written],
+        layout_4200,
+        @text_bytes[..],
+        @empty_u8[..],
+        0u64,
+        |misa|::MACHO_ISA_X86_64,
+        @bufs.arm64_code[0u64..4200u64]
+    ) == |mmap|::MAP_OK);
+
+    // Negative twin: mismatching the last byte of the 4200-byte expected install_name fails mapping validation.
+    bufs.arm64_code[4199u64] = 98u8;
+    assert_true(|m_ep|::macho_validate_dylib_mapping(
+        @bufs.arm64_out[0u64..dylib_4200.bytes_written],
+        layout_4200,
+        @text_bytes[..],
+        @empty_u8[..],
+        0u64,
+        |misa|::MACHO_ISA_X86_64,
+        @bufs.arm64_code[0u64..4200u64]
+    ) == |mmap|::MAP_ERR_INVALID);
+
+    machine fill_ascii_path(
+        dst: @mutable [u8],
+        idx: u64
+    )
+        requires dst.length == 4200u64 && idx <= 4200u64
+        terminates by 4200u64 - idx
+    {
+        transition idx < 4200u64 {
+            false -> {},
+            true -> {
+                dst[idx] = match idx == 0u64 {
+                    true -> 47u8,
+                    false -> 97u8
+                };
+                fill_ascii_path(dst, idx + 1u64)
+            }
+        }
+    }
+}
