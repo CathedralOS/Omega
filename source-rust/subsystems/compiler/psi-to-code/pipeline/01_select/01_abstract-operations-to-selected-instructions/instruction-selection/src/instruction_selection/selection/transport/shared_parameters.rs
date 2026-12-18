@@ -103,7 +103,7 @@ pub(crate) fn share(
     let mut dominators: Option<Dominators> = None;
 
     // 1. Promote function-invariant `Address` block parameters directly to registers.
-    let mut promote_pairs: Vec<(InvariantSource, usize)> = Vec::new();
+    let mut promote_pairs: Vec<(InvariantSource, u32)> = Vec::new();
     let mut promoted_slots = vec![false; analysis.slots.len()];
     for (slot_idx, slot) in analysis.slots.iter().enumerate() {
         if !slot.address_promotable {
@@ -112,7 +112,7 @@ pub(crate) fn share(
         let Lattice::Single(Root::Invariant(inv)) = roots[slot_idx] else {
             continue;
         };
-        promote_pairs.push((inv, slot_idx));
+        promote_pairs.push((inv, slot_idx as u32));
         promoted_slots[slot_idx] = true;
     }
 
@@ -120,21 +120,11 @@ pub(crate) fn share(
         if promote_pairs.len() > 1 && !promote_pairs.is_sorted() {
             promote_pairs.sort_unstable();
         }
-        let mut promote_groups: Vec<(InvariantSource, Vec<usize>)> = Vec::new();
-        for (inv, slot_idx) in promote_pairs {
-            if let Some(group) = promote_groups.last_mut()
-                && group.0 == inv
-            {
-                group.1.push(slot_idx);
-            } else {
-                promote_groups.push((inv, vec![slot_idx]));
-            }
-        }
         apply_address_promotions(
             function_index,
             function,
             &analysis,
-            &promote_groups,
+            &promote_pairs,
             constraints,
             catalog,
             &mut dissolved.promoted_instructions,
@@ -169,6 +159,7 @@ pub(crate) fn share(
                 }
             }
             Lattice::Single(Root::AnchorSlot(anchor_idx)) => {
+                let anchor_idx = anchor_idx as usize;
                 if anchor_idx == slot_idx || promoted_slots[anchor_idx] {
                     continue;
                 }
@@ -180,7 +171,7 @@ pub(crate) fn share(
                     && anchor.access == slot.access
                     && dominators
                         .get_or_insert_with(|| compute_dominators(function))
-                        .dominates(anchor.block_idx, slot.block_idx)
+                        .dominates(anchor.block_idx as usize, slot.block_idx as usize)
                 {
                     shared.push((slot.slot_id, anchor.slot_id));
                 }
@@ -498,7 +489,7 @@ enum InvariantSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Root {
     Invariant(InvariantSource),
-    AnchorSlot(usize),
+    AnchorSlot(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -520,7 +511,7 @@ impl Lattice {
 
 #[derive(Debug, Clone, Copy)]
 enum EdgeSource {
-    BlockSlot(usize),
+    BlockSlot(u32),
     Invariant(InvariantSource),
     Opaque,
 }
@@ -537,7 +528,7 @@ enum SlotKind {
 
 struct SlotInfo {
     slot_id: LocalStorageSlotId,
-    block_idx: usize,
+    block_idx: u32,
     byte_size: u32,
     alignment: u16,
     structural_type: StructuralTypeId,
@@ -546,7 +537,6 @@ struct SlotInfo {
     unwritten: bool,
     has_case_dispatch: bool,
     address_promotable: bool,
-    incoming: Vec<EdgeSource>,
     has_opaque_edge: bool,
 }
 
@@ -563,6 +553,26 @@ struct SlotAnalysis {
     entry_idx: usize,
     entry_has_preds: bool,
     slots: Vec<SlotInfo>,
+    incoming_offsets: Vec<u32>,
+    incoming_edges: Vec<EdgeSource>,
+}
+
+impl SlotAnalysis {
+    fn empty() -> Self {
+        Self {
+            entry_idx: 0,
+            entry_has_preds: false,
+            slots: Vec::new(),
+            incoming_offsets: Vec::new(),
+            incoming_edges: Vec::new(),
+        }
+    }
+
+    fn incoming(&self, slot_idx: usize) -> &[EdgeSource] {
+        let start = self.incoming_offsets[slot_idx] as usize;
+        let end = self.incoming_offsets[slot_idx + 1] as usize;
+        &self.incoming_edges[start..end]
+    }
 }
 
 fn analyze_slots(
@@ -585,11 +595,7 @@ fn analyze_slots(
         || function.blocks.len() >= NONE_INDEX as usize
         || function.local_storage_slots.len() >= NONE_INDEX as usize
     {
-        return SlotAnalysis {
-            entry_idx: 0,
-            entry_has_preds: false,
-            slots: Vec::new(),
-        };
+        return SlotAnalysis::empty();
     }
 
     let entry_idx = function
@@ -696,7 +702,7 @@ fn analyze_slots(
     enum EntryLoadMatch {
         None,
         Single {
-            block_idx: usize,
+            block_idx: u32,
             load_inst: SelectedInstructionId,
             referent_reg: VirtualRegisterId,
             block: BlockId,
@@ -785,7 +791,7 @@ fn analyze_slots(
                             {
                                 *entry = match *entry {
                                     EntryLoadMatch::None => EntryLoadMatch::Single {
-                                        block_idx: b_idx,
+                                        block_idx: b_idx as u32,
                                         load_inst: inst.id,
                                         referent_reg: inst.operands[1].virtual_register,
                                         block,
@@ -808,7 +814,7 @@ fn analyze_slots(
     }
 
     let mut slots: Vec<SlotInfo> = Vec::new();
-    let mut slot_to_idx: Vec<(LocalStorageSlotId, usize)> = Vec::new();
+    let mut slot_to_idx: Vec<(LocalStorageSlotId, u32)> = Vec::new();
     let mut referent_to_slot_idx: Vec<u32> = if has_8byte_block_param_slot {
         vec![NONE_INDEX; function.virtual_registers.len()]
     } else {
@@ -846,7 +852,7 @@ fn analyze_slots(
                 block: load_block,
                 place: load_place,
             }) = entry_load_by_addr_reg.get(addr_reg.0 as usize).copied()
-            && load_b_idx == b_idx
+            && load_b_idx == b_idx_u32
             && load_block == block
             && load_place == place
         {
@@ -869,16 +875,16 @@ fn analyze_slots(
         }
 
         let is_unwritten = write_summary.is_unwritten(local_slot.id, place, decl.access);
-        let idx = slots.len();
+        let idx = slots.len() as u32;
         slot_to_idx.push((local_slot.id, idx));
         if let SlotKind::Address { referent_reg, .. } = kind
             && let Some(slot_entry) = referent_to_slot_idx.get_mut(referent_reg.0 as usize)
         {
-            *slot_entry = idx as u32;
+            *slot_entry = idx;
         }
         slots.push(SlotInfo {
             slot_id: local_slot.id,
-            block_idx: b_idx,
+            block_idx: b_idx_u32,
             byte_size: local_slot.byte_size,
             alignment: local_slot.alignment,
             structural_type: decl.structural_type,
@@ -887,27 +893,28 @@ fn analyze_slots(
             unwritten: is_unwritten,
             has_case_dispatch: false,
             address_promotable: address_promotable && is_unwritten,
-            incoming: Vec::new(),
             has_opaque_edge: false,
         });
     }
     slot_to_idx.sort_unstable_by_key(|(id, _)| *id);
-    let lookup_slot_idx = |slot: LocalStorageSlotId| -> Option<usize> {
+    let lookup_slot_idx = |slot: LocalStorageSlotId| -> Option<u32> {
         slot_to_idx
             .binary_search_by_key(&slot, |(id, _)| *id)
             .ok()
             .map(|pos| slot_to_idx[pos].1)
     };
 
-    // Collect incoming edges and case-dispatch references across the whole CFG.
+    // Collect incoming edges into a flat CSR and record case-dispatch references across the CFG.
+    let mut incoming_counts = vec![0u32; slots.len()];
+    let mut raw_incoming: Vec<(u32, EdgeSource)> = Vec::new();
     for row in function.blocks.iter() {
         for successor in terminator_successors(&row.terminator) {
             if let Some(case) = &successor.structural_case
                 && let SelectedCaseDispatchSource::Local { slot } = case.source
                 && let Some(idx) = lookup_slot_idx(slot)
             {
-                slots[idx].has_case_dispatch = true;
-                slots[idx].address_promotable = false;
+                slots[idx as usize].has_case_dispatch = true;
+                slots[idx as usize].address_promotable = false;
             }
             let edge_has_work = successor_edge_has_work(successor.psi_edge, edges_with_work);
             for binding in &successor.structural_bindings {
@@ -919,11 +926,13 @@ fn analyze_slots(
                     }
                     SelectedStructuralTransport::Unused => continue,
                 };
-                let Some(dst_idx) = lookup_slot_idx(dst_slot) else {
+                let Some(dst_idx_u32) = lookup_slot_idx(dst_slot) else {
                     continue;
                 };
+                let dst_idx = dst_idx_u32 as usize;
                 if edge_has_work || !binding.source_indices.is_empty() {
-                    slots[dst_idx].incoming.push(EdgeSource::Opaque);
+                    raw_incoming.push((dst_idx_u32, EdgeSource::Opaque));
+                    incoming_counts[dst_idx] += 1;
                     slots[dst_idx].has_opaque_edge = true;
                     continue;
                 }
@@ -961,7 +970,7 @@ fn analyze_slots(
                                 .copied()
                                 .unwrap_or(NONE_INDEX);
                             if src_idx != NONE_INDEX {
-                                EdgeSource::BlockSlot(src_idx as usize)
+                                EdgeSource::BlockSlot(src_idx)
                             } else if !entry_has_preds
                                 && reg_stats.is_entry_invariant(function, ptr)
                                 && same_register_class(function, ptr, referent_reg)
@@ -983,14 +992,15 @@ fn analyze_slots(
                         },
                     ) if byte_size == slots[dst_idx].byte_size => {
                         if let Some(src_slot) = addresses.of(function, argument)
-                            && let Some(src_idx) = lookup_slot_idx(src_slot)
+                            && let Some(src_idx_u32) = lookup_slot_idx(src_slot)
+                            && let src_idx = src_idx_u32 as usize
                             && matches!(slots[src_idx].kind, SlotKind::WholeValue)
                             && slots[src_idx].byte_size == slots[dst_idx].byte_size
                             && slots[src_idx].alignment == slots[dst_idx].alignment
                             && slots[src_idx].structural_type == slots[dst_idx].structural_type
                             && slots[src_idx].access == slots[dst_idx].access
                         {
-                            EdgeSource::BlockSlot(src_idx)
+                            EdgeSource::BlockSlot(src_idx_u32)
                         } else if !entry_has_preds
                             && is_whole_value_invariant_source(
                                 function,
@@ -1011,13 +1021,34 @@ fn analyze_slots(
                 if matches!(edge_source, EdgeSource::Opaque) {
                     slots[dst_idx].has_opaque_edge = true;
                 }
-                slots[dst_idx].incoming.push(edge_source);
+                raw_incoming.push((dst_idx_u32, edge_source));
+                incoming_counts[dst_idx] += 1;
             }
         }
     }
 
-    for slot in &mut slots {
-        if slot.incoming.is_empty() || !slot.unwritten || slot.has_case_dispatch {
+    if raw_incoming.len() >= NONE_INDEX as usize {
+        return SlotAnalysis::empty();
+    }
+    let mut incoming_offsets = vec![0u32; slots.len() + 1];
+    for slot_index in 0..slots.len() {
+        incoming_offsets[slot_index + 1] =
+            incoming_offsets[slot_index] + incoming_counts[slot_index];
+    }
+    incoming_counts.copy_from_slice(&incoming_offsets[..slots.len()]);
+    let mut incoming_edges = vec![EdgeSource::Opaque; raw_incoming.len()];
+    for (dst_idx_u32, edge_source) in raw_incoming {
+        let dst_idx = dst_idx_u32 as usize;
+        let write_pos = incoming_counts[dst_idx] as usize;
+        incoming_edges[write_pos] = edge_source;
+        incoming_counts[dst_idx] += 1;
+    }
+
+    for (slot_idx, slot) in slots.iter_mut().enumerate() {
+        if incoming_offsets[slot_idx] == incoming_offsets[slot_idx + 1]
+            || !slot.unwritten
+            || slot.has_case_dispatch
+        {
             slot.address_promotable = false;
         }
     }
@@ -1026,15 +1057,18 @@ fn analyze_slots(
         entry_idx,
         entry_has_preds,
         slots,
+        incoming_offsets,
+        incoming_edges,
     }
 }
 
-fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<usize>) {
+fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<u32>) {
     let slot_count = analysis.slots.len();
     let mut consumer_counts = vec![0u32; slot_count];
-    for (dst_slot, slot) in analysis.slots.iter().enumerate() {
-        for &edge in &slot.incoming {
-            if let EdgeSource::BlockSlot(src_slot) = edge
+    for dst_slot in 0..slot_count {
+        for &edge in analysis.incoming(dst_slot) {
+            if let EdgeSource::BlockSlot(src_slot_u32) = edge
+                && let src_slot = src_slot_u32 as usize
                 && src_slot != dst_slot
                 && src_slot < slot_count
             {
@@ -1048,15 +1082,16 @@ fn build_slot_consumer_csr(analysis: &SlotAnalysis) -> (Vec<u32>, Vec<usize>) {
             consumer_offsets[slot_index] + consumer_counts[slot_index];
     }
     consumer_counts.copy_from_slice(&consumer_offsets[..slot_count]);
-    let mut consumer_targets = vec![0usize; consumer_offsets[slot_count] as usize];
-    for (dst_slot, slot) in analysis.slots.iter().enumerate() {
-        for &edge in &slot.incoming {
-            if let EdgeSource::BlockSlot(src_slot) = edge
+    let mut consumer_targets = vec![0u32; consumer_offsets[slot_count] as usize];
+    for dst_slot in 0..slot_count {
+        for &edge in analysis.incoming(dst_slot) {
+            if let EdgeSource::BlockSlot(src_slot_u32) = edge
+                && let src_slot = src_slot_u32 as usize
                 && src_slot != dst_slot
                 && src_slot < slot_count
             {
                 let write_pos = consumer_counts[src_slot] as usize;
-                consumer_targets[write_pos] = dst_slot;
+                consumer_targets[write_pos] = dst_slot as u32;
                 consumer_counts[src_slot] += 1;
             }
         }
@@ -1071,17 +1106,14 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
     let mut has_pass1_non_bottom = false;
     let mut has_any_invariant_edge = false;
     for (i, slot) in analysis.slots.iter().enumerate() {
-        if !slot.unwritten
-            || slot.has_case_dispatch
-            || slot.incoming.is_empty()
-            || slot.has_opaque_edge
+        let incoming = analysis.incoming(i);
+        if !slot.unwritten || slot.has_case_dispatch || incoming.is_empty() || slot.has_opaque_edge
         {
             pass1[i] = Lattice::Bottom;
         } else {
             has_pass1_non_bottom = true;
             if !has_any_invariant_edge
-                && slot
-                    .incoming
+                && incoming
                     .iter()
                     .any(|edge| matches!(edge, EdgeSource::Invariant(_)))
             {
@@ -1090,48 +1122,49 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
         }
     }
 
-    let mut consumer_csr: Option<(Vec<u32>, Vec<usize>)> = None;
-    let mut worklist: Vec<usize> = Vec::new();
+    let mut consumer_csr: Option<(Vec<u32>, Vec<u32>)> = None;
+    let mut worklist: Vec<u32> = Vec::new();
     let mut in_worklist: Vec<bool> = Vec::new();
 
     if has_pass1_non_bottom && has_any_invariant_edge {
         let (consumer_offsets, consumer_targets) =
             consumer_csr.get_or_insert_with(|| build_slot_consumer_csr(analysis));
         in_worklist.resize(n, false);
-        for (slot_index, slot) in analysis.slots.iter().enumerate() {
+        for slot_index in 0..n {
             if pass1[slot_index] == Lattice::Bottom {
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
-                for &dst_slot in &consumer_targets[start..end] {
+                for &dst_slot_u32 in &consumer_targets[start..end] {
+                    let dst_slot = dst_slot_u32 as usize;
                     if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
                         in_worklist[dst_slot] = true;
-                        worklist.push(dst_slot);
+                        worklist.push(dst_slot_u32);
                     }
                 }
             } else if !in_worklist[slot_index]
-                && slot
-                    .incoming
+                && analysis
+                    .incoming(slot_index)
                     .iter()
                     .any(|edge| matches!(edge, EdgeSource::Invariant(_)))
             {
                 in_worklist[slot_index] = true;
-                worklist.push(slot_index);
+                worklist.push(slot_index as u32);
             }
         }
         let mut head = 0usize;
         while head < worklist.len() {
-            let slot_index = worklist[head];
+            let slot_index = worklist[head] as usize;
             head += 1;
             in_worklist[slot_index] = false;
             if pass1[slot_index] == Lattice::Bottom {
                 continue;
             }
             let mut next = Lattice::Top;
-            for &edge in &analysis.slots[slot_index].incoming {
+            for &edge in analysis.incoming(slot_index) {
                 let contrib = match edge {
                     EdgeSource::Invariant(inv) => Lattice::Single(Root::Invariant(inv)),
-                    EdgeSource::BlockSlot(j) if j == slot_index => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass1[j],
+                    EdgeSource::BlockSlot(j) if j as usize == slot_index => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass1[j as usize],
                     EdgeSource::Opaque => Lattice::Bottom,
                 };
                 next = next.meet(contrib);
@@ -1143,10 +1176,11 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 pass1[slot_index] = next;
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
-                for &dst_slot in &consumer_targets[start..end] {
+                for &dst_slot_u32 in &consumer_targets[start..end] {
+                    let dst_slot = dst_slot_u32 as usize;
                     if pass1[dst_slot] != Lattice::Bottom && !in_worklist[dst_slot] {
                         in_worklist[dst_slot] = true;
-                        worklist.push(dst_slot);
+                        worklist.push(dst_slot_u32);
                     }
                 }
             }
@@ -1164,18 +1198,18 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             pass2[i] = pass1[i];
             continue;
         }
-        if !slot.unwritten || slot.has_case_dispatch || slot.incoming.is_empty() {
+        let incoming = analysis.incoming(i);
+        if !slot.unwritten || slot.has_case_dispatch || incoming.is_empty() {
             pass2[i] = Lattice::Bottom;
             continue;
         }
         // Any unwritten slot with an opaque or external edge that failed Pass 1
         // acts as an anchor for downstream blocks that only pass its slot along.
-        let has_non_slot_edge = slot
-            .incoming
+        let has_non_slot_edge = incoming
             .iter()
             .any(|e| !matches!(e, EdgeSource::BlockSlot(_)));
         if has_non_slot_edge {
-            pass2[i] = Lattice::Single(Root::AnchorSlot(i));
+            pass2[i] = Lattice::Single(Root::AnchorSlot(i as u32));
             is_anchor[i] = true;
             has_any_anchor = true;
         } else {
@@ -1201,26 +1235,27 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
             }
             let start = consumer_offsets[src_slot] as usize;
             let end = consumer_offsets[src_slot + 1] as usize;
-            for &dst_slot in &consumer_targets[start..end] {
+            for &dst_slot_u32 in &consumer_targets[start..end] {
+                let dst_slot = dst_slot_u32 as usize;
                 if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
                     in_worklist[dst_slot] = true;
-                    worklist.push(dst_slot);
+                    worklist.push(dst_slot_u32);
                 }
             }
         }
         let mut head = 0usize;
         while head < worklist.len() {
-            let slot_index = worklist[head];
+            let slot_index = worklist[head] as usize;
             head += 1;
             in_worklist[slot_index] = false;
             if !is_propagatable(slot_index, &pass2) {
                 continue;
             }
             let mut next = Lattice::Top;
-            for &edge in &analysis.slots[slot_index].incoming {
+            for &edge in analysis.incoming(slot_index) {
                 let contrib = match edge {
-                    EdgeSource::BlockSlot(j) if j == slot_index => Lattice::Top,
-                    EdgeSource::BlockSlot(j) => pass2[j],
+                    EdgeSource::BlockSlot(j) if j as usize == slot_index => Lattice::Top,
+                    EdgeSource::BlockSlot(j) => pass2[j as usize],
                     _ => Lattice::Bottom,
                 };
                 next = next.meet(contrib);
@@ -1232,10 +1267,11 @@ fn solve_roots(analysis: &SlotAnalysis) -> Vec<Lattice> {
                 pass2[slot_index] = next;
                 let start = consumer_offsets[slot_index] as usize;
                 let end = consumer_offsets[slot_index + 1] as usize;
-                for &dst_slot in &consumer_targets[start..end] {
+                for &dst_slot_u32 in &consumer_targets[start..end] {
+                    let dst_slot = dst_slot_u32 as usize;
                     if is_propagatable(dst_slot, &pass2) && !in_worklist[dst_slot] {
                         in_worklist[dst_slot] = true;
-                        worklist.push(dst_slot);
+                        worklist.push(dst_slot_u32);
                     }
                 }
             }
@@ -1250,7 +1286,7 @@ fn apply_address_promotions(
     function_index: usize,
     function: &mut SelectedFunction,
     analysis: &SlotAnalysis,
-    groups: &[(InvariantSource, Vec<usize>)],
+    sorted_pairs: &[(InvariantSource, u32)],
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
     promoted_instructions: &mut Vec<SelectedInstructionId>,
@@ -1293,7 +1329,16 @@ fn apply_address_promotions(
 
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
 
-    for &(inv, ref members) in groups {
+    let mut group_start = 0usize;
+    while group_start < sorted_pairs.len() {
+        let inv = sorted_pairs[group_start].0;
+        let mut group_end = group_start + 1;
+        while group_end < sorted_pairs.len() && sorted_pairs[group_end].0 == inv {
+            group_end += 1;
+        }
+        let members = &sorted_pairs[group_start..group_end];
+        group_start = group_end;
+
         let live_reg = match inv {
             InvariantSource::Register(r_inv) => {
                 let src_vreg = contracts
@@ -1353,7 +1398,7 @@ fn apply_address_promotions(
                     };
                     let addr_id = SelectedInstructionId(next_inst_id);
                     next_inst_id = next_inst_id.checked_add(1).ok_or_else(error)?;
-                    let first_ref = match analysis.slots[members[0]].kind {
+                    let first_ref = match analysis.slots[members[0].1 as usize].kind {
                         SlotKind::Address { referent_reg, .. } => referent_reg,
                         SlotKind::WholeValue => continue,
                     };
@@ -1409,8 +1454,8 @@ fn apply_address_promotions(
             }
         };
 
-        for &member_idx in members {
-            let slot = &analysis.slots[member_idx];
+        for &(_, member_idx) in members {
+            let slot = &analysis.slots[member_idx as usize];
             if let SlotKind::Address {
                 addr_inst,
                 load_inst,
@@ -1641,12 +1686,14 @@ fn clear_noop_edge_bindings(
     }
 }
 
+const REG_FLAG_DEF_IN_ENTRY: u8 = 1 << 0;
+const REG_FLAG_FIXED_DEF: u8 = 1 << 1;
+const REG_FLAG_USE_DEF: u8 = 1 << 2;
+
 struct RegisterUsageStats {
     defs: Vec<u32>,
     uses: Vec<u32>,
-    def_in_entry: Vec<bool>,
-    fixed_def: Vec<bool>,
-    use_def: Vec<bool>,
+    flags: Vec<u8>,
 }
 
 impl RegisterUsageStats {
@@ -1661,20 +1708,23 @@ impl RegisterUsageStats {
             }
             RegisterOperandAccess::Def => {
                 self.defs[idx] = self.defs[idx].saturating_add(1);
+                let mut mask = 0u8;
                 if in_entry {
-                    self.def_in_entry[idx] = true;
+                    mask |= REG_FLAG_DEF_IN_ENTRY;
                 }
                 if op.fixed_view.is_some() {
-                    self.fixed_def[idx] = true;
+                    mask |= REG_FLAG_FIXED_DEF;
                 }
+                self.flags[idx] |= mask;
             }
             RegisterOperandAccess::UseDef => {
                 self.defs[idx] = self.defs[idx].saturating_add(1);
                 self.uses[idx] = self.uses[idx].saturating_add(1);
-                self.use_def[idx] = true;
+                let mut mask = REG_FLAG_USE_DEF;
                 if op.fixed_view.is_some() {
-                    self.fixed_def[idx] = true;
+                    mask |= REG_FLAG_FIXED_DEF;
                 }
+                self.flags[idx] |= mask;
             }
         }
     }
@@ -1684,9 +1734,7 @@ impl RegisterUsageStats {
         let mut stats = Self {
             defs: vec![0u32; n],
             uses: vec![0u32; n],
-            def_in_entry: vec![false; n],
-            fixed_def: vec![false; n],
-            use_def: vec![false; n],
+            flags: vec![0u8; n],
         };
 
         for (b_idx, block) in function.blocks.iter().enumerate() {
@@ -1785,7 +1833,9 @@ impl RegisterUsageStats {
     }
 
     fn is_used_as_use_def(&self, reg: VirtualRegisterId) -> bool {
-        self.use_def.get(reg.0 as usize).copied().unwrap_or(true)
+        self.flags
+            .get(reg.0 as usize)
+            .is_none_or(|&f| (f & REG_FLAG_USE_DEF) != 0)
     }
 
     fn is_entry_invariant(&self, function: &SelectedFunction, reg: VirtualRegisterId) -> bool {
@@ -1800,7 +1850,9 @@ impl RegisterUsageStats {
                     | VirtualRegisterOrigin::EntryParameter { .. }
             );
         }
-        self.defs[idx] == 1 && self.def_in_entry[idx] && !self.fixed_def[idx] && !self.use_def[idx]
+        self.defs[idx] == 1
+            && (self.flags[idx] & (REG_FLAG_DEF_IN_ENTRY | REG_FLAG_FIXED_DEF | REG_FLAG_USE_DEF))
+                == REG_FLAG_DEF_IN_ENTRY
     }
 }
 
@@ -1928,12 +1980,13 @@ impl Dominators {
 fn compute_dominators_from_csr(
     block_count: usize,
     entry_idx: usize,
-    succ_offsets: &[usize],
-    succ_targets: &[usize],
-    pred_offsets: &[usize],
-    pred_targets: &[usize],
+    succ_offsets: &[u32],
+    succ_targets: &[u32],
+    pred_offsets: &[u32],
+    pred_targets: &[u32],
 ) -> Dominators {
-    if block_count == 0 || entry_idx >= block_count {
+    const NONE_BLOCK: u32 = u32::MAX;
+    if block_count == 0 || entry_idx >= block_count || block_count >= NONE_BLOCK as usize {
         return Dominators {
             dom_tin: vec![0u32; block_count],
             dom_tout: vec![0u32; block_count],
@@ -1942,22 +1995,25 @@ fn compute_dominators_from_csr(
 
     // Iterative postorder DFS from entry to build RPO without deep recursion.
     let mut visited = vec![false; block_count];
-    let mut postorder = Vec::with_capacity(block_count);
-    let mut dfs_stack: Vec<(usize, usize)> = Vec::with_capacity(block_count.min(64));
+    let mut postorder: Vec<u32> = Vec::with_capacity(block_count);
+    let mut dfs_stack: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
     visited[entry_idx] = true;
-    dfs_stack.push((entry_idx, 0));
-    while let Some((node, next_edge)) = dfs_stack.pop() {
+    dfs_stack.push((entry_idx as u32, 0));
+    while let Some((node_u32, next_edge)) = dfs_stack.pop() {
+        let node = node_u32 as usize;
         let succ_start = succ_offsets[node];
         let succ_end = succ_offsets[node + 1];
-        if succ_start + next_edge < succ_end {
-            dfs_stack.push((node, next_edge + 1));
-            let target = succ_targets[succ_start + next_edge];
+        let edge_pos = succ_start + next_edge;
+        if edge_pos < succ_end {
+            dfs_stack.push((node_u32, next_edge + 1));
+            let target_u32 = succ_targets[edge_pos as usize];
+            let target = target_u32 as usize;
             if !visited[target] {
                 visited[target] = true;
-                dfs_stack.push((target, 0));
+                dfs_stack.push((target_u32, 0));
             }
         } else {
-            postorder.push(node);
+            postorder.push(node_u32);
         }
     }
     postorder.reverse();
@@ -1970,21 +2026,21 @@ fn compute_dominators_from_csr(
         return Dominators { dom_tin, dom_tout };
     }
 
-    let mut rpo_num = vec![usize::MAX; block_count];
+    let mut rpo_num = vec![NONE_BLOCK; block_count];
     for (order, &node) in rpo.iter().enumerate() {
-        rpo_num[node] = order;
+        rpo_num[node as usize] = order as u32;
     }
 
     // Cooper-Harvey-Kennedy iterative immediate dominators in O(B) space.
-    let mut idom = vec![usize::MAX; block_count];
-    idom[entry_idx] = entry_idx;
-    let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
+    let mut idom = vec![NONE_BLOCK; block_count];
+    idom[entry_idx] = entry_idx as u32;
+    let intersect = |mut a: u32, mut b: u32, idom: &[u32]| -> u32 {
         while a != b {
-            while rpo_num[a] > rpo_num[b] {
-                a = idom[a];
+            while rpo_num[a as usize] > rpo_num[b as usize] {
+                a = idom[a as usize];
             }
-            while rpo_num[b] > rpo_num[a] {
-                b = idom[b];
+            while rpo_num[b as usize] > rpo_num[a as usize] {
+                b = idom[b as usize];
             }
         }
         a
@@ -1992,18 +2048,21 @@ fn compute_dominators_from_csr(
     let mut changed = true;
     while changed {
         changed = false;
-        for &block in rpo.iter().skip(1) {
-            let mut new_idom = usize::MAX;
-            for &pred in &pred_targets[pred_offsets[block]..pred_offsets[block + 1]] {
-                if idom[pred] != usize::MAX {
-                    new_idom = if new_idom == usize::MAX {
+        for &block_u32 in rpo.iter().skip(1) {
+            let block = block_u32 as usize;
+            let mut new_idom = NONE_BLOCK;
+            let p_start = pred_offsets[block] as usize;
+            let p_end = pred_offsets[block + 1] as usize;
+            for &pred in &pred_targets[p_start..p_end] {
+                if idom[pred as usize] != NONE_BLOCK {
+                    new_idom = if new_idom == NONE_BLOCK {
                         pred
                     } else {
                         intersect(pred, new_idom, &idom)
                     };
                 }
             }
-            if new_idom != usize::MAX && idom[block] != new_idom {
+            if new_idom != NONE_BLOCK && idom[block] != new_idom {
                 idom[block] = new_idom;
                 changed = true;
             }
@@ -2013,8 +2072,8 @@ fn compute_dominators_from_csr(
     // Build flat CSR dominator-tree children and compute Euler-tour intervals for O(1) queries.
     let mut child_counts = vec![0u32; block_count];
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != usize::MAX {
-            child_counts[dom] += 1;
+        if block_index != entry_idx && dom != NONE_BLOCK {
+            child_counts[dom as usize] += 1;
         }
     }
     let mut child_offsets = vec![0u32; block_count + 1];
@@ -2022,12 +2081,13 @@ fn compute_dominators_from_csr(
         child_offsets[block_index + 1] = child_offsets[block_index] + child_counts[block_index];
     }
     child_counts.copy_from_slice(&child_offsets[..block_count]);
-    let mut child_targets = vec![0usize; child_offsets[block_count] as usize];
+    let mut child_targets = vec![0u32; child_offsets[block_count] as usize];
     for (block_index, &dom) in idom.iter().enumerate() {
-        if block_index != entry_idx && dom != usize::MAX {
-            let write_pos = child_counts[dom] as usize;
-            child_targets[write_pos] = block_index;
-            child_counts[dom] += 1;
+        if block_index != entry_idx && dom != NONE_BLOCK {
+            let dom_idx = dom as usize;
+            let write_pos = child_counts[dom_idx] as usize;
+            child_targets[write_pos] = block_index as u32;
+            child_counts[dom_idx] += 1;
         }
     }
 
@@ -2035,17 +2095,19 @@ fn compute_dominators_from_csr(
     let mut dom_tout = vec![0u32; block_count];
     let mut timer = 0u32;
     dfs_stack.clear();
-    dfs_stack.push((entry_idx, 0));
-    while let Some((node, next_child)) = dfs_stack.pop() {
+    dfs_stack.push((entry_idx as u32, 0));
+    while let Some((node_u32, next_child)) = dfs_stack.pop() {
+        let node = node_u32 as usize;
         if next_child == 0 {
             timer += 1;
             dom_tin[node] = timer;
         }
-        let child_start = child_offsets[node] as usize;
-        let child_end = child_offsets[node + 1] as usize;
-        if child_start + next_child < child_end {
-            dfs_stack.push((node, next_child + 1));
-            dfs_stack.push((child_targets[child_start + next_child], 0));
+        let child_start = child_offsets[node];
+        let child_end = child_offsets[node + 1];
+        let child_pos = child_start + next_child;
+        if child_pos < child_end {
+            dfs_stack.push((node_u32, next_child + 1));
+            dfs_stack.push((child_targets[child_pos as usize], 0));
         } else {
             dom_tout[node] = timer;
         }
@@ -2083,40 +2145,54 @@ fn compute_dominators(function: &SelectedFunction) -> Dominators {
         entry_idx_u32 as usize
     };
 
-    // Build flat CSR successor and predecessor lists (4 flat Vecs instead of 2 * N Vecs).
-    let mut succ_offsets = Vec::with_capacity(n + 1);
-    let mut succ_targets = Vec::with_capacity(n.saturating_mul(2));
-    let mut pred_counts = vec![0usize; n];
+    // Build flat u32 CSR successor and predecessor lists (4 flat Vecs instead of 2 * N Vecs).
+    let mut succ_offsets: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut succ_targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
+    let mut pred_counts = vec![0u32; n];
     for block in &function.blocks {
-        succ_offsets.push(succ_targets.len());
+        let Ok(offset) = u32::try_from(succ_targets.len()) else {
+            return Dominators {
+                dom_tin: Vec::new(),
+                dom_tout: Vec::new(),
+            };
+        };
+        succ_offsets.push(offset);
         for succ in terminator_successors(&block.terminator) {
             let dst_u32 = id_to_idx
                 .get(succ.block.0 as usize)
                 .copied()
                 .unwrap_or(NONE_BLOCK);
             if dst_u32 != NONE_BLOCK {
-                let dst = dst_u32 as usize;
-                succ_targets.push(dst);
-                pred_counts[dst] += 1;
+                succ_targets.push(dst_u32);
+                pred_counts[dst_u32 as usize] += 1;
             }
         }
     }
-    succ_offsets.push(succ_targets.len());
+    let Ok(total_edges) = u32::try_from(succ_targets.len()) else {
+        return Dominators {
+            dom_tin: Vec::new(),
+            dom_tout: Vec::new(),
+        };
+    };
+    succ_offsets.push(total_edges);
 
-    let mut pred_offsets = Vec::with_capacity(n + 1);
-    let mut total_edges = 0usize;
+    let mut pred_offsets: Vec<u32> = Vec::with_capacity(n + 1);
+    let mut running_edges = 0u32;
     for &count in &pred_counts {
-        pred_offsets.push(total_edges);
-        total_edges += count;
+        pred_offsets.push(running_edges);
+        running_edges += count;
     }
-    pred_offsets.push(total_edges);
-    let mut pred_targets = vec![0usize; total_edges];
-    let mut pred_cursors = pred_offsets[..n].to_vec();
+    pred_offsets.push(running_edges);
+    let mut pred_targets = vec![0u32; running_edges as usize];
+    pred_counts.copy_from_slice(&pred_offsets[..n]);
     for src in 0..n {
-        for &dst in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
-            let cursor = pred_cursors[dst];
-            pred_targets[cursor] = src;
-            pred_cursors[dst] = cursor + 1;
+        let start = succ_offsets[src] as usize;
+        let end = succ_offsets[src + 1] as usize;
+        for &dst_u32 in &succ_targets[start..end] {
+            let dst = dst_u32 as usize;
+            let cursor = pred_counts[dst] as usize;
+            pred_targets[cursor] = src as u32;
+            pred_counts[dst] += 1;
         }
     }
 
