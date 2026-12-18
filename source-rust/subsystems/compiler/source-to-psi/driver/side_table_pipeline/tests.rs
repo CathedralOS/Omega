@@ -1563,6 +1563,49 @@ fn match_joins_only_normally_returning_arms() {
 }
 
 #[test]
+fn a_match_payload_can_restore_vacant_storage_only_once() {
+    let source = include_str!("../../tests/fixtures/matches/run/owned_payload/main.omg");
+    assert_main_returns_true(source);
+    let invalid = source
+        .replace(
+            "machine restore",
+            "machine take(first: Item, second: Item) -> Item { first }\nmachine restore",
+        )
+        .replace(
+            "Outcome::Kept { item } -> item",
+            "Outcome::Kept { item } -> take(item, item)",
+        );
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .expect_err("the second argument consumes an already moved payload");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("owned storage is used after its value was transferred or consumed")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_match_payload_reborrows_stored_exclusive_access() {
+    let source = include_str!("../../tests/fixtures/matches/run/stored_loan/main.omg");
+    assert_main_returns_true(source);
+    let invalid = source
+        .replace(
+            "cell: @mutable Cell",
+            "cell: @mutable Cell, other: @mutable Cell",
+        )
+        .replace("store(active.body)", "store(active.body, active.body)");
+    let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+        .expect_err("the same stored loan cannot supply two exclusive arguments");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("as mutable more than once")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn recursive_dispatch_keeps_the_case_only_for_the_selected_element() {
     let source = "
 data Part [copy] { code: u64; }
