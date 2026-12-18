@@ -4240,3 +4240,219 @@ public machine test_scalar_terms_unbounded_slices(
         }
     }
 }
+
+public machine test_expression_ops_clone_and_normalize_slices(
+    _bufs: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let st_u64: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_integer(ty_u64);
+    let st_bool: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_boolean();
+
+    // 1. Build a 72-node source DAG (> 32 nodes/args) with:
+    //    - 0..68: integer literals 1..68 (u64)
+    //    - 68: VALUE(id = 5000, u64) to be substituted with node 0 in destination
+    //    - 69: EXACT_ADD(68, 67) -> after substituting 68 -> dst[0]=100, folds to 100 + 68 = 168!
+    //    - 70: 40-argument DECL_APP referencing nodes 0..39 + node 68 at index 39
+    //    - 71: BOOLEAN_EQUAL(bool_val_B, bool_val_A) where we also test symmetric canonicalization
+    mutable src_nodes: [|scalar_terms|::FullScalarNode; 74] = zero_value::<[|scalar_terms|::FullScalarNode; 74]>();
+    mutable src_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable src_segs: [|scalar_terms|::CanonicalPathSegment; 1] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 1]>();
+    mutable src_args: [u16; 40] = zero_value::<[u16; 40]>();
+    mutable src_limbs: [u64; 1] = zero_value::<[u64; 1]>();
+
+    init_68_lits(@mutable src_nodes[..], ty_u64, 0u64);
+    init_40_args(@mutable src_args[..], 0u64);
+    src_args[39u64] = 68u16;
+
+    src_nodes[68u64].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+    src_nodes[68u64].identifier = 5000u64;
+    src_nodes[68u64].scalar_type = st_u64;
+
+    src_nodes[69u64].kind = |scalar_terms|::SCALAR_KIND_EXACT_ADD;
+    src_nodes[69u64].primary_int_type = ty_u64;
+    src_nodes[69u64].left_node = 68u16;
+    src_nodes[69u64].right_node = 67u16;
+
+    src_nodes[70u64].kind = |scalar_terms|::SCALAR_KIND_DECL_APP;
+    src_nodes[70u64].identifier = 888u64;
+    src_nodes[70u64].scalar_type = st_u64;
+    src_nodes[70u64].child_start = 0u16;
+    src_nodes[70u64].child_len = 40u16;
+
+    // Nodes 71, 72: symbolic bool values id=200, id=100; Node 73: BOOLEAN_EQUAL(71, 72) -> should swap to (72, 71)!
+    src_nodes[71u64].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+    src_nodes[71u64].identifier = 200u64;
+    src_nodes[71u64].scalar_type = st_bool;
+    src_nodes[72u64].kind = |scalar_terms|::SCALAR_KIND_VALUE;
+    src_nodes[72u64].identifier = 100u64;
+    src_nodes[72u64].scalar_type = st_bool;
+    src_nodes[73u64].kind = |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL;
+    src_nodes[73u64].left_node = 71u16;
+    src_nodes[73u64].right_node = 72u16;
+
+    // Destination pre-seeded with replacement literal 100u64 at index 0:
+    mutable dst_nodes: [|scalar_terms|::FullScalarNode; 76] = zero_value::<[|scalar_terms|::FullScalarNode; 76]>();
+    mutable dst_nlen: u64 = 1u64;
+    dst_nodes[0u64].kind = |scalar_terms|::SCALAR_KIND_INTEGER;
+    dst_nodes[0u64].primary_int_type = ty_u64;
+    dst_nodes[0u64].integer_value = |integer_types|::int_val_u(100u64);
+    mutable dst_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
+    mutable dst_plen: u64 = 0u64;
+    mutable dst_segs: [|scalar_terms|::CanonicalPathSegment; 1] = zero_value::<[|scalar_terms|::CanonicalPathSegment; 1]>();
+    mutable dst_slen: u64 = 0u64;
+    mutable dst_args: [u16; 40] = zero_value::<[u16; 40]>();
+    mutable dst_alen: u64 = 0u64;
+    mutable dst_limbs: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable dst_llen: u64 = 0u64;
+    mutable remap_nodes: [u16; 74] = zero_value::<[u16; 74]>();
+    mutable mapped_flags: [bool; 74] = zero_value::<[bool; 74]>();
+
+    let clone_status: u8 = |expression_ops|::clone_or_substitute_scalar_arena_into(
+        @src_nodes[..],
+        @src_projs[0u64..0u64],
+        @src_segs[0u64..0u64],
+        @src_args[..],
+        @src_limbs[0u64..0u64],
+        @mutable dst_nodes[..],
+        @mutable dst_nlen,
+        @mutable dst_projs[..],
+        @mutable dst_plen,
+        @mutable dst_segs[..],
+        @mutable dst_slen,
+        @mutable dst_args[..],
+        @mutable dst_alen,
+        @mutable dst_limbs[..],
+        @mutable dst_llen,
+        @mutable remap_nodes[..],
+        @mutable mapped_flags[..],
+        true,
+        5000u64,
+        0u16
+    );
+    // 1 pre-seeded + 73 copied (node 68 substituted) = 74 nodes, 40 args, arg[39] remapped to 0u16!
+    require_true(clone_status == |scalar_terms|::SCALAR_OK && dst_nlen == 74u64 && dst_alen == 40u64 && dst_args[39u64] == 0u16);
+    require_true(dst_nodes[69u64].left_node == 0u16 && dst_nodes[69u64].right_node == 68u16);
+
+    // Fail-closed on undersized remap slice (16 < 74):
+    mutable tiny_remap: [u16; 16] = zero_value::<[u16; 16]>();
+    let clone_ovf: u8 = |expression_ops|::clone_or_substitute_scalar_arena_into(
+        @src_nodes[..],
+        @src_projs[0u64..0u64],
+        @src_segs[0u64..0u64],
+        @src_args[..],
+        @src_limbs[0u64..0u64],
+        @mutable dst_nodes[..],
+        @mutable dst_nlen,
+        @mutable dst_projs[..],
+        @mutable dst_plen,
+        @mutable dst_segs[..],
+        @mutable dst_slen,
+        @mutable dst_args[..],
+        @mutable dst_alen,
+        @mutable dst_limbs[..],
+        @mutable dst_llen,
+        @mutable tiny_remap[..],
+        @mutable mapped_flags[..],
+        true,
+        5000u64,
+        0u16
+    );
+    require_true(clone_ovf == |scalar_terms|::SCALAR_ERR_CAPACITY);
+
+    // 2. normalize_scalar_arena_into over all 74 destination nodes (> 32!):
+    //    - Folds dst[69] (100 + 68) -> SCALAR_KIND_INTEGER(168)
+    //    - Canonicalizes dst[73] (BOOLEAN_EQUAL(71, 72)) -> (72, 71)
+    mutable eval_ints: [|scalar_terms|::ScalarOptTypedInt; 74] = zero_value::<[|scalar_terms|::ScalarOptTypedInt; 74]>();
+    mutable eval_bools: [|scalar_terms|::ScalarOptBool; 74] = zero_value::<[|scalar_terms|::ScalarOptBool; 74]>();
+    mutable eval_mags: [|scalar_terms|::EvaluatedMagnitude; 74] = zero_value::<[|scalar_terms|::EvaluatedMagnitude; 74]>();
+    mutable eval_limbs: [u64; 128] = zero_value::<[u64; 128]>();
+    mutable eval_llen: u64 = 0u64;
+    mutable tmp_l: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable tmp_s: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable steps: [|expression_ops|::ExprPairStep; 32] = zero_value::<[|expression_ops|::ExprPairStep; 32]>();
+    mutable ovf: bool = false;
+
+    let folded: u64 = |expression_ops|::normalize_scalar_arena_into(
+        @mutable dst_nodes[..],
+        74u64,
+        @dst_projs[0u64..0u64],
+        @dst_segs[0u64..0u64],
+        @dst_args[..],
+        @mutable dst_limbs[..],
+        @mutable dst_llen,
+        @mutable eval_ints[..],
+        @mutable eval_bools[..],
+        @mutable eval_mags[..],
+        @mutable eval_limbs[..],
+        @mutable eval_llen,
+        @mutable tmp_l[..],
+        @mutable tmp_s[..],
+        512u64,
+        @mutable steps[..],
+        @mutable ovf
+    );
+    require_true(!ovf && folded == 2u64);
+    require_true(dst_nodes[69u64].kind == |scalar_terms|::SCALAR_KIND_INTEGER && dst_nodes[69u64].integer_value.unsigned_val == 168u64);
+    require_true(dst_nodes[73u64].left_node == 72u16 && dst_nodes[73u64].right_node == 71u16);
+
+    // Fail-closed on undersized eval_ints slice (16 < 74):
+    mutable tiny_ints: [|scalar_terms|::ScalarOptTypedInt; 16] = zero_value::<[|scalar_terms|::ScalarOptTypedInt; 16]>();
+    let folded_ovf: u64 = |expression_ops|::normalize_scalar_arena_into(
+        @mutable dst_nodes[..],
+        74u64,
+        @dst_projs[0u64..0u64],
+        @dst_segs[0u64..0u64],
+        @dst_args[..],
+        @mutable dst_limbs[..],
+        @mutable dst_llen,
+        @mutable tiny_ints[..],
+        @mutable eval_bools[..],
+        @mutable eval_mags[..],
+        @mutable eval_limbs[..],
+        @mutable eval_llen,
+        @mutable tmp_l[..],
+        @mutable tmp_s[..],
+        512u64,
+        @mutable steps[..],
+        @mutable ovf
+    );
+    require_true(ovf && folded_ovf == 0u64);
+
+    machine init_68_lits(
+        nodes: @mutable [|scalar_terms|::FullScalarNode],
+        ty: |integer_types|::IntegerType,
+        i: u64
+    )
+        requires nodes.length >= 68u64 && i <= 68u64
+        terminates by 68u64 - i
+    {
+        transition i < 68u64 {
+            true -> {
+                nodes[i].kind = |scalar_terms|::SCALAR_KIND_INTEGER;
+                nodes[i].primary_int_type = ty;
+                nodes[i].integer_value = |integer_types|::int_val_u(i + 1u64);
+                init_68_lits(nodes, ty, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_40_args(
+        args: @mutable [u16],
+        i: u64
+    )
+        requires args.length >= 40u64 && i <= 40u64
+        terminates by 40u64 - i
+    {
+        transition i < 40u64 {
+            true -> {
+                args[i] = i as u16;
+                init_40_args(args, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

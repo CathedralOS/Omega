@@ -100,20 +100,6 @@ machine clamp_u64(
     }
 }
 
-machine wide_magnitude_slice(
-    limbs: @[u64],
-    limb_start: u16,
-    limb_count: u16
-) -> @[u64] {
-    let start: u64 = limb_start as u64;
-    let count: u64 = limb_count as u64;
-    let end: u64 = start + count;
-    match start <= end && end <= limbs.length {
-        true -> @limbs[start..end],
-        false -> @limbs[0u64..0u64]
-    }
-}
-
 // Returns direct child operand count of `node_index` over arbitrary-length caller slices.
 public machine scalar_term_arity_slice(
     nodes: @[|scalar_terms|::FullScalarNode],
@@ -1073,9 +1059,9 @@ public machine scalar_term_cmp_into(
             false ->
                 |integer_types|::compare_signed_magnitudes(
                     left_nodes[left_idx].wide_is_negative,
-                    wide_magnitude_slice(left_limbs, left_nodes[left_idx].child_start, left_nodes[left_idx].child_len),
+                    |scalar_terms|::wide_magnitude_slice(left_limbs, left_nodes[left_idx].child_start, left_nodes[left_idx].child_len),
                     right_nodes[right_idx].wide_is_negative,
-                    wide_magnitude_slice(right_limbs, right_nodes[right_idx].child_start, right_nodes[right_idx].child_len)
+                    |scalar_terms|::wide_magnitude_slice(right_limbs, right_nodes[right_idx].child_start, right_nodes[right_idx].child_len)
                 )
         }
     }
@@ -1602,7 +1588,7 @@ public machine scalar_term_hash_into_slice(
                     true -> 1u8,
                     false -> 0u8
                 };
-                let mag: @[u64] = wide_magnitude_slice(limbs, nodes[node_idx].child_start, nodes[node_idx].child_len);
+                let mag: @[u64] = |scalar_terms|::wide_magnitude_slice(limbs, nodes[node_idx].child_start, nodes[node_idx].child_len);
                 hash_limbs(hash_mix_u64(hash_mix_u8(after_ty, sign_byte), mag.length), mag, mag.length)
             },
             _ -> state
@@ -2548,43 +2534,141 @@ public machine integer_math_hash(
 // Deep cloning, substitution, and expression normalization over flat DAGs
 // ---------------------------------------------------------------------------
 
-// Copies the entire topological prefix `0..source.node_len` into `destination`,
-// optionally substituting every `SCALAR_KIND_VALUE` matching `replace_value_id`
-// (when `enable_substitute == true`) with `replacement_dest_node`.
+// Copies the entire topological prefix `0..src_nodes.length` into caller-owned
+// destination slices, optionally substituting every `SCALAR_KIND_VALUE` matching
+// `replace_value_id` (when `enable_substitute == true`) with `replacement_dest_node`.
 // Mirrors `expression_clone.rs` and value-level DAG substitution in O(N).
-public machine clone_or_substitute_scalar_arena(
-    source: @|scalar_terms|::FullScalarArena,
-    destination: @mutable |scalar_terms|::FullScalarArena,
-    scratch: @mutable ExprWorkScratch,
+public machine clone_or_substitute_scalar_arena_into(
+    src_nodes: @[|scalar_terms|::FullScalarNode],
+    src_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    src_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    src_arguments: @[u16],
+    src_limbs: @[u64],
+    dst_nodes: @mutable [|scalar_terms|::FullScalarNode],
+    dst_node_len: @mutable u64,
+    dst_projections: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+    dst_projection_len: @mutable u64,
+    dst_path_segments: @mutable [|scalar_terms|::CanonicalPathSegment],
+    dst_path_segment_len: @mutable u64,
+    dst_arguments: @mutable [u16],
+    dst_argument_len: @mutable u64,
+    dst_limbs: @mutable [u64],
+    dst_limb_len: @mutable u64,
+    remap_nodes: @mutable [u16],
+    mapped_flags: @mutable [bool],
     enable_substitute: bool,
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8 {
-    let limit: u64 = match source.node_len <= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-        true -> source.node_len,
-        false -> |scalar_terms|::MAX_FULL_SCALAR_NODES
-    };
-    copy_nodes(source, destination, scratch, enable_substitute, replace_value_id, replacement_dest_node, 0u64, limit)
+    let limit: u64 = src_nodes.length;
+    match limit > remap_nodes.length || limit > mapped_flags.length {
+        true -> |scalar_terms|::SCALAR_ERR_CAPACITY,
+        false ->
+            copy_nodes(
+                src_nodes,
+                src_projections,
+                src_path_segments,
+                src_arguments,
+                src_limbs,
+                dst_nodes,
+                dst_node_len,
+                dst_projections,
+                dst_projection_len,
+                dst_path_segments,
+                dst_path_segment_len,
+                dst_arguments,
+                dst_argument_len,
+                dst_limbs,
+                dst_limb_len,
+                remap_nodes,
+                mapped_flags,
+                enable_substitute,
+                replace_value_id,
+                replacement_dest_node,
+                0u64,
+                limit
+            )
+    }
 
     machine copy_nodes(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
+        src_nodes: @[|scalar_terms|::FullScalarNode],
+        src_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        src_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        src_arguments: @[u16],
+        src_limbs: @[u64],
+        dst_nodes: @mutable [|scalar_terms|::FullScalarNode],
+        dst_node_len: @mutable u64,
+        dst_projections: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        dst_projection_len: @mutable u64,
+        dst_path_segments: @mutable [|scalar_terms|::CanonicalPathSegment],
+        dst_path_segment_len: @mutable u64,
+        dst_arguments: @mutable [u16],
+        dst_argument_len: @mutable u64,
+        dst_limbs: @mutable [u64],
+        dst_limb_len: @mutable u64,
+        remap_nodes: @mutable [u16],
+        mapped_flags: @mutable [bool],
         enable_substitute: bool,
         replace_value_id: u64,
         replacement_dest_node: u16,
         node_index: u64,
         limit: u64
     ) -> u8
-        requires node_index <= limit && limit <= |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_index <= limit && limit <= src_nodes.length && limit <= remap_nodes.length && limit <= mapped_flags.length
         terminates by limit - node_index
     {
         match node_index < limit {
             false -> |scalar_terms|::SCALAR_OK,
             true -> {
-                let status: u8 = copy_one(source, destination, scratch, enable_substitute, replace_value_id, replacement_dest_node, node_index);
+                let status: u8 = copy_one(
+                    src_nodes,
+                    src_projections,
+                    src_path_segments,
+                    src_arguments,
+                    src_limbs,
+                    dst_nodes,
+                    dst_node_len,
+                    dst_projections,
+                    dst_projection_len,
+                    dst_path_segments,
+                    dst_path_segment_len,
+                    dst_arguments,
+                    dst_argument_len,
+                    dst_limbs,
+                    dst_limb_len,
+                    remap_nodes,
+                    mapped_flags,
+                    enable_substitute,
+                    replace_value_id,
+                    replacement_dest_node,
+                    node_index
+                );
                 match status == |scalar_terms|::SCALAR_OK {
-                    true -> copy_nodes(source, destination, scratch, enable_substitute, replace_value_id, replacement_dest_node, node_index + 1u64, limit),
+                    true ->
+                        copy_nodes(
+                            src_nodes,
+                            src_projections,
+                            src_path_segments,
+                            src_arguments,
+                            src_limbs,
+                            dst_nodes,
+                            dst_node_len,
+                            dst_projections,
+                            dst_projection_len,
+                            dst_path_segments,
+                            dst_path_segment_len,
+                            dst_arguments,
+                            dst_argument_len,
+                            dst_limbs,
+                            dst_limb_len,
+                            remap_nodes,
+                            mapped_flags,
+                            enable_substitute,
+                            replace_value_id,
+                            replacement_dest_node,
+                            node_index + 1u64,
+                            limit
+                        ),
                     false -> status
                 }
             }
@@ -2592,55 +2676,103 @@ public machine clone_or_substitute_scalar_arena(
     }
 
     machine copy_one(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
+        src_nodes: @[|scalar_terms|::FullScalarNode],
+        src_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        src_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        src_arguments: @[u16],
+        src_limbs: @[u64],
+        dst_nodes: @mutable [|scalar_terms|::FullScalarNode],
+        dst_node_len: @mutable u64,
+        dst_projections: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        dst_projection_len: @mutable u64,
+        dst_path_segments: @mutable [|scalar_terms|::CanonicalPathSegment],
+        dst_path_segment_len: @mutable u64,
+        dst_arguments: @mutable [u16],
+        dst_argument_len: @mutable u64,
+        dst_limbs: @mutable [u64],
+        dst_limb_len: @mutable u64,
+        remap_nodes: @mutable [u16],
+        mapped_flags: @mutable [bool],
         enable_substitute: bool,
         replace_value_id: u64,
         replacement_dest_node: u16,
         node_index: u64
     ) -> u8
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_index < src_nodes.length && node_index < remap_nodes.length && node_index < mapped_flags.length
     {
-        let original: |scalar_terms|::FullScalarNode = source.nodes[node_index];
+        let original: |scalar_terms|::FullScalarNode = src_nodes[node_index];
         transition {
             enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id -> {
-                scratch.remap_nodes[node_index] = replacement_dest_node;
-                scratch.mapped_flags[node_index] = true;
+                remap_nodes[node_index] = replacement_dest_node;
+                mapped_flags[node_index] = true;
                 |scalar_terms|::SCALAR_OK
             },
             original.kind == |scalar_terms|::SCALAR_KIND_WIDE_INTEGER -> {
-                let limbs: @[u64] = |scalar_terms|::wide_magnitude(source, original.child_start, original.child_len);
-                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(
-                    destination,
+                let limbs: @[u64] = |scalar_terms|::wide_magnitude_slice(src_limbs, original.child_start, original.child_len);
+                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer_into(
+                    dst_nodes,
+                    dst_node_len,
+                    dst_limbs,
+                    dst_limb_len,
                     original.primary_int_type,
                     original.wide_is_negative,
                     limbs
                 );
-                record_rebuilt(scratch, node_index, rebuilt)
+                record_rebuilt(remap_nodes, mapped_flags, node_index, rebuilt)
             },
             // Rebuild projections through the typed constructor so a newly
             // literal operand supplies its exact bits before normalization.
             enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS -> {
-                let operand: u16 = remap_child(scratch, original.left_node, node_index);
-                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(destination, original.float_format, operand);
-                record_rebuilt(scratch, node_index, rebuilt)
+                let operand: u16 = remap_child(@remap_nodes[..], @mapped_flags[..], original.left_node, node_index);
+                let dplen: u64 = clamp_u64($dst_projection_len, dst_projections.length);
+                let dslen: u64 = clamp_u64($dst_path_segment_len, dst_path_segments.length);
+                let dalen: u64 = clamp_u64($dst_argument_len, dst_arguments.length);
+                let dllen: u64 = clamp_u64($dst_limb_len, dst_limbs.length);
+                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits_into(
+                    dst_nodes,
+                    dst_node_len,
+                    @dst_projections[0u64..dplen],
+                    @dst_path_segments[0u64..dslen],
+                    @dst_arguments[0u64..dalen],
+                    @dst_limbs[0u64..dllen],
+                    original.float_format,
+                    operand
+                );
+                record_rebuilt(remap_nodes, mapped_flags, node_index, rebuilt)
             },
-            _ -> emit_remapped(source, destination, scratch, original, node_index)
+            _ ->
+                emit_remapped(
+                    src_projections,
+                    src_path_segments,
+                    src_arguments,
+                    dst_nodes,
+                    dst_node_len,
+                    dst_projections,
+                    dst_projection_len,
+                    dst_path_segments,
+                    dst_path_segment_len,
+                    dst_arguments,
+                    dst_argument_len,
+                    remap_nodes,
+                    mapped_flags,
+                    original,
+                    node_index
+                )
         }
     }
 
     machine record_rebuilt(
-        scratch: @mutable ExprWorkScratch,
+        remap_nodes: @mutable [u16],
+        mapped_flags: @mutable [bool],
         node_index: u64,
         rebuilt: |scalar_terms|::ScalarBuildResult
     ) -> u8
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_index < remap_nodes.length && node_index < mapped_flags.length
     {
         match rebuilt.status == |scalar_terms|::SCALAR_OK {
             true -> {
-                scratch.remap_nodes[node_index] = rebuilt.node_index;
-                scratch.mapped_flags[node_index] = true;
+                remap_nodes[node_index] = rebuilt.node_index;
+                mapped_flags[node_index] = true;
             },
             false -> {}
         };
@@ -2648,53 +2780,79 @@ public machine clone_or_substitute_scalar_arena(
     }
 
     machine remap_child(
-        scratch: @ExprWorkScratch,
+        remap_nodes: @[u16],
+        mapped_flags: @[bool],
         child_node: u16,
         parent_index: u64
     ) -> u16 {
         let idx: u64 = child_node as u64;
-        match idx < parent_index && idx < |scalar_terms|::MAX_FULL_SCALAR_NODES && scratch.mapped_flags[idx] {
-            true -> scratch.remap_nodes[idx],
+        match idx < parent_index && idx < remap_nodes.length && idx < mapped_flags.length && mapped_flags[idx] {
+            true -> remap_nodes[idx],
             false -> child_node
         }
     }
 
     machine emit_remapped(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
+        src_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        src_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        src_arguments: @[u16],
+        dst_nodes: @mutable [|scalar_terms|::FullScalarNode],
+        dst_node_len: @mutable u64,
+        dst_projections: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        dst_projection_len: @mutable u64,
+        dst_path_segments: @mutable [|scalar_terms|::CanonicalPathSegment],
+        dst_path_segment_len: @mutable u64,
+        dst_arguments: @mutable [u16],
+        dst_argument_len: @mutable u64,
+        remap_nodes: @mutable [u16],
+        mapped_flags: @mutable [bool],
         original: |scalar_terms|::FullScalarNode,
         node_index: u64
     ) -> u8
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
+        requires node_index < remap_nodes.length && node_index < mapped_flags.length
     {
-        match destination.node_len >= |scalar_terms|::MAX_FULL_SCALAR_NODES {
+        let dest_slot: u64 = $dst_node_len;
+        match dest_slot >= dst_nodes.length || dest_slot > 65535u64 {
             true -> |scalar_terms|::SCALAR_ERR_CAPACITY,
             false -> {
                 mutable copied: |scalar_terms|::FullScalarNode = original;
                 let side_status: u8 = match |scalar_terms|::full_scalar_is_unary_kind(original.kind) {
                     true -> {
-                        copied.left_node = remap_child(scratch, original.left_node, node_index);
+                        copied.left_node = remap_child(@remap_nodes[..], @mapped_flags[..], original.left_node, node_index);
                         |scalar_terms|::SCALAR_OK
                     },
                     false ->
                         match |scalar_terms|::full_scalar_is_binary_kind(original.kind) {
                             true -> {
-                                copied.left_node = remap_child(scratch, original.left_node, node_index);
-                                copied.right_node = remap_child(scratch, original.right_node, node_index);
+                                copied.left_node = remap_child(@remap_nodes[..], @mapped_flags[..], original.left_node, node_index);
+                                copied.right_node = remap_child(@remap_nodes[..], @mapped_flags[..], original.right_node, node_index);
                                 |scalar_terms|::SCALAR_OK
                             },
-                            false -> copy_side_tables(source, destination, scratch, @mutable copied, node_index)
+                            false ->
+                                copy_side_tables(
+                                    src_projections,
+                                    src_path_segments,
+                                    src_arguments,
+                                    dst_projections,
+                                    dst_projection_len,
+                                    dst_path_segments,
+                                    dst_path_segment_len,
+                                    dst_arguments,
+                                    dst_argument_len,
+                                    @remap_nodes[..],
+                                    @mapped_flags[..],
+                                    @mutable copied,
+                                    node_index
+                                )
                         }
                 };
                 match side_status == |scalar_terms|::SCALAR_OK {
                     false -> side_status,
                     true -> {
-                        let dest_slot: u64 = destination.node_len;
-                        destination.nodes[dest_slot] = copied;
-                        destination.node_len = dest_slot + 1u64;
-                        scratch.remap_nodes[node_index] = dest_slot as u16;
-                        scratch.mapped_flags[node_index] = true;
+                        dst_nodes[dest_slot] = copied;
+                        $dst_node_len = dest_slot + 1u64;
+                        remap_nodes[node_index] = dest_slot as u16;
+                        mapped_flags[node_index] = true;
                         |scalar_terms|::SCALAR_OK
                     }
                 }
@@ -2703,59 +2861,82 @@ public machine clone_or_substitute_scalar_arena(
     }
 
     machine copy_side_tables(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @ExprWorkScratch,
+        src_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        src_path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        src_arguments: @[u16],
+        dst_projections: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        dst_projection_len: @mutable u64,
+        dst_path_segments: @mutable [|scalar_terms|::CanonicalPathSegment],
+        dst_path_segment_len: @mutable u64,
+        dst_arguments: @mutable [u16],
+        dst_argument_len: @mutable u64,
+        remap_nodes: @[u16],
+        mapped_flags: @[bool],
         copied: @mutable |scalar_terms|::FullScalarNode,
         node_index: u64
     ) -> u8 {
         let kind: u8 = copied.kind;
         let src_start: u64 = copied.child_start as u64;
         let count: u64 = copied.child_len as u64;
+        let src_end: u64 = src_start + count;
         match kind == |scalar_terms|::SCALAR_KIND_DECL_APP {
-            true ->
-                match src_start <= source.argument_len && count <= source.argument_len - src_start && src_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS
-                        && count <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && src_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS - count
-                        && destination.argument_len <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS && count <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS - destination.argument_len {
+            true -> {
+                let dst_start: u64 = $dst_argument_len;
+                match src_end <= src_arguments.length && dst_start <= dst_arguments.length && dst_start <= 65535u64 && count <= dst_arguments.length - dst_start {
                     false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                     true -> {
-                        let dst_start: u64 = destination.argument_len;
-                        copy_args_loop(source, destination, scratch, src_start, dst_start, 0u64, count, node_index);
-                        destination.argument_len = dst_start + count;
+                        let dst_end: u64 = dst_start + count;
+                        copy_args_loop(
+                            @src_arguments[src_start..src_end],
+                            @mutable dst_arguments[dst_start..dst_end],
+                            remap_nodes,
+                            mapped_flags,
+                            0u64,
+                            node_index
+                        );
+                        $dst_argument_len = dst_end;
                         copied.child_start = dst_start as u16;
                         |scalar_terms|::SCALAR_OK
                     }
-                },
+                }
+            },
             false ->
                 match kind == |scalar_terms|::SCALAR_KIND_STRUCTURAL_READ {
-                    true ->
-                        match src_start <= source.projection_len && count <= source.projection_len - src_start && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
-                                && count <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS - count
-                                && destination.projection_len <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS && count <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS - destination.projection_len {
+                    true -> {
+                        let dst_start: u64 = $dst_projection_len;
+                        match src_end <= src_projections.length && dst_start <= dst_projections.length && dst_start <= 65535u64 && count <= dst_projections.length - dst_start {
                             false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                             true -> {
-                                let dst_start: u64 = destination.projection_len;
-                                copy_projs_loop(source, destination, scratch, src_start, dst_start, 0u64, count, node_index);
-                                destination.projection_len = dst_start + count;
+                                let dst_end: u64 = dst_start + count;
+                                copy_projs_loop(
+                                    @src_projections[src_start..src_end],
+                                    @mutable dst_projections[dst_start..dst_end],
+                                    remap_nodes,
+                                    mapped_flags,
+                                    0u64,
+                                    node_index
+                                );
+                                $dst_projection_len = dst_end;
                                 copied.child_start = dst_start as u16;
                                 |scalar_terms|::SCALAR_OK
                             }
-                        },
+                        }
+                    },
                     false ->
                         match scalar_term_is_field_observation(kind) {
-                            true ->
-                                match src_start <= source.path_segment_len && count <= source.path_segment_len - src_start && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-                                        && count <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - count
-                                        && destination.path_segment_len <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS && count <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - destination.path_segment_len {
+                            true -> {
+                                let dst_start: u64 = $dst_path_segment_len;
+                                match src_end <= src_path_segments.length && dst_start <= dst_path_segments.length && dst_start <= 65535u64 && count <= dst_path_segments.length - dst_start {
                                     false -> |scalar_terms|::SCALAR_ERR_CAPACITY,
                                     true -> {
-                                        let dst_start: u64 = destination.path_segment_len;
-                                        copy_segs_loop(source, destination, src_start, dst_start, 0u64, count);
-                                        destination.path_segment_len = dst_start + count;
+                                        let dst_end: u64 = dst_start + count;
+                                        copy_segs_loop(@src_path_segments[src_start..src_end], @mutable dst_path_segments[dst_start..dst_end], 0u64);
+                                        $dst_path_segment_len = dst_end;
                                         copied.child_start = dst_start as u16;
                                         |scalar_terms|::SCALAR_OK
                                     }
-                                },
+                                }
+                            },
                             false -> |scalar_terms|::SCALAR_OK
                         }
                 }
@@ -2763,94 +2944,375 @@ public machine clone_or_substitute_scalar_arena(
     }
 
     machine copy_args_loop(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @ExprWorkScratch,
-        src_start: u64,
-        dst_start: u64,
+        src: @[u16],
+        dst: @mutable [u16],
+        remap_nodes: @[u16],
+        mapped_flags: @[bool],
         offset: u64,
-        count: u64,
         parent_index: u64
     )
-        requires offset <= count
-            && count <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS - count
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS - count
-        terminates by count - offset
+        requires offset <= src.length && src.length <= dst.length
+        terminates by src.length - offset
     {
-        match offset < count {
-            false -> done(),
+        match offset < src.length {
+            false -> {},
             true -> {
-                destination.arguments[dst_start + offset] = remap_child(scratch, source.arguments[src_start + offset], parent_index);
-                copy_args_loop(source, destination, scratch, src_start, dst_start, offset + 1u64, count, parent_index)
+                dst[offset] = remap_child(remap_nodes, mapped_flags, src[offset], parent_index);
+                copy_args_loop(src, dst, remap_nodes, mapped_flags, offset + 1u64, parent_index)
             }
-        }
-        machine done() {
         }
     }
 
     machine copy_projs_loop(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @ExprWorkScratch,
-        src_start: u64,
-        dst_start: u64,
+        src: @[|scalar_terms|::ScalarReadProjectionEntry],
+        dst: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        remap_nodes: @[u16],
+        mapped_flags: @[bool],
         offset: u64,
-        count: u64,
         parent_index: u64
     )
-        requires offset <= count
-            && count <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS - count
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS - count
-        terminates by count - offset
+        requires offset <= src.length && src.length <= dst.length
+        terminates by src.length - offset
     {
-        match offset < count {
-            false -> done(),
+        match offset < src.length {
+            false -> {},
             true -> {
-                mutable entry: |scalar_terms|::ScalarReadProjectionEntry = source.projections[src_start + offset];
+                mutable entry: |scalar_terms|::ScalarReadProjectionEntry = src[offset];
                 match entry.kind == |scalar_terms|::PROJ_INDEX {
                     true -> {
-                        entry.index_node = remap_child(scratch, entry.index_node, parent_index);
+                        entry.index_node = remap_child(remap_nodes, mapped_flags, entry.index_node, parent_index);
                     },
                     false -> {}
                 };
-                destination.projections[dst_start + offset] = entry;
-                copy_projs_loop(source, destination, scratch, src_start, dst_start, offset + 1u64, count, parent_index)
+                dst[offset] = entry;
+                copy_projs_loop(src, dst, remap_nodes, mapped_flags, offset + 1u64, parent_index)
             }
-        }
-        machine done() {
         }
     }
 
     machine copy_segs_loop(
-        source: @|scalar_terms|::FullScalarArena,
-        destination: @mutable |scalar_terms|::FullScalarArena,
-        src_start: u64,
-        dst_start: u64,
-        offset: u64,
-        count: u64
+        src: @[|scalar_terms|::CanonicalPathSegment],
+        dst: @mutable [|scalar_terms|::CanonicalPathSegment],
+        offset: u64
     )
-        requires offset <= count
-            && count <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS
-            && src_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - count
-            && dst_start <= |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS - count
-        terminates by count - offset
+        requires offset <= src.length && src.length <= dst.length
+        terminates by src.length - offset
     {
-        match offset < count {
-            false -> done(),
+        match offset < src.length {
+            false -> {},
             true -> {
-                destination.path_segments[dst_start + offset] = source.path_segments[src_start + offset];
-                copy_segs_loop(source, destination, src_start, dst_start, offset + 1u64, count)
+                dst[offset] = src[offset];
+                copy_segs_loop(src, dst, offset + 1u64)
             }
         }
-        machine done() {
+    }
+}
+
+public machine clone_or_substitute_scalar_arena(
+    source: @|scalar_terms|::FullScalarArena,
+    destination: @mutable |scalar_terms|::FullScalarArena,
+    scratch: @mutable ExprWorkScratch,
+    enable_substitute: bool,
+    replace_value_id: u64,
+    replacement_dest_node: u16
+) -> u8 {
+    let sn: u64 = clamp_u64(source.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sp: u64 = clamp_u64(source.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let ss: u64 = clamp_u64(source.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = clamp_u64(source.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sl: u64 = clamp_u64(source.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    clone_or_substitute_scalar_arena_into(
+        @source.nodes[0u64..sn],
+        @source.projections[0u64..sp],
+        @source.path_segments[0u64..ss],
+        @source.arguments[0u64..sa],
+        @source.limbs[0u64..sl],
+        @mutable destination.nodes[..],
+        @mutable destination.node_len,
+        @mutable destination.projections[..],
+        @mutable destination.projection_len,
+        @mutable destination.path_segments[..],
+        @mutable destination.path_segment_len,
+        @mutable destination.arguments[..],
+        @mutable destination.argument_len,
+        @mutable destination.limbs[..],
+        @mutable destination.limb_len,
+        @mutable scratch.remap_nodes[..],
+        @mutable scratch.mapped_flags[..],
+        enable_substitute,
+        replace_value_id,
+        replacement_dest_node
+    )
+}
+
+// Normalizes `nodes[0..node_len]` in place over caller-owned slices (folding
+// closed integer/boolean subterms, wide results, `IeeeFloatBits`, and
+// canonicalizing symmetric `BooleanEqual` operands so left <= right).
+public machine normalize_scalar_arena_into(
+    nodes: @mutable [|scalar_terms|::FullScalarNode],
+    node_len: u64,
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    path_segments: @[|scalar_terms|::CanonicalPathSegment],
+    arguments: @[u16],
+    limbs: @mutable [u64],
+    limb_len: @mutable u64,
+    eval_integers: @mutable [|scalar_terms|::ScalarOptTypedInt],
+    eval_booleans: @mutable [|scalar_terms|::ScalarOptBool],
+    eval_magnitudes: @mutable [|scalar_terms|::EvaluatedMagnitude],
+    eval_limbs: @mutable [u64],
+    eval_limb_len: @mutable u64,
+    tmp_limbs: @mutable [u64],
+    tmp_scratch: @mutable [u64],
+    step_budget: u64,
+    steps: @mutable [ExprPairStep],
+    overflowed: @mutable bool
+) -> u64 {
+    $overflowed = false;
+    let cur_limb_len: u64 = $limb_len;
+    match node_len > nodes.length || node_len > eval_integers.length || node_len > eval_booleans.length || node_len > eval_magnitudes.length || cur_limb_len > limbs.length {
+        true -> {
+            $overflowed = true;
+            0u64
+        },
+        false -> {
+            |scalar_terms|::eval_full_scalar_arena_into(
+                @nodes[0u64..node_len],
+                projections,
+                path_segments,
+                arguments,
+                @limbs[0u64..cur_limb_len],
+                eval_integers,
+                eval_booleans,
+                eval_magnitudes,
+                eval_limbs,
+                eval_limb_len,
+                tmp_limbs,
+                tmp_scratch,
+                overflowed
+            );
+            scan(
+                nodes,
+                projections,
+                path_segments,
+                arguments,
+                limbs,
+                limb_len,
+                @eval_integers[0u64..node_len],
+                @eval_booleans[0u64..node_len],
+                @eval_magnitudes[0u64..node_len],
+                @eval_limbs[..],
+                $eval_limb_len,
+                step_budget,
+                steps,
+                overflowed,
+                0u64,
+                node_len,
+                0u64
+            )
+        }
+    }
+
+    machine scan(
+        nodes: @mutable [|scalar_terms|::FullScalarNode],
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @mutable [u64],
+        limb_len: @mutable u64,
+        eval_integers: @[|scalar_terms|::ScalarOptTypedInt],
+        eval_booleans: @[|scalar_terms|::ScalarOptBool],
+        eval_magnitudes: @[|scalar_terms|::EvaluatedMagnitude],
+        eval_limbs: @[u64],
+        eval_limb_len: u64,
+        step_budget: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        node_index: u64,
+        limit: u64,
+        folded_count: u64
+    ) -> u64
+        requires node_index <= limit
+            && folded_count <= node_index
+            && limit <= nodes.length
+            && limit <= eval_integers.length
+            && limit <= eval_booleans.length
+            && limit <= eval_magnitudes.length
+        terminates by limit - node_index
+    {
+        match node_index < limit {
+            false -> folded_count,
+            true -> {
+                let kind: u8 = nodes[node_index].kind;
+                let changed: bool = simplify_node(
+                    nodes,
+                    limit,
+                    projections,
+                    path_segments,
+                    arguments,
+                    limbs,
+                    limb_len,
+                    eval_integers,
+                    eval_booleans,
+                    eval_magnitudes,
+                    eval_limbs,
+                    eval_limb_len,
+                    step_budget,
+                    steps,
+                    overflowed,
+                    node_index,
+                    kind
+                );
+                let next_count: u64 = match changed {
+                    true -> folded_count + 1u64,
+                    false -> folded_count
+                };
+                scan(
+                    nodes,
+                    projections,
+                    path_segments,
+                    arguments,
+                    limbs,
+                    limb_len,
+                    eval_integers,
+                    eval_booleans,
+                    eval_magnitudes,
+                    eval_limbs,
+                    eval_limb_len,
+                    step_budget,
+                    steps,
+                    overflowed,
+                    node_index + 1u64,
+                    limit,
+                    next_count
+                )
+            }
+        }
+    }
+
+    machine simplify_node(
+        nodes: @mutable [|scalar_terms|::FullScalarNode],
+        limit: u64,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @mutable [u64],
+        limb_len: @mutable u64,
+        eval_integers: @[|scalar_terms|::ScalarOptTypedInt],
+        eval_booleans: @[|scalar_terms|::ScalarOptBool],
+        eval_magnitudes: @[|scalar_terms|::EvaluatedMagnitude],
+        eval_limbs: @[u64],
+        eval_limb_len: u64,
+        step_budget: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        node_index: u64,
+        kind: u8
+    ) -> bool
+        requires node_index < limit
+            && limit <= nodes.length
+            && node_index < eval_integers.length
+            && node_index < eval_booleans.length
+            && node_index < eval_magnitudes.length
+    {
+        match kind != |scalar_terms|::SCALAR_KIND_INTEGER && eval_integers[node_index].some {
+            true -> {
+                mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
+                literal.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
+                literal.primary_int_type = eval_integers[node_index].integer_type;
+                literal.integer_value = eval_integers[node_index].value;
+                nodes[node_index] = literal;
+                true
+            },
+            false ->
+                match kind != |scalar_terms|::SCALAR_KIND_BOOLEAN && eval_booleans[node_index].some {
+                    true -> {
+                        mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
+                        literal.kind = |scalar_terms|::SCALAR_KIND_BOOLEAN;
+                        literal.bool_value = eval_booleans[node_index].value;
+                        nodes[node_index] = literal;
+                        true
+                    },
+                    false ->
+                        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+                            true ->
+                                canonicalize_symmetric(
+                                    nodes,
+                                    limit,
+                                    projections,
+                                    path_segments,
+                                    arguments,
+                                    @limbs[..],
+                                    $limb_len,
+                                    step_budget,
+                                    steps,
+                                    overflowed,
+                                    node_index
+                                ),
+                            false ->
+                                |scalar_terms|::normalize_wide_result_into(
+                                    nodes,
+                                    limbs,
+                                    limb_len,
+                                    eval_integers,
+                                    eval_magnitudes,
+                                    eval_limbs,
+                                    eval_limb_len,
+                                    node_index
+                                )
+                        }
+                }
+        }
+    }
+
+    machine canonicalize_symmetric(
+        nodes: @mutable [|scalar_terms|::FullScalarNode],
+        limit: u64,
+        projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+        path_segments: @[|scalar_terms|::CanonicalPathSegment],
+        arguments: @[u16],
+        limbs: @[u64],
+        limb_len: u64,
+        step_budget: u64,
+        steps: @mutable [ExprPairStep],
+        overflowed: @mutable bool,
+        node_index: u64
+    ) -> bool
+        requires node_index < limit && limit <= nodes.length
+    {
+        let left_node: u16 = nodes[node_index].left_node;
+        let right_node: u16 = nodes[node_index].right_node;
+        let llen: u64 = clamp_u64(limb_len, limbs.length);
+        mutable cmp_ovf: bool = false;
+        let ord: u8 = scalar_term_cmp_into(
+            @nodes[0u64..limit],
+            projections,
+            path_segments,
+            arguments,
+            @limbs[0u64..llen],
+            left_node,
+            @nodes[0u64..limit],
+            projections,
+            path_segments,
+            arguments,
+            @limbs[0u64..llen],
+            right_node,
+            step_budget,
+            steps,
+            @mutable cmp_ovf
+        );
+        match cmp_ovf {
+            true -> {
+                $overflowed = true;
+            },
+            false -> {}
+        };
+        match ord == EXPR_CMP_GT {
+            false -> false,
+            true -> {
+                nodes[node_index].left_node = right_node;
+                nodes[node_index].right_node = left_node;
+                true
+            }
         }
     }
 }
@@ -2863,90 +3325,29 @@ public machine normalize_scalar_arena(
     eval_table: @mutable |scalar_terms|::FullScalarEvalTable,
     scratch: @mutable ExprWorkScratch
 ) -> u64 {
-    |scalar_terms|::eval_full_scalar_arena(arena, eval_table);
-    let limit: u64 = match arena.node_len <= |scalar_terms|::MAX_FULL_SCALAR_NODES {
-        true -> arena.node_len,
-        false -> |scalar_terms|::MAX_FULL_SCALAR_NODES
-    };
-    scan(arena, eval_table, scratch, 0u64, limit, 0u64)
-
-    machine scan(
-        arena: @mutable |scalar_terms|::FullScalarArena,
-        eval_table: @|scalar_terms|::FullScalarEvalTable,
-        scratch: @mutable ExprWorkScratch,
-        node_index: u64,
-        limit: u64,
-        folded_count: u64
-    ) -> u64
-        requires node_index <= limit && folded_count <= node_index && limit <= |scalar_terms|::MAX_FULL_SCALAR_NODES
-        terminates by limit - node_index
-    {
-        match node_index < limit {
-            false -> folded_count,
-            true -> {
-                let kind: u8 = arena.nodes[node_index].kind;
-                let changed: bool = simplify_node(arena, eval_table, scratch, node_index, kind);
-                let next_count: u64 = match changed {
-                    true -> folded_count + 1u64,
-                    false -> folded_count
-                };
-                scan(arena, eval_table, scratch, node_index + 1u64, limit, next_count)
-            }
-        }
-    }
-
-    machine simplify_node(
-        arena: @mutable |scalar_terms|::FullScalarArena,
-        eval_table: @|scalar_terms|::FullScalarEvalTable,
-        scratch: @mutable ExprWorkScratch,
-        node_index: u64,
-        kind: u8
-    ) -> bool
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        match kind != |scalar_terms|::SCALAR_KIND_INTEGER && eval_table.integers[node_index].some {
-            true -> {
-                mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
-                literal.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
-                literal.primary_int_type = eval_table.integers[node_index].integer_type;
-                literal.integer_value = eval_table.integers[node_index].value;
-                arena.nodes[node_index] = literal;
-                true
-            },
-            false ->
-                match kind != |scalar_terms|::SCALAR_KIND_BOOLEAN && eval_table.booleans[node_index].some {
-                    true -> {
-                        mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
-                        literal.kind = |scalar_terms|::SCALAR_KIND_BOOLEAN;
-                        literal.bool_value = eval_table.booleans[node_index].value;
-                        arena.nodes[node_index] = literal;
-                        true
-                    },
-                    false ->
-                        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
-                            true -> canonicalize_symmetric(arena, scratch, node_index),
-                            false -> |scalar_terms|::normalize_wide_result(arena, eval_table, node_index)
-                        }
-                }
-        }
-    }
-
-    machine canonicalize_symmetric(
-        arena: @mutable |scalar_terms|::FullScalarArena,
-        scratch: @mutable ExprWorkScratch,
-        node_index: u64
-    ) -> bool
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let left_node: u16 = arena.nodes[node_index].left_node;
-        let right_node: u16 = arena.nodes[node_index].right_node;
-        match scalar_term_cmp(arena, left_node, arena, right_node, scratch) == EXPR_CMP_GT {
-            false -> false,
-            true -> {
-                arena.nodes[node_index].left_node = right_node;
-                arena.nodes[node_index].right_node = left_node;
-                true
-            }
-        }
-    }
+    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let plen: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let slen: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = clamp_u64(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    mutable tmp_limbs: [u64; 128];
+    mutable tmp_scratch: [u64; 128];
+    normalize_scalar_arena_into(
+        @mutable arena.nodes[..],
+        nlen,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @mutable arena.limbs[..],
+        @mutable arena.limb_len,
+        @mutable eval_table.integers[..],
+        @mutable eval_table.booleans[..],
+        @mutable eval_table.magnitudes[..],
+        @mutable eval_table.limbs[..],
+        @mutable eval_table.limb_len,
+        @mutable tmp_limbs[..],
+        @mutable tmp_scratch[..],
+        MAX_EXPR_WORK_STEPS,
+        @mutable scratch.steps[..],
+        @mutable scratch.overflowed
+    )
 }
