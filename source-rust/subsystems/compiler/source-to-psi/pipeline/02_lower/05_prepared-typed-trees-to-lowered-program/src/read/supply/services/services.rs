@@ -14,9 +14,11 @@ pub(crate) fn projected_invocations(
     signature: &crate::body::Signature,
     body: &crate::body::Body,
     records: &arena::IdTable<semantic_vocabulary::StructuralTypeId, crate::body::RecordType>,
+    callables: &crate::callables::CallableNamespace,
     invocations: &mut Vec<terminal_psi::TerminalCallableInvocation>,
 ) -> Checked<()> {
-    let calls = call_collector::CallCollector::for_body(machine, signature, body, records)?;
+    let calls =
+        call_collector::CallCollector::for_body(machine, signature, body, records, callables)?;
     for selection in calls
         .sites
         .iter()

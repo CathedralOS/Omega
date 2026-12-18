@@ -199,7 +199,25 @@ impl<'a> SideTableContext<'a> {
                             .replace('\\', "/")
                             .ends_with("concurrency/activation.omg")
                 });
-        let shape_result = if is_core_activation_claim {
+        let shape_result = if definition.supply_mode
+            == language_core::DataSupplyMode::BoundaryOpaque
+            && matches!(
+                definition.name.as_str(self.syntax),
+                "ReadyActivation" | "SuspendedActivation"
+            )
+            && self.sources.and_then(|sources| {
+                sources.bundled_core_file(definition.name.source_span().source_id)
+            }) == Some(language_core::bundled_files::BundledFile::CoreActivation)
+            && let Some(lifetime_count) =
+                std::num::NonZeroU32::new(definition.lifetime_parameters.len() as u32)
+        {
+            Ok((
+                StorageShape::BorrowingOpaque { lifetime_count },
+                Vec::new(),
+                Vec::new(),
+                CaseFieldNames::new(),
+            ))
+        } else if is_core_activation_claim {
             Ok((
                 StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                     access: Some(StructuralAccess::MutableBorrow),
@@ -644,6 +662,7 @@ impl<'a> SideTableContext<'a> {
                 format!("{trait_name}::{method_name}"),
                 contract_sig,
                 requires_origins,
+                Vec::new(),
             );
             let field_id = self.allocate_field_id();
             fields.push(RecordField {

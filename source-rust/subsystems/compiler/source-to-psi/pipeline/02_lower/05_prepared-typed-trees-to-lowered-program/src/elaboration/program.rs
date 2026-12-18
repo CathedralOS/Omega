@@ -895,5 +895,25 @@ pub(crate) fn finish_side_table_storage(
 ) -> Checked<()> {
     let parallel = worker_budget::current_workers() > 1;
     let carried = references::results::publish(program, &[], parallel)?;
-    finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)
+    finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)?;
+    // Frame demand depends on the completed suspension frontiers.
+    use terminal_semantics::calls::owned_activation::{caller_demand, prepare_shape};
+    let module = &mut program.module;
+    for boundary in &module.interfaces.boundary_machines {
+        if matches!(
+            boundary
+                .declaration
+                .as_ref()
+                .map(|checked| checked.execution),
+            Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::Prepare
+            ))
+        ) {
+            let demand = prepare_shape(module, boundary)
+                .and_then(|shape| caller_demand(module, shape.selected))
+                .map_err(|reason| foreign(diagnostic, reason))?;
+            module.execution.task_activation_demands.push(demand);
+        }
+    }
+    Ok(())
 }

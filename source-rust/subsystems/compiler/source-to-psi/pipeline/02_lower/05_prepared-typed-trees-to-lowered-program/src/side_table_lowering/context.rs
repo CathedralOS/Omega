@@ -769,6 +769,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Specialized generic `boundary trait` call-site bindings `(caller_scope, call_expr_slot, boundary_id)`.
     call_site_to_boundary: Vec<(BoundaryCallSiteScope, u32, BoundaryMachineId)>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
+    pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
     pub(crate) specialized_boundary_methods: Vec<SpecializedBoundaryMethod>,
     /// Synthetic specializations for generic provider conformance members planned in Pass 4.
     pub(crate) synthetic_conformance_specs: Vec<SyntheticConformanceSpec>,
@@ -879,6 +880,7 @@ impl<'a> SideTableContext<'a> {
             active_some_witnesses: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
             call_site_to_boundary: Vec::new(),
+            activation_applications: Vec::new(),
             specialized_boundary_methods: Vec::new(),
             synthetic_conformance_specs: Vec::new(),
             selected_generic_members: Vec::new(),

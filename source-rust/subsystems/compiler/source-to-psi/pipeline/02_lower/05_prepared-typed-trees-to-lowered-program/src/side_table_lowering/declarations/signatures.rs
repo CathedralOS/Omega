@@ -674,8 +674,8 @@ pub(super) fn lower_machine_signature_with_args(
 
     let specialized_suspends = machine_decl.suspends
         && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.suspends));
-    let specialized_blocks = machine_decl.blocks
-        && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.blocks));
+    // A callback can be nonblocking while its enclosing machine still blocks.
+    // Preserve the declared ceiling for the whole body.
     let has_callback_machines = !callback_machines.is_empty();
     let any_callback_crashes = callback_machines.iter().any(|callback| {
         context
@@ -695,7 +695,7 @@ pub(super) fn lower_machine_signature_with_args(
     // A missing refinement clause inherits its base contract separately.
     let operational = OperationalCeilings {
         suspension: Some(specialized_suspends),
-        blocking: Some(specialized_blocks),
+        blocking: Some(machine_decl.blocks),
         must_suspend: machine_decl.suspend_modality == language_core::OperationalModality::Must,
         must_block: machine_decl.block_modality == language_core::OperationalModality::Must,
         must_crash: false,

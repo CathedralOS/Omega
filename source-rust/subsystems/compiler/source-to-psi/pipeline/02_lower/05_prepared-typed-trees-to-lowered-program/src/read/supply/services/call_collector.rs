@@ -90,6 +90,7 @@ pub(super) struct CallCollector<'a> {
     // there.
     parameters: Vec<SlotSelections>,
     records: &'a IdTable<semantic_vocabulary::StructuralTypeId, RecordType>,
+    callables: &'a crate::callables::CallableNamespace,
 }
 
 impl<'a> CallCollector<'a> {
@@ -98,12 +99,14 @@ impl<'a> CallCollector<'a> {
         signature: &Signature,
         body: &'a Body,
         records: &'a IdTable<semantic_vocabulary::StructuralTypeId, RecordType>,
+        callables: &'a crate::callables::CallableNamespace,
     ) -> Checked<Self> {
         let mut collector = Self {
             services: Vec::new(),
             sites: Vec::new(),
             parameters: Vec::new(),
             records,
+            callables,
         };
         for (slot, ty) in signature.parameters.iter().enumerate() {
             if matches!(
@@ -421,8 +424,30 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         E::Call {
             callee, arguments, ..
         } => {
-            let selected_parameters = if let CallTarget::Selected { callable, .. } = callee {
-                let parameters = calls.parameters(callable);
+            let selected_parameters = if let CallTarget::Selected { callable, contract } = callee {
+                let mut parameters = calls.parameters(callable);
+                if let Some(row) = calls.callables.contracts.get(*contract) {
+                    for entry in &row.envelope.invocations {
+                        if let Invocation::ProjectedParameter { parameter, path } = entry
+                            && let Some(argument) = arguments.get(*parameter as usize)
+                        {
+                            for actual in calls.parameters(argument) {
+                                if let Some(Invocation::ProjectedParameter { parameter, path }) =
+                                    actual.invocation(
+                                        path,
+                                        row.signature.borrowed(*parameter as usize).is_some(),
+                                    )
+                                {
+                                    parameters.push(FormalSelection {
+                                        position: parameter,
+                                        path,
+                                        borrows: 0,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
                 collect_expression(callable, calls);
                 parameters
             } else {

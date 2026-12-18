@@ -851,6 +851,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 continue;
             }
             if (raw_arg & 0xc000_0000) == 0x4000_0000 {
+                if let Some(symbol) = prepared_source::side_table::decode_spec_symbol(raw_arg)
+                    .and_then(symbol_resolved_trees::side_table::SymbolId::new)
+                {
+                    let variant = self.context.resolved.variant_owner(symbol);
+                    if let Some((owner, ordinal)) = variant
+                        && let Some(ValueType::Record(record, ..)) = result_type
+                        && self
+                            .context
+                            .record_metadata_for(record)
+                            .and_then(|metadata| metadata.owner)
+                            == Some(owner)
+                        && let Some(row) = self.context.records.get(record)
+                        && let StorageShape::Sum(cases) = &row.shape
+                        && cases
+                            .get(ordinal as usize)
+                            .is_some_and(|case| case.fields.is_empty())
+                    {
+                        return Ok(Some(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Case {
+                                mutable_omission: None,
+                                case: ordinal as usize,
+                                fields: Vec::new(),
+                                erased: Vec::new(),
+                            },
+                            result: result_type,
+                            source,
+                        }));
+                    }
+                }
                 let matched_const_value = prepared_source::side_table::decode_spec_symbol(raw_arg)
                     .and_then(|symbol| self.context.item_for_symbol(symbol))
                     .and_then(|item| match self.context.syntax.items.item(item) {

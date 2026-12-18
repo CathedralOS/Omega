@@ -184,6 +184,15 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         }
         (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
         (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
+        (CODEC, "psi/interfaces/service-surface") => {
+            reads_from("/publication/provider_surface.omg", "commitment.omg")
+                || reads_from("/publication/provider_surface.omg", "identities.omg")
+                || reads_from("/publication/provider_surface.omg", "service_surface.omg")
+                || reads_from(
+                    "/publication/provider_selections_test.omg",
+                    "commitment.omg",
+                )
+        }
         (CODEC, "psi/types/portable-propositions") => {
             reads_from("/publication/canonical_publish.omg", "unsigned_bounds.omg")
         }
@@ -474,6 +483,18 @@ mod tests {
     #[test]
     fn publication_dependencies_are_scoped_to_the_consuming_file_and_import() {
         for (consumer, input, path, module) in [
+            (
+                CODEC,
+                "psi/interfaces/service-surface",
+                "publication/provider_surface.omg",
+                "service_surface.omg",
+            ),
+            (
+                CODEC,
+                "psi/interfaces/service-surface",
+                "publication/provider_selections_test.omg",
+                "commitment.omg",
+            ),
             (
                 CODEC,
                 "psi/types/portable-propositions",

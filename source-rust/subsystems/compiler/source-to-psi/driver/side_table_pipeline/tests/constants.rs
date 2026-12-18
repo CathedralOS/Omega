@@ -216,3 +216,30 @@ fn scalar_range_failure_distinguishes_overflow_from_unknown_operands() {
         }
     }
 }
+
+#[test]
+fn layout_initializers_check_each_intermediate_and_dependency() {
+    let program = "data Row { word: u64; }
+        const LIMIT: u64 = 18446744073709551615u64;
+        const TOTAL: u64 = size_of::<Row>() + (LIMIT - 8u64);
+        public machine main() -> u64 { TOTAL }";
+    super::check_additive_pipeline(program).unwrap_or_else(|errors| panic!("{errors:?}"));
+    for (invalid, reason) in [
+        (
+            program.replace("(LIMIT - 8u64)", "LIMIT - 8u64"),
+            "bounds [18446744073709551623, 18446744073709551623] lie outside [0, 18446744073709551615]",
+        ),
+        (
+            program.replace("18446744073709551615u64", "TOTAL"),
+            "none of them can be evaluated first",
+        ),
+    ] {
+        let Err(errors) = super::check_additive_pipeline(&invalid) else {
+            panic!("accepted invalid initializer: {invalid}")
+        };
+        assert!(
+            errors.iter().any(|error| error.message.contains(reason)),
+            "{errors:?}"
+        );
+    }
+}

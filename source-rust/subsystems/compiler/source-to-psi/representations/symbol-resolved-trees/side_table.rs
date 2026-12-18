@@ -537,6 +537,9 @@ pub enum CoreObservation {
 /// Sealed compiler-owned boundary execution identity classified at declaration admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum SealedBoundaryIntrinsic {
+    ActivationPrepare,
+    ActivationStepFixed,
+    ActivationStepFixedProgress,
     EmptyRunRelease,
     RunPartitionSplit,
     RunPartitionMerge,

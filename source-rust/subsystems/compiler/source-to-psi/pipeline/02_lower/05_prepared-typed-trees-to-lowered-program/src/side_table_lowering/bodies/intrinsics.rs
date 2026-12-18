@@ -1051,22 +1051,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Ok(None);
             };
 
-        let is_atomic_method = matches!(
-            method_name.as_str(),
-            "load"
-                | "store"
-                | "swap"
-                | "fetch_add"
-                | "fetch_sub"
-                | "fetch_and"
-                | "fetch_or"
-                | "fetch_xor"
-                | "compare_exchange"
-                | "compare_exchange_once"
-        );
-        if !is_atomic_method {
+        use language_core::atomic::{
+            AtomicCellMember, AtomicCompareExchangeAttemptAxis,
+            AtomicCompareExchangeOnceResultCustody, AtomicExpressionResultCustody,
+        };
+        let Some(member) = AtomicCellMember::from_name(&method_name) else {
             return Ok(None);
-        }
+        };
 
         let place = self.lower_expression(recv_handle)?;
         let Some(ValueType::Record(record_id, _, _)) = place.result else {
@@ -1115,8 +1106,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             Ok(value)
         };
-        let (event, operands, custody, expr_result) = match method_name.as_str() {
-            "load" => {
+        let (event, operands, custody, expr_result) = match member {
+            AtomicCellMember::Load => {
                 if arg_handles.len() != 1 {
                     return Ok(None);
                 }
@@ -1130,7 +1121,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(resident_ty),
                 )
             }
-            "store" => {
+            AtomicCellMember::Store => {
                 if arg_handles.len() != 2 {
                     return Ok(None);
                 }
@@ -1145,7 +1136,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     None,
                 )
             }
-            "swap" => {
+            AtomicCellMember::Swap => {
                 if arg_handles.len() != 2 {
                     return Ok(None);
                 }
@@ -1160,7 +1151,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(resident_ty),
                 )
             }
-            "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" | "fetch_xor" => {
+            AtomicCellMember::FetchAdd
+            | AtomicCellMember::FetchSub
+            | AtomicCellMember::FetchAnd
+            | AtomicCellMember::FetchOr
+            | AtomicCellMember::FetchXor => {
                 if arg_handles.len() != 2 {
                     return Ok(None);
                 }
@@ -1197,7 +1192,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Some(resident_ty),
                 )
             }
-            "compare_exchange" | "compare_exchange_once" => {
+            AtomicCellMember::Exchange(outcome) => {
                 if arg_handles.len() != 4 {
                     return Ok(None);
                 }
@@ -1209,33 +1204,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let expected = lower_resident(self, arg_handles[0])?;
                 let replacement = lower_resident(self, arg_handles[1])?;
-                let (event, custody) = if method_name == "compare_exchange" {
-                    (
+                let custody = AtomicExpressionResultCustody::Exchange(outcome);
+                let event = match outcome.attempt() {
+                    AtomicCompareExchangeAttemptAxis::Decisive => {
                         terminal_psi::AtomicAccessEvent::CompareExchange {
                             expected: 0,
                             replacement: 1,
                             success,
                             failure,
-                        },
-                        language_core::atomic::AtomicExpressionResultCustody::Exchange(
-                            language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOutcome,
-                        ),
-                    )
-                } else {
-                    (
+                        }
+                    }
+                    AtomicCompareExchangeAttemptAxis::SingleAttempt => {
                         terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
-                            custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody::for_observation(
-                                language_core::atomic::AtomicCompareExchangeObservationAxis::Observing,
+                            custody: AtomicCompareExchangeOnceResultCustody::for_observation(
+                                outcome.observation(),
                             ),
                             expected: 0,
                             replacement: 1,
                             success,
                             failure,
-                        },
-                        language_core::atomic::AtomicExpressionResultCustody::Exchange(
-                            language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
-                        ),
-                    )
+                        }
+                    }
                 };
                 let exchange_result = match result_type {
                     Some(ValueType::Record(base_id, qual, mult)) if !resident_qual.is_none() => {
@@ -1251,7 +1240,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 (event, vec![expected, replacement], custody, exchange_result)
             }
-            _ => return Ok(None),
         };
 
         let installs = if matches!(

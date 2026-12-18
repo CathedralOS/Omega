@@ -863,10 +863,13 @@ impl<'a> SideTableContext<'a> {
         identity: String,
         signature: Signature,
         requires_origins: Vec<Option<usize>>,
+        invocations: Vec<crate::publication::reach::SourceInvocation>,
     ) -> CallableContractId {
         if let Some((existing_id, existing)) =
             self.callables.contracts.iter_mut().find(|(_, contract)| {
-                contract.requirement.is_none() && contract.signature == signature
+                contract.requirement.is_none()
+                    && contract.signature == signature
+                    && contract.envelope.invocations == invocations
             })
         {
             // Equivalent signatures may group their authored clauses differently.
@@ -886,7 +889,7 @@ impl<'a> SideTableContext<'a> {
             signature,
             envelope: SourceEnvelope {
                 service_reach: Vec::new(),
-                invocations: Vec::new(),
+                invocations,
                 suspends,
                 blocks,
                 termination: terminal_psi::TerminalCallableTermination::Terminates {

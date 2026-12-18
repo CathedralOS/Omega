@@ -64,13 +64,15 @@ pub(super) fn evaluate_const_symbol(
     match prepared.const_eval_state(symbol_id) {
         ConstEvalState::Evaluated => return prepared.symbol_const_id(symbol_id),
         ConstEvalState::InProgress => {
-            prepared.record_refusal(PrepareRefusal {
+            let record = index.const_by_symbol(symbol_id)?;
+            let (span_start, span_end) = expression_span_bounds(syntax, record.initializer);
+            prepared.record_detailed_refusal(PrepareRefusal {
                 kind: PrepareRefusalKind::ConstCycle,
-                span_start: 0,
-                span_end: 0,
+                span_start,
+                span_end,
                 related_symbol_id: symbol_id,
                 specialization: None,
-            });
+            }, "constant initializers form a dependency cycle: none of them can be evaluated first".to_owned());
             return None;
         }
         ConstEvalState::Unvisited => {}
