@@ -421,3 +421,120 @@ public machine test_loan_choices_entrypoints_wiring()
     require_true(|entry|::can_resolve_as_single_authorized_leaf(1u64, true, true));
     require_true(!|entry|::can_resolve_as_single_authorized_leaf(2u64, true, true));
 }
+
+public machine test_normalize_loans_heapsort_and_stable_predecessor_mergesort()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    // 1. 72 unsorted element loans (48 unique reverse-interleaved + 24 duplicates) -> heapsort + dedup to exact 48.
+    mutable loans: [u64; 72];
+    fill_72_loans(@mutable loans[..], 0u64);
+    let uniq_len: u64 = |loan_choices|::normalize_element_loans(@mutable loans[..]);
+    require_true(uniq_len == 48u64);
+    verify_48_loans(@loans[..], 0u64);
+    // Already-strictly-sorted fast path on the 48 unique loans returns 48 unchanged.
+    require_true(|loan_choices|::normalize_element_loans(@mutable loans[0u64..48u64]) == 48u64);
+    verify_48_loans(@loans[..], 0u64);
+
+    // 2. 80 unsorted predecessor edges (> 64 so in-place stable merge sort is exercised!)
+    //    across 20 distinct (target_block_id, target_ordinal) keys with 4 tied edges per key.
+    //    Verifies ascending key order AND exact insertion-order stability within every tied group!
+    mutable edges_in_place: [|flcn|::FlowPredecessorEdge; 80];
+    fill_80_edges(@mutable edges_in_place[..], 0u64);
+    |flcn|::sort_predecessor_edges_by_target(@mutable edges_in_place[..], 80u64);
+    verify_80_stable_edges(@edges_in_place[..], 0u64);
+
+    // 3. Same 80 edges sorted via explicit O(n log n) scratch mergesort produces identical stable order.
+    mutable edges_scratch: [|flcn|::FlowPredecessorEdge; 80];
+    mutable scratch: [|flcn|::FlowPredecessorEdge; 80];
+    fill_80_edges(@mutable edges_scratch[..], 0u64);
+    |flcn|::sort_predecessor_edges_by_target_with_scratch(@mutable edges_scratch[..], @mutable scratch[..], 80u64);
+    verify_80_stable_edges(@edges_scratch[..], 0u64);
+
+    // 4. Lookup span on target (block 12, ordinal 0) returns exact 4-edge span [48..52).
+    let span12: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges_in_place[..], 80u64, 12u64, 0u32);
+    require_true(span12.start_index == 48u64 && span12.end_index == 52u64);
+
+    machine fill_72_loans(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= 72u64 && buf.length == 72u64
+        terminates by 72u64 - idx
+    {
+        match idx < 72u64 {
+            false -> {},
+            true -> {
+                let rank: u64 = match idx < 48u64 {
+                    true -> ((47u64 - idx) * 7u64 + 13u64) % 48u64,
+                    false -> ((idx - 48u64) * 2u64) % 48u64
+                };
+                buf[idx] = 200u64 + rank;
+                fill_72_loans(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_48_loans(
+        buf: @[u64],
+        idx: u64
+    )
+        requires idx <= 48u64 && buf.length == 72u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        match idx < 48u64 {
+            false -> {},
+            true -> {
+                require_true(buf[idx] == 200u64 + idx);
+                verify_48_loans(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_80_edges(
+        edges: @mutable [|flcn|::FlowPredecessorEdge],
+        idx: u64
+    )
+        requires idx <= 80u64 && edges.length == 80u64
+        terminates by 80u64 - idx
+    {
+        match idx < 80u64 {
+            false -> {},
+            true -> {
+                // 4 waves (tie_seq = 0..3), each wave visits 20 keys in reverse order (19 down to 0).
+                // Stability requires tie_seq 0, 1, 2, 3 in ascending order for every key!
+                let tie_seq: u64 = idx / 20u64;
+                let key_id: u64 = 19u64 - (idx % 20u64);
+                edges[idx] = |flcn|::FlowPredecessorEdge {
+                    target_block_id: key_id,
+                    target_ordinal: 0u32,
+                    from_block_id: 100u64 + tie_seq,
+                    from_ordinal: tie_seq as u32,
+                    edge_id: key_id * 10u64 + tie_seq
+                };
+                fill_80_edges(edges, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_80_stable_edges(
+        edges: @[|flcn|::FlowPredecessorEdge],
+        idx: u64
+    )
+        requires idx <= 80u64 && edges.length == 80u64
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        match idx < 80u64 {
+            false -> {},
+            true -> {
+                let expected_key: u64 = idx / 4u64;
+                let expected_tie: u64 = idx % 4u64;
+                require_true(edges[idx].target_block_id == expected_key);
+                require_true(edges[idx].edge_id == expected_key * 10u64 + expected_tie);
+                verify_80_stable_edges(edges, idx + 1u64)
+            }
+        }
+    }
+}

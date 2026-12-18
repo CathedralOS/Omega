@@ -469,49 +469,487 @@ machine target_position_less_than(
     }
 }
 
-machine insert_predecessor_edge_into_prefix(
-    edges: @mutable [FlowPredecessorEdge],
-    incoming: FlowPredecessorEdge,
-    cursor_index: u64
-)
-    requires cursor_index < edges.length
-    terminates by cursor_index
+machine is_predecessor_edges_sorted(
+    edges: @[FlowPredecessorEdge],
+    edge_count: u64,
+    idx: u64
+) -> bool
+    requires edge_count <= edges.length && idx <= edge_count
+    terminates by edge_count - idx
 {
-    transition cursor_index == 0u64 {
-        true -> {
-            edges[0u64] = incoming;
-        },
-        false -> {
-            let previous_edge: FlowPredecessorEdge = edges[cursor_index - 1u64];
-            transition target_position_less_than(incoming.target_block_id, incoming.target_ordinal, previous_edge.target_block_id, previous_edge.target_ordinal) {
+    transition idx < edge_count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> is_predecessor_edges_sorted(edges, edge_count, idx + 1u64),
                 true -> {
-                    edges[cursor_index] = previous_edge;
-                    insert_predecessor_edge_into_prefix(edges, incoming, cursor_index - 1u64)
-                },
-                false -> {
-                    edges[cursor_index] = incoming;
+                    let prev: FlowPredecessorEdge = edges[idx - 1u64];
+                    let cur: FlowPredecessorEdge = edges[idx];
+                    match target_position_less_than(cur.target_block_id, cur.target_ordinal, prev.target_block_id, prev.target_ordinal) {
+                        true -> false,
+                        false -> is_predecessor_edges_sorted(edges, edge_count, idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+machine copy_edge_slice(
+    dst: @mutable [FlowPredecessorEdge],
+    src: @[FlowPredecessorEdge],
+    idx: u64,
+    end: u64
+)
+    requires idx <= end && end <= dst.length && end <= src.length
+    terminates by end - idx
+{
+    transition idx < end {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_edge_slice(dst, src, idx + 1u64, end)
+        }
+    }
+}
+
+machine merge_edge_runs_to_scratch(
+    src: @[FlowPredecessorEdge],
+    dst: @mutable [FlowPredecessorEdge],
+    left_idx: u64,
+    mid: u64,
+    right_idx: u64,
+    hi: u64,
+    out_idx: u64,
+    rem: u64
+)
+    requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length && out_idx <= hi && hi <= dst.length
+    terminates by rem
+{
+    transition rem > 0u64 && out_idx < hi {
+        false -> {},
+        true ->
+            match left_idx < mid {
+                false ->
+                    match right_idx < hi {
+                        true -> {
+                            dst[out_idx] = src[right_idx];
+                            merge_edge_runs_to_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, rem - 1u64)
+                        },
+                        false -> {}
+                    },
+                true ->
+                    match right_idx < hi {
+                        false -> {
+                            dst[out_idx] = src[left_idx];
+                            merge_edge_runs_to_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, rem - 1u64)
+                        },
+                        true -> {
+                            let l: FlowPredecessorEdge = src[left_idx];
+                            let r: FlowPredecessorEdge = src[right_idx];
+                            // Stable: take left when right is not strictly less than left.
+                            match target_position_less_than(r.target_block_id, r.target_ordinal, l.target_block_id, l.target_ordinal) {
+                                true -> {
+                                    dst[out_idx] = r;
+                                    merge_edge_runs_to_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, rem - 1u64)
+                                },
+                                false -> {
+                                    dst[out_idx] = l;
+                                    merge_edge_runs_to_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, rem - 1u64)
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine merge_pass_with_scratch(
+    edges: @mutable [FlowPredecessorEdge],
+    scratch: @mutable [FlowPredecessorEdge],
+    count: u64,
+    width: u64,
+    lo: u64,
+    fuel: u64
+)
+    requires count <= edges.length && count <= scratch.length && lo <= count && width >= 1u64
+    terminates by fuel
+{
+    let rem: u64 = count - lo;
+    transition fuel > 0u64 && rem > width {
+        false -> {},
+        true -> {
+            let right_rem: u64 = rem - width;
+            let mid: u64 = count - right_rem;
+            match lo < mid && mid < count {
+                false -> {},
+                true ->
+                    match width < right_rem {
+                        true -> {
+                            let tail_after: u64 = right_rem - width;
+                            let hi: u64 = count - tail_after;
+                            match lo <= hi && mid < hi && hi <= count {
+                                false -> {},
+                                true -> {
+                                    let left_last: FlowPredecessorEdge = edges[mid - 1u64];
+                                    let right_first: FlowPredecessorEdge = edges[mid];
+                                    match target_position_less_than(
+                                            right_first.target_block_id,
+                                            right_first.target_ordinal,
+                                            left_last.target_block_id,
+                                            left_last.target_ordinal
+                                        ) {
+                                        false -> {},
+                                        true -> {
+                                            merge_edge_runs_to_scratch(edges, scratch, lo, mid, mid, hi, lo, hi - lo);
+                                            copy_edge_slice(edges, scratch, lo, hi);
+                                        }
+                                    };
+                                    merge_pass_with_scratch(edges, scratch, count, width, hi, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> {
+                            let left_last: FlowPredecessorEdge = edges[mid - 1u64];
+                            let right_first: FlowPredecessorEdge = edges[mid];
+                            match target_position_less_than(
+                                    right_first.target_block_id,
+                                    right_first.target_ordinal,
+                                    left_last.target_block_id,
+                                    left_last.target_ordinal
+                                ) {
+                                false -> {},
+                                true -> {
+                                    merge_edge_runs_to_scratch(edges, scratch, lo, mid, mid, count, lo, count - lo);
+                                    copy_edge_slice(edges, scratch, lo, count);
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine mergesort_width_loop_with_scratch(
+    edges: @mutable [FlowPredecessorEdge],
+    scratch: @mutable [FlowPredecessorEdge],
+    count: u64,
+    width: u64,
+    fuel: u64
+)
+    requires count <= edges.length && count <= scratch.length && width >= 1u64
+    terminates by fuel
+{
+    transition fuel > 0u64 && width < count {
+        false -> {},
+        true -> {
+            merge_pass_with_scratch(edges, scratch, count, width, 0u64, count);
+            let next_width: u64 = match width <= count - width {
+                true -> width + width,
+                false -> count
+            };
+            mergesort_width_loop_with_scratch(edges, scratch, count, next_width, fuel - 1u64)
+        }
+    }
+}
+
+machine reverse_edge_range(
+    edges: @mutable [FlowPredecessorEdge],
+    lo: u64,
+    hi: u64
+)
+    requires lo <= hi && hi <= edges.length
+    terminates by hi - lo
+{
+    let span: u64 = hi - lo;
+    transition span >= 2u64 {
+        false -> {},
+        true -> {
+            let last: u64 = hi - 1u64;
+            match lo < last && last < edges.length {
+                false -> {},
+                true -> {
+                    let next_lo: u64 = lo + 1u64;
+                    let tmp: FlowPredecessorEdge = edges[lo];
+                    edges[lo] = edges[last];
+                    edges[last] = tmp;
+                    reverse_edge_range(edges, next_lo, last)
                 }
             }
         }
     }
 }
 
-machine sort_predecessor_edges_loop(
+machine rotate_edge_ranges(
     edges: @mutable [FlowPredecessorEdge],
-    edge_count: u64,
-    edge_index: u64
+    lo: u64,
+    mid: u64,
+    hi: u64
 )
-    requires edge_count <= edges.length
-    requires edge_index <= edge_count
-    terminates by edge_count - edge_index
+    requires lo <= mid && mid <= hi && hi <= edges.length
 {
-    transition edge_index >= edge_count {
-        true -> {},
-        false -> {
-            let current_edge: FlowPredecessorEdge = edges[edge_index];
-            insert_predecessor_edge_into_prefix(edges, current_edge, edge_index);
-            sort_predecessor_edges_loop(edges, edge_count, edge_index + 1u64)
+    match lo < mid && mid < hi {
+        true -> {
+            reverse_edge_range(edges, lo, mid);
+            reverse_edge_range(edges, mid, hi);
+            reverse_edge_range(edges, lo, hi)
+        },
+        false -> {}
+    }
+}
+
+machine edge_lower_bound(
+    edges: @[FlowPredecessorEdge],
+    lo: u64,
+    hi: u64,
+    key: FlowPredecessorEdge,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= edges.length
+    ensures result >= lo && result <= hi
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: FlowPredecessorEdge = edges[mid];
+            match target_position_less_than(cur.target_block_id, cur.target_ordinal, key.target_block_id, key.target_ordinal) {
+                true -> edge_lower_bound(edges, mid + 1u64, hi, key, fuel - 1u64),
+                false -> edge_lower_bound(edges, lo, mid, key, fuel - 1u64)
+            }
         }
+    }
+}
+
+machine edge_upper_bound(
+    edges: @[FlowPredecessorEdge],
+    lo: u64,
+    hi: u64,
+    key: FlowPredecessorEdge,
+    fuel: u64
+) -> u64
+    requires lo <= hi && hi <= edges.length
+    ensures result >= lo && result <= hi
+    terminates by fuel
+{
+    transition fuel > 0u64 && lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let cur: FlowPredecessorEdge = edges[mid];
+            match target_position_less_than(key.target_block_id, key.target_ordinal, cur.target_block_id, cur.target_ordinal) {
+                true -> edge_upper_bound(edges, lo, mid, key, fuel - 1u64),
+                false -> edge_upper_bound(edges, mid + 1u64, hi, key, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine in_place_stable_merge_step(
+    edges: @mutable [FlowPredecessorEdge],
+    lo_stk: @mutable [u64],
+    mid_stk: @mutable [u64],
+    hi_stk: @mutable [u64],
+    sp: u64,
+    fuel: u64
+)
+    requires sp <= lo_stk.length && lo_stk.length == mid_stk.length && lo_stk.length == hi_stk.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && sp > 0u64 {
+        false -> {},
+        true -> {
+            let top: u64 = sp - 1u64;
+            let lo: u64 = lo_stk[top];
+            let mid: u64 = mid_stk[top];
+            let hi: u64 = hi_stk[top];
+            match lo < mid && mid < hi && hi <= edges.length {
+                false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                true -> {
+                    let left_last: FlowPredecessorEdge = edges[mid - 1u64];
+                    let right_first: FlowPredecessorEdge = edges[mid];
+                    match target_position_less_than(
+                            right_first.target_block_id,
+                            right_first.target_ordinal,
+                            left_last.target_block_id,
+                            left_last.target_ordinal
+                        ) {
+                        false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                        true -> {
+                            let left_len: u64 = mid - lo;
+                            let right_len: u64 = hi - mid;
+                            match left_len >= right_len {
+                                true -> {
+                                    let m1: u64 = lo + left_len / 2u64;
+                                    let pivot: FlowPredecessorEdge = edges[m1];
+                                    let m2: u64 = edge_lower_bound(edges, mid, hi, pivot, 64u64);
+                                    rotate_edge_ranges(edges, m1, mid, m2);
+                                    let left_gap: u64 = mid - m1;
+                                    match left_gap <= m2 {
+                                        false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                        true -> {
+                                            let new_mid: u64 = m2 - left_gap;
+                                            let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                                true -> {
+                                                    lo_stk[top] = new_mid + 1u64;
+                                                    mid_stk[top] = m2;
+                                                    hi_stk[top] = hi;
+                                                    top + 1u64
+                                                },
+                                                false -> top
+                                            };
+                                            let final_sp: u64 = match next_sp < lo_stk.length {
+                                                true -> {
+                                                    lo_stk[next_sp] = lo;
+                                                    mid_stk[next_sp] = m1;
+                                                    hi_stk[next_sp] = new_mid;
+                                                    next_sp + 1u64
+                                                },
+                                                false -> next_sp
+                                            };
+                                            in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let m2: u64 = mid + right_len / 2u64;
+                                    match m2 < hi {
+                                        false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                        true -> {
+                                            let pivot: FlowPredecessorEdge = edges[m2];
+                                            let m1: u64 = edge_upper_bound(edges, lo, mid, pivot, 64u64);
+                                            let m2_next: u64 = m2 + 1u64;
+                                            rotate_edge_ranges(edges, m1, mid, m2_next);
+                                            let left_gap: u64 = mid - m1;
+                                            match left_gap <= m2 {
+                                                false -> in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                true -> {
+                                                    let new_mid: u64 = m2 - left_gap;
+                                                    let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                                        true -> {
+                                                            lo_stk[top] = new_mid + 1u64;
+                                                            mid_stk[top] = m2_next;
+                                                            hi_stk[top] = hi;
+                                                            top + 1u64
+                                                        },
+                                                        false -> top
+                                                    };
+                                                    let final_sp: u64 = match next_sp < lo_stk.length {
+                                                        true -> {
+                                                            lo_stk[next_sp] = lo;
+                                                            mid_stk[next_sp] = m1;
+                                                            hi_stk[next_sp] = new_mid;
+                                                            next_sp + 1u64
+                                                        },
+                                                        false -> next_sp
+                                                    };
+                                                    in_place_stable_merge_step(edges, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine in_place_stable_merge_edges(
+    edges: @mutable [FlowPredecessorEdge],
+    lo: u64,
+    mid: u64,
+    hi: u64
+)
+    requires lo <= mid && mid <= hi && hi <= edges.length
+{
+    mutable lo_stk: [u64; 128];
+    mutable mid_stk: [u64; 128];
+    mutable hi_stk: [u64; 128];
+    lo_stk[0u64] = lo;
+    mid_stk[0u64] = mid;
+    hi_stk[0u64] = hi;
+    in_place_stable_merge_step(edges, @mutable lo_stk[..], @mutable mid_stk[..], @mutable hi_stk[..], 1u64, 4294967295u64)
+}
+
+machine merge_pass_in_place(
+    edges: @mutable [FlowPredecessorEdge],
+    count: u64,
+    width: u64,
+    lo: u64,
+    fuel: u64
+)
+    requires count <= edges.length && lo <= count && width >= 1u64
+    terminates by fuel
+{
+    let rem: u64 = count - lo;
+    transition fuel > 0u64 && rem > width {
+        false -> {},
+        true -> {
+            let right_rem: u64 = rem - width;
+            let mid: u64 = count - right_rem;
+            match lo < mid && mid < count {
+                false -> {},
+                true ->
+                    match width < right_rem {
+                        true -> {
+                            let tail_after: u64 = right_rem - width;
+                            let hi: u64 = count - tail_after;
+                            match mid < hi && hi <= count {
+                                false -> {},
+                                true -> {
+                                    in_place_stable_merge_edges(edges, lo, mid, hi);
+                                    merge_pass_in_place(edges, count, width, hi, fuel - 1u64)
+                                }
+                            }
+                        },
+                        false -> in_place_stable_merge_edges(edges, lo, mid, count)
+                    }
+            }
+        }
+    }
+}
+
+machine mergesort_width_loop_in_place(
+    edges: @mutable [FlowPredecessorEdge],
+    count: u64,
+    width: u64,
+    fuel: u64
+)
+    requires count <= edges.length && width >= 1u64
+    terminates by fuel
+{
+    transition fuel > 0u64 && width < count {
+        false -> {},
+        true -> {
+            merge_pass_in_place(edges, count, width, 0u64, count);
+            let next_width: u64 = match width <= count - width {
+                true -> width + width,
+                false -> count
+            };
+            mergesort_width_loop_in_place(edges, count, next_width, fuel - 1u64)
+        }
+    }
+}
+
+public machine sort_predecessor_edges_by_target_with_scratch(
+    edges: @mutable [FlowPredecessorEdge],
+    scratch: @mutable [FlowPredecessorEdge],
+    edge_count: u64
+)
+    requires edge_count <= edges.length && edge_count <= scratch.length
+{
+    transition edge_count <= 1u64 {
+        true -> {},
+        false ->
+            match is_predecessor_edges_sorted(edges, edge_count, 1u64) {
+                true -> {},
+                false -> mergesort_width_loop_with_scratch(edges, scratch, edge_count, 1u64, 64u64)
+            }
     }
 }
 
@@ -523,7 +961,18 @@ public machine sort_predecessor_edges_by_target(
 {
     transition edge_count <= 1u64 {
         true -> {},
-        false -> sort_predecessor_edges_loop(edges, edge_count, 1u64)
+        false ->
+            match is_predecessor_edges_sorted(edges, edge_count, 1u64) {
+                true -> {},
+                false ->
+                    match edge_count <= 64u64 {
+                        true -> {
+                            mutable scratch: [FlowPredecessorEdge; 64];
+                            mergesort_width_loop_with_scratch(edges, @mutable scratch[..], edge_count, 1u64, 64u64)
+                        },
+                        false -> mergesort_width_loop_in_place(edges, edge_count, 1u64, 64u64)
+                    }
+            }
     }
 }
 
