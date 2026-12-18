@@ -609,3 +609,155 @@ public machine test_mathematics_unbounded_level_and_term_slices()
         }
     }
 }
+
+machine init_1100_formal_slots(
+    slots: @mutable [|preds|::FormalSlot],
+    idx: u64
+)
+    requires slots.length == 1100u64 && idx <= 1100u64
+    terminates by 1100u64 - idx
+{
+    transition idx < 1100u64 {
+        false -> {},
+        true -> {
+            let is_even: bool = (idx % 2u64) == 0u64;
+            slots[idx] = |preds|::FormalSlot {
+                erased: false,
+                is_record: is_even,
+                is_borrowed: false,
+                has_scalar_value: !is_even,
+                scalar_value_id: idx + 10000u64
+            };
+            init_1100_formal_slots(slots, idx + 1u64)
+        }
+    }
+}
+
+machine init_50_nested_domains(
+    defs: @mutable [|preds|::DomainDef],
+    facts: @mutable [|preds|::DomainFact],
+    idx: u64
+)
+    requires defs.length == 50u64 && facts.length == 50u64 && idx <= 50u64
+    terminates by 50u64 - idx
+{
+    transition idx < 50u64 {
+        false -> {},
+        true -> {
+            let is_leaf: bool = idx == 49u64;
+            defs[idx] = |preds|::DomainDef {
+                domain_id: idx + 1u64,
+                has_predicates: true,
+                has_parent: idx > 0u64,
+                parent_domain: match idx > 0u64 {
+                    true -> idx - 1u64,
+                    false -> 0u64
+                },
+                carrier_id: 7u64,
+                requires_result_membership: false,
+                complete_theory: true,
+                facts_start: idx,
+                facts_len: 1u64
+            };
+            facts[idx] = match is_leaf {
+                true -> |preds|::DomainFact {
+                        kind: |preds|::FACT_EXPR,
+                        fact_id: 999u64,
+                        is_parent_fact: false,
+                        target_domain: 0u64,
+                        states_nothing: false
+                    },
+                false ->
+                    |preds|::DomainFact {
+                        kind: |preds|::FACT_SELF_MEMBERSHIP,
+                        fact_id: idx + 100u64,
+                        is_parent_fact: false,
+                        target_domain: idx + 1u64,
+                        states_nothing: false
+                    }
+            };
+            init_50_nested_domains(defs, facts, idx + 1u64)
+        }
+    }
+}
+
+public machine test_lifted_predicate_slot_and_frame_caps()
+    satisfies Stage05MathematicsAndPredicatesTests::run
+    crashes? Trap
+{
+    // 1. formal_subject_matches on 1,100 slots (> old 1,024-slot cap).
+    mutable slots: [|preds|::FormalSlot; 1100];
+    init_1100_formal_slots(@mutable slots[..], 0u64);
+    assert_true(|entry|::formal_subject_matches(@slots[..], true, 11099u64));
+    assert_true(!|entry|::formal_subject_matches(@slots[..], true, 11100u64));
+    assert_true(|entry|::formal_subject_matches(@slots[..], false, 550u64));
+    assert_true(!|entry|::formal_subject_matches(@slots[..], false, 551u64));
+
+    // 2. collect_domain_one on a 50-deep nested domain chain (> old 32-frame cap).
+    mutable defs: [|preds|::DomainDef; 50];
+    mutable facts: [|preds|::DomainFact; 50];
+    init_50_nested_domains(@mutable defs[..], @mutable facts[..], 0u64);
+
+    let anc_members: [u64; 1] = [49u64];
+    mutable anc_chain: [u64; 64];
+    mutable anc_out: [u64; 64];
+    let anc: |preds|::AncestorResult = |entry|::collect_ancestor_domains(@defs[..], @anc_members[..], @mutable anc_chain[..], @mutable anc_out[..]);
+    assert_true(anc.status == |preds|::PRED_OK && anc.out_len == 49u64 && anc_out[0u64] == 0u64 && anc_out[48u64] == 48u64);
+
+    mutable frames_64: [|preds|::CollectFrame; 64];
+    mutable expanded_dom: [u64; 64];
+    mutable expanded_nested: [bool; 64];
+    mutable out_facts: [u64; 64];
+
+    let col_ok: |preds|::CollectResult = |entry|::collect_domain_one(
+        @defs[..],
+        @facts[..],
+        0u64,
+        false,
+        @mutable frames_64[..],
+        @mutable expanded_dom[..],
+        @mutable expanded_nested[..],
+        0u64,
+        @mutable out_facts[..],
+        0u64
+    );
+    assert_true(col_ok.status == |preds|::PRED_OK && col_ok.out_len == 1u64 && out_facts[0u64] == 999u64 && col_ok.expanded_len == 50u64);
+
+    // Negative twin 1: 32-frame stack overflows on 50-deep chain and fails closed.
+    mutable frames_32: [|preds|::CollectFrame; 32];
+    let col_short: |preds|::CollectResult = |entry|::collect_domain_one(
+        @defs[..],
+        @facts[..],
+        0u64,
+        false,
+        @mutable frames_32[..],
+        @mutable expanded_dom[..],
+        @mutable expanded_nested[..],
+        0u64,
+        @mutable out_facts[..],
+        0u64
+    );
+    assert_true(col_short.status == |preds|::PRED_FOREIGN);
+
+    // Negative twin 2: self-membership cycle 49 -> 0 fails closed with PRED_REJECT.
+    facts[49u64] = |preds|::DomainFact {
+        kind: |preds|::FACT_SELF_MEMBERSHIP,
+        fact_id: 999u64,
+        is_parent_fact: false,
+        target_domain: 0u64,
+        states_nothing: false
+    };
+    let col_cyc: |preds|::CollectResult = |entry|::collect_domain_one(
+        @defs[..],
+        @facts[..],
+        0u64,
+        false,
+        @mutable frames_64[..],
+        @mutable expanded_dom[..],
+        @mutable expanded_nested[..],
+        0u64,
+        @mutable out_facts[..],
+        0u64
+    );
+    assert_true(col_cyc.status == |preds|::PRED_REJECT);
+}
