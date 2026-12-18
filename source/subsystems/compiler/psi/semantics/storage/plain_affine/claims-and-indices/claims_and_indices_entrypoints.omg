@@ -258,11 +258,8 @@ public machine claims_and_indices_bucket_block_edge_facts_csr(
     offsets_out: @mutable [u64],
     bucketed_out: @mutable [|irt|::RawBlockEdgeFact]
 ) -> u64
-    requires block_count <= 4096u64
-        && block_count <= cursors.length
-        && block_count < offsets_out.length
-        && raw_facts.length <= bucketed_out.length
-        && raw_facts.length <= 1048576u64
+    requires block_count <= cursors.length && block_count < offsets_out.length && raw_facts.length <= bucketed_out.length
+    ensures result <= raw_facts.length
 {
     |irt|::bucket_block_edge_facts_csr(block_count, raw_facts, cursors, offsets_out, bucketed_out)
 }

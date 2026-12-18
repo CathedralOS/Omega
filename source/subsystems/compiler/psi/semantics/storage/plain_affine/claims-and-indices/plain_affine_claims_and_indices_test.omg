@@ -352,6 +352,30 @@ public machine test_csr_block_edge_facts_bucketing()
     assert_true(bucketed[1u64].fact_id == 13u32 && bucketed[1u64].truth);
     assert_true(bucketed[2u64].fact_id == 10u32 && bucketed[2u64].truth);
     assert_true(bucketed[3u64].fact_id == 12u32 && !bucketed[3u64].truth);
+
+    // Unbounded CSR bucketing scales past the old 4096-block cap (4200 blocks) and ignores OOB slots.
+    mutable large_cursors: [u64; 4200];
+    mutable large_offsets: [u64; 4201];
+    let large_facts: [|irt|::RawBlockEdgeFact; 4] = [
+        |irt|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 100u32, truth: true },
+        |irt|::RawBlockEdgeFact { block_slot: 4200u32, fact_id: 999u32, truth: false },
+        |irt|::RawBlockEdgeFact { block_slot: 4150u32, fact_id: 101u32, truth: false },
+        |irt|::RawBlockEdgeFact { block_slot: 4199u32, fact_id: 102u32, truth: false }
+    ];
+    mutable large_bucketed: [|irt|::RawBlockEdgeFact; 4];
+    let large_total: u64 = |entry|::claims_and_indices_bucket_block_edge_facts_csr(
+        4200u64,
+        @large_facts[..],
+        @mutable large_cursors[..],
+        @mutable large_offsets[..],
+        @mutable large_bucketed[..]
+    );
+    assert_true(large_total == 3u64);
+    assert_true(large_offsets[4150u64] == 0u64 && large_offsets[4151u64] == 1u64);
+    assert_true(large_offsets[4199u64] == 1u64 && large_offsets[4200u64] == 3u64);
+    assert_true(large_bucketed[0u64].fact_id == 101u32 && !large_bucketed[0u64].truth);
+    assert_true(large_bucketed[1u64].fact_id == 100u32 && large_bucketed[1u64].truth);
+    assert_true(large_bucketed[2u64].fact_id == 102u32 && !large_bucketed[2u64].truth);
 }
 
 public machine test_flat_sorted_place_claims_index()
