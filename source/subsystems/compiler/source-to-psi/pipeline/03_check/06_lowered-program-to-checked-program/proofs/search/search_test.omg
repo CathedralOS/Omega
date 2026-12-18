@@ -903,3 +903,266 @@ public machine test_wired_search_entrypoints()
     assert_true(|ep|::search_is_contiguous_low_bit_mask(7u64));
     assert_true(!|ep|::search_is_contiguous_low_bit_mask(5u64));
 }
+
+machine fill_deep_conj_chain(
+    nodes: @mutable [|ft|::PropNode],
+    children: @mutable [u64],
+    i: u64
+)
+    requires nodes.length == 140u64 && children.length == 140u64 && i <= 139u64
+    terminates by 139u64 - i
+{
+    match i == 139u64 {
+        true -> {},
+        false -> {
+            let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            children[i] = i + 1u64;
+            nodes[i] = |ft|::PropNode {
+                kind: |ft|::PROP_CONJUNCTION,
+                left: z,
+                right: z,
+                premise_or_start: i,
+                conclusion_or_len: 1u64,
+                complete_visit: true
+            };
+            fill_deep_conj_chain(nodes, children, i + 1u64)
+        }
+    }
+}
+
+machine fill_70_arm_disjunction(
+    nodes: @mutable [|ft|::PropNode],
+    children: @mutable [u64],
+    arm: u64
+)
+    requires nodes.length == 142u64 && children.length == 210u64 && arm <= 70u64
+    terminates by 70u64 - arm
+{
+    match arm == 70u64 {
+        true -> {},
+        false -> {
+            let z: |ft|::ScalarLeaf = mk_lit_leaf(0u64);
+            let conj_id: u64 = 2u64 + arm;
+            let leaf_slot: u64 = 2u64 * arm;
+            // Every arm asserts node 0 (v7 >= 0). Arm 69 drops node 1 (v8 <= 5) so only v7 is unanimous.
+            children[leaf_slot] = 0u64;
+            children[leaf_slot + 1u64] = match arm < 69u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            nodes[conj_id] = |ft|::PropNode {
+                kind: |ft|::PROP_CONJUNCTION,
+                left: z,
+                right: z,
+                premise_or_start: leaf_slot,
+                conclusion_or_len: 2u64,
+                complete_visit: true
+            };
+            children[140u64 + arm] = conj_id;
+            fill_70_arm_disjunction(nodes, children, arm + 1u64)
+        }
+    }
+}
+
+machine fill_140_exact_add_terms(
+    terms: @mutable [|rch|::TermDef],
+    i: u64
+)
+    requires terms.length == 140u64 && i <= 140u64
+    terminates by 140u64 - i
+{
+    match i == 140u64 {
+        true -> {},
+        false -> {
+            terms[i] = match i == 0u64 {
+                true ->
+                    |rch|::TermDef {
+                        op: |rch|::OP_VALUE,
+                        is_fixed_non_address: true,
+                        is_signed: false,
+                        lhs_term: |rch|::INVALID_VAL,
+                        rhs_term: |rch|::INVALID_VAL,
+                        value_or_lit: 0u64,
+                        wrapping_within_carrier: false,
+                        rhs_is_fixed: false,
+                        rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+                        rhs_upper_sign: |rch|::SIGN_UNKNOWN
+                    },
+                false ->
+                    match i == 1u64 {
+                        true ->
+                            |rch|::TermDef {
+                                op: |rch|::OP_LITERAL,
+                                is_fixed_non_address: true,
+                                is_signed: false,
+                                lhs_term: |rch|::INVALID_VAL,
+                                rhs_term: |rch|::INVALID_VAL,
+                                value_or_lit: 1u64,
+                                wrapping_within_carrier: false,
+                                rhs_is_fixed: false,
+                                rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+                                rhs_upper_sign: |rch|::SIGN_UNKNOWN
+                            },
+                        false ->
+                            |rch|::TermDef {
+                                op: |rch|::OP_EXACT_ADD,
+                                is_fixed_non_address: true,
+                                is_signed: false,
+                                lhs_term: i - 1u64,
+                                rhs_term: 1u64,
+                                value_or_lit: 0u64,
+                                wrapping_within_carrier: false,
+                                rhs_is_fixed: true,
+                                rhs_lower_sign: |rch|::SIGN_GREATER,
+                                rhs_upper_sign: |rch|::SIGN_GREATER
+                            }
+                    }
+            };
+            fill_140_exact_add_terms(terms, i + 1u64)
+        }
+    }
+}
+
+public machine test_scratch_lifted_fact_tables_and_reach_above_128_nodes_and_64_arms()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // 1. `arm_direct_bound_directions_with_scratch` reaches leaf 139 (> 128 nodes) with 140-entry visited scratch.
+    mutable deep_nodes: [|ft|::PropNode; 140];
+    mutable deep_children: [u64; 140];
+    fill_deep_conj_chain(@mutable deep_nodes[..], @mutable deep_children[..], 0u64);
+    deep_nodes[139u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(42u64));
+    mutable deep_stack: [u64; 16];
+    mutable deep_visited: [bool; 140];
+    let deep_ok: |ft|::DirectBound = |ft|::arm_direct_bound_directions_with_scratch(
+        @deep_nodes[..],
+        @deep_children[..],
+        0u64,
+        42u64,
+        @mutable deep_stack[..],
+        @mutable deep_visited[..]
+    );
+    assert_true(deep_ok.present && deep_ok.has_lower && !deep_ok.has_upper);
+
+    // Negative twin: 128-entry visited slice stops before node 139.
+    let deep_capped: |ft|::DirectBound = |ft|::arm_direct_bound_directions_with_scratch(
+        @deep_nodes[..],
+        @deep_children[..],
+        0u64,
+        42u64,
+        @mutable deep_stack[..],
+        @mutable deep_visited[0u64..128u64]
+    );
+    assert_true(!deep_capped.present);
+
+    // 2. `unanimous_disjunction_bound_values_with_scratch` handles 70 arms (> 64) with reused arm scratch.
+    mutable disj_nodes: [|ft|::PropNode; 142];
+    mutable disj_children: [u64; 210];
+    disj_nodes[0u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_lit_leaf(0u64), mk_val_leaf(7u64));
+    disj_nodes[1u64] = mk_cmp(|ft|::PROP_LESS_OR_EQUAL, mk_val_leaf(8u64), mk_lit_leaf(5u64));
+    fill_70_arm_disjunction(@mutable disj_nodes[..], @mutable disj_children[..], 0u64);
+    mutable disj_stack: [u64; 16];
+    mutable disj_cands: [u64; 8];
+    mutable cand_lower: [bool; 8];
+    mutable cand_upper: [bool; 8];
+    mutable arm_lower: [bool; 8];
+    mutable arm_upper: [bool; 8];
+    mutable disj_visited: [bool; 142];
+    mutable disj_out: [u64; 8];
+    let unanimous_n: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+        @disj_nodes[..],
+        @disj_children[..],
+        140u64,
+        210u64,
+        @mutable disj_stack[..],
+        @mutable disj_cands[..],
+        @mutable cand_lower[..],
+        @mutable cand_upper[..],
+        @mutable arm_lower[..],
+        @mutable arm_upper[..],
+        @mutable disj_visited[..],
+        @mutable disj_out[..]
+    );
+    assert_true(unanimous_n == 1u64 && disj_out[0u64] == 7u64);
+
+    // Negative twin: undersized arm scratch (`arm_lower.length < cand_lower.length`) fails closed (`0`).
+    let bad_arm_scratch: u64 = |ft|::unanimous_disjunction_bound_values_with_scratch(
+        @disj_nodes[..],
+        @disj_children[..],
+        140u64,
+        210u64,
+        @mutable disj_stack[..],
+        @mutable disj_cands[..],
+        @mutable cand_lower[..],
+        @mutable cand_upper[..],
+        @mutable arm_lower[0u64..4u64],
+        @mutable arm_upper[..],
+        @mutable disj_visited[..],
+        @mutable disj_out[..]
+    );
+    assert_true(bad_arm_scratch == 0u64);
+
+    // 3. `reach::beyond_rules_with_scratch` walks a 140-term exact-addition DAG (> 128) cleanly.
+    mutable terms: [|rch|::TermDef; 140];
+    fill_140_exact_add_terms(@mutable terms[..], 0u64);
+    let values: [|rch|::ValueReachInfo; 2] = [
+        |rch|::ValueReachInfo {
+            is_scalar_input: true,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_GREATER,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        }
+    ];
+    let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 1u64, rhs_term: 139u64, from_axiom: true }];
+    let goal_v1: [u64; 1] = [1u64];
+    let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
+    mutable within_ok: [bool; 140];
+    mutable seen: [bool; 2];
+    mutable tstack: [u64; 256];
+    mutable term_visited: [bool; 140];
+    mutable pending: [u64; 16];
+    assert_true(!|rch|::beyond_rules_with_scratch(
+        @goal_v1[..],
+        1u64,
+        @defs[..],
+        1u64,
+        @terms[..],
+        140u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable term_visited[..],
+        @mutable pending[..]
+    ));
+
+    // Negative twin: legacy 128-term `term_visited` fails closed (`true`) on the 140-term DAG.
+    assert_true(|rch|::beyond_rules_with_scratch(
+        @goal_v1[..],
+        1u64,
+        @defs[..],
+        1u64,
+        @terms[..],
+        140u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack[..],
+        @mutable term_visited[0u64..128u64],
+        @mutable pending[..]
+    ));
+}

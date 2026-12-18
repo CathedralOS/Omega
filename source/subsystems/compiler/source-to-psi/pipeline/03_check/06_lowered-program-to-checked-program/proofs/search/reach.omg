@@ -324,7 +324,7 @@ machine collect_term_values(
     requires tstack.length <= 1048576u64
     requires tsp <= tstack.length
     requires plen <= pending.length
-    requires rem_unvisited <= 128u64
+    requires rem_unvisited <= 1048576u64
     ensures result.plen <= pending.length
     terminates by 1048577u64 * rem_unvisited + tsp
 {
@@ -398,11 +398,29 @@ machine collect_term_values(
     }
 }
 
+machine min_term_visit_cap(
+    term_count: u64,
+    visited_len: u64
+) -> u64
+    ensures result <= visited_len
+    ensures result <= 1048576u64
+{
+    let bounded_terms: u64 = match term_count <= visited_len {
+        true -> term_count,
+        false -> visited_len
+    };
+    match bounded_terms <= 1048576u64 {
+        true -> bounded_terms,
+        false -> 1048576u64
+    }
+}
+
 machine collect_term_values_root(
     terms: @[TermDef],
     term_count: u64,
     root_term: u64,
     tstack: @mutable [u64],
+    term_visited: @mutable [bool],
     pending: @mutable [u64],
     plen: u64
 ) -> CollectTermResult
@@ -415,13 +433,10 @@ machine collect_term_values_root(
     match root_term < term_count {
         false -> CollectTermResult { ok: false, plen: plen },
         true -> {
-            mutable visited: [bool; 128];
-            let init_rem: u64 = match term_count <= 128u64 {
-                true -> term_count,
-                false -> 128u64
-            };
+            let init_rem: u64 = min_term_visit_cap(term_count, term_visited.length);
+            zero_seen(term_visited, 0u64, init_rem);
             tstack[0u64] = root_term;
-            collect_term_values(terms, term_count, tstack, 1u64, pending, plen, @mutable visited[..], init_rem)
+            collect_term_values(terms, term_count, tstack, 1u64, pending, plen, term_visited, init_rem)
         }
     }
 }
@@ -443,6 +458,7 @@ machine scan_value_defs(
     fact_uses: @[FactInputUse],
     use_count: u64,
     tstack: @mutable [u64],
+    term_visited: @mutable [bool],
     pending: @mutable [u64],
     plen: u64
 ) -> DefScanResult
@@ -475,6 +491,7 @@ machine scan_value_defs(
                         fact_uses,
                         use_count,
                         tstack,
+                        term_visited,
                         pending,
                         plen
                     ),
@@ -496,6 +513,7 @@ machine scan_value_defs(
                                         fact_uses,
                                         use_count,
                                         tstack,
+                                        term_visited,
                                         pending,
                                         plen
                                     ),
@@ -503,7 +521,15 @@ machine scan_value_defs(
                                     match exact_unconstrained_remainder(terms, d.rhs_term, values, fact_uses, use_count) {
                                         true -> {
                                             let rhs_div: u64 = terms[d.rhs_term].rhs_term;
-                                            let collected: CollectTermResult = collect_term_values_root(terms, term_count, rhs_div, tstack, pending, plen);
+                                            let collected: CollectTermResult = collect_term_values_root(
+                                                terms,
+                                                term_count,
+                                                rhs_div,
+                                                tstack,
+                                                term_visited,
+                                                pending,
+                                                plen
+                                            );
                                             match collected.ok {
                                                 false -> DefScanResult { beyond: true, pending_len: collected.plen },
                                                 true ->
@@ -519,6 +545,7 @@ machine scan_value_defs(
                                                         fact_uses,
                                                         use_count,
                                                         tstack,
+                                                        term_visited,
                                                         pending,
                                                         collected.plen
                                                     )
@@ -551,6 +578,7 @@ machine scan_value_defs(
                                                                 fact_uses,
                                                                 use_count,
                                                                 tstack,
+                                                                term_visited,
                                                                 pending,
                                                                 plen
                                                             ),
@@ -563,6 +591,7 @@ machine scan_value_defs(
                                                         term_count,
                                                         d.rhs_term,
                                                         tstack,
+                                                        term_visited,
                                                         pending,
                                                         plen
                                                     );
@@ -581,6 +610,7 @@ machine scan_value_defs(
                                                                 fact_uses,
                                                                 use_count,
                                                                 tstack,
+                                                                term_visited,
                                                                 pending,
                                                                 collected.plen
                                                             )
@@ -625,6 +655,7 @@ machine beyond_rules_loop(
     use_count: u64,
     seen: @mutable [bool],
     tstack: @mutable [u64],
+    term_visited: @mutable [bool],
     pending: @mutable [u64],
     plen: u64,
     rem_unseen: u64
@@ -662,6 +693,7 @@ machine beyond_rules_loop(
                                 use_count,
                                 seen,
                                 tstack,
+                                term_visited,
                                 pending,
                                 next_p,
                                 rem_unseen
@@ -689,6 +721,7 @@ machine beyond_rules_loop(
                                                         use_count,
                                                         seen,
                                                         tstack,
+                                                        term_visited,
                                                         pending,
                                                         next_p,
                                                         next_rem
@@ -706,6 +739,7 @@ machine beyond_rules_loop(
                                                         fact_uses,
                                                         use_count,
                                                         tstack,
+                                                        term_visited,
                                                         pending,
                                                         next_p
                                                     );
@@ -725,6 +759,7 @@ machine beyond_rules_loop(
                                                                         use_count,
                                                                         seen,
                                                                         tstack,
+                                                                        term_visited,
                                                                         pending,
                                                                         scan.pending_len,
                                                                         next_rem
@@ -743,8 +778,9 @@ machine beyond_rules_loop(
     }
 }
 
-// Entry point matching `Prover::beyond_rules`.
-public machine beyond_rules(
+// Entry point matching `Prover::beyond_rules` with caller-supplied `term_visited`
+// scratch so term DAGs larger than 128 nodes do not fail closed.
+public machine beyond_rules_with_scratch(
     goal_values: @[u64],
     goal_value_count: u64,
     defs: @[ValueDefinition],
@@ -757,6 +793,7 @@ public machine beyond_rules(
     within_ok: @mutable [bool],
     seen: @mutable [bool],
     tstack: @mutable [u64],
+    term_visited: @mutable [bool],
     pending: @mutable [u64]
 ) -> bool
     requires goal_value_count <= goal_values.length
@@ -792,6 +829,7 @@ public machine beyond_rules(
                         use_count,
                         seen,
                         tstack,
+                        term_visited,
                         pending,
                         goal_value_count,
                         init_rem
@@ -799,6 +837,50 @@ public machine beyond_rules(
                 }
             }
     }
+}
+
+// Entry point matching `Prover::beyond_rules`.
+public machine beyond_rules(
+    goal_values: @[u64],
+    goal_value_count: u64,
+    defs: @[ValueDefinition],
+    def_count: u64,
+    terms: @[TermDef],
+    term_count: u64,
+    values: @[ValueReachInfo],
+    fact_uses: @[FactInputUse],
+    use_count: u64,
+    within_ok: @mutable [bool],
+    seen: @mutable [bool],
+    tstack: @mutable [u64],
+    pending: @mutable [u64]
+) -> bool
+    requires goal_value_count <= goal_values.length
+    requires goal_value_count <= pending.length
+    requires def_count <= defs.length
+    requires term_count <= terms.length
+    requires terms.length <= within_ok.length
+    requires values.length <= seen.length
+    requires use_count <= fact_uses.length
+    requires tstack.length >= 1u64
+{
+    mutable term_visited: [bool; 128];
+    beyond_rules_with_scratch(
+        goal_values,
+        goal_value_count,
+        defs,
+        def_count,
+        terms,
+        term_count,
+        values,
+        fact_uses,
+        use_count,
+        within_ok,
+        seen,
+        tstack,
+        @mutable term_visited[..],
+        pending
+    )
 }
 
 machine copy_u64_slice(
