@@ -29,13 +29,69 @@ pub(crate) enum RetainedDescriptor {
     Elements(ElementView),
 }
 
+#[derive(Default)]
+struct FlatSegmentSpans {
+    segments: Vec<StructuralPathSegment>,
+    spans: Vec<(u32, u32)>,
+}
+
+impl FlatSegmentSpans {
+    fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    fn push(&mut self, path: &[StructuralPathSegment]) {
+        let start = u32::try_from(self.segments.len())
+            .expect("FlatSegmentSpans segment offset fits in u32");
+        let len = u32::try_from(path.len()).expect("FlatSegmentSpans segment length fits in u32");
+        self.segments.extend_from_slice(path);
+        self.spans.push((start, len));
+    }
+
+    fn push_joined(&mut self, prefix: &[StructuralPathSegment], suffix: &[StructuralPathSegment]) {
+        let start = u32::try_from(self.segments.len())
+            .expect("FlatSegmentSpans segment offset fits in u32");
+        let len = u32::try_from(prefix.len() + suffix.len())
+            .expect("FlatSegmentSpans segment length fits in u32");
+        self.segments.reserve(prefix.len() + suffix.len());
+        self.segments.extend_from_slice(prefix);
+        self.segments.extend_from_slice(suffix);
+        self.spans.push((start, len));
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &[StructuralPathSegment]> {
+        self.spans.iter().map(|&(start, len)| {
+            let start = start as usize;
+            &self.segments[start..start + len as usize]
+        })
+    }
+
+    fn sort_spans(&mut self) {
+        if self.spans.len() <= 1 {
+            return;
+        }
+        let segments = &self.segments;
+        let span_slice = |&(start, len): &(u32, u32)| {
+            let start = start as usize;
+            &segments[start..start + len as usize]
+        };
+        if !self
+            .spans
+            .is_sorted_by(|a, b| span_slice(a) <= span_slice(b))
+        {
+            self.spans
+                .sort_unstable_by(|a, b| span_slice(a).cmp(span_slice(b)));
+        }
+    }
+}
+
 /// The complete original loan, including the storage owner and slice bounds.
 pub(crate) struct RetainedBacking {
     value: TerminalStructuralValue,
     retained_carrier: StructuralTypeId,
     descriptor: RetainedDescriptor,
     length: u64,
-    claims: Vec<Vec<StructuralPathSegment>>,
+    claims: FlatSegmentSpans,
 }
 
 impl RetainedBacking {
@@ -77,18 +133,18 @@ impl RetainedBacking {
             }
             _ => return Err(malformed()),
         };
+        let mut claims = FlatSegmentSpans::default();
+        for (_, claim) in
+            crate::engine::custody::projected_ownership_claims(&execution.live_claims, argument)?
+        {
+            claims.push(&claim.path);
+        }
         Ok(Self {
             value,
             retained_carrier,
             descriptor,
             length,
-            claims: crate::engine::custody::projected_ownership_claims(
-                &execution.live_claims,
-                argument,
-            )?
-            .into_iter()
-            .map(|(_, claim)| claim.path)
-            .collect(),
+            claims,
         })
     }
 
@@ -210,7 +266,7 @@ struct ActivationCase {
     value: TerminalStructuralValue,
     storage: ConstructorStorage,
     case: StructuralCaseId,
-    claim_paths: Vec<Vec<StructuralPathSegment>>,
+    claim_paths: FlatSegmentSpans,
 }
 
 impl ActivationCase {
@@ -247,7 +303,7 @@ impl ActivationCase {
             case,
             frontier: exec.live_affine_frontier.clone(),
             consumed: Vec::new(),
-            claim_paths: Vec::new(),
+            claim_paths: FlatSegmentSpans::default(),
         })
     }
 
@@ -315,9 +371,7 @@ impl ActivationCase {
         for (_, claim) in
             crate::engine::custody::projected_ownership_claims(&exec.live_claims, arg)?
         {
-            let mut path = member.path.clone();
-            path.extend(claim.path);
-            self.claim_paths.push(path);
+            self.claim_paths.push_joined(&member.path, &claim.path);
         }
         if let Some(bytes) = exec.prepare_constructor_byte_field(
             field,
@@ -360,10 +414,8 @@ impl ActivationCase {
         if !field_matches_carrier(&exec.program.catalogs, field, backing.retained_carrier) {
             return Err(malformed());
         }
-        for suffix in &backing.claims {
-            let mut path = home.path.clone();
-            path.extend_from_slice(suffix);
-            self.claim_paths.push(path);
+        for suffix in backing.claims.iter() {
+            self.claim_paths.push_joined(&home.path, suffix);
         }
         let mut value = backing.value.clone();
         value.structural_type = backing.retained_carrier;
@@ -430,8 +482,8 @@ impl ActivationCase {
         }
         let claim_paths_match_lockstep = active
             .iter()
-            .zip(&self.claim_paths)
-            .all(|(binding, actual_path)| binding.path == *actual_path);
+            .zip(self.claim_paths.iter())
+            .all(|(binding, actual_path)| binding.path.as_slice() == actual_path);
         if !claim_paths_match_lockstep {
             let mut required: Vec<_> = active
                 .iter()
@@ -440,13 +492,11 @@ impl ActivationCase {
             if !required.is_sorted() {
                 required.sort_unstable();
             }
-            if !self.claim_paths.is_sorted() {
-                self.claim_paths.sort_unstable();
-            }
+            self.claim_paths.sort_spans();
             if required
                 .iter()
-                .zip(&self.claim_paths)
-                .any(|(expected_path, actual_path)| *expected_path != actual_path.as_slice())
+                .zip(self.claim_paths.iter())
+                .any(|(expected_path, actual_path)| *expected_path != actual_path)
             {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
@@ -651,7 +701,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let member = output.member(declaration);
-        output.claim_paths.push(member.path.clone());
+        output.claim_paths.push(&member.path);
         output.storage.stage_activation_owner(member, token)?;
         output.publish(self, op, &[])
     }
@@ -776,9 +826,7 @@ impl TerminalExecution<'_> {
                     &mut output.value.projected_qualifications,
                 );
                 for binding in &completed.returned_claims {
-                    let mut path = member.path.clone();
-                    path.extend_from_slice(&binding.path);
-                    output.claim_paths.push(path);
+                    output.claim_paths.push_joined(&member.path, &binding.path);
                 }
                 match (completed.byte_sequence, completed.element_view) {
                     (Some(binding), None) if field.field_type.byte_sequence_carrier().is_some() => {
