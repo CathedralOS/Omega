@@ -39,6 +39,7 @@ public machine retain(
                     pool.methods[slot] = |types|::DeclaredBoundary::Method {
                         first: first as u32,
                         count: declaration.parameters.count,
+                        terminates_guarantee: declaration.terminates_guarantee,
                         result: |rel|::SyntaxSpan { start: start, end: end }
                     };
                 }

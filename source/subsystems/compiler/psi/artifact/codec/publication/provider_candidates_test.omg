@@ -1,3 +1,5 @@
+use {wire}/cursor.omg;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/wire.omg as encoding;
 use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as selected;
 use codec_test.omg as fixture;
@@ -156,4 +158,115 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     check(row.signature_parameter_count == 1 && row.positional_parameter_count == 1 && row.required_domain_count == 1 && row.realized_service_ceiling_count == 2);
     writer.offset = 4;
     check(!|candidates|::write(@mutable writer, @mutable bufs.artifact[..n - 1], candidate, keys, @digest, @parameters[..], @domains[..], @services[..]));
+}
+
+// A checked declaration is a proof owner but does not add an executable
+// machine. Optional slots are indexed by boundary ID, including holes.
+public machine test_checked_boundary_owns_declaration_and_envelope(
+    bufs: @mutable |fixture|::PublishTestBufs
+)
+    satisfies ProviderCandidateTests::run
+    crashes? Trap
+{
+    |fixture|::unit_program(bufs);
+    let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service");
+    let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service::step");
+    let result: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "unit");
+    bufs.input.services[0] = |canon|::PublishedServiceSpec { id: 1, name_start: owner.start, name_len: owner.len, .. };
+    bufs.input.service_count = 1;
+    bufs.input.boundary_machines[0] = |canon|::PublishedBoundaryMachineSpec {
+        id: 2,
+        name_start: member.start,
+        name_len: member.len,
+        owner_start: owner.start,
+        owner_len: owner.len,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        has_owning_service: true,
+        owning_service: 1,
+        unconditional_termination: true,
+        source: |canon|::PublishedBoundarySource {
+            present: true,
+            package_key: |program|::sample_digest(17),
+            path: member,
+            requirement: member,
+            result: result,
+            ..
+        },
+        result: |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+        ..
+    };
+    bufs.input.boundary_machine_count = 1;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    check(published.ok && published.written <= bufs.artifact.length);
+    // Rust provider_declaration for Service::step() -> unit with
+    // unconditional termination and no service or invocation effects.
+    let digest: [u8; 32] = [
+        215,
+        167,
+        13,
+        155,
+        80,
+        144,
+        83,
+        192,
+        142,
+        55,
+        114,
+        202,
+        217,
+        211,
+        124,
+        112,
+        160,
+        223,
+        211,
+        53,
+        59,
+        209,
+        161,
+        54,
+        206,
+        136,
+        2,
+        139,
+        149,
+        214,
+        134,
+        205
+    ];
+    check(|canon|::bytes_equal(@bufs.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
+    let artifact: @[u8] = @bufs.artifact[..published.written];
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let length: u64 = decoded.slices.semantic_len;
+    check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
+    let bytes: @[u8] = @artifact[start..start + length];
+    mutable ids: [|prefix|::IdentitySlot; 8192];
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    check(module.status == 0 && module.counts.boundary_machine_count == 1 && module.counts.boundary_envelope_count == 2);
+    check(tables.boundary_machines[0].has_declaration && !tables.boundary_envelopes[0].present && tables.boundary_envelopes[1].present);
+    check(tables.boundary_envelopes[1].owner_id == 2 && tables.boundary_envelopes[1].envelope.terminates);
+    let n: u64 = module.identity_count;
+    let end: u64 = tables.proof_scope_end;
+    check(n <= ids.length && end <= bytes.length);
+    mutable graph: |scope|::ScalarGraph;
+    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: module.first_table_offset };
+    mutable parameters: [u32; 32];
+    check(|scope|::decode_declaration_graph(@bytes[..end], @mutable cursor, @ids[..n], @mutable parameters[..], @tables.boundary_machines[..1], @mutable graph));
+    check(cursor.offset == end && graph.count == 1);
+    check(|scope|::boundary_declarations(@tables.boundary_machines[..1], @tables.boundary_envelopes[..2], n));
+    check(|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
+    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..1]));
+    tables.boundary_envelopes[1].envelope.blocks = true;
+    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
+    tables.boundary_envelopes[1].envelope.blocks = false;
+    tables.boundary_envelopes[1].owner_id = 1;
+    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
+    bufs.input.boundary_machines[0].source.path.len = 0;
+    check(!publish(bufs));
+    bufs.input.boundary_machines[0].source.present = false;
+    check(publish(bufs) && bufs.scratch.checked_boundary_count == 0 && !bufs.scratch.boundary_sources[0].present);
 }

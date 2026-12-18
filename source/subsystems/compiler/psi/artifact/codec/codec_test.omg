@@ -5156,7 +5156,8 @@ public machine test_boundary_dispatch_capacity(
         first_service_ceiling: 0u64,
         service_ceiling_count: 2u64,
         first_sync_entry: 0u64,
-        sync_entry_count: 0u64
+        sync_entry_count: 0u64,
+        ..
     };
     bufs.input.boundary_machine_count = 1u64;
     bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
@@ -5459,7 +5460,8 @@ public machine test_canonical_publish_boundary_machines(
         first_service_ceiling: 0u64,
         service_ceiling_count: 2u64,
         first_sync_entry: 1u64,
-        sync_entry_count: 1u64
+        sync_entry_count: 1u64,
+        ..
     };
     bufs.input.boundary_machines[1] = |canon|::PublishedBoundaryMachineSpec {
         id: 2u64,
@@ -5495,7 +5497,8 @@ public machine test_canonical_publish_boundary_machines(
         first_service_ceiling: 0u64,
         service_ceiling_count: 2u64,
         first_sync_entry: 0u64,
-        sync_entry_count: 0u64
+        sync_entry_count: 0u64,
+        ..
     };
     bufs.input.boundary_machine_count = 2u64;
 
@@ -5735,7 +5738,8 @@ public machine test_canonical_publish_boundary_machines(
         first_service_ceiling: 0u64,
         service_ceiling_count: 1u64,
         first_sync_entry: 0u64,
-        sync_entry_count: 0u64
+        sync_entry_count: 0u64,
+        ..
     };
     bufs.input.boundary_machine_count = 3u64;
     bufs.input.root_reach_deps[1] = |canon|::PublishedRootReachDependencySpec {
@@ -6417,7 +6421,8 @@ public machine test_canonical_publish_scalar_spec_helpers(
         first_service_ceiling: 0u64,
         service_ceiling_count: 1u64,
         first_sync_entry: 0u64,
-        sync_entry_count: 0u64
+        sync_entry_count: 0u64,
+        ..
     };
     bufs.input.boundary_machine_count = 1u64;
 
@@ -7097,7 +7102,8 @@ public machine test_canonical_publish_external_completion(
         first_service_ceiling: 0u64,
         service_ceiling_count: 1u64,
         first_sync_entry: 0u64,
-        sync_entry_count: 0u64
+        sync_entry_count: 0u64,
+        ..
     };
     bufs.input.boundary_machine_count = 1u64;
 

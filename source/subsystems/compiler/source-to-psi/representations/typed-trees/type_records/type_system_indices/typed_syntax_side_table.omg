@@ -391,7 +391,7 @@ public const BOUNDARY_CRASH_GUARANTEED: u8 = 4u8;
 public data DeclaredBoundary [copy] {
     case Absent;
     case Unsupported;
-    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan);
+    case Method(first: u32, count: u32, result: |rel|::SyntaxSpan, terminates_guarantee: bool);
 }
 
 public data BoundaryTypes {

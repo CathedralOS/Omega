@@ -16,6 +16,7 @@ use {psi_wire_service_schema_wire}/method_body.omg as body;
 use publication/canonical_publish.omg as canon;
 
 public data Method [copy] {
+    boundary: u64;
     requirement: |commitment|::TextSpan;
     first: u64;
     count: u64;
@@ -48,6 +49,7 @@ public machine begin_method(
     work: @mutable Declaration,
     owner: @[u8],
     label: @[u8],
+    contract: Method,
     result: @[u8]
 ) -> bool {
     let index: u64 = work.count;
@@ -63,6 +65,10 @@ public machine begin_method(
                 false -> false,
                 true -> {
                     work.methods[index] = Method {
+                        boundary: contract.boundary,
+                        may_suspend: contract.may_suspend,
+                        may_block: contract.may_block,
+                        terminates_guarantee: contract.terminates_guarantee,
                         requirement: |commitment|::TextSpan { start: start, len: end.next_pos - start },
                         first: work.arity,
                         result: |commitment|::TextSpan { start: end.next_pos, len: result.length },
@@ -126,7 +132,110 @@ public machine publish_fused(
             );
             transition {
                 used == 0 || used > encoded.length -> false,
-                _ -> |canon|::append_fused_provider(input, target, owner, @encoded[..used], provider, |owners|::custody_package(key))
+                _ ->
+                    |canon|::append_fused_provider(input, target, owner, @encoded[..used], provider, |owners|::custody_package(key)) && retain_sources(
+                        input,
+                        @work.text[..work.used],
+                        @work.parameters[..work.arity],
+                        @work.methods[..work.count],
+                        0
+                    )
+            }
+        }
+    }
+}
+
+// Use the same declaration spelling for the service method and the
+// checked callable. A sibling without an application has no boundary ID.
+machine retain_sources(
+    input: @mutable |canon|::CanonicalPublishInput,
+    text: @[u8],
+    parameters: @[|commitment|::TextSpan],
+    methods: @[Method],
+    index: u64
+) -> bool
+    requires index <= methods.length
+    terminates by methods.length - index
+{
+    transition index == methods.length {
+        true -> true,
+        false -> {
+            let row: Method = methods[index];
+            let slot: u64 = row.boundary -| 1;
+            transition {
+                row.boundary == 0 -> retain_sources(input, text, parameters, methods, index + 1),
+                slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
+                _ -> {
+                    let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
+                    let first: u64 = row.first;
+                    let count: u64 = row.count;
+                    transition {
+                        boundary.id != row.boundary || boundary.source.present || boundary.param_order_count != count -> false,
+                        first > parameters.length || count > parameters.length - first -> false,
+                        !retain_parameters(input, boundary.first_param_order, text, @parameters[first..first + count], 0) -> false,
+                        _ -> {
+                            let requirement: |wire|::ByteSpan = save(input, view(text, row.requirement));
+                            let name: @[u8] = match row.result.len == 0 {
+                                true -> "unit",
+                                false -> view(text, row.result)
+                            };
+                            let result: |wire|::ByteSpan = save(input, name);
+                            transition {
+                                slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
+                                _ -> {
+                                    input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
+                                        present: true,
+                                        package_key: boundary.source.package_key,
+                                        path: boundary.source.path,
+                                        requirement: requirement,
+                                        result: result,
+                                        may_suspend: row.may_suspend,
+                                        may_block: row.may_block
+                                    };
+                                    input.boundary_machines[slot].unconditional_termination = row.terminates_guarantee;
+                                    retain_sources(input, text, parameters, methods, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine save(
+        input: @mutable |canon|::CanonicalPublishInput,
+        value: @[u8]
+    ) -> |wire|::ByteSpan {
+        let start: u64 = |canon|::push_name_bytes(input, value);
+        transition start < |canon|::CANONICAL_MAX_NAMES {
+            true -> |wire|::ByteSpan { start: start, len: value.length },
+            false -> |wire|::ByteSpan { .. }
+        }
+    }
+
+    machine retain_parameters(
+        input: @mutable |canon|::CanonicalPublishInput,
+        first: u64,
+        text: @[u8],
+        types: @[|commitment|::TextSpan],
+        i: u64
+    ) -> bool
+        requires i <= types.length
+        terminates by types.length - i
+    {
+        transition i == types.length {
+            true -> true,
+            false -> {
+                let coordinate: |wire|::ByteSpan = save(input, view(text, types[i]));
+                let slot: u64 = first +| i;
+                transition {
+                    coordinate.len == 0 || slot >= input.boundary_param_order_count || slot >= input.boundary_parameter_types.length -> false,
+                    _ -> {
+                        input.boundary_parameter_types[slot] = coordinate;
+                        retain_parameters(input, first, text, types, i + 1)
+                    }
+                }
             }
         }
     }

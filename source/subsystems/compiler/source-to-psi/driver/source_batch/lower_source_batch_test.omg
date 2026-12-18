@@ -191,7 +191,8 @@ public machine test_boundary_signature_preserves_the_declared_alias_across_files
     check(member > 0 && slot < pair.typed.boundary_types.methods.length);
     let row: |types|::DeclaredBoundary = pair.typed.boundary_types.methods[slot];
     match row {
-        |types|::DeclaredBoundary::Method { first, count, result } -> {
+        |types|::DeclaredBoundary::Method { first, count, result, terminates_guarantee } -> {
+            check(terminates_guarantee);
             let index: u64 = first as u64;
             check(count == 1 && index < pair.typed.boundary_types.parameters.length);
             let start: u64 = pair.typed.boundary_types.parameters[index].start;

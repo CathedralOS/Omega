@@ -5,11 +5,14 @@ use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/provider_surface.omg as surface;
 
 public data Workspace {
+    // Source symbol to published application, zero for uncalled siblings.
+    boundaries: [u32; |symbols|::MAX_SYMBOLS];
     declaration: |surface|::Declaration;
     encoded: [u8; |codec|::CANONICAL_MAX_NAMES];
 }
@@ -108,9 +111,17 @@ machine method(
     let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
     let result: u32 = |types|::type_data_c(@typed.pool, signature);
     transition {
-        signature == |types|::TYPE_NONE || slot >= typed.boundary_types.methods.length -> false,
+        signature == |types|::TYPE_NONE || slot >= typed.boundary_types.methods.length || slot >= work.boundaries.length || slot >= typed.waiting.length ->
+            false,
         offset > typed.pool.args.length || count > typed.pool.args.length - offset || offset + count >(typed.pool.args_count as u64) -> false,
         _ -> {
+            let waiting: |types|::WaitingContract = typed.waiting[slot];
+            mutable contract: |surface|::Method = |surface|::Method {
+                boundary: work.boundaries[slot] as u64,
+                may_suspend: |semantics|::modality_is_possible(waiting.suspend_modality),
+                may_block: |semantics|::modality_is_possible(waiting.block_modality),
+                ..
+            };
             let row: |types|::DeclaredBoundary = typed.boundary_types.methods[slot];
             transition row {
                 |types|::DeclaredBoundary::Unsupported -> false,
@@ -120,6 +131,7 @@ machine method(
                         @mutable work.declaration,
                         name(resolved, owner),
                         name(resolved, member),
+                        contract,
                         text
                     ) && arguments(
                         @typed.boundary_types,
@@ -129,14 +141,15 @@ machine method(
                         0
                     )
                 },
-                |types|::DeclaredBoundary::Method { first, count as n, result as span } -> {
+                |types|::DeclaredBoundary::Method { first, count as n, result as span, terminates_guarantee } -> {
+                    contract.terminates_guarantee = terminates_guarantee;
                     let start: u64 = first as u64;
                     let text: @[u8] = declared(@typed.boundary_types, span);
                     transition {
                         (n as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
                         start > typed.boundary_types.parameters.length || count > typed.boundary_types.parameters.length - start || start + count > typed.boundary_types.count ->
                             false,
-                        !|surface|::begin_method(@mutable work.declaration, name(resolved, owner), name(resolved, member), text) -> false,
+                        !|surface|::begin_method(@mutable work.declaration, name(resolved, owner), name(resolved, member), contract, text) -> false,
                         _ ->
                             arguments(
                                 @typed.boundary_types,

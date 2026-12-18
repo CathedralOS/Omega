@@ -11,6 +11,7 @@
 //   8. `calling_policy_requests` (`module_wire/calls/calling_signature_wire.rs`)
 
 use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -170,6 +171,9 @@ public data ReborrowRestoredCallUseRow [copy] {
 }
 
 public data BoundaryMachineRow [copy] {
+    declaration_suspends: bool;
+    declaration_blocks: bool;
+    ceiling_start: u64;
     start: u64;
     end: u64;
     boundary_id: u64;
@@ -217,6 +221,13 @@ public data BoundaryCallResultWire [copy] {
     scalar_type: |places|::ScalarTypeWire;
     structural_type: u64;
     multiplicity: u8;
+}
+
+// CheckedBoundaryCallable with Provider execution and no method arguments.
+// The source is also the callable saved in the proof scope.
+public data BoundarySource {
+    present: bool;
+    source: |declarations|::CheckedMachineDeclaration;
 }
 
 public data BoundaryMachineMinimalWire [copy] {
@@ -1713,7 +1724,7 @@ machine read_boundary_machine_row(
             let has_declaration: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
             let declaration_result: |wire|::ReadU64Result = match {
                 has_declaration.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: has_declaration.status, value: 0u64 },
-                has_declaration.value -> read_boundary_callable_requirement(reader, bytes),
+                has_declaration.value -> read_boundary_callable_requirement(reader, bytes, row),
                 _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
             };
             match declaration_result.status != |codec|::CODEC_OK {
@@ -1930,6 +1941,7 @@ machine read_boundary_machine_tail(
                     match owning_service.status != |codec|::CODEC_OK {
                         true -> owning_service.status,
                         false -> {
+                            row.ceiling_start = reader.offset;
                             let ceiling_status: u8 = skip_strictly_increasing_ids(reader, bytes);
                             let sync_status: u8 = match ceiling_status == |codec|::CODEC_OK {
                                 true -> skip_strictly_increasing_ids(reader, bytes),
@@ -1953,13 +1965,105 @@ machine read_boundary_machine_tail(
     }
 }
 
+// The source publisher emits closed service invocations. Check both
+// directions of the optional envelope table against the sorted declaration
+// inventory. A boundary contract is not a provider installation.
+public machine closed_boundary_envelopes(
+    bytes: @[u8],
+    rows: @[BoundaryMachineRow],
+    slots: @[|contracts|::OptionalEnvelopeRow]
+) -> bool {
+    walk(bytes, rows, slots, 0, 0, rows.length +| slots.length)
+
+    machine walk(
+        bytes: @[u8],
+        rows: @[BoundaryMachineRow],
+        slots: @[|contracts|::OptionalEnvelopeRow],
+        row: u64,
+        index: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            row == rows.length && index == slots.length -> true,
+            remaining == 0 -> false,
+            row < rows.length && !rows[row].has_declaration -> walk(bytes, rows, slots, row + 1, index, remaining - 1),
+            index >= slots.length -> false,
+            !slots[index].present -> walk(bytes, rows, slots, row, index + 1, remaining - 1),
+            row >= rows.length || slots[index].owner_id != index + 1 || rows[row].boundary_id != index + 1 -> false,
+            !matches(bytes, rows[row], slots[index].envelope) -> false,
+            _ -> walk(bytes, rows, slots, row + 1, index + 1, remaining - 1)
+        }
+    }
+
+    machine matches(
+        bytes: @[u8],
+        row: BoundaryMachineRow,
+        envelope: |contracts|::EnvelopeSummary
+    ) -> bool {
+        mutable declared: |wire|::WireReader = |wire|::WireReader { offset: row.ceiling_start };
+        mutable saved: |wire|::WireReader = |wire|::WireReader { offset: envelope.service_reach_start };
+        transition {
+            row.declaration_suspends != envelope.suspends || row.declaration_blocks != envelope.blocks -> false,
+            row.unconditional_termination != envelope.terminates || envelope.termination_premise_count != 0 -> false,
+            row.end > bytes.length || envelope.end > bytes.length -> false,
+            _ ->
+                same_ids(bytes, @mutable declared, @mutable saved, false) && same_ids(bytes, @mutable declared, @mutable saved, true) && declared.offset == row.end
+                    && saved.offset <= envelope.end
+        }
+    }
+
+    machine same_ids(
+        bytes: @[u8],
+        declared: @mutable |wire|::WireReader,
+        saved: @mutable |wire|::WireReader,
+        invoked: bool
+    ) -> bool {
+        let a: |wire|::ReadU32Result = |wire|::read_u32(declared, bytes);
+        let b: |wire|::ReadU32Result = |wire|::read_u32(saved, bytes);
+        a.status == |codec|::CODEC_OK && b.status == |codec|::CODEC_OK && a.value == b.value && ids(bytes, declared, saved, invoked, a.value)
+    }
+
+    machine ids(
+        bytes: @[u8],
+        declared: @mutable |wire|::WireReader,
+        saved: @mutable |wire|::WireReader,
+        invoked: bool,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let tag: |wire|::ReadU8Result = match invoked {
+                    true -> |wire|::read_u8(saved, bytes),
+                    false -> |wire|::ReadU8Result {
+                            status: |codec|::CODEC_OK,
+                            value: |contracts|::CALLABLE_INVOCATION_SERVICE
+                        }
+                };
+                let a: |wire|::ReadU64Result = |wire|::read_id(declared, bytes);
+                let b: |wire|::ReadU64Result = |wire|::read_id(saved, bytes);
+                transition {
+                    tag.status != |codec|::CODEC_OK || tag.value != |contracts|::CALLABLE_INVOCATION_SERVICE -> false,
+                    a.status != |codec|::CODEC_OK || b.status != |codec|::CODEC_OK || a.value != b.value -> false,
+                    _ -> ids(bytes, declared, saved, invoked, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 machine read_boundary_callable_requirement(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
 ) -> |wire|::ReadU64Result {
     let digest_status: u8 = skip_fixed_bytes(reader, bytes, 32u64);
     let source_status: u8 = match digest_status == |codec|::CODEC_OK {
-        true -> skip_checked_machine_declaration(reader, bytes),
+        true -> read_boundary_source(reader, bytes, row),
         false -> digest_status
     };
     let arguments_status: u8 = match source_status == |codec|::CODEC_OK {
@@ -1972,9 +2076,10 @@ machine read_boundary_callable_requirement(
     }
 }
 
-machine skip_checked_machine_declaration(
+machine read_boundary_source(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    row: @mutable BoundaryMachineRow
 ) -> u8 {
     let header_status: u8 = skip_fixed_bytes(reader, bytes, 12u64);
     match header_status != |codec|::CODEC_OK {
@@ -1993,17 +2098,19 @@ machine skip_checked_machine_declaration(
                         true -> skip_non_zero_digest(reader, bytes),
                         false -> ids_status
                     };
-                    let suspend_status: u8 = match contract_status == |codec|::CODEC_OK {
-                        true -> |wire|::read_bool(reader, bytes).status,
-                        false -> contract_status
+                    let suspend: |wire|::ReadBoolResult = match contract_status == |codec|::CODEC_OK {
+                        true -> |wire|::read_bool(reader, bytes),
+                        false -> |wire|::ReadBoolResult { status: contract_status, value: false }
                     };
-                    let block_status: u8 = match suspend_status == |codec|::CODEC_OK {
-                        true -> |wire|::read_bool(reader, bytes).status,
-                        false -> suspend_status
+                    let block: |wire|::ReadBoolResult = match suspend.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_bool(reader, bytes),
+                        false -> |wire|::ReadBoolResult { status: suspend.status, value: false }
                     };
-                    match block_status != |codec|::CODEC_OK {
-                        true -> block_status,
+                    match block.status != |codec|::CODEC_OK {
+                        true -> block.status,
                         false -> {
+                            row.declaration_suspends = suspend.value;
+                            row.declaration_blocks = block.value;
                             let extensions: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                             transition {
                                 extensions.status != |codec|::CODEC_OK -> extensions.status,
@@ -5198,7 +5305,7 @@ machine skip_structural_path_segments(
 // ---------------------------------------------------------------------------
 
 // Encode one minimal `BoundaryMachineDeclaration` row matching all 32 fields
-// of `structural_signature_wire.rs` (`declaration: None`,
+// of `structural_signature_wire.rs` (optional closed provider declaration,
 // `numeric_intrinsic: None`, empty crash routes, empty result regions,
 // `result_lifetimes: None`, empty contract lists after `requires`).
 // Validates wire tags, non-zero identities, and dense structural parameter
@@ -5207,6 +5314,8 @@ public machine encode_boundary_machine_minimal(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_types: @[u32],
     parameter_order: @[u8],
     scalar_parameters: @[|places|::ScalarTypeWire],
     structural_parameters: @[BoundaryStructuralParamWire],
@@ -5216,7 +5325,10 @@ public machine encode_boundary_machine_minimal(
     published_synchronous_entries: @[u64]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let s0: u8 = encode_boundary_header(writer, buffer, header);
+    let s0: u8 = match declaration.present && parameter_types.length != parameter_order.length {
+        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> encode_boundary_header(writer, buffer, header, declaration, parameter_types)
+    };
     let s1: u8 = match s0 == |codec|::CODEC_OK {
         true -> encode_boundary_signature(writer, buffer, parameter_order, scalar_parameters, structural_parameters, header.result),
         false -> s0
@@ -5235,10 +5347,58 @@ public machine encode_boundary_machine_minimal(
     }
 }
 
+machine encode_provider_declaration(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_types: @[u32]
+) -> u8 {
+    transition {
+        !declaration.present -> |wire|::write_bool(writer, buffer, false),
+        header.role != BOUNDARY_ROLE_CALLABLE || header.owner != declaration.source.machine || header.identity != declaration.source.callable ->
+            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        declaration.source.parameter_count != parameter_types.length || declaration.source.has_specialization -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let marker: u8 = |wire|::write_bool(writer, buffer, true);
+            let service: u8 = match marker == |codec|::CODEC_OK {
+                // Standalone provider requirements own their checked contract
+                // (declare/boundaries.rs). The module ID has no custody.
+                true -> |wire|::write_bytes(writer, buffer, @declaration.source.contract[..]),
+                false -> marker
+            };
+            transition service == |codec|::CODEC_OK {
+                false -> service,
+                true -> {
+                    let encoded: |declarations|::EncodeResult = |declarations|::encode_machine_declaration(
+                        buffer,
+                        writer.offset,
+                        @declaration.source,
+                        parameter_types
+                    );
+                    transition encoded.status == |declarations|::CALLABLE_OK {
+                        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        true -> {
+                            writer.offset = encoded.next_offset;
+                            let arguments: u8 = |wire|::write_len(writer, buffer, 0);
+                            transition arguments == |codec|::CODEC_OK {
+                                true -> |wire|::write_u8(writer, buffer, 0), // Provider
+                                false -> arguments
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine encode_boundary_header(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
-    header: @BoundaryMachineMinimalWire
+    header: @BoundaryMachineMinimalWire,
+    declaration: @BoundarySource,
+    parameter_types: @[u32]
 ) -> u8 {
     transition {
         header.role > BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -5247,7 +5407,7 @@ machine encode_boundary_header(
         _ -> {
             let s0: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |wire|::write_bool(writer, buffer, false),
+                true -> encode_provider_declaration(writer, buffer, header, declaration, parameter_types),
                 false -> s0
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {
