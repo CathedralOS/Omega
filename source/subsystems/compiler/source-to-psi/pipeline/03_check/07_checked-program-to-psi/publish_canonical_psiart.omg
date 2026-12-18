@@ -3407,7 +3407,7 @@ machine translate_program(
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     shape.referent != 0 && lowered_machine.param_count == 0 -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
-                        let name_result: |storage|::Name = |storage|::push_machine_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
+                        let name_result: |storage|::Name = |storage|::push_declaration_path(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         transition name_result.len == 0 {
                             true ->
                                 match name_result.full {
@@ -3574,6 +3574,7 @@ machine translate_program(
                                                                 };
                                                                 workspace.input.machines[destination] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: |storage|::declaration_key(name_result, custody.package_key),
+                                                                    nested: name_result.nested,
                                                                     declared_must_crash: routes.guaranteed,
                                                                     derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                     promises: |canonical_publish|::ScalarPromises {

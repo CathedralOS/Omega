@@ -13,6 +13,7 @@ use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use publication/program_interfaces.omg as interfaces;
+use publication/side_table_contract.omg as side_table;
 use publication/provider_selections.omg as selections;
 use publication/provider_candidates.omg as candidates;
 use publication/recursive_calls.omg;
@@ -497,6 +498,7 @@ public data PublishedMachineSpec [copy] {
     // changing the declaration or its contract digest.
     derived_termination: bool;
     declared_must_crash: bool;
+    nested: bool;
     // For members of an installed policy the wire carries no package
     // key. The declaration owner is the consumed toolchain file revision.
     package_key: [u8; 32];
@@ -5964,18 +5966,38 @@ machine intern_declaration(
     }
 }
 
-// Match PlannedDeclaration for a retained side-table body. Its
-// nominal machine and state identify the installed unit. Its callable
-// uses the final machine ordinal, including the preceding Product.
+data Declaration [copy] {
+    case Scalar;
+    case Helper(installed: bool);
+    case Policy(entry: u64);
+}
+
+machine declaration(
+    input: @CanonicalPublishInput,
+    spec: PublishedMachineSpec
+) -> Declaration {
+    let count: u64 = input.interfaces.entry_count;
+    let entry: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, count);
+    transition {
+        entry < count -> Declaration::Policy { entry: entry },
+        |interfaces|::policy_member(@input.interfaces, spec.id, count) -> Declaration::Helper { installed: true },
+        spec.nested -> Declaration::Helper { installed: false },
+        _ -> Declaration::Scalar
+    }
+}
+
+// A nested body and an installed helper both use PlannedDeclaration.
+// The former keeps its package key and the latter its file revision.
 machine intern_helper(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
     index: u64,
-    path: @[u8]
+    path: @[u8],
+    installed: bool
 ) -> bool
     requires index < CANONICAL_MAX_MACHINES
 {
-    let leaf: u64 = leaf_start(path, path.length);
+    let leaf: u64 = |side_table|::leaf_start(path, path.length);
     mutable bytes: [u8; 8192];
     mutable entry: [u8; 8192];
     mutable state: |identity|::Writer = |identity|::start();
@@ -5986,10 +6008,16 @@ machine intern_helper(
         _ -> {
             let revision: @[u8; 32] = @input.machines[index].package_key;
             mutable name: |identity|::Writer = |identity|::start();
-            |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, path);
+            match installed {
+                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, path),
+                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, path)
+            };
             let machine_name: u32 = save(scratch, @bytes[..], name);
             name = |identity|::start();
-            |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length]);
+            match installed {
+                true -> |identity|::toolchain_nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length]),
+                false -> |identity|::nominal(@mutable bytes[..], @mutable name, revision, @entry[..state.length])
+            };
             let entry_name: u32 = save(scratch, @bytes[..], name);
             name = |identity|::start();
             |identity|::append(@mutable bytes[..], @mutable name, "machine ");
@@ -6000,7 +6028,6 @@ machine intern_helper(
             |identity|::decimal(@mutable bytes[..], @mutable name, input.machines[index].id);
             transition {
                 !name.ok || prefix >= name.length || name.length > bytes.length || machine_name == 0 || entry_name == 0 -> false,
-                !intern_formals(input, scratch, index) -> false,
                 _ -> {
                     let declaration: u32 = intern_identity(scratch, @bytes[prefix..name.length]);
                     let signature: u32 = intern_identity(scratch, @bytes[..name.length]);
@@ -6008,7 +6035,7 @@ machine intern_helper(
                     scratch.state_id_idx[index] = entry_name;
                     scratch.semantic_decl_idx[index] = declaration;
                     scratch.callable_id_idx[index] = signature;
-                    declaration != 0 && signature != 0
+                    declaration != 0 && signature != 0 && intern_formals(input, scratch, index)
                 }
             }
         }
@@ -6022,20 +6049,6 @@ machine intern_helper(
         match writer.ok && writer.length <= bytes.length {
             true -> intern_identity(scratch, @bytes[..writer.length]),
             false -> 0
-        }
-    }
-
-    machine leaf_start(
-        path: @[u8],
-        end: u64
-    ) -> u64
-        requires end <= path.length
-        terminates by end
-    {
-        transition {
-            end == 0 -> 0,
-            path[end - 1] == 58 -> end,
-            _ -> leaf_start(path, end - 1)
         }
     }
 }
@@ -7822,12 +7835,10 @@ machine build_identities(
                         false,
                     _ -> {
                         let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
-                        let policy: u64 = |interfaces|::policy_entry(@input.interfaces, spec.id, input.interfaces.entry_count);
-                        let identified: bool = match {
-                            policy < input.interfaces.entry_count -> intern_policy(input, scratch, machine_index, policy),
-                            |interfaces|::policy_member(@input.interfaces, spec.id, input.interfaces.entry_count) ->
-                                intern_helper(input, scratch, machine_index, name),
-                            _ -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
+                        let identified: bool = match declaration(input, spec) {
+                            Declaration::Policy { entry } -> intern_policy(input, scratch, machine_index, entry),
+                            Declaration::Helper { installed } -> intern_helper(input, scratch, machine_index, name, installed),
+                            Declaration::Scalar -> intern_declaration(input, scratch, machine_index, name, spec.first_param, spec.param_count)
                         };
                         let res_idx: u32 = match spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL && res_type_slot < CANONICAL_MAX_STRUCTURAL_TYPES {
                             true -> scratch.structural_type_id_idx[res_type_slot],
@@ -10653,11 +10664,56 @@ machine publish_empty_frame(
     }
 }
 
+// Both declaration forms commit the checked write frame after their
+// signature. The installed entry itself has a named policy contract.
+machine compute_contract_digest(
+    input: @CanonicalPublishInput,
+    scratch: @CanonicalPublishScratch,
+    index: u64,
+    path: @[u8]
+) -> [u8; 32]
+    requires index < CANONICAL_MAX_MACHINES
+{
+    let spec: PublishedMachineSpec = input.machines[index];
+    let base: [u8; 32] = match declaration(input, spec) {
+        Declaration::Helper { .. } -> {
+            let start: u64 = |side_table|::leaf_start(path, path.length);
+            |side_table|::commitment(
+                spec.id,
+                @path[start..],
+                "entry",
+                spec.param_count +| (spec.structural_param_count as u64),
+                spec.may_suspend,
+                spec.may_block
+            )
+        },
+        _ -> scalar_contract_digest(input, scratch, index)
+    };
+    transition |machine_decl|::is_zero_digest(@base) {
+        true -> base,
+        false -> {
+            mutable enc: |digest|::DomainDigestEncoder;
+            let entries: [|frames|::PortableWriteEntry; 0] = [];
+            let steps: [|frames|::PortableFieldStep; 0] = [];
+            let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
+                @mutable enc,
+                base,
+                publish_empty_frame(input, spec),
+                @entries[..],
+                0,
+                @steps[..],
+                ""
+            );
+            committed.digest
+        }
+    }
+}
+
 // Match declaration_contract_commitment in the Rust declaration producer.
 // The scalar profile has relevant runtime formals, optional unconditional
 // Trap/Abort crash routes, service rows and an optional result bound.
 // Commit the same interned identities used in the declaration.
-machine compute_contract_digest(
+machine scalar_contract_digest(
     input: @CanonicalPublishInput,
     scratch: @CanonicalPublishScratch,
     index: u64
@@ -10746,19 +10802,7 @@ machine compute_contract_digest(
                     |digest|::dde_len(@mutable enc, 2); // published operational bounds
                     |digest|::dde_bool(@mutable enc, spec.may_suspend);
                     |digest|::dde_bool(@mutable enc, spec.may_block);
-                    let base: [u8; 32] = |digest|::dde_finish(@enc);
-                    let entries: [|frames|::PortableWriteEntry; 0] = [];
-                    let steps: [|frames|::PortableFieldStep; 0] = [];
-                    let committed: |frames|::CommitmentResult = |frames|::commit_published_write_frame(
-                        @mutable enc,
-                        base,
-                        publish_empty_frame(input, spec),
-                        @entries[..],
-                        0,
-                        @steps[..],
-                        ""
-                    );
-                    committed.digest
+                    |digest|::dde_finish(@enc)
                 }
             }
         },
@@ -11033,7 +11077,8 @@ machine encode_semantic_module(
                         || spec.param_count > CANONICAL_MAX_PARAMS - spec.first_param {
                     true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     _ -> {
-                        let contract_digest: [u8; 32] = compute_contract_digest(input, scratch, machine_index);
+                        let path: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
+                        let contract_digest: [u8; 32] = compute_contract_digest(input, scratch, machine_index, path);
                         mutable body_decl: |machine_decl|::CheckedMachineDeclaration;
                         body_decl.
                         machine = scratch.machine_id_idx[machine_index];

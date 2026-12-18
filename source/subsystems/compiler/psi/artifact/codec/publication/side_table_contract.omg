@@ -1,0 +1,64 @@
+// PlannedDeclaration bodies use the side-table commitment in Rust's
+// side_table_lowering.rs. The ordinal is the final published MachineId.
+use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/codec_bytes.omg as bytes;
+
+public machine commitment(
+    id: u64,
+    name: @[u8],
+    state: @[u8],
+    parameters: u64,
+    suspends: bool,
+    blocks: bool
+) -> [u8; 32] {
+    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_resume(|fnv|::FNV1A_OFFSET_BASIS ^ id);
+    |fnv|::fnv1a_bytes(@mutable h, name);
+    |fnv|::fnv1a_byte(@mutable h, 58u8);
+    |fnv|::fnv1a_bytes(@mutable h, state);
+    |fnv|::fnv1a_u64(@mutable h, parameters);
+    let wait: u8 = match suspends {
+        true -> 1,
+        false -> 0
+    };
+    let block: u8 = match blocks {
+        true -> 2,
+        false -> 0
+    };
+    |fnv|::fnv1a_byte(@mutable h, wait +| block);
+    mutable output: [u8; 32];
+    chunks(@mutable h, @mutable output, 0);
+    output
+
+    machine chunks(
+        h: @mutable |fnv|::Fnv1a,
+        result: @mutable [u8; 32],
+        index: u64
+    )
+        requires index <= 4
+        terminates by 4 - index
+    {
+        match index < 4 {
+            true -> {
+                |fnv|::fnv1a_byte(h, index as u8);
+                _ = |bytes|::write_u64(@mutable result[..], index * 8, h.state);
+                chunks(h, result, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine leaf_start(
+    path: @[u8],
+    end: u64
+) -> u64
+    requires end <= path.length
+    ensures result <= end
+    terminates by end
+{
+    transition {
+        end == 0 -> 0,
+        path[end - 1] == 58 -> end,
+        _ -> leaf_start(path, end - 1)
+    }
+}
