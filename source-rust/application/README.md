@@ -335,3 +335,19 @@ artifact for later inspection. For a saved artifact, use
 profile. A receiver uses `--verify-observation-profile <file>` to reconstruct
 the profile from the decoded program and compare every byte. A mismatch exits
 with status 1. When supplied, `--max-psi-input-bytes` applies to each input file.
+
+### Process counters
+
+Run `mbx xtask bench stats --only source/foundation/arena/build.omg --runs 3`
+to print each build's `--stats` report, including stage timings and, on Linux
+with procfs, peak RSS and minor and major faults. Each run starts a new
+compiler process. Output goes under `build/bench-out/stats-<run>` by default.
+Use a fresh `--out-dir` to avoid reusing previous outputs.
+
+Build with `mbx build --release -p omega --features allocation-stats` to add
+`allocation_requests`. This counts Rust global allocator calls to allocate,
+allocate zeroed or resize, including startup and worker threads through the
+stats snapshot. It excludes frees, direct foreign allocations and children.
+The profiling binary updates an atomic on every request even without
+`--stats`. Rebuild without the feature for timing runs. Ordinary binaries
+use mimalloc directly.

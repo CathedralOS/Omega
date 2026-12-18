@@ -94,6 +94,21 @@ fn psi_rollback_is_visible_and_does_not_enter_artifact_identity() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        let diagnostics = String::from_utf8_lossy(&result.stderr);
+        let requests = diagnostics.split_whitespace().find_map(|field| {
+            field
+                .strip_prefix("allocation_requests=")?
+                .parse::<usize>()
+                .ok()
+        });
+        if cfg!(feature = "allocation-stats") && extra.contains(&"--stats") {
+            assert!(requests.is_some_and(|count| count > 0), "{diagnostics}");
+        } else {
+            assert!(
+                !diagnostics.contains("allocation_requests="),
+                "{diagnostics}"
+            );
+        }
         let stdout = String::from_utf8(result.stdout).unwrap();
         let report = std::fs::read_to_string(directory.path().join("report.txt")).unwrap();
         let bytes = std::fs::read(directory.path().join("out.psi")).unwrap();
