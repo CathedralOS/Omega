@@ -1617,7 +1617,14 @@ pub(crate) fn lower_data_requires(
         ));
     let mut lowered = Vec::new();
     for fact in facts {
-        lower_proof_fact(context, &scope, fact, &mut lowered)?;
+        match fact {
+            ProofFact::Expression(expression_handle) => {
+                lowered.push(lower_proposition(context, &scope, expression_handle)?);
+            }
+            ProofFact::Membership(membership) => {
+                lower_membership_fact_into(context, &scope, membership, &mut lowered)?;
+            }
+        }
     }
     lower_data_field_domain_constraints(
         context,
