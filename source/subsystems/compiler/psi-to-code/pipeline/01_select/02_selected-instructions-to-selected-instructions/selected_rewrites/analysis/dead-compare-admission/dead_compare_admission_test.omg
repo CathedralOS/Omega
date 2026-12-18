@@ -526,3 +526,296 @@ public machine test_dead_compare_admission_fail_closed_guards()
         @mutable frontier_pos[..]
     ));
 }
+
+machine init_csr_chain(
+    blocks: @mutable [|dca|::CfgBlockCsr],
+    succ_targets: @mutable [u64],
+    pred_sources: @mutable [u64],
+    insts: @mutable [|dca|::InstFlags],
+    idx: u64
+)
+    requires
+    blocks.length == 80u64 && succ_targets.length == 83u64 && pred_sources.length == 83u64 && insts.length == 82u64
+    requires idx >= 5u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        _ -> {
+            // Block 5 is a 4-predecessor join from blocks 1..4; blocks 6..79 form a linear chain.
+            // insts[0..1] live in block 0; insts[2..5] live in blocks 1..4;
+            // insts[6..7] live in block 5 (extra inst for compare); insts[idx + 2] live in block idx >= 6.
+            match idx == 5u64 {
+                true -> {
+                    blocks[5u64] = |dca|::CfgBlockCsr {
+                        inst_start: 6u64,
+                        inst_count: 2u64,
+                        succ_start: 8u64,
+                        succ_count: 1u64,
+                        pred_start: 4u64,
+                        pred_count: 4u64,
+                        incoming_param_vreg_mask: 0u64
+                    };
+                    succ_targets[8u64] = 6u64;
+                    pred_sources[4u64] = 1u64;
+                    pred_sources[5u64] = 2u64;
+                    pred_sources[6u64] = 3u64;
+                    pred_sources[7u64] = 4u64;
+                },
+                _ -> {
+                    let s_pos: u64 = idx + 3u64;
+                    let p_pos: u64 = idx + 2u64;
+                    let has_succ: u64 = match idx < 79u64 {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    blocks[idx] = |dca|::CfgBlockCsr {
+                        inst_start: idx + 2u64,
+                        inst_count: 1u64,
+                        succ_start: s_pos,
+                        succ_count: has_succ,
+                        pred_start: p_pos,
+                        pred_count: 1u64,
+                        incoming_param_vreg_mask: 0u64
+                    };
+                    match idx < 79u64 {
+                        true -> {
+                            succ_targets[s_pos] = idx + 1u64;
+                        },
+                        _ -> {}
+                    };
+                    pred_sources[p_pos] = idx - 1u64;
+                }
+            };
+            init_csr_chain(blocks, succ_targets, pred_sources, insts, idx + 1u64)
+        }
+    }
+}
+
+public machine test_audit_dead_unit_and_stable_paths_csr_unbounded()
+    satisfies DeadCompareAdmissionTests::run
+    crashes? Trap
+{
+    // 80-block CFG (> 64-block bitmask cap):
+    //   Block 0: 4-way switch -> {1, 2, 3, 4} (succ_count = 4 > 2)
+    //   Blocks 1..4: 1 inst each -> Block 5
+    //   Block 5: 4-predecessor join <- {1, 2, 3, 4} (pred_count = 4 > 2), 2 insts -> Block 6
+    //   Blocks 6..79: linear chain; Block 78 kills unit 1, Block 79 uses unit 1.
+    mutable blocks: [|dca|::CfgBlockCsr; 80];
+    mutable succ_targets: [u64; 83];
+    mutable pred_sources: [u64; 83];
+    mutable insts: [|dca|::InstFlags; 82];
+
+    blocks[0u64] = |dca|::CfgBlockCsr {
+        inst_start: 0u64,
+        inst_count: 2u64,
+        succ_start: 0u64,
+        succ_count: 4u64,
+        pred_start: 0u64,
+        pred_count: 0u64,
+        incoming_param_vreg_mask: 0u64
+    };
+    succ_targets[0u64] = 1u64;
+    succ_targets[1u64] = 2u64;
+    succ_targets[2u64] = 3u64;
+    succ_targets[3u64] = 4u64;
+
+    // Blocks 1..4
+    blocks[1u64] = |dca|::CfgBlockCsr {
+        inst_start: 2u64,
+        inst_count: 1u64,
+        succ_start: 4u64,
+        succ_count: 1u64,
+        pred_start: 0u64,
+        pred_count: 1u64,
+        incoming_param_vreg_mask: 0u64
+    };
+    blocks[2u64] = |dca|::CfgBlockCsr {
+        inst_start: 3u64,
+        inst_count: 1u64,
+        succ_start: 5u64,
+        succ_count: 1u64,
+        pred_start: 1u64,
+        pred_count: 1u64,
+        incoming_param_vreg_mask: 0u64
+    };
+    blocks[3u64] = |dca|::CfgBlockCsr {
+        inst_start: 4u64,
+        inst_count: 1u64,
+        succ_start: 6u64,
+        succ_count: 1u64,
+        pred_start: 2u64,
+        pred_count: 1u64,
+        incoming_param_vreg_mask: 0u64
+    };
+    blocks[4u64] = |dca|::CfgBlockCsr {
+        inst_start: 5u64,
+        inst_count: 1u64,
+        succ_start: 7u64,
+        succ_count: 1u64,
+        pred_start: 3u64,
+        pred_count: 1u64,
+        incoming_param_vreg_mask: 0u64
+    };
+    succ_targets[4u64] = 5u64;
+    succ_targets[5u64] = 5u64;
+    succ_targets[6u64] = 5u64;
+    succ_targets[7u64] = 5u64;
+    pred_sources[0u64] = 0u64;
+    pred_sources[1u64] = 0u64;
+    pred_sources[2u64] = 0u64;
+    pred_sources[3u64] = 0u64;
+
+    init_csr_chain(@mutable blocks[..], @mutable succ_targets[..], @mutable pred_sources[..], @mutable insts[..], 5u64);
+
+    // Block 0 inst 0 defines unit 1; Block 78 (inst 80) kills unit 1; Block 79 (inst 81) uses unit 1.
+    insts[0u64] = |dca|::InstFlags {
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 1u64,
+        clobbers_mask: 0u64,
+        def_or_early_clobber_vreg_mask: 0u64
+    };
+    insts[80u64] = |dca|::InstFlags {
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 1u64,
+        def_or_early_clobber_vreg_mask: 0u64
+    };
+    insts[81u64] = |dca|::InstFlags {
+        implicit_uses_mask: 1u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64,
+        def_or_early_clobber_vreg_mask: 0u64
+    };
+
+    mutable vis_blocks: [u8; 80];
+    mutable vis_small: [u8; 64];
+    mutable fb: [u64; 128];
+    mutable fs: [u64; 128];
+
+    // Positive twin: unit 1 killed at block 78 across 80-block 4-way switch CFG -> dead.
+    require_true(|dca|::audit_dead_unit_csr(
+        @blocks[..],
+        @succ_targets[..],
+        @insts[..],
+        0u64,
+        0u64,
+        1u64,
+        @mutable vis_blocks[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+
+    // Negative twin 1: undersized visited_from_start (< blocks.length) fails closed.
+    require_true(!|dca|::audit_dead_unit_csr(
+        @blocks[..],
+        @succ_targets[..],
+        @insts[..],
+        0u64,
+        0u64,
+        1u64,
+        @mutable vis_small[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+
+    // Negative twin 2: remove kill at block 78 -> unit 1 reaches use at block 79 -> live (false).
+    insts[80u64].clobbers_mask = 0u64;
+    require_true(!|dca|::audit_dead_unit_csr(
+        @blocks[..],
+        @succ_targets[..],
+        @insts[..],
+        0u64,
+        0u64,
+        1u64,
+        @mutable vis_blocks[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+    insts[80u64].clobbers_mask = 1u64;
+
+    // Negative twin 3: OOB successor target fails closed.
+    succ_targets[3u64] = 80u64;
+    require_true(!|dca|::audit_dead_unit_csr(
+        @blocks[..],
+        @succ_targets[..],
+        @insts[..],
+        0u64,
+        0u64,
+        1u64,
+        @mutable vis_blocks[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+    succ_targets[3u64] = 4u64;
+
+    // Backward stability audit across 4-predecessor join Block 5 (compare at (5, 1)):
+    // All 4 predecessors stop at unit_sites (1,0), (2,0), (3,0), (4,0).
+    let sites4: [|dca|::EventSite; 4] = [
+        |dca|::EventSite { block_idx: 1u64, inst_pos: 0u64 },
+        |dca|::EventSite { block_idx: 2u64, inst_pos: 0u64 },
+        |dca|::EventSite { block_idx: 3u64, inst_pos: 0u64 },
+        |dca|::EventSite { block_idx: 4u64, inst_pos: 0u64 }
+    ];
+    mutable vis_insts: [u8; 82];
+
+    // Positive twin: audited vreg bit 4 is stable across all 4 incoming paths.
+    require_true(|dca|::audit_stable_paths_csr(
+        @blocks[..],
+        @pred_sources[..],
+        @insts[..],
+        5u64,
+        1u64,
+        @sites4[..],
+        4u64,
+        @mutable vis_insts[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+
+    // Negative twin 4: stop only at block 0 and clobber vreg bit 4 on the 4th predecessor (block 4, inst 5).
+    let site_root: [|dca|::EventSite; 1] = [|dca|::EventSite { block_idx: 0u64, inst_pos: 0u64 }];
+    insts[5u64].def_or_early_clobber_vreg_mask = 4u64;
+    require_true(!|dca|::audit_stable_paths_csr(
+        @blocks[..],
+        @pred_sources[..],
+        @insts[..],
+        5u64,
+        1u64,
+        @site_root[..],
+        4u64,
+        @mutable vis_insts[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+    insts[5u64].def_or_early_clobber_vreg_mask = 0u64;
+
+    // Positive twin with root stop once block 4 clobber is cleared: all 4 paths back to (0,0) are clean.
+    require_true(|dca|::audit_stable_paths_csr(
+        @blocks[..],
+        @pred_sources[..],
+        @insts[..],
+        5u64,
+        1u64,
+        @site_root[..],
+        4u64,
+        @mutable vis_insts[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+
+    // Negative twin 5: empty predecessor block fails closed.
+    blocks[4u64].inst_count = 0u64;
+    require_true(!|dca|::audit_stable_paths_csr(
+        @blocks[..],
+        @pred_sources[..],
+        @insts[..],
+        5u64,
+        1u64,
+        @site_root[..],
+        4u64,
+        @mutable vis_insts[..],
+        @mutable fb[..],
+        @mutable fs[..]
+    ));
+}
