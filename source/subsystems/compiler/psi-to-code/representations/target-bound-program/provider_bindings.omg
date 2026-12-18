@@ -89,37 +89,34 @@ machine adapter_key_eq(
 machine sift_down_adapters(
     adapters: @mutable [SelectedProviderAdapter],
     root_index: u64,
-    heap_count: u64,
-    steps_remaining: u64
+    heap_size: u64
 )
-    requires heap_count <= adapters.length && root_index < heap_count
-    terminates by steps_remaining
+    requires heap_size <= adapters.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left_child: u64 = root_index * 2u64 + 1u64;
-            match left_child < heap_count && left_child < adapters.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                false -> left_child,
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match adapter_lt(adapters[left_child], adapters[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                }
+            };
+            transition heap_size - largest_child < heap_size - root_index && adapter_lt(adapters[root_index], adapters[largest_child]) {
                 false -> {},
                 true -> {
-                    let right_child: u64 = left_child + 1u64;
-                    let best_child: u64 = match right_child < heap_count && right_child < adapters.length {
-                        true ->
-                            match adapter_lt(adapters[left_child], adapters[right_child]) {
-                                true -> right_child,
-                                false -> left_child
-                            },
-                        false -> left_child
-                    };
-                    match adapter_lt(adapters[root_index], adapters[best_child]) {
-                        false -> {},
-                        true -> {
-                            let saved_root: SelectedProviderAdapter = adapters[root_index];
-                            adapters[root_index] = adapters[best_child];
-                            adapters[best_child] = saved_root;
-                            sift_down_adapters(adapters, best_child, heap_count, steps_remaining - 1u64)
-                        }
-                    }
+                    let saved_root: SelectedProviderAdapter = adapters[root_index];
+                    adapters[root_index] = adapters[largest_child];
+                    adapters[largest_child] = saved_root;
+                    sift_down_adapters(adapters, largest_child, heap_size)
                 }
             }
         }
@@ -138,7 +135,7 @@ machine build_adapters_heap(
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_adapters(adapters, root_index, adapter_count, 64u64);
+            sift_down_adapters(adapters, root_index, adapter_count);
             build_adapters_heap(adapters, root_index, adapter_count)
         }
     }
@@ -146,19 +143,19 @@ machine build_adapters_heap(
 
 machine drain_adapters_heap(
     adapters: @mutable [SelectedProviderAdapter],
-    heap_count: u64
+    heap_size: u64
 )
-    requires heap_count <= adapters.length
-    terminates by heap_count
+    requires heap_size <= adapters.length
+    terminates by heap_size
 {
-    match heap_count <= 1u64 {
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_count - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let top_adapter: SelectedProviderAdapter = adapters[0u64];
             adapters[0u64] = adapters[last_index];
             adapters[last_index] = top_adapter;
-            sift_down_adapters(adapters, 0u64, last_index, 64u64);
+            sift_down_adapters(adapters, 0u64, last_index);
             drain_adapters_heap(adapters, last_index)
         }
     }
