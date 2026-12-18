@@ -2617,3 +2617,56 @@ public machine test_unbounded_wit_record_layout_and_topo_csr(
     bufs.topo_order[0u64] = out_order[0u64];
     require_ok(bufs.topo_order[0u64] == 99u64);
 }
+
+public machine test_wasm_peephole_compaction(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    // 1. Mirrors Rust `folds_multibyte_locals_and_discarded_values` + cascading folds.
+    bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 128u32);
+    bufs.ops[2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 128u32);
+    bufs.ops[3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 1u32);
+    bufs.ops[4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[5u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[6u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[7u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 7u64);
+    bufs.ops[8u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[9u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[10u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 5u32);
+    bufs.ops[11u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, 0u32);
+    bufs.ops[12u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+
+    let compacted: u64 = |entry|::wasm_compact_body_in_place(@mutable bufs.ops[..], 13u64, 129u32);
+    require_ok(compacted == 5u64);
+    require_ok(bufs.ops[0u64].kind == |am|::OP_LOCAL_GET && bufs.ops[0u64].imm_u32 == 0u32);
+    require_ok(bufs.ops[1u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[1u64].imm_u32 == 128u32);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_LOCAL_SET && bufs.ops[2u64].imm_u32 == 1u32);
+    require_ok(bufs.ops[3u64].kind == |am|::OP_I32_CONST && bufs.ops[3u64].imm_u32 == 5u32);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_LOCAL_SET && bufs.ops[4u64].imm_u32 == 0u32);
+
+    // 2. Identity local copies & redundant tees elided on valid locals, preserved on invalid locals.
+    bufs.ops[16u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
+    bufs.ops[17u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 0u32);
+    bufs.ops[18u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[19u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, 1u32);
+    bufs.ops[20u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+    bufs.ops[21u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 9u32);
+    bufs.ops[22u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 1u32);
+    bufs.ops[23u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 1u32);
+    bufs.ops[24u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 1u32);
+    bufs.ops[25u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 2u32);
+    bufs.ops[26u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
+    bufs.ops[27u64] = |am|::wasm_op_u32(|am|::OP_CALL, 0u32);
+    bufs.ops[28u64] = |am|::wasm_op_simple(|am|::OP_DROP);
+
+    let slice_len: u64 = |entry|::wasm_compact_body_slice_in_place(@mutable bufs.ops[..], 16u64, 13u64, 2u32);
+    require_ok(slice_len == 6u64);
+    require_ok(bufs.ops[16u64].kind == |am|::OP_I32_CONST && bufs.ops[16u64].imm_u32 == 9u32);
+    require_ok(bufs.ops[17u64].kind == |am|::OP_LOCAL_SET && bufs.ops[17u64].imm_u32 == 1u32);
+    require_ok(bufs.ops[18u64].kind == |am|::OP_LOCAL_GET && bufs.ops[18u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[19u64].kind == |am|::OP_LOCAL_SET && bufs.ops[19u64].imm_u32 == 2u32);
+    require_ok(bufs.ops[20u64].kind == |am|::OP_CALL && bufs.ops[21u64].kind == |am|::OP_DROP);
+}

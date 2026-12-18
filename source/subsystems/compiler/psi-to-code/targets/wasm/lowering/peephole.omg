@@ -1,0 +1,108 @@
+// 1:1 port of `targets/wasm/src/peephole.rs`: in-place O(N) stack-prefix
+// compaction of lowered Wasm function bodies (`local.set`/`local.get` ->
+// `local.tee`, `local.tee`/`drop` -> `local.set`, `local.tee`/`local.set` ->
+// `local.set`, dead constant/local drop elision, and identity `local.get`/
+// `local.set`/`local.tee` elision on valid locals) without hiding invalid local
+// indices from binary validation.
+
+use lowering/atomics_and_memory64.omg as am;
+
+machine is_pure_const(
+    kind: u8
+) -> bool {
+    kind == |am|::OP_I32_CONST || kind == |am|::OP_I64_CONST
+}
+
+machine compact_step_loop(
+    ops: @mutable [|am|::WasmOp],
+    op_count: u64,
+    local_count: u32,
+    read_off: u64,
+    written: u64
+) -> u64
+    requires op_count <= ops.length
+    requires read_off <= op_count
+    requires written <= read_off
+    ensures result <= op_count
+    terminates by op_count - read_off
+{
+    transition read_off >= op_count {
+        true -> written,
+        _ -> {
+            let cur: |am|::WasmOp = ops[read_off];
+            transition written == 0u64 {
+                true -> {
+                    ops[0u64] = cur;
+                    compact_step_loop(ops, op_count, local_count, read_off + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = written - 1u64;
+                    let prev: |am|::WasmOp = ops[prev_idx];
+                    let same_local: bool = prev.imm_u32 == cur.imm_u32;
+                    let valid_prev_local: bool = prev.imm_u32 < local_count;
+                    transition prev.kind == |am|::OP_LOCAL_SET && cur.kind == |am|::OP_LOCAL_GET && same_local {
+                        true -> {
+                            ops[prev_idx] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, cur.imm_u32);
+                            compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
+                        },
+                        _ -> {
+                            transition prev.kind == |am|::OP_LOCAL_TEE && (cur.kind == |am|::OP_DROP || (cur.kind == |am|::OP_LOCAL_SET && same_local)) {
+                                true -> {
+                                    ops[prev_idx] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, prev.imm_u32);
+                                    compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
+                                },
+                                _ -> {
+                                    transition is_pure_const(prev.kind) && cur.kind == |am|::OP_DROP {
+                                        true -> compact_step_loop(ops, op_count, local_count, read_off + 1u64, prev_idx),
+                                        _ -> {
+                                            transition prev.kind == |am|::OP_LOCAL_GET && valid_prev_local && (cur.kind == |am|::OP_DROP || (cur.kind == |am|::OP_LOCAL_SET
+                                                    && same_local)) {
+                                                true -> compact_step_loop(ops, op_count, local_count, read_off + 1u64, prev_idx),
+                                                _ -> {
+                                                    transition prev.kind == |am|::OP_LOCAL_GET && cur.kind == |am|::OP_LOCAL_TEE && same_local
+                                                            && valid_prev_local {
+                                                        true -> compact_step_loop(ops, op_count, local_count, read_off + 1u64, written),
+                                                        _ -> {
+                                                            ops[written] = cur;
+                                                            compact_step_loop(ops, op_count, local_count, read_off + 1u64, written + 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compact `ops[start .. start + op_count)` in place and return the compacted op count.
+public machine compact_wasm_body_slice_in_place(
+    ops: @mutable [|am|::WasmOp],
+    start: u64,
+    op_count: u64,
+    local_count: u32
+) -> u64
+    requires start <= ops.length
+    requires op_count <= ops.length - start
+    ensures result <= op_count
+{
+    compact_step_loop(@mutable ops[start..start + op_count], op_count, local_count, 0u64, 0u64)
+}
+
+// 1:1 port of `peephole.rs::compact_body` over `ops[0 .. op_count)`.
+public machine compact_wasm_body_in_place(
+    ops: @mutable [|am|::WasmOp],
+    op_count: u64,
+    local_count: u32
+) -> u64
+    requires op_count <= ops.length
+    ensures result <= op_count
+{
+    compact_step_loop(ops, op_count, local_count, 0u64, 0u64)
+}

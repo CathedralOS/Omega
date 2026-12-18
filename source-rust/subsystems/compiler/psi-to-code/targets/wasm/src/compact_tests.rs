@@ -89,6 +89,27 @@ fn preserves_traps_calls_control_boundaries_and_invalid_reads() {
     assert_eq!(body, original);
 }
 
+#[test]
+fn elides_identity_local_copies_and_redundant_tees_while_preserving_invalid_locals() {
+    let mut body = vec![
+        LocalGet(0),
+        LocalSet(0),
+        LocalGet(1),
+        LocalTee(1),
+        Drop,
+        I32Const(9),
+        LocalSet(1),
+        LocalGet(1),
+        LocalSet(1),
+        LocalGet(2),
+        LocalSet(2),
+    ];
+    compact_body(&mut body, 2);
+    assert_eq!(body, [I32Const(9), LocalSet(1), LocalGet(2), LocalSet(2)]);
+    // Valid prefix encodes and validates cleanly.
+    encoded_size(&body[..2], 2);
+}
+
 fn switch(keys: [i64; 3], copy: bool) -> Vec<Instruction> {
     let mut root = StructuredNode::SwitchTable {
         scrutinee_ops: vec![LocalGet(0)],

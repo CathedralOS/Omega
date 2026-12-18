@@ -21,6 +21,7 @@ use lowering/cfg_stackifier.omg as cfgst;
 use lowering/lower_activation.omg as lact;
 use lowering/lower_storage_and_scalar.omg as lss;
 use lowering/memory_layout.omg as mlay;
+use lowering/peephole.omg as peep;
 use simd/simd_emit.omg as semit;
 use simd/simd_v128.omg as sv128;
 use core_module.omg as coremod;
@@ -343,4 +344,28 @@ public machine wasm_default_closure_spec(
     reaches none
 {
     |wenv|::default_wasm_closure_spec()
+}
+
+public machine wasm_compact_body_in_place(
+    ops: @mutable [|am|::WasmOp],
+    op_count: u64,
+    local_count: u32
+) -> u64
+    requires op_count <= ops.length
+    ensures result <= op_count
+{
+    |peep|::compact_wasm_body_in_place(ops, op_count, local_count)
+}
+
+public machine wasm_compact_body_slice_in_place(
+    ops: @mutable [|am|::WasmOp],
+    start: u64,
+    op_count: u64,
+    local_count: u32
+) -> u64
+    requires start <= ops.length
+    requires op_count <= ops.length - start
+    ensures result <= op_count
+{
+    |peep|::compact_wasm_body_slice_in_place(ops, start, op_count, local_count)
 }
