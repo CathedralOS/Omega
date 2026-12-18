@@ -380,7 +380,7 @@ public machine image_address_origins_require(
     check_result: bool,
     expected_result: u8
 ) -> u8 {
-    let hit: |lay|::OptIndex = bsearch(rows, key, 0u64, rows.length, rows.length);
+    let hit: |lay|::OptIndex = bsearch(rows, key, 0u64, rows.length);
     match hit.found && hit.index < rows.length {
         false -> IMG_ORIGIN_ERR_MISSING,
         true -> {
@@ -399,25 +399,37 @@ public machine image_address_origins_require(
     machine bsearch(
         rows: @[ImageAddressOrigin],
         key: @PlacedImageAddressLookup,
-        lo: u64,
-        hi: u64,
-        remaining: u64
+        low_index: u64,
+        remaining_span: u64
     ) -> |lay|::OptIndex
-        requires lo <= hi
-        requires hi <= rows.length
-        terminates by remaining
+        requires low_index <= rows.length
+        requires remaining_span <= rows.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cmp: i8 = origin_key_cmp(@rows[mid], key);
-                match cmp < 0i8 {
-                    true -> bsearch(rows, key, mid + 1u64, hi, remaining - 1u64),
-                    _ ->
-                        match cmp > 0i8 {
-                            true -> bsearch(rows, key, lo, mid, remaining - 1u64),
-                            _ -> |lay|::OptIndex { found: true, index: mid }
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < rows.length - low_index {
+                    false -> |lay|::OptIndex { found: false, index: 0u64 },
+                    true -> {
+                        let mid: u64 = low_index + half_span;
+                        let cmp: i8 = origin_key_cmp(@rows[mid], key);
+                        match cmp < 0i8 {
+                            true -> {
+                                let next_low: u64 = mid + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                    true -> bsearch(rows, key, next_low, next_span),
+                                    false -> |lay|::OptIndex { found: false, index: 0u64 }
+                                }
+                            },
+                            _ ->
+                                match cmp > 0i8 {
+                                    true -> bsearch(rows, key, low_index, half_span),
+                                    _ -> |lay|::OptIndex { found: true, index: mid }
+                                }
                         }
+                    }
                 }
             },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
