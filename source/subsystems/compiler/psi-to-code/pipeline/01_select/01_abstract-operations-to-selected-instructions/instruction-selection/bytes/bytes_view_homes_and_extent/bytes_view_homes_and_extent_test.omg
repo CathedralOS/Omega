@@ -6,6 +6,14 @@ public trait BytesViewHomesAndExtentTests {
         crashes? Trap;
 }
 
+public data BytesViewHomesAndExtentTestFn = machine() crashes? Trap;
+
+public machine run_bytes_view_homes_and_extent_test<const Test: BytesViewHomesAndExtentTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

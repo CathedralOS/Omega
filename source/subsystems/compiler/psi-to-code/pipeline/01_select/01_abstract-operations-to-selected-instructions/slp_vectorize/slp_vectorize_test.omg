@@ -5,6 +5,14 @@ public trait SlpTests {
         crashes? Trap;
 }
 
+public data SlpTestFn = machine() crashes? Trap;
+
+public machine run_slp_test<const Test: SlpTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine load(
     offset: u32
 ) -> |slp|::TreeNode {

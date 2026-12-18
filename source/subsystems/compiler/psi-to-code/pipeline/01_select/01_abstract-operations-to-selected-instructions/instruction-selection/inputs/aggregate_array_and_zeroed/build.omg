@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "aggregate_array_and_zeroed_inputs" };
-    _ = builder.tests.group::<|tests|::AggregateArrayAndZeroedInputsTests::run>();
+    _ = builder.tests.group::<|tests|::AggregateArrayAndZeroedInputsTests::run, |tests|::run_aggregate_array_and_zeroed_inputs_test>();
 }

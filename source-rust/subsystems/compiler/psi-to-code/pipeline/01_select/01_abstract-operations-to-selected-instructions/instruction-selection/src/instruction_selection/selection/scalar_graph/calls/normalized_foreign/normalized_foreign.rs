@@ -216,7 +216,7 @@ pub(crate) fn emit_invocation(
         );
     }
     let placements = call.binding.operand_placements();
-    operands.sort_by_key(|(position, _)| {
+    let operand_order = |(position, _): &(u32, VirtualRegisterId)| {
         (
             placements
                 .get(*position as usize)
@@ -226,7 +226,10 @@ pub(crate) fn emit_invocation(
                 == calling_conventions::ValueClass::Float,
             *position,
         )
-    });
+    };
+    if operands.len() > 1 && !operands.is_sorted_by_key(operand_order) {
+        operands.sort_by_key(operand_order);
+    }
     let mut operands: Vec<VirtualRegisterId> =
         operands.into_iter().map(|(_, register)| register).collect();
     let indirect_scalar = scalar_result_buffer::is_indirect(call);

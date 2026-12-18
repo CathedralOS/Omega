@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "edge_transfer_construction" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/selected-instructions" }));
-    _ = builder.tests.group::<|tests|::EdgeTransferConstructionTests::run>();
+    _ = builder.tests.group::<|tests|::EdgeTransferConstructionTests::run, |tests|::run_edge_transfer_construction_test>();
 }

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "byte_concat_and_owner_inputs" };
-    _ = builder.tests.group::<|tests|::ByteConcatAndOwnerInputsTests::run>();
+    _ = builder.tests.group::<|tests|::ByteConcatAndOwnerInputsTests::run, |tests|::run_byte_concat_and_owner_inputs_test>();
 }

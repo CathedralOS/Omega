@@ -7,6 +7,14 @@ public trait EdgeTransferConstructionTests {
         crashes? Trap;
 }
 
+public data EdgeTransferConstructionTestFn = machine() crashes? Trap;
+
+public machine run_edge_transfer_construction_test<const Test: EdgeTransferConstructionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

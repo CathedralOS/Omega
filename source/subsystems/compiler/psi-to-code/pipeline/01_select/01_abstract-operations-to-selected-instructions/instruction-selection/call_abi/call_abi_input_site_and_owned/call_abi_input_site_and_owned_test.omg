@@ -9,6 +9,14 @@ public trait CallAbiInputSiteAndOwnedTests {
         crashes? Trap;
 }
 
+public data CallAbiInputSiteAndOwnedTestFn = machine() crashes? Trap;
+
+public machine run_call_abi_input_site_and_owned_test<const Test: CallAbiInputSiteAndOwnedTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

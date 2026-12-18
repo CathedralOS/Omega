@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "storage_and_arrival_inputs" };
-    _ = builder.tests.group::<|tests|::StorageAndArrivalInputsTests::run>();
+    _ = builder.tests.group::<|tests|::StorageAndArrivalInputsTests::run, |tests|::run_storage_and_arrival_inputs_test>();
 }

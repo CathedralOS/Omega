@@ -5,6 +5,14 @@ public trait EdgeTransferDescriptorsTests {
         crashes? Trap;
 }
 
+public data EdgeTransferDescriptorsTestFn = machine() crashes? Trap;
+
+public machine run_edge_transfer_descriptors_test<const Test: EdgeTransferDescriptorsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     condition: bool
 )

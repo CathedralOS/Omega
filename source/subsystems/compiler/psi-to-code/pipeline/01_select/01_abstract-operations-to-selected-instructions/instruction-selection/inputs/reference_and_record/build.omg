@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "reference_and_record_inputs" };
-    _ = builder.tests.group::<|tests|::ReferenceAndRecordInputsTests::run>();
+    _ = builder.tests.group::<|tests|::ReferenceAndRecordInputsTests::run, |tests|::run_reference_and_record_inputs_test>();
 }

@@ -8,6 +8,14 @@ public trait ReferenceAndRecordInputsTests {
         crashes? Trap;
 }
 
+public data ReferenceAndRecordInputsTestFn = machine() crashes? Trap;
+
+public machine run_reference_and_record_inputs_test<const Test: ReferenceAndRecordInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

@@ -7,6 +7,14 @@ public trait ByteConcatAndOwnerInputsTests {
         crashes? Trap;
 }
 
+public data ByteConcatAndOwnerInputsTestFn = machine() crashes? Trap;
+
+public machine run_byte_concat_and_owner_inputs_test<const Test: ByteConcatAndOwnerInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

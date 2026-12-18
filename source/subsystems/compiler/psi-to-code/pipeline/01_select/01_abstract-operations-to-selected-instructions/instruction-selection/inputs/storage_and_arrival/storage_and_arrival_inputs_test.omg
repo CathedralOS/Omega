@@ -8,6 +8,14 @@ public trait StorageAndArrivalInputsTests {
         crashes? Trap;
 }
 
+public data StorageAndArrivalInputsTestFn = machine() crashes? Trap;
+
+public machine run_storage_and_arrival_inputs_test<const Test: StorageAndArrivalInputsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )
