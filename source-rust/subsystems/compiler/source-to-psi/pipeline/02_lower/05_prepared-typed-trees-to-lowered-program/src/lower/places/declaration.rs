@@ -773,6 +773,16 @@ pub(crate) fn declare<'a, 'b>(
             && !declaration.owns_linear_claim
             && declaration.no_code_affine_cleanup
             && declaration.descriptor_cleanup
+            && !types.get(declaration.id).is_some_and(|row| {
+                matches!(
+                    row.shape,
+                    crate::StorageShape::PrimitiveScalar { qualification, .. }
+                        if !qualification.is_none()
+                )
+            })
+            && !primitives.iter().any(|(value_type, _, id)| {
+                *id == declaration.id && !value_type.qualification().is_none()
+            })
         {
             primitive_carriers.record_min(scalar, declaration.id);
         }

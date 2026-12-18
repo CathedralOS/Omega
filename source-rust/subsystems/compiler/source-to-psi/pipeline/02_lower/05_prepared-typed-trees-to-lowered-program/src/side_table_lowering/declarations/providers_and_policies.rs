@@ -161,7 +161,8 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let method_param_count = context
                 .machine_decl(member_source)
                 .map_or(0, |decl| decl.type_parameters.len());
-            let (mapped_type_args, mapped_const_overrides) = if conformance_type_params.is_empty() {
+            let (mapped_type_args, mapped_const_overrides) =
+                if conformance_type_params.is_empty() && trait_param_count == 0 {
                 (
                     boundary_spec.type_args.clone(),
                     boundary_spec.const_overrides.clone(),

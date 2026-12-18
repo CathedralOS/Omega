@@ -122,7 +122,29 @@ pub(crate) fn lower_declarations_and_signatures(
         if !definition.type_parameters.is_empty() {
             continue;
         }
-        if is_directly_recursive_proof_data(context, symbol_id, definition) {
+        let has_universe_witness_field = context
+            .syntax
+            .items
+            .data_members(definition.members)
+            .iter()
+            .any(|member| {
+                let syntax_trees::item::DataMember::Field(field) = member else {
+                    return false;
+                };
+                context
+                    .type_reference_type(field.type_reference)
+                    .and_then(|ty| context.typed.type_pool.row(ty))
+                    .is_some_and(|row| {
+                        row.kind == typed_trees::side_table::TypeKind::GenericInstance
+                            && matches!(
+                                context.resolved.intrinsic(row.data_first),
+                                Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::TypeWitness)
+                            )
+                    })
+            });
+        if is_directly_recursive_proof_data(context, symbol_id, definition)
+            || has_universe_witness_field
+        {
             skipped_data_symbols.push(symbol_id);
         }
     }
@@ -646,7 +668,9 @@ pub(crate) fn lower_declarations_and_signatures(
                 && ((!context.indexed.records.is_empty()
                     && super::indexed::is_theorem(context, machine))
                     || (skipped_proof_data
-                        && super::structural_laws::law_carrier(context, machine).is_some()))
+                        && (super::structural_laws::law_carrier(context, machine).is_some()
+                            || is_imported_proof_machine(context, machine)
+                            || is_mathematical_proof_only_machine(context, machine))))
             {
                 proof_steps.extend(machine.nested_machines.handles());
             }
