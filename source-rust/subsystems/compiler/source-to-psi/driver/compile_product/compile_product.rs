@@ -1537,6 +1537,7 @@ fn compile_product_for_extent_target(
                         && prepared_product.policy.native_export_machines.is_empty()
                         && !machine.bodyless
                         && !machine.boundary
+                        && machine.satisfies.is_empty()
                         && source
                             .parsed
                             .files

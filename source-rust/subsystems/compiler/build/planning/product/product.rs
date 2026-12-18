@@ -707,7 +707,20 @@ impl<'a> ProductStage<'a> {
                 targets: &self.targets,
                 realization_targets: &self.deployments,
                 calling_targets: &self.deployments,
-                subject: self.product.package_inputs().map(|inputs| inputs.root()),
+                subject: self
+                    .product
+                    .package_inputs()
+                    .map(|inputs| inputs.root())
+                    .or_else(|| source.build_owner())
+                    .or_else(|| {
+                        source.parsed.files.selected_files().find_map(|file| {
+                            (file.origin == source_admission::SourceOrigin::User
+                                && file.dependency_scope
+                                    == source_provenance::DependencyScope::Product)
+                                .then_some(file.package_identity)
+                                .flatten()
+                        })
+                    }),
                 root_binding_requests: &self.entries,
                 policy: ProductPolicyInputs {
                     activation_owner: source.build_owner(),

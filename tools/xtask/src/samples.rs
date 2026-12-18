@@ -1879,14 +1879,38 @@ fn verify_one(
         && mode != GateMode::SourceOnly
         && project.package_workflow == PackageWorkflow::Locked
     {
-        settle_review(
+        if let Err(review_error) = settle_review(
             cli,
             &project.directory,
             target,
             evidence,
             &project.source_inputs,
             &project.cli_args,
-        )?;
+        ) {
+            if mode.executes()
+                && let Some(fragments) = &project.native_rejection
+            {
+                if fragments.is_empty() {
+                    return Err(format!("{NATIVE_REJECTION_FILE} pins no fragment"));
+                }
+                verify_check_accepts(
+                    cli,
+                    entry,
+                    evidence,
+                    &project.source_inputs,
+                    &project.cli_args,
+                )?;
+                if review_error.contains("exit status: 1")
+                    && !review_error.contains("internal compiler error")
+                    && fragments
+                        .iter()
+                        .all(|fragment| review_error.contains(fragment.as_str()))
+                {
+                    return Ok(hosted::Verdict::status("native-rejected"));
+                }
+            }
+            return Err(review_error);
+        }
         // Review already checked the candidate for the requested target. A separate
         // whole-Product check may require policies for every target in the Build.
         if mode == GateMode::CheckOnly && !has_check_only_arg(&project.cli_args) {
