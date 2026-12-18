@@ -658,6 +658,8 @@ fn privacy_controls_refuse_private_types_domains_traits_machines_and_undeclared_
         &build_package_file("vault", &[]),
     );
     let valid_vault_main = r#"data PrivateRecord [copy] { secret: u64; }
+data PrivateAlias = u64;
+const PRIVATE_LEN: u64 = 4u64;
 public data Token [copy] { value: u64; }
 domain Token::PrivateDomain requires self.value > 0;
 trait PrivateTrait {
@@ -718,6 +720,18 @@ public machine public_entry() -> u64 { 7u64 }
         (
             "private machine",
             "use {vault}/main.omg as vault;\nmachine main() {\n    _ = |vault|::private_machine();\n}\n",
+        ),
+        (
+            "private type alias",
+            "use {vault}/main.omg as vault;\nmachine main() {\n    let leaked: |vault|::PrivateAlias = 1u64;\n    _ = leaked;\n}\n",
+        ),
+        (
+            "private const array length",
+            "use {vault}/main.omg as vault;\nmachine main() {\n    let leaked: [u8; |vault|::PRIVATE_LEN] = [0u8; 4];\n    _ = leaked;\n}\n",
+        ),
+        (
+            "private domain cast",
+            "use {vault}/main.omg as vault;\nmachine main() {\n    let token = |vault|::Token { value: 1u64 };\n    let _ = token as +|vault|::Token::PrivateDomain;\n}\n",
         ),
     ];
     for (label, consumer_source) in forbidden_consumer_cases {

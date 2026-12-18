@@ -457,7 +457,15 @@ fn resolve_member_dependencies(
                 }
                 alias.type_parameters
             }
-            _ => continue,
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Trait(_)
+            | Item::Use(_) => continue,
         };
         bodies::resolve_type_parameter_types(
             syntax,

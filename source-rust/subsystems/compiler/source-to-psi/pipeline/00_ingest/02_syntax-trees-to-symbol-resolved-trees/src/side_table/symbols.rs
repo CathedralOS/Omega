@@ -1161,7 +1161,31 @@ impl SideTableSymbolIndex {
                         _ => continue,
                     }
                 }
-                _ => continue,
+                SideTableSymbolKind::Root
+                | SideTableSymbolKind::Module
+                | SideTableSymbolKind::Machine
+                | SideTableSymbolKind::State
+                | SideTableSymbolKind::Data
+                | SideTableSymbolKind::Trait
+                | SideTableSymbolKind::Domain
+                | SideTableSymbolKind::TypeAlias
+                | SideTableSymbolKind::Constant
+                | SideTableSymbolKind::Capability
+                | SideTableSymbolKind::GenericParam
+                | SideTableSymbolKind::Parameter
+                | SideTableSymbolKind::Local
+                | SideTableSymbolKind::Variant
+                | SideTableSymbolKind::Field
+                | SideTableSymbolKind::LifetimeParam
+                | SideTableSymbolKind::BlockScope
+                | SideTableSymbolKind::PatternBinding
+                | SideTableSymbolKind::MathematicalDefinition
+                | SideTableSymbolKind::Proposition
+                | SideTableSymbolKind::BuiltinFunction
+                | SideTableSymbolKind::Conformance
+                | SideTableSymbolKind::Measure
+                | SideTableSymbolKind::GenericConstParam
+                | SideTableSymbolKind::Namespace => continue,
             };
             resolved.intrinsics.push((symbol, intrinsic));
         }

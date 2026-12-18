@@ -223,7 +223,17 @@ impl SideTableBuildInterval {
                         return true;
                     }
                 }
-                _ => {}
+                Item::Trait(_)
+                | Item::Conformance(_)
+                | Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Use(_)
+                | Item::TypeAlias(_) => {}
             }
         }
         false
