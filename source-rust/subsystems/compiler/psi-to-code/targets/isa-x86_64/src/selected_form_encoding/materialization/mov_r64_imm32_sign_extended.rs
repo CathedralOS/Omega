@@ -1,3 +1,5 @@
+// Defines the error type for x86-64 sign-extended 32-bit immediate materialization (`mov r64, imm32`).
+
 use register_model::RegisterViewId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,3 +1,5 @@
+// Encodes and validates AArch64 FPCR save/restore boundary forms targeting
+// 8-byte-aligned stack slots relative to `sp`.
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded,

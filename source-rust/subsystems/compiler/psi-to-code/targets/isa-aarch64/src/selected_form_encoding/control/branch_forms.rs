@@ -1,3 +1,6 @@
+// Encodes and validates AArch64 conditional branches (`b.cond`, `cbz`/`cbnz`,
+// and fused `cbnz`) in both single-word `imm19` and widened `imm26` pair forms.
+
 use super::super::selected_forms::{footprint, resolve_gpr64};
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -11,12 +14,13 @@ use selected_instructions::{
     MachineEncodedTrapBehavior, SelectedInstructionKind as Kind,
 };
 
+// Signed 19-bit instruction-word displacement range (±1 MiB) for `b.cond` and `cbz`/`cbnz`.
 pub const AARCH64_CONDITIONAL_BRANCH_BYTE_REACH: std::ops::Range<i64> = -(1 << 20)..(1 << 20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aarch64ConditionalBranchForm {
-    CanonicalWordV1,
-    WidenedPairV1,
+    CanonicalWordV1, // Single 4-byte `b.cond` / `cbz` / `cbnz` (requires `imm19` reach).
+    WidenedPairV1,   // Inverted branch over `+2` words followed by 4-byte `b imm26` (±128 MiB).
 }
 
 fn arm(
@@ -65,6 +69,9 @@ fn imm19_words(disp: i64) -> Result<i32, Error> {
     Ok((disp / 4) as i32)
 }
 
+// In `WidenedPairV1`, `disp` is measured from the first word (the inverted
+// conditional skip), so the trailing `b` starts 4 bytes (1 word) later and
+// subtracts 1 from `disp / 4`.
 fn widened_imm26_words(disp: i64) -> Result<i32, Error> {
     if disp % 4 != 0 {
         return Err(Error::BranchDisplacementMisaligned);

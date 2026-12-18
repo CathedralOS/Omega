@@ -1,13 +1,16 @@
 //! Advisory readback of scalar, SIMD and pair transfers. Keep unclassified
 //! memory encodings visible. These counts are never used to verify effects.
 
+// Scans emitted A64 instruction words to summarize load/store widths, stack and
+// zero stores, adjacent repeat candidates, and contiguous single-base byte coverage.
+
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct Transfers {
     /// Buckets by total bytes transferred per instruction, from 1 to 32.
-    pub loads: [u64; 6],
-    pub stores: [u64; 6],
-    pub stack_stores: u64,
-    pub zero_stores: u64,
+    pub loads: [u64; 6], // Bucket `k` counts transfers of `1 << k` bytes (1, 2, 4, 8, 16, 32)
+    pub stores: [u64; 6],  // Same power-of-two width buckets as `loads`
+    pub stack_stores: u64, // Stores whose base register is SP (register 31)
+    pub zero_stores: u64,  // Scalar/pair stores reading XZR/WZR (not vector v31)
     /// Adjacent identical stores or a load stored straight back in place.
     /// These are review sites only. A write may be externally observable.
     pub repeat_candidates: u64,
@@ -16,11 +19,12 @@ pub struct Transfers {
     /// Local backwards branches covering a zero store. A static loop
     /// candidate does not establish the number of iterations.
     pub zero_backedges: u64,
-    pub unclassified: u64,
+    pub unclassified: u64, // Words matching the A64 load/store major opcode that `transfer` does not decode
 }
 
 const INLINE_RANGE_CAPACITY: usize = 16;
 
+// Avoids a heap allocation for the common case of <= 16 fixed-offset stores in a burst.
 enum StoreRangeBuffer {
     Inline {
         entries: [(i64, i64); INLINE_RANGE_CAPACITY],
@@ -145,6 +149,7 @@ impl Transfers {
     }
 }
 
+// Decodes negative PC-relative word offsets for A64 B (imm26), B.cond/CBZ/CBNZ (imm19), and TBZ/TBNZ (imm14).
 fn backward_distance(word: u32) -> Option<usize> {
     let delta = if word & 0xfc00_0000 == 0x1400_0000 {
         ((word << 6) as i32) >> 6

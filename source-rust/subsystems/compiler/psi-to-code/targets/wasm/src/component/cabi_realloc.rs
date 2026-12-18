@@ -1,6 +1,4 @@
-//! Synthesizes Canonical ABI `cabi_realloc(old_ptr, old_size, align, new_size) -> i32`
-//! advancing `GLOBAL_HEAP_CURSOR` (`global 1`) and growing `memory 0` cleanly so
-//! host Canonical ABI allocations and Omega's `VirtualMemoryHost`/`Bump` never collide.
+// Synthesizes the Canonical ABI `cabi_realloc` core function over `GLOBAL_HEAP_CURSOR` and `memory 0` for `wasm32` components.
 
 use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValType};
 use crate::wasm::memory::GLOBAL_HEAP_CURSOR;
@@ -31,6 +29,10 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
     let mem_bytes = 9u32; // i64
     let mask_64 = 10u32; // i64
 
+    // @Volatile: advances `GLOBAL_HEAP_CURSOR` (`global 1`), which must stay synchronized with
+    // `crate::wasm::memory::MemoryArena` so host Canonical ABI allocations never collide with
+    // Omega's bump heap. All address arithmetic widens to u64 so 32-bit wraparound is caught
+    // explicitly against `0xFFFF_FFFF` rather than silently aliasing low memory.
     let body = vec![
         // eff_align = if align <= 1 { 1 } else { align }
         Instruction::LocalGet(align),

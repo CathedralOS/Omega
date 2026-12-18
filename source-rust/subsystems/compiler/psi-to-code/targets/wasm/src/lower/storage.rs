@@ -1,6 +1,5 @@
-//! Linear memory storage helpers: shadow stack frames, scalar loads/stores,
-//! bulk copy/zero, structural field addressing, fat slice descriptors, and
-//! `ScalarReferenceLayout` descriptors.
+// Support helpers in `wasm::lower` for shadow-stack frame allocation, scalar
+// and bulk linear-memory loads/stores, and structural field or sum-tag addressing.
 
 use semantic_vocabulary::{
     IeeeFloatFormat, IntegerSign, PlaceId, ScalarType, StructuralCaseId, StructuralFieldId,
@@ -16,10 +15,9 @@ use crate::wasm::memory::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaceSlot {
     pub place: PlaceId,
-    /// Offset relative to function's frame base (`$frame_base + offset`).
-    pub offset: u64,
-    pub size: u64,
-    pub align: u64,
+    pub offset: u64, // Byte offset relative to the function's `$frame_base`.
+    pub size: u64,   // Allocated byte size (clamped to at least 1 so distinct places never alias).
+    pub align: u64,  // Byte alignment (clamped to at least 1).
     pub structural_type: Option<StructuralTypeId>,
     pub scalar_type: Option<ScalarType>,
 }
@@ -27,7 +25,7 @@ pub struct PlaceSlot {
 #[derive(Debug, Default)]
 pub struct FrameAllocator {
     pub(crate) slots: crate::wasm::id_table::FlatIdMap<PlaceId, PlaceSlot>,
-    cursor: u64,
+    cursor: u64, // Next free byte offset inside the function's shadow-stack frame.
 }
 
 impl FrameAllocator {
@@ -108,6 +106,8 @@ pub fn emit_shadow_stack_prologue(
     if frame_size == 0 {
         return;
     }
+    // The shadow stack grows downward; we trap before committing the new
+    // pointer if subtracting `frame_size` crosses `stack_limit`.
     out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
     emit_addr_const(frame_size, is_memory64, out);
     emit_addr_sub(is_memory64, out);
@@ -142,6 +142,9 @@ pub fn emit_scalar_load(
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
+    // :MemArgAlignZero: We use alignment hint 0 (1-byte) because structural
+    // fields and arbitrary byte offsets are not guaranteed to satisfy natural
+    // Wasm alignment hints.
     let mem0 = MemArg { align: 0, offset };
     match scalar {
         ScalarType::Boolean => out.push(Instruction::I32Load8U(mem0)),
@@ -184,6 +187,7 @@ pub fn emit_scalar_store(
     is_memory64: bool,
     out: &mut Vec<Instruction>,
 ) {
+    // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     match scalar {
         ScalarType::Boolean => out.push(Instruction::I32Store8(mem0)),
@@ -236,6 +240,7 @@ pub fn emit_memory_zero_const_len(byte_len: u64, is_memory64: bool, out: &mut Ve
 }
 
 pub fn emit_addr_load(offset: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+    // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     out.push(if is_memory64 {
         Instruction::I64Load(mem0)
@@ -245,6 +250,7 @@ pub fn emit_addr_load(offset: u64, is_memory64: bool, out: &mut Vec<Instruction>
 }
 
 pub fn emit_addr_store(offset: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+    // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     out.push(if is_memory64 {
         Instruction::I64Store(mem0)

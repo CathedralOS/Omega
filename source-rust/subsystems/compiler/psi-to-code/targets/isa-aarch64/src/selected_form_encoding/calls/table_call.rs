@@ -1,3 +1,6 @@
+// Encodes and validates indirect AArch64 table-call forms that load a function
+// pointer from `[base + u32_offset]` via scratch register `x17` and `blr x17`.
+
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -13,12 +16,14 @@ pub fn encode_aarch64_selected_table_call_form(
     accesses: &[RegisterOperandAccess],
 ) -> Result<Encoded, Error> {
     let (base, offset) = table_address(record).ok_or(Error::EncodedFormMismatch)?;
+    // Fixed 20-byte indirect call: load 32-bit offset into `x17`, add `base`,
+    // dereference `[x17]`, and branch-with-link.
     let bytes = enc::words_to_bytes_20([
         enc::movz(17, offset as u16, 0),
         enc::movk(17, (offset >> 16) as u16, 1),
-        enc::rrr(0x8b00_0000, 17, base, 17),
-        0xf940_0231,
-        0xd63f_0220,
+        enc::rrr(0x8b00_0000, 17, base, 17), // add x17, base, x17
+        0xf940_0231,                         // ldr x17, [x17]
+        0xd63f_0220,                         // blr x17
     ]);
     validate_aarch64_selected_table_call_form(record, alternative, views, accesses, &bytes)
 }

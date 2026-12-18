@@ -1,9 +1,5 @@
-/*
-We verify that every supported native target constructs a closed register
-environment whose selected constraint keys match the target's machine-effect
-catalog and expose valid constraint rows for core arithmetic, memory, and call
-primitives.
-*/
+// Tests verifying that every supported native target builds a closed register environment
+// whose selected constraint keys match its machine-effect catalog and core ABI primitives.
 
 use super::super::baseline_target_register_environment;
 use target::{Architecture, NativeTarget, ObjectFormat};

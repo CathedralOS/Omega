@@ -1,3 +1,5 @@
+// Effect and size declarations for the hosted 32-bit process-exit sequence on Linux and macOS ARM64.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -17,6 +19,8 @@ pub fn effects(
     target: NativeTarget,
 ) -> Result<MachineEncodedEffects, crate::form_effects::MissingRegister> {
     let units = crate::form_effects::cached_units();
+    // Linux passes the syscall number in x8 while macOS uses x16; the 16-byte
+    // sequence ends with a trailing BRK so control traps if exit ever returns.
     let clobbers = if target == NativeTarget::macos_arm64() {
         units.hosted_exit_macos_clobbers.to_vec()
     } else {

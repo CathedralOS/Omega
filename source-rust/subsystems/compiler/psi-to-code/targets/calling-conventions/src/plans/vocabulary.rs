@@ -1,15 +1,4 @@
-/*
-We define our calling-plan and machine-state vocabulary: machine registers and
-canonical register sets, value classes (`ValueClass`, `SystemVEightbyteClass`),
-value shapes (`ValueShape`) and placement locations (`ValueLocation`,
-`ValuePlacement`), call signatures and policies (`CallSignature`,
-`CallingPolicy`, `CallPlan`), and machine-state entry contracts (`MachineState`,
-`MachineStateSet`, `MachineRegime`, `EntryStack`, `Preemption`, `StatePlan`).
-We also provide the canonical byte-stream identity encoding of `StatePlan`
-(`encode_state_plan_identity`) using one-based variant tags and little-endian
-fields, which stays distinct from `Fnv1a::state_plan`'s zero-based compact
-call-plan identity.
-*/
+// We define the calling-plan and machine-state vocabulary (`RegisterSet`, `ValueShape`, `ValueLocation`, `CallingPolicy`, `CallPlan`, `StatePlan`) along with canonical `StatePlan` identity encoding and register metadata helpers.
 
 use crate::callback_materializations::CallbackMaterialization;
 use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType, IntegerType, ScalarType};
@@ -18,7 +7,7 @@ use target::Architecture;
 pub use language_core::native_call::MachineRegister;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct RegisterSet(Vec<MachineRegister>);
+pub struct RegisterSet(Vec<MachineRegister>); // Kept strictly sorted and deduplicated by `register_code`.
 
 impl RegisterSet {
     pub fn new(registers: impl IntoIterator<Item = MachineRegister>) -> Self {
@@ -86,8 +75,8 @@ impl ValueClass {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ValueShape {
     pub class: ValueClass,
-    pub byte_size: u32,
-    pub alignment: u16,
+    pub byte_size: u32, // Storage footprint in bytes; 0 is only valid for canonical `Integer` ZSTs or borrowed references.
+    pub alignment: u16, // Must be a nonzero power of two.
 }
 
 impl ValueShape {
@@ -754,12 +743,12 @@ pub enum EntryControl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallPlan {
     pub policy: CallingPolicy,
-    pub parameters: Vec<ValuePlacement>,
+    pub parameters: Vec<ValuePlacement>, // 1:1 with `CallSignature::parameters`; ZSTs have empty `locations`.
     pub result: Option<ValuePlacement>,
-    pub callback_materializations: Vec<CallbackMaterialization>,
+    pub callback_materializations: Vec<CallbackMaterialization>, // Sorted by `binder` after canonicalization.
     pub ordinary_clobbers: RegisterSet,
-    pub stack_alignment: u16,
-    pub shadow_bytes: u16,
+    pub stack_alignment: u16, // Nonzero power of two (typically 16).
+    pub shadow_bytes: u16, // Caller-reserved home space above outgoing stack args (32 on Microsoft x64, 0 elsewhere).
     pub entry_control: EntryControl,
 }
 
@@ -882,10 +871,10 @@ pub enum Preemption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatePlan {
     pub initial_regime: MachineRegime,
-    pub interrupted_state: MachineStateSet,
-    pub saved_state: MachineStateSet,
-    pub restored_state: MachineStateSet,
-    pub permitted_transitive_use: MachineStateSet,
+    pub interrupted_state: MachineStateSet, // State live in the interrupted context; empty for ordinary calls.
+    pub saved_state: MachineStateSet, // Must be a subset of `interrupted_state` and equal to `restored_state`.
+    pub restored_state: MachineStateSet, // Must equal `saved_state`.
+    pub permitted_transitive_use: MachineStateSet, // Ceiling on all machine state the entry and its callees may touch.
     pub stack: EntryStack,
     pub preemption: Preemption,
 }
@@ -903,6 +892,12 @@ impl StatePlan {
     }
 }
 
+// :StatePlanTagEncoding
+// @Volatile: `encode_state_plan_identity` uses one-based variant tags (`1..=6`
+// for `MachineRegime`, `1..=3` for `EntryStack`, `1..=4` for `Preemption`),
+// pinned by `state_plan_identity_bytes_are_pinned_for_every_variant`, whereas
+// `plan_identity.rs::Fnv1a::state_plan` uses zero-based tags for compact
+// call-plan fingerprints. Keep both encodings distinct and stable.
 pub fn encode_state_plan_identity(bytes: &mut Vec<u8>, state: &StatePlan) {
     match state.initial_regime {
         MachineRegime::X86Long64 => bytes.push(1),

@@ -1,22 +1,4 @@
-/*
-Each hosted target declares how it realizes every canonical `f32`/`f64`
-operation, so float arithmetic no longer depends on a Build program choosing a
-provider for 104 operator slots on every compile. The table is the target's
-declaration under decision `target-realized-float-arithmetic`
-(wiki/spec/language/numeric_values.md#target-realization-and-control-state).
-
-An entry is one of three forms:
-- a catalog intrinsic, naming the ISA feature it needs and the floating-control
-  obligation it carries;
-- a checked Omega machine satisfying the exact `FloatSemantics` contract,
-  executed as an ordinary checked call with its real calling, storage and
-  machine-state costs, plus its ISA and floating-control admissions;
-- unsupported, naming the target constraint a rejecting program reports.
-
-Contracts never vary: the operation keeps its `FloatSemantics` contract on
-every target, and a target that cannot meet it declares the operation
-unsupported rather than substituting another algorithm.
-*/
+// Declares how each `TargetProfile` realizes the 104 canonical `f32`/`f64` operations (intrinsic, checked Omega machine, or unsupported) under `target-realized-float-arithmetic`.
 
 use crate::TargetProfile;
 use language_core::bundled_files::BundledFile;
@@ -212,6 +194,8 @@ impl TargetProfile {
             CanonicalFloatRealization::Unsupported {
                 constraint: "the WebAssembly scalar float provider does not admit fused multiply-add",
             }
+        // `multiply_then_add` requires two separate roundings (multiply then
+        // add), so it routes to a checked Omega machine rather than hardware FMA.
         } else if matches!(operation, FloatOperationKind::MultiplyThenAddF32) {
             CanonicalFloatRealization::CheckedMachine {
                 machine: CheckedFloatMachine {

@@ -1,3 +1,5 @@
+// Encodes x86-64 `lfence`, `sfence`, and `mfence` memory-fence instructions.
+
 use selected_instructions::MemoryFenceKind;
 
 pub(crate) fn encode(kind: MemoryFenceKind) -> Option<Vec<u8>> {

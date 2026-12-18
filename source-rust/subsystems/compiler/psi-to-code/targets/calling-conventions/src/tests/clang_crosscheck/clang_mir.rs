@@ -1,16 +1,4 @@
-/*
-This module reads where clang put each argument and result byte. clang lowers
-each caller `c<k>` at `-O0` and stops after instruction selection
-(`-stop-after=finalize-isel`), so the MIR still shows plain loads from the
-argument globals, the copies into argument registers, the stores to the
-outgoing stack area, and the store of the returned value. The tracer follows
-each byte of `g<k>_<i>` and `r<k>` through those instructions.
-
-It only understands the instructions clang 18 emits for these callers on the
-four hosted targets. Any other instruction that touches a tracked value makes
-the signature a `HarnessFailure` instead of a guess, so a newer clang shows up
-as an explained harness failure, never as a false mismatch.
-*/
+// We trace clang `-O0 -stop-after=finalize-isel` MIR for generated callers `c<k>` to recover where each argument and result byte lands, failing closed with `HarnessFailure` on unrecognized opcodes.
 
 use std::borrow::Borrow;
 
@@ -455,6 +443,10 @@ impl Tracer {
         fail("memcpy operands")
     }
 
+    // @Volatile: recognizes only the x86-64 and AArch64 MIR opcodes emitted by
+    // clang 18 at `-O0 -stop-after=finalize-isel`; any unknown opcode returns
+    // `HarnessFailure` rather than guessing so newer clang versions never cause
+    // silent false ABI mismatches.
     fn step(
         &mut self,
         dst: Option<&str>,

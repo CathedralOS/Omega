@@ -1,10 +1,5 @@
-/*
-We define our instruction operand constraint catalog (`RegisterConstraintCatalog`),
-the named instruction-key selection roster (`TargetRegisterEnvironmentConstraintKeys`),
-and the structural validator (`validate_register_constraint_catalog`) that
-checks operand classes, fixed views, operand ties, early clobbers, and implicit
-unit effects against a validated physical register model.
-*/
+// Instruction operand constraint catalogs (`RegisterConstraintCatalog`), the named
+// target key roster (`TargetRegisterEnvironmentConstraintKeys`), and their structural validator.
 
 use crate::identities;
 use crate::identities::{PhysicalRegisterModelIdentity, RegisterConstraintCatalogIdentity};
@@ -611,12 +606,12 @@ pub struct RegisterOperandConstraint {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterInstructionConstraint {
-    pub id: RegisterConstraintId,
+    pub id: RegisterConstraintId, // Sequential 0..N row index inside `RegisterConstraintCatalog::constraints`.
     pub key: RegisterConstraintKey,
-    pub operands: Vec<RegisterOperandConstraint>,
-    pub implicit_uses: Vec<RegisterUnitId>,
-    pub implicit_defs: Vec<RegisterUnitId>,
-    pub clobbers: Vec<RegisterUnitId>,
+    pub operands: Vec<RegisterOperandConstraint>, // Strictly sorted by `operand` ordinal.
+    pub implicit_uses: Vec<RegisterUnitId>,       // Strictly sorted, valid physical unit IDs.
+    pub implicit_defs: Vec<RegisterUnitId>, // Strictly sorted; must be disjoint from `clobbers`.
+    pub clobbers: Vec<RegisterUnitId>, // Strictly sorted; must be disjoint from `implicit_defs`.
 }
 
 impl RegisterInstructionConstraint {
@@ -651,8 +646,8 @@ impl RegisterInstructionConstraint {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterConstraintCatalog {
     pub architecture: Architecture,
-    pub required: Vec<RegisterConstraintKey>,
-    pub constraints: Vec<RegisterInstructionConstraint>,
+    pub required: Vec<RegisterConstraintKey>, // Strictly sorted; must match the keys of `constraints` 1:1.
+    pub constraints: Vec<RegisterInstructionConstraint>, // Strictly sorted by `key`, with sequential `id`s.
 }
 
 impl RegisterConstraintCatalog {
@@ -988,6 +983,9 @@ fn validate_required_constraint_inventory(
     }
 }
 
+// Ties must point strictly backward to an untied earlier operand of the same class,
+// with compatible fixed views and at least one read and one write across the pair;
+// this rules out tie chains, self-ties, and meaningless read-only or write-only ties.
 fn validate_operand_ties(
     constraint: &RegisterInstructionConstraint,
 ) -> Result<(), RegisterConstraintCatalogValidationError> {

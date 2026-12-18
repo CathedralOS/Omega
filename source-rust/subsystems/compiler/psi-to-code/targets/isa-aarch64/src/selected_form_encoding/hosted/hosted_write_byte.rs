@@ -1,3 +1,5 @@
+// Encodes and validates the AArch64 single-byte `write(1, &slot, 1)` syscall
+// sequence using a boundary stack slot, trapping via `brk #0` on short write.
 use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -60,10 +62,15 @@ pub fn encode_aarch64_selected_hosted_write_byte_form(
             enc::movz(2, 1, 0),
         ]);
     } else {
+        // Stage the byte in w2 first so `address_words` can materialize
+        // `sp + disp` into x1 without clobbering `reg` if `reg == x1`.
         words.push(0x2a00_03e2 | (u32::from(reg) << 16));
         words.extend_slice(&address_words(1, 31, u64::from(disp)));
         words.extend_slice(&[0x3900_0022, enc::movz(0, 1, 0), enc::movz(2, 1, 0)]);
     }
+    // Darwin signals syscall error in the carry flag (b.cs -> brk) and returns
+    // byte count in x0; Linux returns negative errno, so `cmp x0, #0; b.gt`
+    // accepts only a positive write count.
     if target == NativeTarget::macos_arm64() {
         words.extend_slice(&[
             0xd280_0090,

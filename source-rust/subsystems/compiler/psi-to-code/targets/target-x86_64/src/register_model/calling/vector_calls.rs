@@ -1,3 +1,5 @@
+// System V AMD64 128-bit vector-aggregate call and return constraint rows derived from the scalar call roster.
+
 use super::{
     X86_64_SYSTEM_V_RETURN, x86_64_system_v_mixed_unit_call_keys,
     x86_64_system_v_register_unit_call_keys,
@@ -53,6 +55,9 @@ pub(super) fn append_constraints(
             RegisterOperandAccess::Def,
             xmm0,
         ));
+        // Once `xmm0` is an explicit `Def` return value, we must drop its
+        // write units from `clobbers` so catalog validation does not reject
+        // the row for `DefClobberOverlap`.
         row.clobbers.retain(|unit| !xmm0.write_units.contains(unit));
         constraints.push(row);
     }

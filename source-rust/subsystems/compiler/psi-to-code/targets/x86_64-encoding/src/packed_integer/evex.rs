@@ -1,3 +1,6 @@
+// Support encoder/decoder in `packed_integer` for unmasked EVEX AVX-512 ZMM
+// and AVX-512 VL/VNNI YMM instruction forms.
+
 use super::Instruction;
 
 impl Instruction {
@@ -178,6 +181,8 @@ impl Instruction {
             },
             _ => return None,
         };
+        // Re-encode and match the exact prefix so any non-canonical EVEX bit,
+        // masking/broadcast bit, or overlong displacement is rejected in one place.
         let (canonical, length) = instruction.encode_evex()?;
         Some((
             instruction,

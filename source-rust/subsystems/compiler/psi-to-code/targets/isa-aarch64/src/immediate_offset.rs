@@ -1,11 +1,6 @@
-/*
-We realize unsigned 32-bit byte offsets on AArch64 as canonical sequences of
-64-bit `add`/`sub` immediate instructions (`address_words`,
-`aligned_frame_address_words`, and `decode_address_words`). Offsets beyond one
-shifted-plus-unshifted 12-bit pair (16 MiB - 1) step in full 4095-page increments
-before the partial page and byte remainder, requiring no scratch register and
-decoding uniquely.
-*/
+// Canonical sequences of 64-bit `add`/`sub` immediate instructions for unsigned
+// 32-bit AArch64 byte offsets, stepping in 4095-page chunks so no scratch
+// register is needed and every sequence decodes uniquely.
 
 pub(crate) const ADD_IMMEDIATE: u32 = 0x9100_0000;
 pub(crate) const SUBTRACT_IMMEDIATE: u32 = 0xd100_0000;
@@ -103,6 +98,9 @@ pub(crate) fn append_offset_step_bytes(
     }
 }
 
+// Unlike `append_offset_step_bytes` (which emits nothing for a zero stack
+// adjustment), address formation must still copy `base` into `destination` via
+// `add dst, base, #0` when `amount == 0`.
 pub(crate) fn append_address_bytes(bytes: &mut Vec<u8>, destination: u8, base: u8, amount: u64) {
     let before = bytes.len();
     append_offset_step_bytes(bytes, ADD_IMMEDIATE, destination, base, amount);
@@ -120,6 +118,9 @@ pub(crate) fn address_words(destination: u8, base: u8, amount: u64) -> Vec<u32> 
     words
 }
 
+// Compute `((sp + frame_offset + (alignment - 1)) & !(alignment - 1)) + member_offset`
+// for over-aligned (> 16 B) frame slots. The `and` word encodes the contiguous
+// high-bit mask `!(alignment - 1)` as a single 64-bit logical immediate.
 pub(crate) fn aligned_frame_address_bytes(
     destination: u8,
     frame_offset: u32,

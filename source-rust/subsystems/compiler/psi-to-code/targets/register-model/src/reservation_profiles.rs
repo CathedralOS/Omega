@@ -1,9 +1,5 @@
-/*
-We define our register reservation overlays (`RegisterReservationOverlay`),
-active reservation profile selections (`RegisterReservationProfile`), and the
-validator (`validate_register_reservation_profile`) that binds a profile's
-active overlays to its validated physical register model and target.
-*/
+// Register reservation overlays, active reservation profiles, and validation binding
+// a profile's active overlays to a validated physical register model and target.
 
 use crate::identities;
 use crate::identities::{PhysicalRegisterModelIdentity, RegisterReservationProfileIdentity};
@@ -26,13 +22,13 @@ pub enum ReservationReason {
 pub struct RegisterReservationOverlay {
     pub name: String,
     pub reason: ReservationReason,
-    pub units: Vec<RegisterUnitId>,
+    pub units: Vec<RegisterUnitId>, // Non-empty, strictly sorted physical unit IDs.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterReservationProfile {
-    pub name: String,
-    pub active_overlays: Vec<String>,
+    pub name: String,                 // Non-empty profile identifier.
+    pub active_overlays: Vec<String>, // Strictly sorted unique overlay names declared in the model.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +36,7 @@ pub struct ValidatedRegisterReservationProfile {
     profile: RegisterReservationProfile,
     target: target::NativeTarget,
     physical: PhysicalRegisterModelIdentity,
-    reserved_units: Vec<RegisterUnitId>,
+    reserved_units: Vec<RegisterUnitId>, // Sorted, deduplicated union of active overlays' units.
     identity: RegisterReservationProfileIdentity,
 }
 

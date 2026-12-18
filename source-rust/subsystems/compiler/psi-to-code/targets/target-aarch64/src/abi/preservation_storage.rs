@@ -1,10 +1,5 @@
-/*
-We define and validate the AArch64 ABI callee-saved preservation-storage catalog
-(`aarch64_preservation_storage_catalog`) for `linux_arm64`, `macos_arm64` and
-`windows_arm64`,
-binding preserved general-purpose (`x19`..`x28`) and low-64-bit vector
-(`d8`..`d15`) registers to their canonical save/restore groups.
-*/
+// Builds and validates the AArch64 ABI callee-saved preservation-storage catalog
+// (`x19`..`x29` and low-64-bit `d8`..`d15`) for Linux, macOS, and Windows ARM64.
 
 use register_model::{
     PreservationStorageCatalog, PreservationStorageCatalogValidationError,
@@ -16,6 +11,8 @@ use target::NativeTarget;
 
 use crate::register_model::{aarch64_preservation_convention_for_target, view_d, view_x};
 
+// AAPCS64, Darwin, and Windows ARM64 all preserve x19..x29 and only the low
+// 64-bit `d8`..`d15` halves of v8..v15 (19 * 8 = 152 bytes total).
 const AARCH64_PRESERVATION_GROUPS: [(&str, RegisterViewId); 19] = [
     ("x19", view_x(19)),
     ("x20", view_x(20)),

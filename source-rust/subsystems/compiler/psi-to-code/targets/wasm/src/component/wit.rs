@@ -1,8 +1,4 @@
-//! Canonical ABI WIT types, `.wit` text generation, and core-to-WIT export adapters.
-//!
-//! Maps exported Omega machines (`SharedLibrary` / `WasmExport`) to WIT function
-//! signatures, synthesizes Canonical ABI core adapter wrappers when exports use
-//! strings, `list<u8>`, or records, and formats companion `.wit` text.
+// Maps exported Omega machines to Canonical ABI WIT types, synthesizes core-to-WIT export adapter wrappers, and formats companion `.wit` documents.
 
 use crate::wasm::id_table::{FlatMap, FlatSet};
 
@@ -176,14 +172,14 @@ pub struct WitParamSpec {
 #[derive(Debug, Clone)]
 pub struct WitExportSpec {
     pub raw_export_name: String,
-    pub wit_name: String,
-    pub core_export_name: String,
+    pub wit_name: String, // Deduplicated kebab-case WIT export identifier.
+    pub core_export_name: String, // Either the direct core export or a synthesized `__wit_export_*` adapter.
     pub core_func_idx: u32,
     pub params: Vec<WitParamSpec>,
     pub result: Option<(WitType, bool)>, // (type, is_structural)
-    pub needs_memory: bool,
-    pub needs_realloc: bool,
-    pub needs_utf8: bool,
+    pub needs_memory: bool,              // True when `canon lift` requires `CanonOpt::Memory`.
+    pub needs_realloc: bool, // True when incoming params require host allocation via `cabi_realloc`.
+    pub needs_utf8: bool, // True when any param or result transitively contains `WitType::String`.
 }
 
 impl WitExportSpec {
@@ -409,6 +405,8 @@ pub fn structural_to_wit_type(
     }
 }
 
+// Avoids allocating a sort index when there is at most one lookup, a tiny slice, or the input
+// is already sorted by `MachineId`.
 enum AbstractFunctionIndex<'a, T> {
     Linear(&'a [T]),
     DirectSorted(&'a [T]),
@@ -728,6 +726,8 @@ fn synthesize_wit_export_adapter(
     for p in wit_params {
         p.ty.push_flat_val_types(&mut flat_params);
     }
+    // Canonical ABI flattens up to `MAX_FLAT_PARAMS = 16` core values; beyond that, the host
+    // packs all arguments into linear memory and passes a single `i32` base pointer.
     let indirect_params = flat_params.len() > 16;
     let core_params = if indirect_params {
         vec![ValType::I32]

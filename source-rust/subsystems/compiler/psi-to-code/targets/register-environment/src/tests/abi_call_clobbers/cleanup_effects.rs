@@ -1,9 +1,5 @@
-/*
-We verify the closed `NoneV1` cleanup vocabulary and activation-stack lifecycle
-invariants across all supported targets: x86-64 user-space calls commit the
-return-address extent below the stack pointer and returns release it, whereas
-AArch64 link-register transfers and supervisor entries remain lifecycle-free.
-*/
+// Tests verifying `NoneV1` cleanup and activation-stack lifecycle invariants across
+// x86-64 stack-based calls/returns and AArch64 link-register / supervisor transfers.
 
 use super::{
     Architecture, EffectRejection, RegisterConstraintKey, assert_faulting_trap,

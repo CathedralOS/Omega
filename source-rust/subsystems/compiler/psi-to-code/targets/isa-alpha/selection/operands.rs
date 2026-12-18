@@ -1,6 +1,6 @@
-//! Describe the selected instructions to shared register placement. Fixed
-//! scratch and staging registers live outside the allocation window. A parallel
-//! move into another block binds its parameters there, never in the sender.
+// Extracts virtual-value reads, writes, and CFG successors from selected Alpha
+// instructions for shared register allocation; fixed scratch/staging registers
+// stay outside the allocation window.
 
 use super::{FIRST_STAGING, Fixed, Instruction, Label, Register, Value, ValueId};
 use allocation::{ScalarBlock, ScalarInstruction};
@@ -26,6 +26,8 @@ pub(super) fn block(
         let mut reads = Vec::new();
         let write = match instruction {
             Instruction::Imm(destination, _) => destination.virtual_value(),
+            // A parallel move from staging into a target block's parameter
+            // binds that value at the receiver's entry, not in the sender block.
             Instruction::Mov(Value(_), Fixed(source)) if source >= FIRST_STAGING => None,
             Instruction::Mov(destination, source)
             | Instruction::LoadByte(destination, source)

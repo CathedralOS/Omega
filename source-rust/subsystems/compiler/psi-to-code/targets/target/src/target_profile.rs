@@ -1,11 +1,4 @@
-/*
-We define our canonical deployment-profile catalog (`TargetProfile`), the
-target-owned program-entry slot contracts (`ProgramEntrySlotDeclaration`),
-the bundled hosted-syscall provider catalog (`HostedIntrinsicBundle`), and
-the realized native target triples (`NativeTarget`). Recognition in
-`TargetProfile` is distinct from native realization in `NativeTarget`:
-the profile also owns target-specific entry contracts and provider behavior.
-*/
+// Canonical deployment-profile catalog (`TargetProfile`), program-entry slot contracts, hosted syscall bundles, and realized `NativeTarget` triples.
 
 use diagnostics::Diagnostic;
 
@@ -1053,6 +1046,8 @@ impl NativeTarget {
         bytes
     }
 
+    // Unlike `identity_bytes` (0-based tags for internal hashing), wire tags
+    // start at 1 so an all-zero buffer rejects as `UnknownArchitecture(0)`.
     pub fn wire_identity_bytes(&self) -> [u8; 18] {
         let mut bytes = [0u8; 18];
         bytes[0] = match self.architecture {

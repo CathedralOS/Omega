@@ -1,17 +1,20 @@
+// Support encoder in `packed_integer` for canonical 2-byte/3-byte VEX
+// instructions and AVX2 VSIB gathers.
+
 use super::Instruction;
 
 #[derive(Clone, Copy)]
 pub(super) struct VexSpec {
-    map: u8, // 1 = 0F, 2 = 0F38, 3 = 0F3A
-    pp: u8,  // 0 = none, 1 = 66, 2 = F3, 3 = F2
-    w: bool,
-    is_256: bool,
-    vvvv: u8,
+    map: u8,      // Opcode escape map: 1 = 0F, 2 = 0F38, 3 = 0F3A.
+    pp: u8,       // Implied mandatory prefix: 0 = none, 1 = 66, 2 = F3, 3 = F2.
+    w: bool,      // VEX.W bit; forces 3-byte VEX when true.
+    is_256: bool, // VEX.L bit (false = 128-bit XMM, true = 256-bit YMM).
+    vvvv: u8,     // Non-destructive source register (0..16; 0 when unused).
     opcode: u8,
-    reg: u8,
-    rm: u8,
-    mem_disp: Option<i32>,
-    imm8: Option<u8>,
+    reg: u8, // ModRM.reg field (0..16), or opcode extension for immediate shifts.
+    rm: u8,  // ModRM.rm register or memory base GPR (0..16).
+    mem_disp: Option<i32>, // `None` for register-register (`mod=3`); `Some(disp)` for `[base + disp]`.
+    imm8: Option<u8>, // Trailing immediate byte (shuffle control, shift count, lane, or predicate).
 }
 
 const fn reg_bin(
@@ -94,6 +97,7 @@ impl Instruction {
         indices: u8,
         mask: u8,
     ) -> Option<([u8; 15], u8)> {
+        // AVX2 gather raises `#UD` if destination, index, and mask are not pairwise distinct.
         if destination >= 16
             || base >= 16
             || indices >= 16

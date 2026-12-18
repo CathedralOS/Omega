@@ -1,3 +1,6 @@
+// Encodes x86-64 atomic loads, stores, swaps, compare-exchanges (8..128-bit),
+// and fetch-modify operations, and reports their register and flag footprints.
+
 pub(crate) use target_x86_64::form_effects::atomic::{effects, writes_rflags};
 
 use super::super::emit::{append_boolean, modrm, rex, rr64};
@@ -72,6 +75,9 @@ fn validate_registers(form: AtomicForm, regs: &[u8]) -> Result<(), Error> {
             return Err(Error::EncodedFormMismatch);
         }
     }
+    // Hardware `cmpxchg` implicitly compares against and writes the observed
+    // value into `rax` (code 0); bitwise fetch loops also reserve `rax` as
+    // their CAS accumulator, so explicit operands cannot alias it.
     if matches!(
         form.operation,
         Op::CompareExchange | Op::CompareExchangeOnce
@@ -101,6 +107,9 @@ fn append_atomic_load(bytes: &mut Vec<u8>, bits: u16, dst: u8, base: u8) {
 pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     validate_registers(form, regs)?;
     if form.width == AtomicWidth::Bits128 {
+        // `lock cmpxchg16b` hardwires expected `(lo, hi)` to `(rax, rdx)` = `(0, 2)`
+        // and replacement `(lo, hi)` to `(rbx, rcx)` = `(3, 1)`, so the base
+        // pointer `regs[0]` must not alias any of those four registers.
         if form != AtomicForm::WIDE_COMPARE_EXCHANGE
             || regs[1..5] != [0, 2, 3, 1]
             || regs[1..5].contains(&regs[0])
@@ -133,6 +142,7 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
             append_prefixes(&mut bytes, bits, false, true, bits == 64, src, base);
             bytes.push(if bits == 8 { 0x88 } else { 0x89 });
             append_mem_modrm(&mut bytes, src, base);
+            // Trailing `mfence` provides sequential-consistency ordering on x86-64 TSO.
             bytes.extend([0x0f, 0xae, 0xf0]);
         }
         Op::CompareExchange | Op::CompareExchangeOnce => {
@@ -148,6 +158,7 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
         Op::Swap => {
             let dst = regs[2];
             rr64(&mut bytes, 0x89, regs[1], dst);
+            // `xchg` with a memory operand implicitly asserts `LOCK` on x86-64.
             append_prefixes(&mut bytes, bits, false, true, bits == 64, dst, base);
             bytes.push(if bits == 8 { 0x86 } else { 0x87 });
             append_mem_modrm(&mut bytes, dst, base);

@@ -1,3 +1,5 @@
+// Builds and validates the canonical x86-64 instruction and calling-convention register constraint catalog.
+
 use crate::register_model::physical_model::{GPR64, VECTOR128};
 use crate::register_model::{X86_64_ACCESSOR_READ, X86_64_ACCESSOR_WRITE};
 use crate::register_model::{
@@ -80,6 +82,9 @@ pub fn x86_64_register_constraint_catalog(
     let rsp_units = units(&["rsp"]);
     let rip_units = units(&["rip"]);
     let control_defs = units(&["rsp", "rip"]);
+    // Exclude control registers (`rsp`/`rip`) and explicit `Def` return units
+    // from `caller_saved` so post-state validation never sees a unit both
+    // defined and clobbered on the same call row.
     let call_clobbers = |convention: &PreservationConvention, defs: &[&str]| {
         let def_write_units: Vec<&[register_model::RegisterUnitId]> = defs
             .iter()
@@ -611,6 +616,9 @@ pub fn x86_64_register_constraint_catalog(
             X86_64_MICROSOFT_RETURN,
             vec![fixed(0, Access::Use, "rax")],
         ),
+        // Linux x86-64 `syscall`: `rax` carries the syscall number in and the
+        // return value out; `r10` takes the 4th argument because hardware
+        // overwrites `rcx` (saved `rip`) and `r11` (saved `rflags`).
         RegisterInstructionConstraint {
             id: RegisterConstraintId(4),
             key: X86_64_LINUX_SYSTEM_CALL,
@@ -1110,6 +1118,9 @@ pub fn x86_64_register_constraint_catalog(
             operands,
             implicit_uses: uses,
             implicit_defs: Vec::new(),
+            // Frame-offset address lowering may touch condition flags, so
+            // spills clobber `condition_flags` while leaving `control_flags`
+            // intact for privileged interrupt and segment code.
             clobbers: if matches!(
                 key,
                 X86_64_STORE64
@@ -1429,6 +1440,8 @@ pub fn x86_64_register_constraint_catalog(
         implicit_defs: Vec::new(),
         clobbers: units(&["rax", "condition_flags"]),
     });
+    // `lock cmpxchg16b` pins the expected 128-bit value in `rdx:rax` and the
+    // desired value in `rcx:rbx`, clobbering `rax`, `rdx`, and condition flags.
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),
         key: crate::X86_64_ATOMIC_COMPARE_EXCHANGE_WIDE,
@@ -1552,6 +1565,9 @@ pub fn prepare_x86_64_register_constraint_catalog(
     Ok(canonical_x86_64_register_constraint_catalog().clone())
 }
 
+// Build and validate the canonical x86-64 catalog once per process so
+// `prepare_x86_64_register_constraint_catalog` and `*_for` reuse it without
+// re-validating hundreds of rows on every compile.
 pub(crate) fn canonical_x86_64_register_constraint_catalog()
 -> &'static PreparedRegisterConstraintCatalog {
     static CANONICAL: std::sync::OnceLock<PreparedRegisterConstraintCatalog> =

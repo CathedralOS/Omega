@@ -1,9 +1,18 @@
-/*
-We build and validate the AArch64 machine-effect catalog
-(`aarch64_machine_effect_catalog` and `validate_aarch64_machine_effect_catalog`),
-mapping every AArch64 register-constraint key and normalized foreign call to its
-exact encoded register, flag, memory, stack, control-flow, and trap effects.
-*/
+// We build and validate the AArch64 `MachineEffectCatalog`
+// (`aarch64_machine_effect_catalog` and `validate_aarch64_machine_effect_catalog`),
+// pairing every `MachineSemanticKind` admitted by `aarch64_selected_constraint_keys`
+// with its exact memory, trap, barrier, byte-size, and `MachineEncodedEffects`
+// declaration. Parameterized families (atomics, trapping integers, IEEE/policy
+// floats, hosted syscalls, system registers, and scalar/foreign calls) delegate to
+// `crate::form_effects` and `scalar_call`, while the remaining ALU, memory, branch,
+// and NEON packed forms are classified directly here using cached `RegisterUnitId`
+// slices in `OnceLock<MachineEffectUnits>`.
+
+// We declare static effect and size contracts only; instruction encoding lives in
+// `isa-aarch64` and register allocation consumes this catalog read-only. Validation
+// enforces exact agreement with the canonical catalog for the target.
+
+// Tests live in sibling `tests.rs` and `scalar_call/tests.rs`.
 
 use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
@@ -197,6 +206,8 @@ fn declaration(
     target: NativeTarget,
     keys: &SelectedConstraintKeys,
 ) -> Result<MachineEffectDeclaration, Aarch64MachineEffectCatalogValidationError> {
+    // Apple Silicon guarantees FEAT_DotProd (variant 0); other AArch64 targets
+    // use variant 1 (widening multiply-add fallback with extra vector clobbers).
     let has_dotprod = target == NativeTarget::macos_arm64();
     Ok(MachineEffectDeclaration {
         semantic,
@@ -706,6 +717,7 @@ fn declaration(
     })
 }
 
+// Cached views and unit slices for registers referenced across `encoded_effects`.
 struct MachineEffectUnits {
     sp_view: register_model::RegisterViewId,
     x30_view: register_model::RegisterViewId,

@@ -1,14 +1,7 @@
-/*
-We implement the host C numeric, parsing, and CoreGraphics affine-transform
-leaves consumed by Terminal execution (`host_affine_transform`,
-`host_integer_absolute`, `host_integer_division`, `parse_host_long`).
+// Host C numeric, parsing, and macOS CoreGraphics affine-transform leaves
+// invoked by Terminal execution after checking C undefined-behavior boundaries.
 
-Each leaf checks C's undefined-behavior domain boundaries (`i32::MIN` on `abs`,
-zero divisor or `i64::MIN / -1` on `lldiv`, non-NUL-terminated input or out-of-range
-radix on `strtol`) before invoking the host ABI, and returns plain value
-results or byte offsets without exposing guest pointers or storage authority.
-*/
-
+// @Volatile: field order and types must match macOS CoreGraphics `CGAffineTransform`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HostAffineTransform {
@@ -55,6 +48,7 @@ unsafe extern "C" {
 }
 
 pub fn host_integer_absolute(value: i32) -> Option<i32> {
+    // C's `abs(INT_MIN)` is undefined behavior because `+2^31` overflows `i32`.
     if value == i32::MIN {
         return None;
     }
@@ -66,6 +60,7 @@ pub fn host_integer_absolute(value: i32) -> Option<i32> {
     None
 }
 
+// @Volatile: field order and types must match C's `lldiv_t`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostIntegerDivision {
@@ -80,6 +75,7 @@ unsafe extern "C" {
 }
 
 pub fn host_integer_division(numerator: i64, denominator: i64) -> Option<HostIntegerDivision> {
+    // Reject division by zero and `INT64_MIN / -1` before calling C `lldiv`.
     if denominator == 0 || (numerator == i64::MIN && denominator == -1) {
         return None;
     }
@@ -101,6 +97,7 @@ unsafe extern "C" {
 }
 
 pub fn parse_host_long(bytes: &[u8], base: i32) -> Option<(i64, usize)> {
+    // `strtol` requires a NUL-terminated buffer and radix 0 or 2..=36.
     if bytes.last() != Some(&0) || !(base == 0 || (2..=36).contains(&base)) {
         return None;
     }

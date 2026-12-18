@@ -1,11 +1,4 @@
-/*
-We define compiler-owned symbolic target-semantic observation applications and
-their closed numeric guarantees (`TargetSemantics`, `TargetEntryStackGuarantee`,
-`TargetAddressModel`). Symbolic applications record the projection, subject,
-version, and selected profile without inspecting runtime state, and target
-closure binds those symbolic applications to exact target-contract bounds such
-as the UEFI x86-64 128 KiB entry-stack guarantee.
-*/
+// Compiler-owned symbolic target-semantic observations (`TargetSemantics`) and closed numeric guarantees for address models and entry stacks.
 
 use crate::TargetProfile;
 
@@ -13,6 +6,7 @@ const GUARANTEED_ENTRY_STACK_PROJECTION: &str = "TargetSemantics::guaranteed_ent
 const UEFI_X86_64_SUBJECT: &str = "UefiX86_64";
 const PROJECTION_SEMANTICS_VERSION: u32 = 1;
 
+// Sealed so only compiler-verified target contracts can implement `TargetEntryStackSubject`.
 mod sealed {
     pub trait EntryStackSubject {}
 }
@@ -78,9 +72,9 @@ impl SymbolicTargetObservationApplication {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetEntryStackGuarantee {
     application: SymbolicTargetObservationApplication,
-    guaranteed_available_bytes: u64,
-    required_alignment: u64,
-    admission_reserve_bytes: u64,
+    guaranteed_available_bytes: u64, // Total stack guaranteed by the target environment on entry.
+    required_alignment: u64, // Power-of-two stack alignment guaranteed at entry; caller demands must divide this.
+    admission_reserve_bytes: u64, // Headroom subtracted from `guaranteed_available_bytes` in `admits_demand` for firmware/adapter frames.
     compatibility_commitment: [u8; 32],
 }
 

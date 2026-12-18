@@ -1,15 +1,9 @@
-//! Deterministic CFG structuring for WebAssembly (`Stackifier` + `$dispatch` fallback).
-//!
-//! Converts an arbitrary `AbstractFunction` basic-block CFG into a strictly nested
-//! WebAssembly structured control tree (`block` / `loop` / `if` / `br` / `br_if` /
-//! `br_table`), assigning Wasm locals for `BlockParameter`s with parallel assignment
-//! through the operand stack. Irreducible SCCs fall back cleanly to a `$dispatch` state variable +
-//! `loop { block ... br_table }` dispatcher without code duplication.
+// Implements deterministic Stackifier and `$dispatch` fallback CFG structuring plus Wasm control-flow emission.
 
 use crate::wasm::codec::{BlockType, Instruction, ValType};
 use crate::wasm::id_table::FlatIdMap;
 
-const NO_INDEX: u32 = u32::MAX;
+const NO_INDEX: u32 = u32::MAX; // Sentinel for unset RPO positions, labels, and SCC entries.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CfgBlockId(pub usize);
@@ -44,7 +38,7 @@ pub enum CfgTerminator<Op> {
 #[derive(Debug, Clone)]
 pub struct CfgBlock<Op> {
     pub id: CfgBlockId,
-    pub param_locals: Vec<(u32, ValType)>,
+    pub param_locals: Vec<(u32, ValType)>, // Target locals populated by incoming edge parallel copies; length must match every incoming `CfgEdge::arg_locals`.
     pub ops: Vec<Op>,
     pub terminator: CfgTerminator<Op>,
 }
@@ -105,6 +99,7 @@ pub enum StructuringStrategy {
 pub struct StructuredFunctionCfg<Op> {
     pub strategy: StructuringStrategy,
     pub root: StructuredNode<Op>,
+    // Empty when `strategy == Stackifier`; populated only for `IrreducibleDispatch`.
     /// Mapping from `CfgBlockId` -> dispatch state index when `IrreducibleDispatch` is used.
     pub(crate) block_state_ids: FlatIdMap<CfgBlockId, u32>,
     /// Param locals per block id for copy resolution inside `DispatchLoop`.
@@ -1085,6 +1080,7 @@ fn emit_node<Op>(
         } => {
             emit_ops(cond_ops, out);
             out.push(Instruction::If(BlockType::Empty));
+            // Push a dummy label so `br_depth` accounts for the enclosing `if` frame's +1 depth.
             label_stack.push(CfgLabelId(usize::MAX - 1));
             emit_parallel_edge_copies(then_dst, then_src, out);
             out.push(Instruction::Br(br_depth(label_stack, *then_target)));

@@ -1,3 +1,5 @@
+// Unit tests for `generated_entry` decoding of `bswap`, control-state reads, high-byte rejection, immediate widths, and call custody.
+
 use super::*;
 
 #[test]

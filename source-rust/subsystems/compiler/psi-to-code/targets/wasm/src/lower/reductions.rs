@@ -1,5 +1,4 @@
-//! Lower independent integer reductions without materializing every partial
-//! sum in a Wasm local. Match only consecutive, single-use definitions.
+// Post-lowering pass that rewrites straight-line single-use `i64` reduction chains into balanced trees, doubled mirrored square columns, or packed `v128` SIMD loads on private memory.
 use self::Instruction::*;
 use crate::wasm::codec::{DefinedFunction, FuncType, Instruction, MemArg, ValType};
 use crate::wasm::simd::{
@@ -81,8 +80,8 @@ fn has_reduction_window(code: &[Instruction]) -> bool {
 
 struct Region<'a> {
     code: &'a [Instruction],
-    reads: &'a [u8],
-    private_memory: bool,
+    reads: &'a [u8], // Saturated `LocalGet` count per local; `== 1` guarantees single-use.
+    private_memory: bool, // False for shared memory; forbids widening scalar loads to `v128.load`.
 }
 
 impl Region<'_> {

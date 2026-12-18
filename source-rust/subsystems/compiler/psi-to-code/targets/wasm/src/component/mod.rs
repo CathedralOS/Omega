@@ -1,9 +1,23 @@
-//! Wasm Component Model (`.wasm` + `.wit`) builder for `wasm32_wasi_p2`.
-//!
-//! Wraps an emitted core Wasm module in a zero-external-dependency Component Model
-//! binary (`\0asm\x0d\x00\x01\x00`), binding ONLY the WASI 0.2.0 interfaces
-//! referenced by admitted `AdmittedNativeProviders` imports and lifting exported
-//! entry (`wasi:cli/run@0.2.0`) or Canonical ABI WIT world exports.
+// We wrap a validated core `.wasm` module into a zero-external-dependency WebAssembly Component
+// Model binary (`\0asm\x0d\x00\x01\x00`) and its companion `.wit` world document for
+// `wasm32_wasi_p2`. Because `canon lower` for memory-using WASI imports (and our internal
+// `__omega_cabi_mem` helpers) requires the main module's exported `memory` and `cabi_realloc`
+// — which only exist AFTER instantiating `main` — we break the circularity with a two-module
+// shim pattern:
+//   1. Instantiate a tiny shim core module exporting `$imports` (a `funcref` table) and
+//      trampoline wrappers `f0..fk` that `call_indirect` into it.
+//   2. Instantiate `main`, passing direct `canon lower` / `resource.drop` for scalar imports
+//      and the shim trampolines for memory/realloc imports.
+//   3. Alias `main`'s `memory` and `cabi_realloc`, perform the deferred `canon lower`s and
+//      instantiate the internal `__omega_cabi_mem` helper, then instantiate a fixup module whose
+//      active element segment patches `$imports[0..k]` with the real core functions.
+//   4. Lift `wasi:cli/run@0.2.0` (for applications) and any WIT exports, and attach the rendered
+//      WIT text as a `wit-world` custom section.
+
+// Scope boundary: zero ambient imports. We emit ONLY the WASI 0.2.0 interfaces (and their
+// transitive WIT type dependencies) actually referenced by the core module's admitted imports,
+// and we keep `__omega_cabi_mem` strictly component-internal so it never leaks into the
+// ComponentImport section.
 
 pub mod cabi_realloc;
 pub mod model;
@@ -32,8 +46,8 @@ pub const OMEGA_CABI_MEM_MODULE: &str = "__omega_cabi_mem";
 
 #[derive(Debug, Clone)]
 pub struct EmittedComponentOutput {
-    pub component_bytes: Vec<u8>,
-    pub wit_text: String,
+    pub component_bytes: Vec<u8>, // Validated Component Model binary (`\0asm\x0d\x00\x01\x00`).
+    pub wit_text: String, // Deterministic companion `.wit` world text, also embedded in the `wit-world` custom section.
 }
 
 pub fn emit_component_and_wit(
@@ -344,6 +358,8 @@ pub fn emit_component_and_wit(
                 ret.collect_records(&mut records);
             }
         }
+        // Emit WIT records in topological dependency order; exporting each record type assigns
+        // it a component-level type index that downstream records and function signatures reference.
         let mut emitted_records = FlatSet::<String>::new();
         while emitted_records.len() < records.len() {
             let mut progressed = false;

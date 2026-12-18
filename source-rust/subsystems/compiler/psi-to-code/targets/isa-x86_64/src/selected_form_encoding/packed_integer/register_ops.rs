@@ -1,3 +1,6 @@
+// Encodes 128-bit register-to-register XMM arithmetic, bitwise, comparison,
+// reduction, lane-shift, FMA, and baseline SSE selected forms.
+
 use super::super::request_validation::byte_loop_registers as loop_regs;
 use super::{
     Error, Family, Fast, FloatLanes, Insn, Kind, MINMAX_LEN, MachineAlternativeKey, MemEff,
@@ -726,6 +729,10 @@ pub(super) fn spec(
             let scratch = (0..4)
                 .find(|&candidate| candidate != l && candidate != r && candidate != d)
                 .expect("four candidates minus at most three operands");
+            // `vpmulhrsw` matches saturating Q15 (`sqrdmulh`) on every pair except
+            // `(-32768, -32768)`, which wraps to `0x8000` and is the only input
+            // pair that can produce `0x8000`. XORing with the `== 0x8000` mask
+            // flips it to `0x7FFF` (+32767).
             let mut spec = pure_spec(
                 vec![
                     Insn::Vpmulhrsw {
@@ -2927,6 +2934,8 @@ fn pair_to_xmm01_len(l: u8, r: u8) -> usize {
     }
 }
 
+// Moves `(l, r)` into fixed scratch inputs `(xmm0, xmm1)` in the fewest moves
+// without clobbering either input; uses `xmm2` as a swap temp only for `(1, 0)`.
 fn push_pair_to_xmm01(insns: &mut Vec<Insn>, l: u8, r: u8) {
     if l == 1 && r == 0 {
         insns.push(Insn::VmovapsReg {

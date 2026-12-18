@@ -1,6 +1,8 @@
+// Shared low-level x86-64 instruction-byte emitters and label-stream assembler for `selected_form_encoding`.
+
 use super::X86_64SelectedFormEncodingError as Error;
 
-pub const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3;
+pub const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3; // Offset of `disp32` inside 7-byte `lea reg, [rip + disp32]`.
 
 pub(crate) const fn rex(w: bool, r: u8, x: u8, b: u8) -> u8 {
     0x40 | (if w { 8 } else { 0 }) | ((r >> 3) << 2) | ((x >> 3) << 1) | (b >> 3)
@@ -38,6 +40,7 @@ pub(crate) fn rr64(bytes: &mut Vec<u8>, opcode: u8, reg: u8, rm: u8) {
     bytes.extend([rex64(reg, 0, rm), opcode, modrm(3, reg, rm)]);
 }
 
+// 32-bit `xor r32, r32` zero-extends into the full 64-bit GPR without needing REX.W.
 pub(crate) fn append_self_clear(bytes: &mut Vec<u8>, reg: u8) {
     let rex_byte = rex(false, reg, 0, reg);
     if rex_byte != 0x40 {
@@ -92,6 +95,9 @@ pub(crate) fn append_indexed_byte_load(
     append_indexed_displacement(bytes, value, base, index, offset);
 }
 
+// Emits `setcc r8; movzx r32, r8` to materialize a 0/1 boolean across the full 64-bit GPR.
+// Registers 4..7 need an explicit REX (`0x40`) so the byte operand selects `spl`/`bpl`/`sil`/`dil`
+// instead of the legacy high-byte registers `ah`/`ch`/`dh`/`bh`.
 pub(crate) fn append_boolean(bytes: &mut Vec<u8>, dst: u8, condition: u8) {
     if dst >= 4 {
         bytes.push(0x40 | (dst >> 3));
@@ -144,6 +150,7 @@ pub(crate) fn assemble_labeled_stream<L: Copy + Eq, I: Copy>(
     Ok(bytes)
 }
 
+// Encodes `lea reg, [rip + 0]` with an unresolved 4-byte `disp32` at `X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET`.
 pub(crate) const fn byte_literal_address_bytes(reg: u8) -> [u8; 7] {
     [
         0x48 | ((reg >> 3) << 2),

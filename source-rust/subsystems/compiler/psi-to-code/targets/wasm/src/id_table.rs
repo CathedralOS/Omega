@@ -1,11 +1,8 @@
-//! Flat sorted table keyed by Omega semantic IDs (`Vec<(K, V)>`).
-//!
-//! Avoids heap-node `BTreeMap`/`HashMap` overhead on small/dense IDs while preserving
-//! deterministic `Ord`-sorted lookup and bounded memory even for sparse test IDs.
+// Implements flat sorted-vector maps and sets (`FlatIdMap`, `FlatMap`, `FlatSet`) keyed by Omega semantic IDs and owned `Ord` keys.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FlatIdMap<K, V> {
-    entries: Vec<(K, V)>,
+    entries: Vec<(K, V)>, // Strictly ascending by `K`; no duplicate keys.
 }
 
 impl<K, V> Default for FlatIdMap<K, V> {
@@ -21,6 +18,8 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
         Self::default()
     }
 
+    // Most compiler ID tables are populated in ascending ID order; checking the tail first
+    // turns sequential inserts into O(1) pushes without a binary search or element shift.
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
         if let Some((last_key, last_value)) = self.entries.last_mut() {
             match key.cmp(last_key) {
@@ -129,7 +128,7 @@ impl<K: Copy + Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
 /// General flat sorted-vector map for owned keys (`String`, composite tuples).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlatMap<K, V> {
-    entries: Vec<(K, V)>,
+    entries: Vec<(K, V)>, // Strictly ascending by `K`; no duplicate keys.
 }
 
 impl<K, V> Default for FlatMap<K, V> {
@@ -265,7 +264,7 @@ impl<'a, K, V> IntoIterator for &'a FlatMap<K, V> {
 /// Flat sorted-vector set for owned ordered keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlatSet<K> {
-    items: Vec<K>,
+    items: Vec<K>, // Strictly ascending; no duplicates.
 }
 
 impl<K> Default for FlatSet<K> {

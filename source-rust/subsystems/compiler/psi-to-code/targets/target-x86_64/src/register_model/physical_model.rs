@@ -1,3 +1,5 @@
+// Defines the canonical x86-64 physical register units, sub-register views, calling conventions, and ABI reservations.
+
 use calling_conventions::MachineRegister;
 use register_model::{
     PhysicalModelBuilder, PhysicalRegisterModel, PhysicalRegisterModelIdentity,
@@ -160,6 +162,8 @@ impl X86VectorBank {
         let (class, base, indices) = match self {
             Self::Xmm => (VECTOR128, VIEW_XMM0_BASE, 0..16),
             Self::Ymm => (VECTOR256, VIEW_YMM0_BASE, 0..16),
+            // `zmm16..zmm31` are appended immediately after `ymm0..ymm15`, so
+            // subtracting `VIEW_YMM0_BASE` yields their architectural encoding 16..32.
             Self::Zmm => (VECTOR512, VIEW_YMM0_BASE, 16..32),
         };
         let index = u8::try_from(id.0.checked_sub(base)?).ok()?;
@@ -304,6 +308,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::ExactView,
             allocatable,
         );
+        // Writing a 32-bit GPR zero-extends into bits 32..63 of the parent 64-bit
+        // register, whereas 16-bit and 8-bit writes preserve the unwritten upper bytes.
         builder.view(
             dword.into(),
             GPR32,
@@ -331,6 +337,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
             RegisterWriteSemantics::PreservesUnwritten,
             allocatable,
         );
+        // High-8-bit views (`ah`/`bh`/`ch`/`dh`) cannot be encoded with a REX
+        // prefix, so we keep them non-allocatable.
         if let Some(high) = high {
             builder.view(
                 high.into(),
@@ -370,6 +378,8 @@ fn build_x86_64_physical_register_model() -> PhysicalRegisterModel {
         vector_units[index] = low;
         vector_high_units[index] = high;
     }
+    // Split `rflags` into condition and control units so ALU/spill flag clobbers
+    // do not interfere with live privileged control flags (IF, DF, etc.).
     let condition_flags = builder.unit("rflags.condition".into(), 6, RegisterUnitKind::Flags);
     let control_flags = builder.unit("rflags.control".into(), 58, RegisterUnitKind::Flags);
     for (name, units, bits) in [

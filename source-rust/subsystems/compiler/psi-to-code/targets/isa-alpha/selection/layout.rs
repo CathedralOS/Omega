@@ -1,4 +1,5 @@
-//! Calling-convention placement and structural metadata/layout helpers for Alpha selection.
+// Calling-convention placement decoders and structural field/view/array layout
+// helpers for Alpha instruction selection.
 
 use calling_conventions::{
     ConventionalSumLayout, IndirectPointerLocation, MachineRegister, ValueLocation, ValuePlacement,
@@ -339,11 +340,11 @@ pub(super) fn collect_sum_fields(
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ResolvedField {
-    pub(super) offset: u32,
-    pub(super) byte_size: u32,
-    pub(super) scalar_type: Option<ClosedScalarType>,
-    pub(super) structural_type: Option<StructuralTypeId>,
-    pub(super) byte_carrier: Option<ByteSequenceCarrier>,
+    pub(super) offset: u32, // Byte offset from the enclosing record or sum base.
+    pub(super) byte_size: u32, // Storage width in bytes; 1/2/4/8 when `scalar_type` is `Some`.
+    pub(super) scalar_type: Option<ClosedScalarType>, // Set only for plain unfragmented scalars with direct load/store.
+    pub(super) structural_type: Option<StructuralTypeId>, // Set for nested records, sums, arrays, or views.
+    pub(super) byte_carrier: Option<ByteSequenceCarrier>, // Set for inline bounded or borrowed byte-sequence fields.
 }
 
 pub(super) fn resolve_record_field(

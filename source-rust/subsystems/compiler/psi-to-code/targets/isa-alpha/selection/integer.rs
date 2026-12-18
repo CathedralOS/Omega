@@ -1,3 +1,6 @@
+// Lowers integer comparisons, exact/wrapping/saturating/trapping arithmetic,
+// bitwise ops, shifts, and bit-counting onto Alpha's signed-only 64-bit ALU.
+
 use legalized_operations::{
     LegalizedExactIntegerOperator as Operator, LegalizedSaturatingOperator as SaturatingOperator,
     LegalizedScalarComparison as Comparison,
@@ -151,6 +154,8 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let bits = width(integer)?;
         let signed = integer.sign() == IntegerSign::Signed;
+        // Alpha has no bitwise instructions; in two's complement `~x == -1 - x`
+        // for signed/64-bit values and `(2^bits - 1) - x` for narrow unsigned.
         let mask = if signed || bits == 64 {
             u64::MAX
         } else {
@@ -1138,6 +1143,9 @@ impl Selector<'_> {
                 Instruction::Div(SCRATCH, TEMP2),
                 Instruction::Sub(RIGHT_SCRATCH, TEMP1),
                 Instruction::Jump(nonneg),
+                // Alpha's `Div` truncates toward zero, so for negative inputs
+                // we invert via `-1 - x`, divide by 2, and invert back to get
+                // arithmetic shift-right (floor toward -infinity).
                 Instruction::Label(neg_loop),
                 Instruction::Imm(AUXILIARY, u64::MAX),
                 Instruction::Sub(AUXILIARY, SCRATCH),

@@ -1,4 +1,8 @@
 //! Read final instruction bytes and check the selected operand contract.
+
+// Decodes emitted A64 instruction sequences for syscalls, table calls, FPCR save/restore,
+// and hosted exit/write forms to verify that the raw bytes match the declared contracts.
+
 use ::register_model::{RegisterOperandAccess, RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineAlternativeKey, MachineEncodedEffects, SelectedInstructionKind,
@@ -31,6 +35,8 @@ fn decode_address_iter<I: Iterator<Item = u32>>(
         }
         let immediate = u64::from((word >> 10) & 4095);
         if word & (1 << 22) != 0 {
+            // Canonical page-stepping requires every non-final shifted step to be
+            // the full 4095-page maximum so two smaller steps cannot alias the same offset.
             if immediate == 0 || previous_pages.is_some_and(|pages| pages != 4095) {
                 return None;
             }
@@ -141,6 +147,8 @@ pub fn floating_control_slots(save: &[u8], restore: &[u8]) -> Option<(u32, u32)>
     let (mrs, save_access) = save.split_first_chunk::<4>()?;
     let (restore_access, restore_tail) = restore.split_last_chunk::<16>()?;
     let (tail_words, _) = restore_tail.as_chunks::<4>();
+    // Verify the exact MRS/EOR/CBZ/MSR guard sequence: restore only writes FPCR
+    // when the saved value differs from the current hardware FPCR.
     if u32::from_le_bytes(*mrs) != 0xd53b_4409
         || u32::from_le_bytes(tail_words[0]) != 0xd53b_4410
         || u32::from_le_bytes(tail_words[1]) != 0xca09_0210
@@ -270,6 +278,7 @@ pub fn decode_hosted_write_byte_register(target: NativeTarget, bytes: &[u8]) -> 
     };
     let prefix = words.strip_suffix(tail)?;
     let (register, displacement) = match prefix {
+        // Short form (displacement <= 4095): store directly at [sp, #disp] and compute x1 = sp + #disp.
         [store, 0xd280_0020, address, 0xd280_0022] if store & 0xffc0_03e0 == 0x3900_03e0 => {
             let displacement = (store >> 10) & 4095;
             if *address != 0x9100_03e1 | (displacement << 10) {
@@ -277,6 +286,7 @@ pub fn decode_hosted_write_byte_register(target: NativeTarget, bytes: &[u8]) -> 
             }
             (store & 31, displacement)
         }
+        // Long form (displacement > 4095): stage the byte in w2, build x1 via canonical ADD steps, then store at [x1].
         [copy, steps @ .., 0x3900_0022, 0xd280_0020, 0xd280_0022]
             if copy & 0xffe0_ffff == 0x2a00_03e2 =>
         {

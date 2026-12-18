@@ -1,3 +1,5 @@
+// Encodes register-resident AArch64 NEON vector ops, indexed/pair vector
+// loads/stores, F16/F32 conversions, reductions, and structure transfers.
 use super::{
     Encoded, Error, Fam, Fast, Kind, MachineAlternativeKey, MemEff, RegisterViewId,
     ScratchRegisters, Trap, ValidatedPhysicalRegisterModel, append_fast_shuffle,
@@ -28,6 +30,10 @@ fn fpcr_units(physical: &ValidatedPhysicalRegisterModel) -> Result<Vec<RegisterU
         .clone())
 }
 
+// NEON accumulate instructions (`fmla`, `mla`, `mls`, `umlal`, `smlal`,
+// `udot`, `sdot`) overwrite their accumulator `vd`. When `d` aliases `a` or
+// `b`, stage `c` in a free `v28..v31` scratch so neither input is clobbered
+// before the accumulate executes.
 fn emit_ternary_acc(acc_op: u32, a: u8, b: u8, c: u8, d: u8) -> enc::WordBuf<3> {
     let mut words = enc::WordBuf::<3>::new();
     if d == c {
@@ -47,6 +53,9 @@ fn emit_ternary_acc(acc_op: u32, a: u8, b: u8, c: u8, d: u8) -> enc::WordBuf<3> 
     words
 }
 
+// Resolves an arbitrary vector register permutation into `dst` (for AArch64
+// `tbl`, `st3`, and `st4`, which require consecutive register tuples), breaking
+// move cycles with a free register in `scratch_lo..=31`.
 fn emit_parallel_vec_moves<const N: usize>(
     words: &mut enc::WordBuf<N>,
     cur: &mut [u8],
@@ -1622,6 +1631,8 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
+            // Pick `tmp` in `v16..v23` indexed by `l & 7` so back-to-back
+            // carryless multiply steps on distinct lanes avoid WAR stalls.
             let tmp = 16 + (l & 7);
             let words = [
                 neon_rrr(0x0ee0_e000, tmp, l, r), // pmull.1q  v_tmp, vl, vr
@@ -1647,6 +1658,8 @@ pub(super) fn encode(
             let r = resolve_vec(physical, rhs_id)?;
             let x = resolve_vec(physical, xor_id)?;
             let d = resolve_vec(physical, dst_id)?;
+            // Pick `tmp` in `v16..v23` indexed by `l & 7` so back-to-back
+            // carryless multiply steps on distinct lanes avoid WAR stalls.
             let tmp = 16 + (l & 7);
             let eor3 = 0xce00_0000
                 | (u32::from(tmp & 31) << 16)
@@ -2272,6 +2285,9 @@ pub(super) fn encode(
                 outs_buf[i] = r;
             }
             let outs = &outs_buf[..count];
+            // AArch64 `ld3`/`ld4` require consecutive vector register numbers;
+            // emit directly when the allocator gave consecutive outputs, else
+            // load into `v28..` and copy out.
             let consecutive = outs
                 .iter()
                 .enumerate()

@@ -1,4 +1,5 @@
-//! The operand model determines how an admitted program is lowered.
+// Classifies each `NativeTarget` architecture as either register-based or stack-based (`MachineModel`) for lowering.
+
 use crate::{Architecture, NativeTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,5 +1,6 @@
-//! Select integer rotates after local allocation, when wrapping policy
-//! helpers have concrete bodies. Keep any checked subtraction and its trap.
+// Support pass in `wasm::lower` that rewrites complementary shift-and-OR
+// sequences into native `i32`/`i64` rotate instructions after local allocation,
+// preserving any checked subtraction and its trap.
 use self::Instruction::*;
 use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValType};
 
@@ -12,7 +13,7 @@ enum Kind {
 
 #[derive(Clone, Copy)]
 struct Operation {
-    width: u32,
+    width: u32, // Operand bit width: 32 or 64.
     kind: Kind,
 }
 
@@ -68,8 +69,8 @@ fn helper(function: &DefinedFunction, signature: &FuncType) -> Option<Operation>
 }
 
 struct Operations {
-    imported: u32,
-    helpers: Vec<Option<Operation>>,
+    imported: u32, // Count of imported functions; subtracted from `Call(index)` to index `helpers`.
+    helpers: Vec<Option<Operation>>, // Indexed by defined-function ordinal.
 }
 
 impl Operations {
@@ -83,12 +84,12 @@ impl Operations {
     }
 }
 
-// Compare a local together with the instruction that last defined it.
-// A missing definition denotes the value at entry to this straight-line span.
+// We identify a value by its local plus the instruction that last defined it,
+// so copies and later overwrites stay distinct without full SSA.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Value {
     local: u32,
-    definition: usize,
+    definition: usize, // 1-based index past the defining `LocalSet`/`LocalTee`; 0 means live-in to the span.
 }
 
 fn value(body: &[Instruction], local: u32) -> Value {
@@ -137,7 +138,7 @@ fn complementary(body: &[Instruction], width: u32, count: Value, other: Value) -
 
 #[derive(Clone, Copy)]
 struct Shift {
-    start: usize,
+    start: usize, // Offset within the straight-line region of the 4-instruction shift sequence.
     source: Value,
     count: Value,
     kind: Kind,

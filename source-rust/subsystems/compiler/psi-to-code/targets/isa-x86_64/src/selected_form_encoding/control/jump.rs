@@ -1,3 +1,5 @@
+// Encodes and validates the x86-64 unconditional near jump (`jmp rel32`, `0xe9`).
+
 use super::super::{
     MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedControlEffect,
     MachineEncodedEffects, MachineEncodedMemoryEffect, MachineEncodedStackEffect,
@@ -45,6 +47,7 @@ fn encode_jump_bytes(
     {
         return Err(Error::AlternativeMismatch);
     }
+    // `jmp rel32` updates only `rip` and leaves `rflags` untouched.
     let d = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
     let [b0, b1, b2, b3] = d.to_le_bytes();
     Ok([0xe9, b0, b1, b2, b3])

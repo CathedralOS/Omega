@@ -1,4 +1,4 @@
-//! Operation lowering from `AbstractOperation` to Wasm instructions.
+// Lowers non-terminator `AbstractOperation`s (constants, integer/float/SIMD ops, structural reads/writes, views, calls, and activation claims) into Wasm instructions.
 
 use abstract_operations::{
     AbstractCallTarget, AbstractOperation, AbstractStructuralCallResult, IntegerArithmeticOperator,
@@ -1222,6 +1222,8 @@ pub(super) fn lower_operation(
             let a = ctx.get_value_local(*addend, vt);
             let dst = ctx.bind_value(*result, vt);
             ctx.value_scalars.insert(*result, sc);
+            // `AbstractOperation::NearestIeeeFloatFusedMultiplyAdd` lowers as unfused `mul` + `add`
+            // on Wasm because core Wasm has no scalar FMA instruction.
             out.push(Instruction::LocalGet(l));
             out.push(Instruction::LocalGet(r));
             if *format == IeeeFloatFormat::Binary32 {

@@ -1,3 +1,5 @@
+// Encodes and validates the inline x86-64 byte-sequence equality loop.
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,7 @@ fn encode_bytes(regs: [u8; 8]) -> Result<Vec<u8>, Error> {
         (None, Op::Zero(lbyte)),
         (None, Op::Zero(rbyte)),
         (None, Op::Zero(res)),
+        // Check lengths before touching memory so mismatched or zero-length slices never load a byte.
         (None, Op::Cmp64(rc, lc)),
         (None, Op::Jcc(CC_NE, Label::Done)),
         (None, Op::Test64(lc)),
@@ -61,6 +64,7 @@ fn request(
         operands,
         4,
     )?;
+    // Reject rsp (code 4) as the cursor because SIB index 4 encodes "no index".
     if displacement != 0 || regs[4] == 4 {
         return Err(Error::EncodedFormMismatch);
     }

@@ -1,9 +1,5 @@
-/*
-We verify that the machine-effect catalog declares the exact condition-code
-custody, control-flow barrier class, and encoded branch/jump shape for every
-selected conditional and unconditional branch rule across all supported targets,
-and rejects per-fact corruptions.
-*/
+// Tests verifying condition-code custody, control-flow barriers, and encoded branch/jump
+// shapes for every selected conditional and unconditional branch rule across targets.
 
 use super::{
     Architecture, EffectRejection, RegisterConstraintKey, abi_case_context, assert_faulting_trap,

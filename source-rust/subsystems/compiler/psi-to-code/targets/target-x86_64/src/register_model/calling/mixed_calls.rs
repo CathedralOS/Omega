@@ -1,3 +1,5 @@
+// Generates mixed GPR+XMM unit-call constraint rows (`800..856` System V, `900..926` Microsoft) and normalized foreign-call base templates.
+
 use super::{x86_64_microsoft_register_unit_call_keys, x86_64_system_v_register_unit_call_keys};
 use register_model::call_constraint_keys;
 use register_model::{
@@ -62,6 +64,8 @@ pub(super) fn append_constraints(
         };
         xmm_views.push(view);
     }
+    // System V allocates GPRs (`rdi..r9`, 0..=6) and XMMs (`xmm0..xmm7`, 1..=8) from
+    // independent banks, yielding `7 * 8 = 56` mixed unit-call rows (`800..856`).
     let mut selected_views = Vec::with_capacity(14);
     let mut keys = x86_64_system_v_mixed_unit_call_keys().into_iter();
     for general_count in 0..=6 {
@@ -80,6 +84,8 @@ pub(super) fn append_constraints(
     else {
         return;
     };
+    // Microsoft x64 shares 4 positional slots between `rcx/rdx/r8/r9` and `xmm0..xmm3`,
+    // so each arity 1..=4 enumerates non-zero `float_mask` bitmasks (`1 + 3 + 7 + 15 = 26` rows).
     let ms_gpr = [sysv_gpr[3], sysv_gpr[2], sysv_gpr[4], sysv_gpr[5]];
     let mut keys = x86_64_microsoft_mixed_unit_call_keys().into_iter();
     for arity in 1..=4 {

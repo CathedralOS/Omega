@@ -1,3 +1,5 @@
+// Register constraint rows for scalar-packed memory load and store sequences on x86-64.
+
 use register_model::{
     RegisterConstraintId, RegisterConstraintKey, RegisterInstructionConstraint,
     RegisterOperandAccess, ValidatedPhysicalRegisterModel,
@@ -19,6 +21,8 @@ pub(super) fn append_constraints(
             key,
             operands: (0..3)
                 .map(|operand| {
+                    // Operand 2 (and operand 1 on loads) is written before all
+                    // inputs are consumed, so mark it early-clobber.
                     let writes = operand == 2 || (load && operand == 1);
                     let row = register_model::RegisterOperandConstraint::allocatable(
                         operand,

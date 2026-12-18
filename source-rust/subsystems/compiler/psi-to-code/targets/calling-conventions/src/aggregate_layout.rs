@@ -1,17 +1,11 @@
-/*
-We derive the canonical native storage layout for closed sums and mixed
-record-sums (`ConventionalSumLayout`). Conventional sums use a four-byte tag at byte zero; authored sums use the
-admitted geometry and tag mapping for the selected target. We delegate offset arithmetic to
-`layout_plans` while preserving each field's float or integer ABI
-classification on the resulting `PackedFieldLayout` rows.
-*/
+// We derive native storage layouts for closed, mixed, and zero-sentinel sums, delegating offset arithmetic to `layout_plans` while preserving per-field ABI shapes.
 
 use crate::ValueShape;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PackedFieldLayout {
-    pub shape: ValueShape,
-    pub byte_offset: u32,
+    pub shape: ValueShape, // Preserves float vs. integer ABI class alongside size and alignment.
+    pub byte_offset: u32,  // Byte offset from the enclosing sum's base address.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,14 +15,14 @@ pub struct ConventionalSumCaseLayout {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConventionalSumLayout {
-    pub shape: ValueShape,
-    pub tag_byte_offset: u32,
-    pub tag_shape: ValueShape,
-    pub case_tag_values: Option<Vec<u64>>,
-    pub common_fields: Vec<PackedFieldLayout>,
-    pub payload_byte_offset: u32,
-    pub cases: Vec<ConventionalSumCaseLayout>,
-    pub discriminant: layout_plans::SumDiscriminantEncoding,
+    pub shape: ValueShape,     // Whole-sum storage footprint and alignment.
+    pub tag_byte_offset: u32, // Byte offset of the discriminant (0 for conventional and sentinel sums).
+    pub tag_shape: ValueShape, // Storage shape of the discriminant; equals the payload shape for zero-sentinel sums.
+    pub case_tag_values: Option<Vec<u64>>, // Explicit physical tag per case; `None` means ordinal `0..cases.len()`.
+    pub common_fields: Vec<PackedFieldLayout>, // Shared fields laid out before the overlaid case payloads.
+    pub payload_byte_offset: u32, // Shared aligned base offset where every case payload begins.
+    pub cases: Vec<ConventionalSumCaseLayout>, // Parallel to `case_tag_values` when explicit tags are present.
+    pub discriminant: layout_plans::SumDiscriminantEncoding, // Tagged equality vs. zero-sentinel predicate.
 }
 
 impl ConventionalSumLayout {

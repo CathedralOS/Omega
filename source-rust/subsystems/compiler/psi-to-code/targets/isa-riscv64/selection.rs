@@ -1,5 +1,22 @@
-//! Select legalized scalar, F/D floating-point, and aggregate/slice operations
-//! into symbolic RV64GC instructions.
+// Selects legalized scalar, F/D floating-point, and aggregate/slice operations
+// into symbolic RV64GC instructions and dual-bank register-allocation graphs.
+//
+// For each function we run three passes over the legalized IR:
+//   1. Partition all `ValueId`s into integer (`x`) vs. float (`fpr64`) banks
+//      so register allocation colors the two register files independently.
+//   2. Reserve frame slots (`locals` + `local_layouts`) for structural
+//      parameters, block structural parameters, local places, and an optional
+//      `sret` pointer slot (`a0`), rounding 1..=8-byte owned slots up to 8
+//      bytes so word-sized `LoadLocal`/`StoreLocal` transfers stay in bounds.
+//   3. Emit the prologue (`Enter`, `sret` save, parameter unpacking) and each
+//      block's instructions/terminators, allocating parallel-copy staging
+//      slots on demand only when an edge has >1 non-identity scalar binding.
+
+// Scope boundary: `linux_riscv64` selection admits LP64D functions over
+// Boolean, 1..=64-bit integer, and f32/f64 values, a parameterless unit entry
+// with no installations, direct callees, and Linux `write`/`exit`/`exit_group`
+// syscalls; indirect calls, callbacks, and suspensions fail closed.
+
 mod calls;
 mod float;
 mod integer;
@@ -47,16 +64,16 @@ enum PlaceKind {
 #[derive(Clone, Copy, Debug)]
 struct LocalSlot {
     place: PlaceId,
-    slot_index: usize,
-    byte_size: u32,
-    alignment: u32,
-    kind: PlaceKind,
-    structural_type: Option<StructuralTypeId>,
+    slot_index: usize, // Index into `Selector::local_layouts`.
+    byte_size: u32,    // Logical value size (0 for zero-sized locals).
+    alignment: u32,    // Minimum 1; owned slots align to at least 8 in the frame.
+    kind: PlaceKind,   // Direct frame bytes vs. 8-byte pointer to caller storage.
+    structural_type: Option<StructuralTypeId>, // Needed for path projection and view-descriptor detection.
 }
 
 struct Selector<'a> {
     machine: MachineId,
-    code: Vec<Selected>,
+    code: Vec<Selected>, // Scratch buffer drained into `prologue` or each `Block::code`.
     /// Sorted by `PlaceId`.
     locals: Vec<LocalSlot>,
     /// Frame `(byte_size, alignment)` for each local slot (user places + sret + parallel staging).
@@ -64,16 +81,16 @@ struct Selector<'a> {
     /// Optional 8-byte frame slot holding the incoming `a0` indirect-return (`sret`) pointer.
     sret_slot: Option<usize>,
     /// Parallel-copy staging slots allocated on demand (word-sized or byte-sized).
-    parallel_scalar_slots: Vec<usize>,
-    parallel_structural_slots: Vec<(u32, usize)>,
+    parallel_scalar_slots: Vec<usize>, // Reused across edges; grown monotonically as needed.
+    parallel_structural_slots: Vec<(u32, usize)>, // `(byte_size, slot_index)` reused for structural edge copies.
     /// Sorted list of `ValueId`s that live in the floating-point register bank (`fpr64`).
     float_values: Vec<ValueId>,
     /// Sorted list of `(ValueId, ClosedScalarType)` for operand type queries.
     value_types: Vec<(ValueId, ClosedScalarType)>,
     resolver: Option<StructuralLayoutResolver<'a>>,
     layouts: Option<StructuralLayouts<'a>>,
-    data: &'a mut Vec<Vec<u8>>,
-    label_count: usize,
+    data: &'a mut Vec<Vec<u8>>, // Program-wide interned `.rodata` byte blobs.
+    label_count: usize,         // Monotonic counter for `Label::Local(machine, id)`.
 }
 
 pub(crate) fn select(plan: &LegalizedOperationPlan) -> Result<(Program, u64), String> {

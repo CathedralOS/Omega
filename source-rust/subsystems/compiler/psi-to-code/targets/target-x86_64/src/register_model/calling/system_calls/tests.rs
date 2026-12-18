@@ -1,3 +1,5 @@
+// Unit tests verifying Linux x86-64 system-call constraint rows against the canonical register model.
+
 #[test]
 fn system_call_rows_retain_exact_arguments_results_and_clobbers() {
     let physical = crate::validated_x86_64_physical_register_model();

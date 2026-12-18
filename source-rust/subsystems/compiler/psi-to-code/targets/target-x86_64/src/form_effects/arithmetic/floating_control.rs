@@ -1,3 +1,6 @@
+// Declares machine effects for saving (`stmxcsr`) and restoring (`ldmxcsr`)
+// x86-64 `MXCSR` floating-point control state in a 4-byte stack frame slot.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineBarrier;
 use selected_instructions::MachineEffectDeclaration;
@@ -59,6 +62,7 @@ pub fn declaration(
         MachineTrapBehavior::MayArchitecturalFaultV1,
         MachineBarrier::ExternalEffect,
         semantic.into(),
+        // 4 bytes with `disp8` or zero offset, up to 8 bytes with SIB + `disp32`.
         crate::encoder_resolved(4, Some(8)),
         effects(restore),
     )

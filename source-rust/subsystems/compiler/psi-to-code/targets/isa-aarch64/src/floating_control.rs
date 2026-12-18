@@ -1,12 +1,6 @@
-/*
-We encode and decode canonical AArch64 `FPCR` save and restore sequences around
-returning foreign calls (`encode_save_fpcr_to_sp_displacement` and
-`encode_restore_fpcr_from_sp_displacement`). Using caller-clobbered scratch
-registers (`x9` for the `FPCR` value and `x16` when forming multi-step addresses
-past the 32,760-byte scaled 12-bit `ldr`/`str` reach), we move the caller's
-exact floating-point control state to and from an aligned `sp`-relative frame
-slot.
-*/
+// AArch64 `FPCR` save and restore sequences around returning foreign calls,
+// using caller-clobbered `x9` for the register value and `x16` for multi-step
+// stack addressing past the 32,760-byte scaled 12-bit `ldr`/`str` reach.
 
 use diagnostics::Diagnostic;
 
@@ -16,12 +10,14 @@ const SCRATCH_REGISTER: u32 = 9;
 pub(crate) const SAVE_ADDRESS_REGISTER: u8 = 16;
 const MRS_FPCR_X9: u32 = 0xd53b_4400 | SCRATCH_REGISTER;
 const MRS_FPCR_X16: u32 = 0xd53b_4400 | (SAVE_ADDRESS_REGISTER as u32);
-// eor x16, x16, x9 (no NZCV flags touched)
+// Writing `FPCR` (`msr fpcr, x9`) is a serializing pipeline stall on AArch64
+// cores even when the value did not change. We compare the live `FPCR` against
+// the saved copy with `eor` + `cbz` (which leaves `NZCV` untouched) so the
+// common unchanged path skips the `msr`.
 const EOR_X16_X16_X9: u32 = 0xca00_0000
     | (SCRATCH_REGISTER << 16)
     | ((SAVE_ADDRESS_REGISTER as u32) << 5)
     | (SAVE_ADDRESS_REGISTER as u32);
-// cbz x16, #8 (skip the following msr fpcr, x9 when FPCR is already unchanged)
 const CBZ_X16_SKIP_MSR: u32 = 0xb400_0040 | (SAVE_ADDRESS_REGISTER as u32);
 const MSR_FPCR_X9: u32 = 0xd51b_4400 | SCRATCH_REGISTER;
 const STR_X9: u32 = 0xf900_0000 | SCRATCH_REGISTER;

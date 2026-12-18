@@ -1,3 +1,5 @@
+// Encodes and validates the 16-byte AArch64 `exit_process(status)` syscall
+// sequence for Linux (`svc #0`) and macOS (`svc #0x80`), trapping on return.
 use super::super::selected_forms::resolve_gpr64;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -37,6 +39,8 @@ fn build_hosted_exit_process_bytes(
             return Err(Error::EncodedFormMismatch);
         }
     };
+    // mov w0, w(reg); mov x16, #1 (Darwin) / mov x8, #94 (Linux exit_group);
+    // svc; trailing `brk #0` traps if the kernel ever returns from exit.
     let darwin = target == NativeTarget::macos_arm64();
     Ok(enc::words_to_bytes_16([
         0x2a00_03e0 | (u32::from(reg) << 16),

@@ -1,3 +1,22 @@
+// AArch64 128-bit NEON SIMD selected-form encoder and effect builder.
+//
+// Two operand conventions live under this module. Memory-to-memory packed forms
+// stay in this file: they load from GPR pointers into low scratch vector
+// registers (`v0..v5`), run the NEON sequence, and store back to the
+// destination pointer. Register-resident forms delegate to `register_ops`,
+// which operates directly on allocator-assigned `q0..q31` / `d0..d31` views and
+// reserves high scratch vectors (`v26..v31`) or `x9` only when multi-word
+// lowering, consecutive register-tuple constraints, or FPCR saves need them.
+//
+// Every encoded form reports its exact `ScratchRegisters` clobber set into
+// `MachineEncodedEffects.implicit_unit_clobbers` so the register allocator
+// never keeps a live value across a clobbered scratch lane.
+//
+// Scope boundary: owns NEON vector ops, vector/scalar-float bank moves, and
+// scalar float immediate materialization. Scalar FP arithmetic lives in
+// `float_forms` and sp-relative vector frame spills live in
+// `operations::memory`.
+
 use super::selected_forms::resolve_gpr64;
 use super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -407,11 +426,12 @@ fn resolve_float64(
         .ok_or(Error::EncodedFormMismatch)
 }
 
-/// Scratch storage chosen by the encoding, including the scalar temporary.
+// Scratch storage clobbered by a packed NEON encoding, reported into
+// `MachineEncodedEffects.implicit_unit_clobbers`.
 #[derive(Clone, Copy)]
 enum ScratchRegisters {
-    Vectors { first: u8, count: u8 },
-    X9,
+    Vectors { first: u8, count: u8 }, // Contiguous Q-register range `v[first..first+count]`; `first + count <= 32`.
+    X9, // Caller-saved GPR x9, used when saving/restoring FPCR around F16 conversions.
 }
 
 impl ScratchRegisters {
@@ -454,6 +474,8 @@ fn clobber_units(clobbers: ScratchRegisters) -> Vec<register_model::RegisterUnit
         }
         register_model::sorted_units(units)
     };
+    // Cache `v0..v(count-1)` prefixes for `count <= 6`: every memory-to-memory
+    // packed form clobbers a low prefix starting at `v0`.
     if first == 0 && count <= 6 {
         static PREFIXES: std::sync::OnceLock<[Vec<register_model::RegisterUnitId>; 7]> =
             std::sync::OnceLock::new();

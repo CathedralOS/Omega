@@ -1,4 +1,5 @@
-//! Instruction dispatch from legalized scalar operations into Alpha selection helpers.
+// Dispatches legalized scalar, structural, reference, byte-sequence, float,
+// atomic, and accessor operations into Alpha selection helpers.
 
 use super::*;
 
@@ -818,6 +819,8 @@ impl Selector<'_> {
             } => {
                 self.divide_activation_claim(result.place, lower.place, layout, false)?;
             }
+            // Alpha reserves frame slots up front and has no runtime borrow or
+            // activation-claim tracking to release on scope exit.
             Operation::ReleaseActivationClaim { .. } | Operation::ReleaseReference { .. } => {}
             Operation::IeeeFloatCompare {
                 comparison,

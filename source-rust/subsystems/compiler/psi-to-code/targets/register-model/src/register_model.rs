@@ -1,30 +1,28 @@
-/*
-We define the declarative physical-register model (`PhysicalRegisterModel`),
-instruction operand constraint catalogs (`RegisterConstraintCatalog`),
-active register reservation profiles (`RegisterReservationProfile`),
-ABI-preserved storage groupings (`PreservationStorageCatalog`), and their
-structural validators and domain-separated SHA-256 identities.
-*/
-
-/*
-We keep physical-register declarations and their structural validation separate
-from register allocation and ISA instruction encoding so every architecture
-catalog and downstream stage shares one verified vocabulary of storage units,
-views, register classes, and preservation conventions without reaching into a
-target-global registry.
-*/
-
-/*
-This root module owns `PhysicalRegisterModel`, `PhysicalModelBuilder`,
-`PreservationConvention`, and `validate_physical_register_model`. Beneath it,
-`register_vocabulary.rs` defines units, views, and classes,
-`reservation_profiles.rs` validates active reservation overlays,
-`constraint_catalog.rs` validates per-instruction operand constraints and ties,
-`derived_rows.rs` derives the system-call and scalar-float call rows both ISA
-catalogs share,
-`preservation_storage.rs` groups callee-saved units into frame storage carriers,
-and `identities.rs` computes canonical digests across all validated tables.
-*/
+// We define the declarative physical-register model (`PhysicalRegisterModel`),
+// instruction operand constraint catalogs (`RegisterConstraintCatalog`),
+// active register reservation profiles (`RegisterReservationProfile`),
+// ABI-preserved storage groupings (`PreservationStorageCatalog`), and their
+// structural validators and domain-separated SHA-256 identities.
+// `validate_physical_register_model` checks sequential 0..N unit/view/class IDs (so
+// lookups index directly), unique names, strictly sorted unit/view sets, bidirectional
+// class membership, write-semantics footprints, complete unit coverage, and an exact
+// disjoint partition of every unit into `caller_saved`, `callee_saved`, and `fixed`
+// per convention before sealing a `ValidatedPhysicalRegisterModel`.
+//
+// We keep physical-register declarations and their structural validation separate
+// from register allocation and ISA instruction encoding so every architecture
+// catalog and downstream stage shares one verified vocabulary of storage units,
+// views, register classes, and preservation conventions without reaching into a
+// target-global registry.
+//
+// This root module owns `PhysicalRegisterModel`, `PhysicalModelBuilder`,
+// `PreservationConvention`, and `validate_physical_register_model`. Beneath it,
+// `register_vocabulary` defines units, views, and classes,
+// `reservation_profiles` validates active reservation overlays,
+// `constraint_catalog` validates per-instruction operand constraints and ties,
+// `derived_rows` derives the system-call and scalar-float call rows shared by ISAs,
+// `preservation_storage` groups callee-saved units into frame storage carriers,
+// and `identities` computes canonical digests across all validated tables.
 
 #![forbid(unsafe_code)]
 
@@ -92,21 +90,21 @@ use target::Architecture;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationConvention {
     pub name: String,
-    pub argument_views: Vec<RegisterViewId>,
-    pub result_views: Vec<RegisterViewId>,
-    pub caller_saved: Vec<RegisterUnitId>,
-    pub callee_saved: Vec<RegisterUnitId>,
-    pub fixed: Vec<RegisterUnitId>,
-    pub stack_alignment: u16,
+    pub argument_views: Vec<RegisterViewId>, // Ordered ABI argument homes; non-empty, no duplicates.
+    pub result_views: Vec<RegisterViewId>,   // Ordered ABI return homes; non-empty, no duplicates.
+    pub caller_saved: Vec<RegisterUnitId>, // Strictly sorted; disjoint from `callee_saved` and `fixed`.
+    pub callee_saved: Vec<RegisterUnitId>, // Strictly sorted; together with `caller_saved` and `fixed`, covers every unit.
+    pub fixed: Vec<RegisterUnitId>, // Strictly sorted ABI-fixed units (SP, PC, zero, platform).
+    pub stack_alignment: u16,       // Non-zero power of two.
     pub red_zone_bytes: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhysicalRegisterModel {
     pub architecture: Architecture,
-    pub units: Vec<RegisterUnit>,
-    pub views: Vec<RegisterView>,
-    pub classes: Vec<RegisterClass>,
+    pub units: Vec<RegisterUnit>, // `units[i].id.0 == i` required by validation.
+    pub views: Vec<RegisterView>, // `views[i].id.0 == i` required by validation.
+    pub classes: Vec<RegisterClass>, // `classes[i].id.0 == i` required by validation.
     pub conventions: Vec<PreservationConvention>,
     pub reservations: Vec<RegisterReservationOverlay>,
 }
@@ -529,6 +527,9 @@ fn validate_convention(
     Ok(())
 }
 
+// Check for duplicates without disturbing argument/result order: use a 256-bit
+// stack bitset when all view IDs fit under 256, avoiding heap allocation on every
+// real ISA convention, and fall back to pairwise scan or sorting only for larger sets.
 fn validate_ordered_views(
     ordered: &[RegisterViewId],
     model: &PhysicalRegisterModel,

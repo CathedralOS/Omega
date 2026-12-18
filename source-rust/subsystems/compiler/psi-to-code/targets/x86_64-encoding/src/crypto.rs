@@ -1,4 +1,5 @@
-//! Legacy register-to-register AES-NI and SHA-NI forms.
+// Support module in `x86_64_encoding` for canonical register-to-register
+// legacy AES-NI and SHA-NI instruction encoding and decoding.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CryptoOperation {
@@ -14,8 +15,8 @@ pub enum CryptoOperation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CryptoInstruction {
     pub operation: CryptoOperation,
-    pub destination_xmm: u8,
-    pub source_xmm: u8,
+    pub destination_xmm: u8, // 0..16; also supplies the first input operand.
+    pub source_xmm: u8, // 0..16; second input operand (`Sha256Rounds2` also implicitly reads XMM0).
 }
 
 impl CryptoInstruction {

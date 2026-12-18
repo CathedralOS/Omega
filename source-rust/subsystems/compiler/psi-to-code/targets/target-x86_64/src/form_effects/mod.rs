@@ -1,4 +1,13 @@
-//! Target semantics, register effects and size declarations for selected forms.
+// Per-form x86-64 semantics, register-unit effects, and byte-size declarations.
+//
+// Each submodule owns one specialized form family (privileged register access,
+// port I/O, fences, atomics, hosted syscalls, saturating/trapping integer math,
+// IEEE float arithmetic, and table-dispatch calls). `cached_units` resolves the
+// recurring `RegisterUnitId` slices once into a `OnceLock` so catalog building
+// and effect queries avoid repeated string lookups against the physical model.
+
+// Scope boundary: this module supplies individual form declarations and helper
+// predicates; `machine_effects` assembles them into the full `MachineEffectCatalog`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingRegister;

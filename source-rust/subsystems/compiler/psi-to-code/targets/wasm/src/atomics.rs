@@ -1,10 +1,9 @@
-//! WebAssembly Threads & Atomics (`0xFE` prefix, shared linear memory,
-//! `memory.atomic.wait32`, `memory.atomic.wait64`, `memory.atomic.notify`,
-//! and passive data segment init-once helpers).
+// Encodes WebAssembly Threads & Atomics (`0xFE` prefix) instructions, alignment traps, and the shared-memory init-once spinlock.
 
 use crate::wasm::codec::module::{BlockType, Instruction, MemArg, PrefixedImm};
 use crate::wasm::memory::arena::GLOBAL_INIT_ONCE;
 
+// @Volatile: subopcode values must match the WebAssembly Threads specification (`0xFE` prefix table).
 pub const SUBOP_MEMORY_ATOMIC_NOTIFY: u32 = 0x00;
 pub const SUBOP_MEMORY_ATOMIC_WAIT32: u32 = 0x01;
 pub const SUBOP_MEMORY_ATOMIC_WAIT64: u32 = 0x02;
@@ -83,6 +82,8 @@ pub const SUBOP_I64_ATOMIC_RMW16_CMPXCHG_U: u32 = 0x4D;
 pub const SUBOP_I64_ATOMIC_RMW32_CMPXCHG_U: u32 = 0x4E;
 
 /// Encodes a `0xFE` Wasm atomic instruction through `Instruction::Prefixed`.
+// `atomic.fence` has no memarg but the Wasm Threads binary format requires a reserved `0x00`
+// immediate byte after its subopcode.
 pub const fn atomic_instruction(subopcode: u32, memarg: Option<MemArg>) -> Instruction {
     let lane_or_imm = if subopcode == SUBOP_ATOMIC_FENCE {
         PrefixedImm::byte(0x00)
@@ -240,6 +241,8 @@ pub fn build_shared_memory_init_body(
         }
         out.push(data_drop_instruction(seg_idx));
     }
+    // Release all `memory.init` writes before publishing `flag = 2` so spinning workers
+    // cannot observe partially initialized passive data segments.
     out.push(atomic_fence());
     push_flag_addr(&mut out);
     out.extend([

@@ -1,3 +1,5 @@
+// Declares x86-64 machine effects, operand sets, and size bounds for memory, frame-slot, packed-memory, bulk-byte, and `CallUnit` forms.
+
 use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
 use selected_instructions::{
     MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
@@ -7,6 +9,8 @@ use selected_instructions::{
     MachineSemanticKind as Semantic, MachineSizeKnowledge as Size, MachineTrapBehavior,
 };
 
+// Single source of truth for memory-owned semantics, shared between dispatch in
+// `machine_effects.rs` and the unreachable guards in `encoded_effects` and `size`.
 #[rustfmt::skip]
 macro_rules! declared_semantics {
     () => {

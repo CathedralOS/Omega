@@ -1,4 +1,5 @@
-//! Byte sequence literals, views, buffers, slices, concatenation, equality, and predicates.
+// Lowers Alpha byte-sequence literals, views, buffers, subslices, concatenation,
+// equality checks, and UTF-8/ASCII/NUL scan predicates.
 
 use super::*;
 
@@ -10,6 +11,8 @@ impl Selector<'_> {
             .map_err(|_| format!("unsupported Alpha non-local byte sequence {place:?}"))
     }
 
+    // Lays out `{ ptr_to_inline_bytes, len, inline_bytes... }` inside the local
+    // frame slot, writing 8-byte LE words followed by a byte-by-byte tail.
     pub(super) fn establish_byte_sequence_literal(
         &mut self,
         place: PlaceId,
@@ -138,6 +141,8 @@ impl Selector<'_> {
         Ok(())
     }
 
+    // `BoundedOwned` stores `len` at offset 0 (inline bytes follow at +8);
+    // `ViewSlot` stores `{ ptr, len }` with `len` at offset +8.
     pub(super) fn byte_sequence_length(
         &mut self,
         place: PlaceId,

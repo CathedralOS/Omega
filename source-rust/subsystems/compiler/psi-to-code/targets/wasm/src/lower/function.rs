@@ -1,4 +1,4 @@
-//! Function-level lowering from `AbstractFunction` to structured Wasm instructions.
+// Lowers `AbstractOperationPlan` functions into Wasm `DefinedFunction`s, manages per-function lowering state (`FnLowerCtx`), resolves structural paths, and lowers CFG terminators.
 
 use crate::wasm::id_table::FlatIdMap;
 
@@ -34,10 +34,10 @@ use crate::wasm::memory::{MemoryArena, WasmLayouts};
 #[derive(Debug, Clone)]
 pub struct CompiledFunctionMeta {
     pub machine_id: MachineId,
-    pub wasm_func_idx: u32,
-    pub type_idx: u32,
-    pub sig: FuncType,
-    pub sret_size: Option<u64>,
+    pub wasm_func_idx: u32,     // Includes `imported_count` offset.
+    pub type_idx: u32,          // Index into module `types` section.
+    pub sig: FuncType,          // Params order: `[scalars..., struct_ptrs..., optional sret_ptr]`.
+    pub sret_size: Option<u64>, // `Some` iff the function has an inhabited structural return.
     pub result_scalar: Option<ScalarType>,
 }
 
@@ -329,6 +329,7 @@ pub(super) fn compute_function_meta(
 }
 
 pub(super) struct FnLowerCtx<'a> {
+    // Module-level inputs shared across the function being lowered.
     pub(super) meta: &'a CompiledFunctionMeta,
     pub(super) module: &'a TerminalModule,
     pub(super) providers: &'a AdmittedNativeProviders<'a>,
@@ -342,25 +343,27 @@ pub(super) struct FnLowerCtx<'a> {
     pub(super) fn_metas: &'a FlatIdMap<MachineId, CompiledFunctionMeta>,
     pub(super) table_slots: &'a FlatIdMap<MachineId, u32>,
     pub(super) worker_layouts: &'a FlatIdMap<MachineId, WorkerCoroutineLayout>,
-    pub(super) coro: Option<CoroCtx>,
+    pub(super) coro: Option<CoroCtx>, // `Some` only when lowering a `worker_step` coroutine.
     pub(super) layouts: &'a WasmLayouts,
     pub(super) arena: &'a mut MemoryArena,
     pub(super) types: &'a mut Vec<FuncType>,
     pub(super) is_memory64: bool,
-    pub(super) addr_ty: ValType,
-    pub(super) stack_limit: u64,
+    pub(super) addr_ty: ValType, // `I64` when `is_memory64`, else `I32`.
+    pub(super) stack_limit: u64, // Static data end; shadow stack traps if SP drops below this.
 
-    pub(super) param_count: u32,
+    // Per-function local, place, and shadow-frame allocation state.
+    pub(super) param_count: u32, // Local indices `0..param_count` are Wasm params; `extra_locals` start at `param_count`.
     pub(super) extra_locals: Vec<ValType>,
     pub(super) value_locals: FlatIdMap<ValueId, (u32, ValType)>,
     pub(super) value_scalars: FlatIdMap<ValueId, ScalarType>,
     pub(super) place_types: FlatIdMap<PlaceId, StructuralTypeId>,
     pub(super) place_scalars: FlatIdMap<PlaceId, ScalarType>,
-    pub(super) place_ptr_locals: FlatIdMap<PlaceId, u32>,
+    pub(super) place_ptr_locals: FlatIdMap<PlaceId, u32>, // Borrowed/param places backed by an address local instead of a frame slot.
     pub(super) frame: FrameAllocator,
     pub(super) frame_ptr_local: u32,
     pub(super) sret_param_local: Option<u32>,
 
+    // Pre-allocated scratch locals reused by short non-overlapping lowering sequences.
     pub(super) tmp_i32_a: u32,
     pub(super) tmp_i32_b: u32,
     pub(super) tmp_i64_a: u32,
@@ -1070,6 +1073,9 @@ pub(super) fn lower_single_function(
         &mut body_ops,
     );
 
+    // Inject the shadow-stack epilogue immediately before every `Return` so early returns
+    // cannot leak frame space; we defer this until after `emit_structured_cfg` because `frame_size`
+    // is only finalized once all blocks are lowered.
     if frame_size > 0 {
         for insn in body_ops {
             if matches!(insn, Instruction::Return) {

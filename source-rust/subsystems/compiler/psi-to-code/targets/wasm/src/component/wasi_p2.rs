@@ -1,8 +1,4 @@
-//! WASI Preview 2 (`0.2.0`) interface catalog & Component Model type builder.
-//!
-//! Zero ambient imports: ONLY WASI 0.2.0 interfaces (and their transitive WIT
-//! type dependencies) actually referenced by the core module's admitted imports
-//! are emitted into the component import section.
+// Catalogs WASI Preview 2 (`0.2.0`) interfaces, computes their minimal transitive import closure, and emits component-level type/import declarations.
 
 use crate::wasm::id_table::{FlatMap, FlatSet};
 
@@ -186,9 +182,9 @@ pub enum LoweringKind {
 
 #[derive(Debug, Clone)]
 pub struct PlannedLoweredImport {
-    pub core_import_idx: usize,
-    pub module: String,
-    pub name: String,
+    pub core_import_idx: usize, // Position in the core module's import list.
+    pub module: String,         // Core import module name (WASI interface or custom module).
+    pub name: String,           // Core import field name.
     pub core_sig: FuncType,
     pub kind: LoweringKind,
     /// Component-level function index (or resource type index for `ResourceDrop`).
@@ -230,6 +226,8 @@ pub fn collect_required_interfaces(core_imports: &[Import]) -> WasiP2InterfaceSe
     set
 }
 
+// Tracks component-level indices assigned during `emit_component_imports` so downstream WASI
+// interfaces can alias outer resource/record types and `component/mod.rs` can wire `canon lower`.
 #[derive(Default)]
 pub struct WasiP2Registry {
     pub instance_by_iface: [Option<u32>; WasiP2Interface::COUNT],
@@ -549,6 +547,9 @@ fn wasi_lowering_kind(iface: WasiP2Interface, name: &str) -> LoweringKind {
     }
 }
 
+// Builds a single component `Instance` type declaration while tracking its internal type index
+// space (`next_type`) — inside an instance type, both `Type`, `Alias`, and exported type decls
+// advance the local type index space.
 struct InstBuilder {
     decls: Vec<InstanceDecl>,
     next_type: u32,

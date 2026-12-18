@@ -1,3 +1,5 @@
+// Defines numeric `RegisterConstraintKey` constants for x86-64 operations and assembles the sorted required-key inventory for catalog validation.
+
 use super::float_scalar_calls::{x86_64_float_scalar_call_keys, x86_64_float_scalar_return_keys};
 use super::indirect_results::x86_64_indirect_aggregate_call_keys;
 use super::packed_memory::{X86_64_LOAD_PACKED, X86_64_STORE_PACKED};
@@ -503,6 +505,8 @@ pub const X86_64_COMPARE_I64_IMMEDIATE: Key = Key::instruction(10);
 
 pub const X86_64_JUMP: Key = Key::instruction(9);
 
+// @Volatile: every key listed here must have a matching row emitted by
+// `constraint_catalog.rs` or `packed_constraints.rs`, or catalog validation fails.
 pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 449] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,

@@ -1,8 +1,5 @@
-/*
-We verify that every register-call arity and floating-point scalar-call rule
-selected by a target retains the exact ABI argument views, result view, implicit
-uses/defs, and caller-saved clobber set of its target calling convention.
-*/
+// Tests verifying that every selected register-call arity and floating-point/vector
+// scalar-call row matches its target calling convention's views, implicit state, and clobbers.
 
 use super::{
     Architecture, baseline_target_register_environment, scalar_abi_cases, units_for_names,

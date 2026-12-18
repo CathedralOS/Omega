@@ -1,3 +1,13 @@
+// We encode and validate AArch64 normalized foreign-call templates. For each
+// private callback argument in the call record, we emit a PC-relative
+// `adrp` + `add` pair to materialize the callback's code address: either
+// directly into the target parameter register (`Register`), or into `x16`
+// followed by `callback_field::append_fragment` bitfield stores into the
+// record-field root register (`RecordField`, using `x15` and `x17` as scratch).
+// A trailing `bl #0` completes the template, and `Aarch64NormalizedForeignCallFixup`
+// records the exact byte offsets for every page/page-offset callback relocation
+// and the unresolved import or fixed-activation call target.
+
 mod callback_field;
 
 use super::super::enc;
@@ -37,10 +47,10 @@ pub enum Aarch64CallbackMaterializationDestination {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Aarch64CallbackAddressMaterialization {
     pub destination: Aarch64CallbackMaterializationDestination,
-    pub materialization_byte_offset: u16,
-    pub materialization_byte_count: u16,
-    pub page_relocation_byte_offset: u16,
-    pub page_offset_relocation_byte_offset: u16,
+    pub materialization_byte_offset: u16, // Start of this callback's instruction group in the template.
+    pub materialization_byte_count: u16, // Total bytes for `adrp`+`add` plus any record-field stores.
+    pub page_relocation_byte_offset: u16, // Offset of the `adrp` word to patch with the callback page.
+    pub page_offset_relocation_byte_offset: u16, // Offset of the `add` word (`page_relocation_byte_offset + 4`).
 }
 
 pub type Aarch64NormalizedForeignCallFixup = Fixup<
@@ -245,6 +255,10 @@ fn append_callback_group_bytes(
         if placements.as_slice().is_empty() {
             return None;
         }
+        // `x16` holds the materialized callback address, `x15` holds the
+        // extracted bit fragment, and `x17` holds the read-modify-write
+        // container word; all three are caller-clobbered intra-procedural
+        // scratch registers outside the AAPCS64 argument bank (`x0..=x7`).
         for &placement in placements.as_slice() {
             callback_field::append_fragment(bytes, 16, root_register_index, 15, 17, placement)?;
         }

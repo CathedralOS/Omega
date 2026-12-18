@@ -1,4 +1,4 @@
-//! Boundary call, atomic, float, and worker-ordering helpers for Wasm lowering.
+// Lowers boundary calls (compiler builtins, admitted imports, installed providers, and fixed activations), atomic events, scalar IEEE-754 operations, and coroutine worker topological ordering.
 
 use crate::wasm::id_table::FlatIdMap;
 
@@ -353,6 +353,8 @@ pub(super) fn lower_atomic_event(
         AbstractAtomicEvent::Fence { .. } => None,
     };
     let scalar = ctx.resolve_atomic_scalar(tip_ty, tip_scalar.or(fallback_scalar));
+    // Wasm Threads has no 128-bit atomic instructions; fail closed rather than emitting a
+    // non-atomic or locking fallback.
     if matches!(scalar, Some(ScalarType::Integer(integer)) if integer.bits() == Some(128)) {
         return Err(vec![Diagnostic::error(
             "WebAssembly does not provide a lock-free 128-bit compare-exchange",
@@ -1357,6 +1359,8 @@ pub(super) fn collect_sorted_worker_machines(
         deps.insert(mid, set);
     }
 
+    // Post-order DFS emits inner callee workers before outer caller workers so each outer
+    // worker knows its nested workers' exact `total_retained_bytes` when allocating scratch.
     let mut ordered = Vec::with_capacity(worker_ids.len());
     // state: 0 = unvisited, 1 = visiting, 2 = visited
     let mut state: FlatIdMap<MachineId, u8> = FlatIdMap::new();

@@ -1,3 +1,5 @@
+// Encodes and validates x86-64 direct internal calls, tail calls, and dynamic indirect call templates.
+
 use crate::machine_effects::{X86_64SelectedAbi, x86_64_selected_abi};
 use crate::{x86_64_register_constraint_catalog_for, x86_64_system_v_register_call_keys};
 use register_model::{
@@ -29,10 +31,10 @@ pub struct X86_64ScalarCallFixup {
     pub kind: X86_64ScalarCallFixupKind,
     pub state: X86_64ScalarCallFixupState,
     pub callee: MachineId,
-    pub opcode_byte_offset: u16,
-    pub patch_byte_offset: u16,
-    pub reference_byte_offset: u16,
-    pub patch_byte_width: u8,
+    pub opcode_byte_offset: u16, // Always 0 (`0xe8` for `call`, `0xe9` for tail `jmp`).
+    pub patch_byte_offset: u16,  // Always 1 (start of the 4-byte `rel32` field).
+    pub reference_byte_offset: u16, // Always 5 (next-instruction RIP from which `rel32` is measured).
+    pub patch_byte_width: u8,       // Always 4 bytes.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,11 +82,13 @@ pub enum X86_64ScalarCallTemplateError {
 
 wire::invalid_error_display!(X86_64ScalarCallTemplateError, "x86-64 scalar-call template");
 
+// Sorted, deduplicated constraint-key tables cached once per ABI (`OnceLock`)
+// so call validation can check membership with `binary_search` without rebuilding key lists.
 struct CachedCallKeySets {
-    tail_and_unit: Vec<RegisterConstraintKey>,
-    aggregate: Vec<RegisterConstraintKey>,
-    float_scalar: Vec<RegisterConstraintKey>,
-    no_normal: Vec<RegisterConstraintKey>,
+    tail_and_unit: Vec<RegisterConstraintKey>, // Sorted keys for `TailCall` and `CallUnit`.
+    aggregate: Vec<RegisterConstraintKey>, // Sorted keys for `CallAggregate` (direct, mixed, indirect, vector128).
+    float_scalar: Vec<RegisterConstraintKey>, // Sorted keys for scalar calls carrying XMM operands.
+    no_normal: Vec<RegisterConstraintKey>, // Sorted union of all call keys for `InvokeNoNormal`.
 }
 
 impl CachedCallKeySets {
@@ -484,6 +488,8 @@ pub fn encode_x86_64_selected_dynamic_call_template(
         return Err(X86_64ScalarCallTemplateError::EffectMismatch);
     }
     let off = offset.to_le_bytes();
+    // `movabs r10, offset; mov r11, [r11 + r10]; test r11, r11; jnz +2; ud2; call r11`:
+    // loads the indirect code pointer from the selector base in `r11`, traps on null, then calls.
     let bytes = [
         0x49, 0xba, off[0], off[1], off[2], off[3], off[4], off[5], off[6], off[7], 0x4f, 0x8b,
         0x1c, 0x13, 0x4d, 0x85, 0xdb, 0x75, 0x02, 0x0f, 0x0b, 0x41, 0xff, 0xd3,

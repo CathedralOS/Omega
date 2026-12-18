@@ -1,3 +1,6 @@
+// Top-level dispatch, scalar/saturating instruction-word emission, and
+// machine-effect footprint derivation for AArch64 selected forms.
+
 use super::super::movn_materialization::canonical_materialization_words;
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -18,6 +21,9 @@ use semantic_vocabulary::IntegerValue;
 pub const AARCH64_BYTE_LITERAL_ADDRESS_PAGE_FIELD_OFFSET: u16 = 0;
 pub const AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET: u16 = 4;
 
+// Single-word `orr Xd, xzr, #bound` logical-immediate encodings for every
+// integer clamp bound used by saturating arithmetic, avoiding multi-word
+// `movz`/`movk` materializations in the clamp sequences.
 const BOUND_WORDS: [(u64, u32); 11] = [
     (i8::MAX as u64, 0xb240_1be0),
     (i8::MIN as i64 as u64, 0xb279_e3e0),
@@ -158,6 +164,8 @@ impl SimpleForm {
         match self {
             Self::Fixed(word) => w.push(word),
             Self::Cset(cond) => {
+                // `cset Xd, cond` is an alias for `csinc Xd, xzr, xzr, invert(cond)`,
+                // so we flip bit 0 of `cond` (`cond ^ 1`).
                 w.push(0x9a9f_07e0 | ((u32::from(cond) ^ 1) << 12) | u32::from(r[0]));
             }
             Self::Csel(cond, bits) => w.push(enc::csel(r[2], r[0], r[1], cond) | bits),
@@ -181,6 +189,7 @@ impl SimpleForm {
                 w.push(enc::rr(op2, r[1], r[1]));
             }
             Self::Copy => {
+                // Elide self-moves (`mov Xd, Xd`) so coalesced copies emit 0 bytes.
                 if r[0] != r[1] {
                     w.push(0xaa00_03e0 | (u32::from(r[0]) << 16) | u32::from(r[1]));
                 }
@@ -222,6 +231,9 @@ impl SimpleForm {
                     | u32::from(r[3]),
             ),
             Self::Rem(div_op) => {
+                // `udiv`/`sdiv` writes the quotient into `r[2]` before `msub`
+                // reads `r[0]` (dividend) and `r[1]` (divisor), so `r[2]` must
+                // not alias either source.
                 if r[2] == r[0] || r[2] == r[1] {
                     return Err(Error::EncodedFormMismatch);
                 }
@@ -777,6 +789,10 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
             }
         }
         SaturatingRealization::MultiplyI64 => {
+            // `smulh` gives the high 64 bits and `mul` gives the low 64 bits;
+            // signed overflow occurs iff `high != (low >> 63)` (`subs xzr, s, res, asr #63`).
+            // On overflow, `asr s, s, #63` + `eor s, s, #i64::MAX` produces
+            // `i64::MIN` when `high < 0` and `i64::MAX` when `high >= 0`.
             let s = r[3];
             w.extend_slice(&[
                 enc::rrr(0x9b40_7c00, s, left, right),
@@ -797,6 +813,9 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
             ]);
         }
         SaturatingRealization::OverflowI64 { subtract } => {
+            // Pre-compute the signed clamp bound from `left`'s sign (`asr` +
+            // `eor #i64::MAX` -> `i64::MIN` if `left < 0`, else `i64::MAX`)
+            // before `adds`/`subs` sets `V`, then select it on overflow (`VS`).
             let s = r[3];
             w.extend_slice(&[
                 enc::rr(0x937f_fc00, s, left),
@@ -811,6 +830,10 @@ fn append_saturating(w: &mut enc::WordBuf<16>, kind: Kind, r: &[u8]) -> Result<(
             ]);
         }
         SaturatingRealization::DivideI64 => {
+            // The only signed 64-bit division overflow is `i64::MIN / -1`, for
+            // which AArch64 `sdiv` yields `i64::MIN`. `cmp res, #i64::MIN`
+            // followed by `ccmn right, #1, #0, eq` sets `EQ` iff both hold,
+            // letting `csel` clamp the result to `i64::MAX`.
             let s = r[3];
             w.extend_slice(&[
                 enc::rrr(0x9ac0_0c00, result_register, left, right),

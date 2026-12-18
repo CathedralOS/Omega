@@ -1,7 +1,25 @@
-//! RV64GC scalar, F/D floating-point, and aggregate/slice backend. Selection
-//! names values, storage slots, and block edges. Shared allocation assigns
-//! preserved integer (`s1..s11`) and float (`fs0..fs11`) registers and spills,
-//! then binding expands frames and encoding resolves PC-relative offsets.
+// RV64GC scalar, F/D floating-point, and aggregate/slice backend.
+//
+// Compilation flows through four linear stages inside this module:
+//   1. `selection::select` lowers legalized machines into virtual-register
+//      `Selected` instructions while recording separate integer (`x`) and
+//      float (`f`) `ScalarBlock` interference graphs and local slot layouts.
+//   2. `Program::optimize` elides trailing jumps that fall through to the
+//      immediately following block without removing the CFG edge from the
+//      allocation graphs, so liveness across fallthroughs stays exact.
+//   3. `binding::bind` runs shared two-class register allocation over the
+//      callee-saved banks (`s1..s11`, `fs0..fs11`), plans an `s0`-anchored
+//      frame, and rewrites virtual operands, spills, and frame ops into
+//      physical-register `Bound` instructions.
+//   4. `encoding::encode` emits 32-bit RV64GC instruction words, appends
+//      8-byte-aligned read-only data blobs, and patches all PC-relative
+//      branch, jump, call, and data-address relocations.
+
+// Scope boundary: this module emits a self-contained flat text+rodata byte
+// image prefixed with a Linux `exit_group(a0)` entry stub and no external
+// dynamic relocations. ELF headers, sections, and file layout belong to the
+// outer image emitter.
+
 mod binding;
 mod encoding;
 mod selection;
@@ -197,18 +215,18 @@ enum Operation {
 #[derive(Clone, Copy, Debug)]
 struct Instruction<Operand> {
     operation: Operation,
-    destination: Operand,
-    left: Operand,
-    right: Operand,
-    third: Operand,
+    destination: Operand, // Target register, or `x0`/`f0` when the op produces no register result.
+    left: Operand,        // First source (rs1 / base pointer for loads and stores).
+    right: Operand,       // Second source (rs2 / stored value for stores).
+    third: Operand,       // Third source (rs3), used only by `FloatFma`.
 }
 
 type Selected = Instruction<Register>;
 type Bound = Instruction<u8>;
 
 struct Block {
-    int_allocation: allocation::ScalarBlock,
-    float_allocation: allocation::ScalarBlock,
+    int_allocation: allocation::ScalarBlock, // Integer-bank live-range view for register allocation.
+    float_allocation: allocation::ScalarBlock, // Float-bank live-range view (`fpr64`).
     code: Vec<Selected>,
 }
 
@@ -218,12 +236,12 @@ struct Function {
     local_layouts: Vec<(u64, u64)>,
     /// Sorted list of `ValueId`s whose home belongs to the floating-point register bank (`fpr64`).
     float_values: Vec<ValueId>,
-    prologue: Vec<Selected>,
+    prologue: Vec<Selected>, // Runs before block 0 (frame entry + parameter unpacking).
     blocks: Vec<Block>,
 }
 
 pub(crate) struct Program {
-    entry: MachineId,
+    entry: MachineId, // Entry machine invoked by the Linux `exit_group` stub in `encoding::encode`.
     functions: Vec<Function>,
     /// Read-only byte blobs addressed by `Label::Data(index)`.
     data: Vec<Vec<u8>>,
@@ -231,8 +249,8 @@ pub(crate) struct Program {
 
 pub(crate) struct FramedProgram {
     entry: MachineId,
-    code: Vec<Bound>,
-    data: Vec<Vec<u8>>,
+    code: Vec<Bound>, // Flat physical-register instruction stream across all functions.
+    data: Vec<Vec<u8>>, // Emitted 8-byte-aligned immediately after `code`.
 }
 
 impl Program {

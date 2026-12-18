@@ -1,14 +1,23 @@
-/*
-We pair evaluated `CallPlan`s with `StatePlan`s to form canonical boundary
-entry plans (`BoundaryEntryPlan`, `ValidatedBoundaryEntryPlan`), validate
-accepted and rejected policy outputs (`BoundaryPlanResult`,
-`CallingPolicyRejection`, `PlanDiagnostic`, `BoundaryPlanDiagnostic`), and
-verify implementation state-footprint and generated-entry evidence
-(`StateFootprintEvidence`, `StateEffectsEvidence`, `GeneratedEntryEvidence`).
-We canonicalize fragment and callback materialization ordering before computing
-contract fingerprints or domain-separated commitments, while keeping emitted
-footprint and instruction evidence strictly separate from contract identity.
-*/
+// We pair evaluated `CallPlan`s with `StatePlan`s to form canonical boundary
+// entry contracts (`BoundaryEntryPlan`, `ValidatedBoundaryEntryPlan`) and
+// verify implementation state-footprint and generated-entry evidence
+// (`StateFootprintEvidence`, `StateEffectsEvidence`, `GeneratedEntryEvidence`).
+// Validation canonicalizes fragment ordering (by `value_byte_offset`) and
+// callback materialization ordering (by `binder`) before fingerprints or
+// domain-separated commitments (`omega.boundary-calling-plan.v3`) are computed.
+
+// Emitted footprint and instruction evidence stay strictly firewalled from
+// boundary contract identity: register-allocation or codegen changes revalidate
+// an implementation against its `StatePlan` ceiling and interrupted-state save
+// obligations without changing the published requirement commitment. Policy
+// rejections (`CallingPolicyRejection`) remain distinct from malformed accepted
+// plans (`PlanDiagnostic`) and never acquire a contract identity.
+
+// Submodules split the vocabulary and evaluation mechanics: `vocabulary.rs`
+// owns the register, shape, placement, policy, and machine-state types;
+// `call_plan_evaluation.rs` evaluates and validates `CallPlan`s across all
+// supported targets; and `plan_identity.rs` encodes compact FNV-1a fingerprints
+// and strong commitments. Unit tests live under `plans/tests/`.
 
 mod call_plan_evaluation;
 mod plan_identity;
@@ -75,8 +84,8 @@ impl std::error::Error for BoundaryPlanDiagnostic {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFootprintEvidence {
-    registers: RegisterSet,
-    machine_state: MachineStateSet,
+    registers: RegisterSet, // Sorted, deduplicated set of registers touched.
+    machine_state: MachineStateSet, // Always a superset of `machine_state_for_registers(&registers)`.
 }
 
 impl StateFootprintEvidence {
@@ -115,8 +124,8 @@ pub(crate) fn machine_state_for_registers(registers: &RegisterSet) -> MachineSta
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateEffectsEvidence {
     reads: RegisterSet,
-    footprint: StateFootprintEvidence,
-    clobbered_state: MachineStateSet,
+    footprint: StateFootprintEvidence, // `footprint.registers()` holds written registers; `footprint.machine_state()` unions reads, writes, and additional use.
+    clobbered_state: MachineStateSet, // Subset of `footprint.machine_state()` that is actually overwritten.
 }
 
 impl StateEffectsEvidence {
@@ -242,16 +251,16 @@ pub enum GeneratedEntryControl {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedEntryInstruction {
-    pub byte_offset: u32,
-    pub byte_count: u32,
+    pub byte_offset: u32, // Must form a gapless, non-overlapping cover starting at 0.
+    pub byte_count: u32,  // Must be nonzero.
     pub effects: StateEffectsEvidence,
     pub control: GeneratedEntryControl,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedEntryEvidence {
-    pub instructions: Vec<GeneratedEntryInstruction>,
-    pub effects: StateEffectsEvidence,
+    pub instructions: Vec<GeneratedEntryInstruction>, // Sorted by `byte_offset`; every branch/local-call target must land on an instruction boundary.
+    pub effects: StateEffectsEvidence, // Aggregate union of all per-instruction `effects`.
 }
 
 impl GeneratedEntryEvidence {

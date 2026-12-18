@@ -1,31 +1,27 @@
+// Anchor for `x86_64-encoding`: canonical x86-64 machine-code encoders and
+// matching decoders for immediate port I/O, AES-NI/SHA-NI (`crypto.rs`), and
+// SSE/AVX/AVX2/AVX-512 packed vector instructions (`packed_integer.rs`).
+//
+// Here we provide the fixed-width x86-64 sequence for an immediate port write
+// (`encode_immediate_port_write` for `out dx, al`). It materializes the 16-bit
+// port and 8-bit payload through caller-volatile scratch registers (`r10` and
+// `r11`) using zero-extended `movabs` immediates before moving into `edx` and
+// `eax`, keeping the emitted width (`IMMEDIATE_PORT_WRITE_WIDTH = 27`) constant
+// across all operand values. We take the width constant from `target-x86_64` so
+// the instruction form and the byte encoder always agree on the byte budget.
+
+// Provenance and consumers: `isa-x86_64` consumes `IMMEDIATE_PORT_WRITE_WIDTH`
+// and `encode_immediate_port_write` when declaring machine effects and encoding
+// selected `PortWrite` instructions. No compiler stage emits an immediate port
+// read; Stage 15 only decodes one (`target_x86_64::inspection`). The unit tests
+// below keep a port-read encoder as the oracle for that decoder and verify
+// exact byte output for representative port-write (PIC EOI `0x20`) and
+// zero-extended port-read (`0x64`) operations.
+
 #![forbid(unsafe_code)]
 
 pub mod crypto;
 pub mod packed_integer;
-
-/*
-We provide the fixed-width x86-64 machine-code sequence for an immediate port
-write (`encode_immediate_port_write` for `out dx, al`). It materializes the
-16-bit port and 8-bit payload through caller-volatile scratch registers (`r10`
-and `r11`) using zero-extended `movabs` immediates before moving into `edx` and
-`eax`, keeping the emitted width (`IMMEDIATE_PORT_WRITE_WIDTH = 27`) constant
-across all operand values.
-*/
-
-/*
-We take the width constant from `target-x86_64`, so the instruction form and
-the byte encoder agree on the space the operation occupies.
-*/
-
-/*
-`isa-x86_64` consumes `IMMEDIATE_PORT_WRITE_WIDTH` and
-`encode_immediate_port_write` when declaring machine effects and encoding
-selected `PortWrite` instructions. No compiler stage emits an immediate port
-read; Stage 15 only decodes one (`target_x86_64::inspection`). The unit tests
-keep a port-read encoder as the oracle for that decoder and verify exact byte
-output for representative port-write (PIC EOI `0x20`) and zero-extended
-port-read (`0x64`) operations.
-*/
 
 pub use target_x86_64::form_effects::port_write::IMMEDIATE_PORT_WRITE_WIDTH;
 

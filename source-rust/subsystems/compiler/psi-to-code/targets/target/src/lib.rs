@@ -1,29 +1,25 @@
-/*
-We define the target-description vocabulary for native compilation: deployment
-profiles (`TargetProfile`), realized architecture and object-format shapes
-(`NativeTarget`), target-owned program-entry slot contracts, symbolic target
-observation promises (`target_semantics`), x86 feature requirements
-(`x86_features`), ELF interpreter plans (`elf_loader`), normalized foreign and
-component import locators (`foreign_locator`, `component_locator`), and
-authored application presentation metadata (`HostedApplicationIntent`,
-`NativeApplicationMetadata`, `ApplicationIdentifier`).
-*/
+// We define the target-description vocabulary for native compilation:
+// deployment profiles (`target_profile`), symbolic target-observation promises
+// (`target_semantics`), canonical float realization tables (`float_realization`),
+// per-target CPU/SIMD feature policies and requirements (`cpu_feature_policies`,
+// `simd_features`, `x86_features`, `aarch64_features`), ELF interpreter plans
+// (`elf_loader`), normalized foreign and component import locators
+// (`foreign_locator`, `component_locator`), executable image requests
+// (`image_request`), entry-package source commitments (`entry_contract`),
+// Linux filesystem syscall tables (`linux_filesystem`), operand machine models
+// (`machine_model`), explicit target-set normalization (`explicit_target_set`),
+// and authored application metadata (`HostedApplicationIntent`,
+// `NativeApplicationMetadata`, `ApplicationIdentifier`).
+//
+// Start at `target_profile.rs` for the canonical `TargetProfile` catalog,
+// `NativeTarget` triples, and program-entry slot declarations. Import
+// identities across `foreign_locator.rs` and `component_locator.rs` seal their
+// coordinates with domain-separated BLAKE3 digests.
 
-/*
-We keep target descriptions separate from byte emission, source evaluation, and
-host inspection so every downstream stage consumes one closed catalog of
-target identities and physical boundary requirements without inferring target
-policy from the executing host or re-parsing raw locator strings.
-*/
-
-/*
-Start at `target_profile.rs` for the canonical deployment-profile catalog and
-program-entry slot declarations. `target_semantics.rs` closes symbolic target
-observations such as the UEFI entry-stack guarantee, `x86_features.rs` binds
-feature requirements and differential receipts to exact profiles, and
-`elf_loader.rs`, `foreign_locator.rs`, and `component_locator.rs` normalize
-loader and import coordinates. Import identities use the full BLAKE3 digest.
-*/
+// We intentionally keep target descriptions separate from byte emission, source
+// evaluation, and host probing so every downstream stage consumes one closed
+// catalog of target identities and physical boundary requirements without
+// inferring policy from the build host or re-parsing raw locator strings.
 
 pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
@@ -106,9 +102,9 @@ pub enum HostedApplicationIntent {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NativeApplicationMetadata {
     pub name: Option<String>, // Validated authored application name; absent for other project roles.
-    pub intent: Option<HostedApplicationIntent>,
+    pub intent: Option<HostedApplicationIntent>, // Console vs. GUI intent; `None` for freestanding/UEFI images.
     pub identifier: Option<ApplicationIdentifier>, // Identity bound into signing and application-package publication.
-    pub subsystem: u16,
+    pub subsystem: u16, // PE/COFF subsystem code (e.g. 3 = console, 10 = EFI application).
     pub elf_interpreter: Option<crate::NormalizedElfInterpreterPlan>, // Effective ELF loader of the realized target, or `None` for targets without `PT_INTERP`.
     pub foreign_shared_library: Option<ForeignSharedLibraryRequest>, // Target-scoped foreign shared-library export plan for `BuildProduct::SharedLibrary`.
 }

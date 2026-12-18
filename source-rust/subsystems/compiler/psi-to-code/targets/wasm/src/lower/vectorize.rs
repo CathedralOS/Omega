@@ -1,18 +1,29 @@
-//! Wasm consumes admitted operations before register selection. Recognize a
-//! counted loop while its edges still name the scalar and borrowed parameters.
-//! The vector prefix updates only the induction local (and reduction
-//! accumulator, if any). The original comparison, scalar body and exit remain
-//! responsible for short ranges and the exact tail.
-//!
-//! Supports:
-//! - Elementwise integer (`i16`/`i32`) and bit-exact IEEE-754 `f32` maps
-//! - Widening integer loads (`i16`/`u16` -> `i32`, `u8`/`i8` -> `i16`/`i32`) and in-place MAC
-//! - Wrapping `i32`/`u32` horizontal reductions and dot products
-//! - Single-diamond absolute difference and SAD (`u8`, `i16`, `i32`, `u32`)
-//!
-//! A reference chase, unknown call, cleanup or changed backedge keeps the loop
-//! scalar. The emitter also checks memory bounds and physical aliasing before
-//! the first vector store.
+// Anchor for counted-loop SIMD vectorization in the Wasm backend.
+//
+// Because Wasm consumes admitted abstract operations before register selection,
+// we recognize counted loops while block edges still name scalar and borrowed
+// structural parameters directly. Recognition builds an acyclic vector
+// expression DAG (`Expression` / `Node`), schedules it into a stack-machine
+// evaluation order (`emit.rs`), and prepends a guarded `v128` prefix before
+// the loop header. The vector prefix advances only the induction local (and
+// the 32-bit reduction accumulator, if any), so the original scalar header,
+// body, and exit remain responsible for short trip counts and the exact tail.
+//
+// Supported kernels:
+// - Elementwise integer (`i8`/`i16`/`i32`) and bit-exact IEEE-754 `f32` maps
+// - Widening integer loads (`i16`/`u16` -> `i32`, `u8`/`i8` -> `i16`/`i32`)
+//   and in-place multiply-accumulate (`output[i] = ... op output[i]`)
+// - Wrapping `i32`/`u32` horizontal reductions and dot products
+// - Single-diamond absolute difference and SAD (`diff.rs`), plus low-halfword
+//   narrowing wrappers proved from their admitted bodies (`narrow.rs`)
+
+// Scope boundary: we stay strictly conservative on loop structure and memory
+// safety. Reference chases, unknown calls, cleanup actions, non-unit induction
+// steps, or more than one reduction accumulator keep the loop scalar. In
+// addition, because foreign callers can pass raw `wasm32` pointers, `emit.rs`
+// guards linear-memory bounds and physical pointer aliasing at runtime before
+// issuing the first vector store so partial scalar effects before a fault are
+// never reordered.
 
 mod diff;
 mod emit;
@@ -41,10 +52,10 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment as Segment, Structura
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Array {
-    base: u32,
-    offset: u64,
-    count: u64,
-    stride: u64,
+    base: u32,   // Wasm local holding the base pointer of the borrowed header place.
+    offset: u64, // Constant byte displacement from `base` to element 0.
+    count: u64,  // Static element count from the FixedBytes layout.
+    stride: u64, // Element byte width: 1, 2, or 4.
 }
 
 impl Array {
@@ -191,8 +202,8 @@ enum Node {
 struct Expression {
     nodes: Vec<Node>,
     values: FlatIdMap<ValueId, Value>,
-    lane_bytes: u64,
-    is_float: bool,
+    lane_bytes: u64, // Active vector lane width in bytes (1, 2, or 4); 0 until first vector op fixes it.
+    is_float: bool, // True for `f32x4` pipelines; integer and float lanes never mix in one Expression.
 }
 
 impl Expression {
@@ -568,12 +579,12 @@ enum LoopTarget {
 }
 
 struct CountedLoop {
-    index: u32,
-    index_type: ValType,
-    bound: Uniform,
+    index: u32,          // Wasm local for the loop induction variable.
+    index_type: ValType, // `I32` or `I64`; guarded in u64 before narrowing to wasm32 element index.
+    bound: Uniform,      // Exclusive upper bound on the induction variable.
     target: LoopTarget,
     expression: Expression,
-    root: usize,
+    root: usize, // Index in `expression.nodes` producing the stored or accumulated vector.
 }
 
 impl CountedLoop {

@@ -1,12 +1,24 @@
-/*
-We retain completed calling-policy applications (`BoundaryCallingApplication`),
-their source-free signature and callback geometry (`BoundarySignatureGeometry`),
-and their candidate recovery and commitment verification
-(`BoundaryCallingApplicationCandidate`, `recomputed_commitment`). Native
-consumers join this output to their requirements without retaining source
-handles or re-running the policy evaluator, while receiving admission verifies
-the recovered commitment against the independently selected method.
-*/
+// We retain completed calling-policy applications (`BoundaryCallingApplication`),
+// their source-free signature and callback geometry (`BoundarySignatureGeometry`),
+// and their candidate recovery and commitment verification
+// (`BoundaryCallingApplicationCandidate::validate`, `recomputed_commitment`).
+// `NativeCallProjection` maps public semantic formals to native parameter
+// ordinals while omitting a `dispatch_only_formal` (such as a vtable pointer
+// consumed at the call site) without shifting private callback rows.
+
+// We deliberately keep source handles and policy evaluation out of this module.
+// Native consumers join our stored geometry to their requirements without
+// re-running the source evaluator, and receiving admission recovers an untrusted
+// `BoundaryCallingApplicationCandidate` by re-classifying every shape,
+// re-validating the `BoundaryEntryPlan`, and checking `recomputed_commitment()`
+// against the independently selected method commitment.
+
+// Submodules own the three supporting pieces: `callback_catalog.rs` validates
+// inline callback slot paths and authenticates private placements,
+// `native_telescope.rs` closes semantic and direct-callback parameters into a
+// contiguous native order, and `terminal_telescope.rs` cross-checks a proposed
+// application against a `TerminalModule` declaration. Unit tests for projection
+// and candidate rejection live in `projection_tests` below.
 
 use crate::{
     BoundaryEntryPlan, BoundaryNativeParameterOrigin, BoundaryValueClass, BoundaryValueField,
@@ -31,33 +43,36 @@ pub use terminal_telescope::TerminalCallingTelescope;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryCallingApplication {
     pub abi: semantic_vocabulary::CallingAbiIdentity,
-    pub calling_owner_application: Option<String>,
-    pub requirement_identity: String,
+    pub calling_owner_application: Option<String>, // Non-empty when present; bound into `commitment`.
+    pub requirement_identity: String,              // Must equal `abi.requirement_identity`.
     pub target: NativeTarget,
     pub report_fingerprint: u64,
-    pub commitment: [u8; 32],
+    pub commitment: [u8; 32], // Must equal `recomputed_commitment()` after validation.
     pub plan: ValidatedBoundaryEntryPlan,
-    pub dispatch_only_formal: Option<u32>,
+    pub dispatch_only_formal: Option<u32>, // Semantic formal omitted from `plan.call.parameters` when present.
     pub signature: BoundarySignatureGeometry,
     pub opaque_applications: Vec<BoundaryOpaqueApplication>,
     pub callback_context: crate::CallbackMaterializationContext,
-    pub callback_context_closed: bool,
+    pub callback_context_closed: bool, // True once `callback_context` is finalized and checked against `plan`.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundarySignatureGeometry {
     pub shapes: Vec<BoundaryValueShape>,
     pub fields: Vec<BoundaryValueField>,
-    pub parameters: Vec<u16>,
-    pub result: Option<u16>,
+    pub parameters: Vec<u16>, // Shape roots into `shapes`, in semantic formal order.
+    pub result: Option<u16>,  // Optional result shape root into `shapes`.
     pub native_parameters: Arena<BoundaryNativeParameterGeometry>,
-    pub native_parameter_rows: HandleSpan<BoundaryNativeParameterGeometry>,
+    pub native_parameter_rows: HandleSpan<BoundaryNativeParameterGeometry>, // Contiguous 0..len native ordinals.
     pub callback_layouts: Arena<BoundaryCallbackLayout>,
     pub callback_layout_rows: HandleSpan<BoundaryCallbackLayout>,
     pub callback_bindings: Arena<BoundaryCallbackBinding>,
-    pub callback_binding_rows: HandleSpan<BoundaryCallbackBinding>,
+    pub callback_binding_rows: HandleSpan<BoundaryCallbackBinding>, // Strictly increasing `static_machine_ordinal`.
 }
 
+// Tracks seen indices in a single `u64` bitmask for signatures with <= 64
+// parameters to avoid heap allocation on the common path, spilling to `Vec<bool>`
+// only for wider signatures.
 pub(super) enum CompactSeenSet {
     Inline { mask: u64, len: usize },
     Heap(Vec<bool>),
@@ -127,6 +142,8 @@ impl<'geometry> NativeCallProjection<'geometry> {
         if dispatch_only_formal.is_some_and(|formal| formal as usize >= semantic_parameter_count) {
             return Err("dispatch formal is outside the public semantic telescope".into());
         }
+        // Switch from linear scan to a sorted index above 8 parameters so small
+        // signatures pay zero allocation while wide ones stay O(n log n).
         let sorted_identities: Option<Vec<(crate::NativeParameterId, usize)>> =
             (parameters.len() > 8).then(|| {
                 let mut rows: Vec<_> = parameters
@@ -457,6 +474,9 @@ impl BoundaryCallingApplication {
             .native_parameters
             .span(self.signature.native_parameter_rows)
             .ok_or("native telescope has stale row storage")?;
+        // @Volatile: field order and variant tags under this domain string are
+        // pinned across producer and admission commitment checks; bump the
+        // version suffix on any encoding change.
         let mut strong =
             crate::digest_encoder::DomainDigestEncoder::new(b"omega.boundary-plan-application.v11");
         self.call_projection()?;
@@ -749,11 +769,11 @@ impl Default for BoundaryNativeParameterGeometry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryOpaqueApplication {
-    pub shape_root: u16,
+    pub shape_root: u16, // Index into `BoundarySignatureGeometry::shapes`.
     pub application_report_fingerprint: u64,
-    pub selected_application_commitment: [u8; 32],
-    pub conformance_application_commitment: [u8; 32],
-    pub representation_schema_version: u16,
+    pub selected_application_commitment: [u8; 32], // Must be non-zero.
+    pub conformance_application_commitment: [u8; 32], // Must be non-zero.
+    pub representation_schema_version: u16,        // Must be non-zero.
     pub checked_semantic_copy: bool,
 }
 

@@ -1,11 +1,16 @@
-/*
-We encode and validate all AArch64 selected instruction forms
-(`encode_aarch64_selected_form`, `validate_aarch64_selected_form_encoding`),
-conditional and unconditional branches, fused compare-and-branch forms, memory
-and frame forms, scalar/dynamic/table/system/normalized-foreign call templates,
-atomic operations, IEEE floating-point arithmetic, and hosted I/O leaves using
-declarative AArch64 word constructors and canonical byte validation.
-*/
+// Entry point and public facade for AArch64 selected-form encoding and
+// byte-exact validation.
+//
+// We encode every selected instruction form across eight domain submodules
+// (`core_encoding`, `control`, `calls`, `operations`, `float_forms`,
+// `packed_neon`, `hosted`, `cpu_features`). Each encoder produces both the
+// little-endian instruction words and the matching `Aarch64SelectedFormFootprint`
+// (register reads/writes, NZCV flag behavior, and `MachineEncodedEffects`).
+// Validation re-encodes the canonical form and checks exact byte equality,
+// failing closed on any mutated bit or non-canonical operand.
+//
+// Provenance: golden-word and single-bit-flip validation tests live in sibling
+// `tests.rs`.
 
 mod calls;
 mod control;

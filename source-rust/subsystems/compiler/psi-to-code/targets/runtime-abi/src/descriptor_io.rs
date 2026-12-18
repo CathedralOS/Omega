@@ -1,13 +1,5 @@
-/*
-We recognize exact native descriptor I/O entry identities (`DescriptorAbi`,
-`DescriptorOperation`) shared by admission and host execution guards.
-
-Symbol text alone is insufficient: we match the normalized target profile,
-library/object identity (`libSystem.B.dylib`, `msvcrt.dll`, versioned
-`libc.so.6`), or Linux syscall number. The modeled adapter separately requires
-finite input or buffered output. Recognizing an entry supplies no environment
-or permission to execute it through an unmodeled worker.
-*/
+// Recognizes exact native descriptor I/O entry identities (`DescriptorAbi`,
+// `DescriptorOperation`) by normalized locator digest or Linux syscall number.
 
 use std::sync::OnceLock;
 use target::{
@@ -136,6 +128,8 @@ fn cached_descriptor_digests() -> &'static CachedDescriptorDigests {
             macos_x64: darwin_pair(TargetProfile::MacosX64),
             windows_x64: windows_pair(TargetProfile::WindowsX64),
             windows_arm64: windows_pair(TargetProfile::WindowsArm64),
+            // Pin each Linux architecture to its baseline glibc symbol version so
+            // lookalike or mismatched symbol versions are never accepted.
             linux_x64: linux_pair(TargetProfile::LinuxX64, b"GLIBC_2.2.5"),
             linux_arm64: linux_pair(TargetProfile::LinuxArm64, b"GLIBC_2.17"),
             windows_x64_setmode: windows_setmode(TargetProfile::WindowsX64),
@@ -203,6 +197,8 @@ pub const fn descriptor_system_call(
     target: TargetProfile,
     number: i64,
 ) -> Option<(DescriptorAbi, DescriptorOperation)> {
+    // Linux x86-64 uses legacy syscall numbers (0/1), whereas asm-generic Linux
+    // ABIs (arm64, riscv64) use 63/64.
     let operation = match (target, number) {
         (TargetProfile::LinuxX64, 0)
         | (TargetProfile::LinuxArm64 | TargetProfile::LinuxRiscv64, 63) => {

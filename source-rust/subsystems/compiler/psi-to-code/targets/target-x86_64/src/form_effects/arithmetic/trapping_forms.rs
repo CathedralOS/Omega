@@ -1,3 +1,6 @@
+// Classifies x86-64 trapping integer arithmetic, division, shift, and conversion
+// shapes along with their exact byte counts, register rules, and encoded effects.
+
 use selected_instructions::MachineEncodedControlEffect;
 use selected_instructions::MachineEncodedEffects;
 use selected_instructions::MachineEncodedTrapBehavior;
@@ -76,9 +79,9 @@ impl RangeCheck {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DividendGuard {
-    Minimum8(i8),
-    Minimum32(i32),
-    DecrementOverflows,
+    Minimum8(i8),   // Compares dividend against `i8::MIN` (`imm8`) before `idiv` with `-1`.
+    Minimum32(i32), // Compares dividend against `i16::MIN`/`i32::MIN` (`imm32`) before `idiv`.
+    DecrementOverflows, // `i64::MIN` does not fit `imm32`; decrementing it sets `OF` to catch `i64::MIN / -1`.
 }
 
 impl DividendGuard {
@@ -215,6 +218,9 @@ impl TrappingShape {
         }
     }
 
+    // `FixedPair` pins `rax` (0) and `rdx` (2) for `mul`/`div`/`idiv`; `Shift`
+    // pins the shift count `inputs[1]` to `rcx` (1) because x86-64 variable
+    // shifts read `cl`.
     pub fn accepts_registers(self, registers: &[u8]) -> bool {
         if registers.len() != self.operand_count() {
             return false;

@@ -1,9 +1,5 @@
-/*
-We verify that the machine-effect catalog declares the exact ABI result-register
-custody, link-register/stack-pointer implicit uses, and return control barriers
-for every selected unit, scalar, float, and aggregate return rule across all
-supported targets, and rejects per-fact corruptions.
-*/
+// Tests verifying ABI result-register custody, stack/link-register implicit state,
+// and return control barriers for every selected unit, scalar, float, and aggregate return.
 
 use super::{
     Architecture, EffectRejection, RegisterConstraintKey, ScalarAbiCase, abi_case_context,

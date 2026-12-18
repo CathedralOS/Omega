@@ -19,7 +19,7 @@ pub enum BoundaryValueRecipe {
         byte_size: u16,
     },
     Reference {
-        descriptor: bool,
+        descriptor: bool, // `true` for fat pointer+length descriptors (slices/views), `false` for thin pointers.
     },
     FixedArray {
         element: Handle<Self>,
@@ -41,7 +41,7 @@ pub enum BoundaryValueRecipe {
 #[derive(Default)]
 pub struct BoundaryFieldRecipe {
     pub value: Handle<BoundaryValueRecipe>,
-    pub byte_offset: Option<u64>,
+    pub byte_offset: Option<u64>, // `None` packs with natural alignment; `Some` pins an authored storage offset.
 }
 
 pub struct BoundaryRecordStorage {

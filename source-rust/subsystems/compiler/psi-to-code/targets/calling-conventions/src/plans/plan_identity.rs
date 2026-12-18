@@ -1,9 +1,4 @@
-/*
-We compute both the compact 64-bit FNV-1a report fingerprint and the optional
-32-byte domain-separated strong commitment over `CallPlan`, `StatePlan`, and
-`StateFootprintEvidence`. The callback domain and count are always present.
-Each callback records its binder and `NativePlace` destination.
-*/
+// We encode `CallPlan`, `StatePlan`, and `StateFootprintEvidence` into both 64-bit FNV-1a report fingerprints and optional 32-byte domain-separated commitments.
 
 use crate::callback_materializations::NativePlace;
 use crate::plans::vocabulary::{register_code, system_v_eightbyte_class_code};
@@ -112,6 +107,7 @@ impl Fnv1a {
     }
 
     pub(crate) fn state_plan(&mut self, plan: &StatePlan) {
+        // :StatePlanTagEncoding
         match plan.initial_regime {
             MachineRegime::X86Long64 => self.u8(0),
             MachineRegime::Aarch64A64 { exception_level } => {
@@ -223,6 +219,8 @@ impl Fnv1a {
         }
     }
 
+    // @Volatile: non-sequential tags reflect additions over time; keep existing
+    // variant tags stable so contract fingerprints and commitments do not drift.
     fn value_shape(&mut self, shape: ValueShape) {
         match shape.class {
             ValueClass::Integer => self.u8(0),

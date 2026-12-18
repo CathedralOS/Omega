@@ -1,13 +1,11 @@
-//! Expose limb and carry arithmetic hidden behind policy calls.
-//! Summarize only straight-line, non-trapping i64 expressions which
-//! consume their arguments once, in the order already on the Wasm stack.
+// Post-lowering pass that inlines tiny straight-line, non-trapping `i64` policy helpers (such as limb/carry shifts) whose arguments are consumed once in stack order.
 use self::Instruction::*;
 use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValType};
 
 struct Helpers {
-    imported: u32,
-    ranges: Vec<(u32, u32)>,
-    pool: Vec<Instruction>,
+    imported: u32,           // Offset between Wasm function index and `ranges` index.
+    ranges: Vec<(u32, u32)>, // `(start, end)` slice into `pool`, or `Self::NONE` if not summarizable.
+    pool: Vec<Instruction>, // Flat concatenated instruction pool for all summarized helper suffixes.
 }
 
 impl Helpers {
@@ -67,9 +65,9 @@ fn is_summary_candidate(function: &DefinedFunction, signature: &FuncType) -> boo
 
 #[derive(Default)]
 struct SummaryScratch {
-    locals: Vec<Option<Vec<Instruction>>>,
-    stack: Vec<Vec<Instruction>>,
-    spare: Vec<Vec<Instruction>>,
+    locals: Vec<Option<Vec<Instruction>>>, // Symbolic expression currently held in each local; `take()` enforces single-use.
+    stack: Vec<Vec<Instruction>>,          // Symbolic Wasm operand stack.
+    spare: Vec<Vec<Instruction>>, // Recycled expression buffers to avoid per-function heap churn.
 }
 
 impl SummaryScratch {
@@ -194,6 +192,8 @@ fn summarize(
         scratch.recycle(expression);
         return None;
     }
+    // Strip the leading `[LocalGet(0), .., LocalGet(arity - 1)]` prefix: callers already leave
+    // those exact arguments on the Wasm operand stack right before `Call(index)`.
     expression.drain(..arity);
     Some(expression)
 }

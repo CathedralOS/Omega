@@ -1,8 +1,5 @@
-/*
-We define our physical-register vocabulary (`RegisterUnit`, `RegisterView`,
-`RegisterClass`, `RegisterWriteSemantics`) and the length-framed SHA-256
-digest helpers shared across register-model identity calculations.
-*/
+// Core physical-register vocabulary (`RegisterUnit`, `RegisterView`, `RegisterClass`,
+// `RegisterWriteSemantics`, compact `RegisterUnitList`) and digest-encoding helpers.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegisterUnitId(pub u16);
@@ -13,6 +10,8 @@ pub struct RegisterUnitId(pub u16);
 #[derive(Clone)]
 pub enum RegisterUnitList {
     Inline { len: u8, units: [RegisterUnitId; 6] },
+    // Double-boxed so the `Heap` payload is an 8-byte thin pointer rather than a
+    // 16-byte fat slice pointer, keeping the whole enum at 16 bytes with discriminant.
     Heap(Box<Box<[RegisterUnitId]>>),
 }
 
@@ -276,7 +275,7 @@ pub enum RegisterUnitKind {
 pub struct RegisterUnit {
     pub id: RegisterUnitId,
     pub name: String,
-    pub bits: u16,
+    pub bits: u16, // Must be non-zero.
     pub kind: RegisterUnitKind,
 }
 
@@ -297,7 +296,7 @@ pub struct RegisterView {
     pub class: RegisterClassId,
     pub units: Vec<RegisterUnitId>, // Storage units occupied by a live value in this view.
     pub write_units: Vec<RegisterUnitId>, // Storage units modified by the view's canonical write behavior.
-    pub bits: u16,
+    pub bits: u16,                        // Non-zero and at most the sum of `units`' bit widths.
     pub write_semantics: RegisterWriteSemantics,
     pub allocatable: bool,
 }

@@ -1,26 +1,23 @@
-/*
-We compute native target layout over source-free records: pointer and fat-descriptor
-carrier geometry (`TypeLayout`, `pointer_layout`, `fat_descriptor_layout`),
-deployment-aware layout target contexts (`LayoutTarget`), nominal authored-layout
-identities (`TerminalLayoutIdentity`), selected Terminal record storage
-(`TerminalRecordStorage`), boundary-value signature shapes (`boundary_values`),
-and inline callback storage paths (`terminal_callback_layouts`).
-*/
-
-/*
-Layout fixes where a value's bytes live without granting access or boundary-crossing
-authority, and without reading source trees. Source-level `size_of` and `align_of`
-queries walk typed declarations during provider planning (`data_layout_queries`);
-by the time values reach backend layout, we operate solely on target-neutral value
-recipes and canonical Terminal records paired with a concrete `NativeTarget` or
-`TargetProfile` (needed when raw native geometry alone cannot distinguish
-profiles such as Windows and UEFI).
-*/
-
-/*
-`boundary_values` constructs bounded native signature graphs and opaque carrier
-occurrences from Psi's closed value recipes and Terminal structural types.
-*/
+// We compute native target layout over source-free records: pointer and fat-descriptor
+// carrier geometry (`TypeLayout`, `pointer_layout`, `fat_descriptor_layout`),
+// deployment-aware target contexts (`LayoutTarget`), callback slot paths
+// (`CallbackLayoutCoordinates`), nominal authored-layout identities
+// (`TerminalLayoutIdentity` / `terminal_layout_identity`), selected Terminal record
+// storage (`TerminalRecordStorage`), and boundary-value signature graphs
+// (`boundary_values`). Both `terminal_layout_identity` and `TerminalRecordStorage`
+// re-check a realization's pointer size, alignment, and endianness against the concrete
+// `TargetProfile::layout_target_facts` before fingerprinting or returning it, so a
+// mismatched target realization fails closed here rather than silently misaligning fields.
+//
+// Layout fixes where a value's bytes live without granting access or boundary-crossing
+// authority, and without reading source trees. Source-level `size_of` and `align_of`
+// queries stay in provider planning (`data_layout_queries`); by the time values reach
+// backend layout, we operate solely on target-neutral value recipes and canonical
+// Terminal records paired with a concrete `NativeTarget` or `TargetProfile` (needed when
+// raw pointer geometry alone cannot distinguish profiles such as Windows and UEFI).
+//
+// `boundary_values` owns bounded native signature graphs (`BoundaryValueLayout`) and
+// short-lived Terminal storage projections (`TerminalBoundaryRecipes`).
 
 #[path = "boundary_values/boundary_values.rs"]
 mod boundary_values;
@@ -52,8 +49,8 @@ pub struct CallbackLayoutCoordinates {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TypeLayout {
-    pub size: usize,
-    pub alignment: usize,
+    pub size: usize,      // Byte extent; zero for empty types.
+    pub alignment: usize, // Power-of-two byte alignment; never zero (defaults to 1).
 }
 
 pub(crate) const fn type_layout(size: usize, alignment: usize) -> TypeLayout {
@@ -81,7 +78,7 @@ pub fn pointer_layout(target: NativeTarget) -> TypeLayout {
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutTarget {
     native: NativeTarget,
-    profile: Option<TargetProfile>,
+    profile: Option<TargetProfile>, // Present only when constructed from a validated `TargetProfile`.
 }
 
 impl LayoutTarget {
@@ -123,11 +120,11 @@ impl From<NativeTarget> for LayoutTarget {
 }
 
 pub struct TerminalLayoutIdentity<'module> {
-    pub data_identity: &'module str,
-    pub policy_identity: &'module str,
+    pub data_identity: &'module str, // Non-empty nominal data identity from `TerminalModule::identities`.
+    pub policy_identity: &'module str, // Non-empty selected layout policy identity.
     pub semantic_identity: &'module str,
-    pub data_layout: LayoutPlanId,
-    pub slot_layout: LayoutPlanId,
+    pub data_layout: LayoutPlanId, // Fingerprint bound to report + data/policy identities + pointer geometry.
+    pub slot_layout: LayoutPlanId, // Fingerprint bound to report + pointer geometry only.
     pub realization: &'module NativeLayoutRealization,
 }
 

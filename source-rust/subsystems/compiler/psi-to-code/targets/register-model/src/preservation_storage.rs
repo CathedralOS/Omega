@@ -1,10 +1,5 @@
-/*
-We define and validate target-owned preservation-storage catalogs
-(`PreservationStorageCatalog`, `ValidatedPreservationStorageCatalog`, and
-`PreservationStorageCatalogIdentity`) that partition a convention's
-callee-saved register units into byte-sized, power-of-two-aligned storage
-carrier views without choosing stack offsets or prologue/epilogue instructions.
-*/
+// Target-owned preservation-storage catalogs that partition a convention's callee-saved
+// register units into byte-sized, power-of-two-aligned storage views without choosing stack offsets.
 
 use crate::identities::{identity, length, string, u16_value, u64_value, unit_ids};
 use crate::{
@@ -24,19 +19,19 @@ pub struct PreservationStorageGroupId(pub u16);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationStorageGroup {
-    pub id: PreservationStorageGroupId,
-    pub name: String,
-    pub storage_view: RegisterViewId,
-    pub preserved_units: Vec<RegisterUnitId>,
-    pub size_bytes: u64,
-    pub alignment_bytes: u64,
+    pub id: PreservationStorageGroupId, // Sequential 0..N index inside `PreservationStorageCatalog::groups`.
+    pub name: String,                   // Non-empty, unique within the catalog.
+    pub storage_view: RegisterViewId,   // Byte-sized view whose `units` equal `preserved_units`.
+    pub preserved_units: Vec<RegisterUnitId>, // Non-empty, strictly sorted subset of `convention.callee_saved`.
+    pub size_bytes: u64,                      // Must equal `storage_view.bits / 8`.
+    pub alignment_bytes: u64,                 // Non-zero power of two.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreservationStorageCatalog {
     pub physical_register_model: PhysicalRegisterModelIdentity,
     pub convention: String,
-    pub groups: Vec<PreservationStorageGroup>,
+    pub groups: Vec<PreservationStorageGroup>, // Concatenated `preserved_units` must equal `convention.callee_saved` in order.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +119,8 @@ invalid_display!(
 
 impl std::error::Error for PreservationStorageCatalogValidationError {}
 
+// Open-addressed FNV-1a set for duplicate-name checking during catalog validation,
+// avoiding `HashSet` randomization and extra allocator traffic on small group tables.
 const EMPTY_GROUP_NAME_BUCKET: usize = usize::MAX;
 
 struct FlatGroupNameSet<'a> {

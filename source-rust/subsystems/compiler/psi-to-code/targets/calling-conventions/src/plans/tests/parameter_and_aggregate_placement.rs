@@ -1,9 +1,4 @@
-/*
-We test parameter and aggregate placement across Microsoft x64, System V AMD64,
-AAPCS64, and Linux syscall conventions, covering shadow space, zero-sized
-parameter erasure, indirect results and caller-owned copies, independent
-integer/float register banks, and register-exhaustion stack spillover.
-*/
+// We test parameter and aggregate placement across Microsoft x64, System V AMD64, AAPCS64/Darwin, and Linux syscall conventions, covering shadow space, ZST erasure, HFAs, indirect results, and register-bank spillover.
 
 use super::{call_signature, integer_signature};
 use crate::plans::{

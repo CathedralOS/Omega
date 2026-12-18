@@ -1,3 +1,5 @@
+// Effect and size declarations for the hosted single-byte stdout write sequence on Linux and macOS ARM64.
+
 use crate::form_effects::MAX_ADDRESS_BYTES;
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
@@ -48,6 +50,9 @@ pub fn declaration(
         MachineBarrier::ExternalEffect,
         MachineAlternativeFamily::HostedWriteByteI32,
         {
+            // macOS needs one extra word (40 vs. 36 bytes) to test the carry
+            // flag for BSD syscall errors; stack displacements past 4095 bytes
+            // prepend canonical ADD-page steps up to MAX_ADDRESS_BYTES.
             let short = if target == NativeTarget::macos_arm64() {
                 40
             } else {

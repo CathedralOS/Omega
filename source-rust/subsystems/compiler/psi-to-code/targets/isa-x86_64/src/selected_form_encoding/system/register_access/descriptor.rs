@@ -1,3 +1,7 @@
+// Defines the labeled instruction micro-IR and emitters for x86-64 GDT/TSS
+// preflight validation, task-register activation (`ltr`), segment reloads, and
+// CPU-state checks.
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +156,9 @@ fn push_tss_base_check(
     ]);
 }
 
+// Verifies ring-0 privilege (`cs & 3 == 0`), interrupts masked (`RFLAGS.IF == 0`),
+// optionally CET disabled (`CR4.CET == 0` before `retfq`), live `sgdt` base/limit
+// agreement with the caller's GDT, and an in-bounds non-null selector.
 fn preflight(desc_bytes: u32, canonical_sel: bool, reject_cet: bool) -> Vec<(Option<Label>, Step)> {
     use Step::*;
     let fail = Br(0x85, Label::Refused);
@@ -272,6 +279,9 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
         ]),
         SegmentReload::Data => {
             s.push((None, Mov(2, 8)));
+            // Save `IA32_FS_BASE` (`0xc000_0100`) and `IA32_GS_BASE` (`0xc000_0101`)
+            // because loading a null selector into `fs`/`gs` zeroes the hidden
+            // 64-bit base register on x86-64.
             for (msr, saved) in [(0xc000_0100, 10), (0xc000_0101, 11)] {
                 s.extend([
                     (None, Imm(1, msr)),

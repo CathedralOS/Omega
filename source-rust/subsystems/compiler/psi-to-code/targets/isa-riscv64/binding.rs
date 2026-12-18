@@ -1,9 +1,13 @@
-//! The allocator owns integer `s1..s11` and float `fs0..fs11`.
-//! Integer `t0..t2` and float `ft0..ft2` belong to selected operations;
-//! integer `t3..t5` (`x28..x30`) and float `ft3..ft5` (`f3..f5`, plus `ft6`/`f6`
-//! for 3-source FMA) reload operands and hold spilled results; `t6` (`x31`)
-//! addresses large offsets. Frame references use `s0` so outgoing arguments can
-//! move `sp`.
+// Binds RV64GC virtual values to allocated registers or spill slots and
+// expands frame prologues, epilogues, and large offsets into physical
+// instructions.
+//
+// Register reservation: allocator owns integer `s1..s11` and float `fs0..fs11`;
+// selection owns `t0..t2` and `ft0..ft2`; this binder uses `t3..t5` (`x28..x30`)
+// and `ft3..ft5` (`f3..f5`, plus `ft6`/`f6` for 3-source FMA) for spill
+// reload/writeback, and `t6` (`x31`) for out-of-range 12-bit offsets. Frame
+// accesses anchor on `s0` (`FP`) so outgoing stack arguments can adjust `sp`.
+
 use super::{
     Access, Alu, Bound, FP, FloatBinaryOp, FloatPrecision, FramedProgram, Function, Operation,
     Program, Register, RoundingMode, SP, Selected, ZERO,
@@ -43,7 +47,7 @@ fn physical_float(home: ScalarHome, spill_base: usize) -> Result<Location, Strin
 struct Binder<'code> {
     code: &'code mut Vec<Bound>,
     frame: Riscv64Frame,
-    homes: Vec<(ValueId, Location)>,
+    homes: Vec<(ValueId, Location)>, // Sorted by `ValueId` for binary search in `home`.
 }
 
 fn collect_register_mask(mut mask: u32) -> Vec<u8> {
@@ -145,6 +149,8 @@ pub(crate) fn bind(program: Program) -> Result<(FramedProgram, u64), String> {
 
 impl Binder<'_> {
     fn emit(&mut self, operation: Operation, destination: u8, left: u8, right: u8, third: u8) {
+        // Drop self-moves (`addi r, r, 0` and `fsgnj.d f, f, f`) produced when
+        // a virtual value lands in the same physical register as its copy source.
         if operation == Operation::AddImmediate(0) && destination == left {
             return;
         }
@@ -242,6 +248,8 @@ impl Binder<'_> {
         }
     }
 
+    // `FP` points to the top of the frame while slot offsets measure up from
+    // the frame bottom, so `FP`-relative displacements are negative.
     fn relative(&self, offset: u64) -> i64 {
         offset as i64 - self.frame.size_bytes as i64
     }

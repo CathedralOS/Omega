@@ -1,4 +1,5 @@
-//! Decode one x86-64 instruction and retain its operands for the calling verifier.
+// Decodes single x86-64 instructions from emitted byte slices into `DecodedInstruction` for the calling and effect verifiers.
+
 use selected_instructions::AtomicOperation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +214,8 @@ pub enum DecodedInstruction {
     },
 }
 
+// Extracts `(source = rm, destination = reg)` extended by REX.B and REX.R for
+// instructions whose ModRM `reg` field names the destination (e.g. `imul`, `movzx`, `movsx`).
 fn modrm_source_destination(modrm: u8, rex: u8) -> (u8, u8) {
     (
         (modrm & 7) | ((rex & 1) << 3),
@@ -662,6 +665,8 @@ pub fn decode_one(bytes: &[u8]) -> Result<(DecodedInstruction, usize), Malformed
     ))
 }
 
+// Atomic memory forms always encode `[base + disp32]` with `mod == 2` and zero
+// `disp32` (plus SIB `0x24` when `base & 7 == 4`) so byte width is uniform across registers.
 fn decode_atomic(bytes: &[u8]) -> Option<(DecodedInstruction, usize)> {
     let mut cursor = 0;
     let operand_sized = bytes.first() == Some(&0x66);

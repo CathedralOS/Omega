@@ -1,10 +1,26 @@
-/*
-We define the canonical AArch64 physical register model
-(`aarch64_physical_register_model`), operation and call constraint keys, and the
-validated register-constraint catalog (`aarch64_register_constraint_catalog`)
-across AAPCS64, Darwin, Linux system calls, scalar/aggregate calls, and
-floating-point transport.
-*/
+// We define the canonical AArch64 physical register model
+// (`aarch64_physical_register_model`), operation and call constraint keys, and
+// the validated register-constraint catalog (`aarch64_register_constraint_catalog`)
+// across AAPCS64, Darwin/Windows AAPCS64, Linux system calls, scalar/aggregate/
+// mixed/vector128 calls, and floating-point transport.
+//
+// `physical_model` builds and caches the single process-wide
+// `ValidatedPhysicalRegisterModel` (register classes, aliasing storage units,
+// preservation conventions, and reservation overlays). `operation_keys` and the
+// `calling/` submodules own disjoint `RegisterConstraintKey` ranges so standard
+// ABI keys never shift when private or SIMD families are extended.
+// `constraint_catalog` combines those rows, sorts them by key, assigns dense
+// `RegisterConstraintId`s, and validates any caller-supplied catalog against the
+// canonical rows.
+
+// Scope boundary: this module owns register storage, aliasing, preservation
+// rules, and per-operation register constraints. It does not emit AArch64
+// machine words or run register allocation; those live in `isa-aarch64` and the
+// allocator stages.
+
+// Provenance: core model and catalog invariants are tested in `tests.rs`,
+// floating-point transport rows in `calling/float_transport_tests.rs`, and Linux
+// system-call rows in `calling/system_calls/tests.rs`.
 
 #[path = "calling/call_keys.rs"]
 mod call_keys;

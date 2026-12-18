@@ -1,6 +1,9 @@
+// Encodes and validates GPR-carried IEEE 754 float arithmetic, directed rounding, conversions, and classification.
+
 use super::*;
 pub(crate) use target_x86_64::form_effects::ieee_float_arithmetic::{conversion_control, effects};
 
+// Fixed scratch XMM registers used to execute scalar VEX ops on GPR-carried float bit patterns.
 const LEFT: u8 = 4;
 const RIGHT: u8 = 5;
 const ADDEND: u8 = 3;
@@ -389,9 +392,10 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
     debug_assert_eq!(bytes.len() - start, op_len(op));
 }
 
+// Fixed-capacity stack buffer of mini-ops used to compute exact branch displacements before emitting bytes.
 struct OpBuf<const N: usize> {
-    ops: [Op; N],
-    len: usize,
+    ops: [Op; N], // Unused tail slots hold `Op::Crash` sentinels and are never emitted.
+    len: usize,   // Number of initialized ops in `ops[..len]`.
 }
 
 impl<const N: usize> OpBuf<N> {
@@ -467,6 +471,9 @@ fn cmp_bound(pred: u8) -> Op {
     }
 }
 
+// x86-64 only provides signed `vcvtsi2s{s,d}`. When bit 63 is clear (`ns`), we convert directly;
+// otherwise we halve with a sticky LSB `(x >> 1) | (x & 1)`, convert as signed, and double
+// (`vadd{ss,sd} x, x`) so IEEE round-to-nearest-even matches exact `u64` conversion.
 fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
     emit_slice(
         bytes,
@@ -543,6 +550,9 @@ fn emit_from_u64(bytes: &mut Vec<u8>, double: bool, src: u8, res: u8) {
     );
 }
 
+// Saturating float-to-`u64` truncation: zeros NaN via `vcmpsd ORD` + `vandpd`, clamps negative
+// inputs to 0, returns `u64::MAX` for values >= `2^64`, and splits `[2^63, 2^64)` by subtracting
+// `2^63`, converting via signed `vcvttsd2si`, and ORing bit 63 back in.
 fn emit_to_u64(bytes: &mut Vec<u8>, res: u8) {
     emit_slice(
         bytes,
@@ -754,6 +764,10 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
         }
         return;
     }
+    // For signed 32/64-bit saturating truncation, `vcvttsd2si` yields `INT_MIN` (`0x8000...`) on
+    // overflow. Comparing `val >= 2^(bits - 1)` produces an all-ones mask on positive overflow, and
+    // XORing that mask with `INT_MIN` flips it to `INT_MAX` (`0x7fff...`) while leaving negative
+    // overflows and in-range values unchanged.
     let wide = target.bits() == 64;
     emit_slice(
         bytes,
@@ -792,6 +806,9 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
     }
 }
 
+// Classifies a float by inspecting its raw exponent and significand bits via shifts:
+// 0 = NaN, 1 = Inf, 2 = Normal, 3 = Subnormal, 4 = Zero. For `FloatOp::Classify`, non-NaN
+// results also pack the sign bit into bit 32.
 fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
     let double = !form.is_binary32();
     let res = regs[1];
@@ -932,6 +949,10 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
     emit_slice(bytes, p.as_slice());
 }
 
+// Wraps one scalar arithmetic op in a temporary directed-rounding MXCSR state.
+// Uses `lea rsp, [rsp - 16]` instead of `sub` so `rflags` stays untouched, saves the caller's
+// MXCSR at `[rsp + 0]`, loads `OMEGA_CANONICAL_MXCSR | (rc << 13)` from `[rsp + 4]`, runs `arith`,
+// and restores the saved MXCSR before reclaiming the 16-byte stack frame.
 fn mxcsr_envelope(rounding: IeeeFloatRoundingDirection, arith: Op) -> [Op; 7] {
     let rc = match rounding {
         IeeeFloatRoundingDirection::TowardZero => 3u32,

@@ -1,13 +1,20 @@
-/*
-We encode and validate the AAPCS64 fixed-frame prologue/epilogue protocol,
-page-granule stack-commit probes (`Aarch64StackProbe`), and frame/pointer memory
-accesses. Because Linux AArch64 (4 KiB) and Darwin AArch64 (16 KiB) commit stack
-pages at different granules, we emit ordered probe loads across newly entered
-pages before establishing callee-saved register slots (`Aarch64FrameSlot`) and
-frame-relative addresses. Each prologue and epilogue instruction also records
-its unwind effect (`FrameProtocolStep`), so image writers can describe the
-frame without decoding these bytes.
-*/
+// We encode the AAPCS64 fixed-frame prologue/epilogue protocol, page-granule
+// stack-commit probes (`Aarch64StackProbe`), callee-saved register transfers,
+// and frame/pointer memory accesses. When a frame exceeds one stack page, we
+// step `sp` down in `probe.interval_bytes` granules (4 KiB on Linux/Windows,
+// 16 KiB on Darwin) and touch each newly entered page with `ldr xzr, [sp]` so
+// guard pages commit in order before any slot save writes past them.
+//
+// Large frames split into an upper allocation (holding the callee-saved slots
+// within the 504-byte signed-offset `stp`/`ldp` and Windows ARM64 `.xdata`
+// reach) and a lower allocation emitted after the saves. Every emitted prologue
+// and epilogue word appends a matching `FrameProtocolStep` unwind record so
+// image writers emit `.eh_frame`/`.xdata`/compact-unwind directly without
+// re-decoding these bytes.
+
+// Planning and validation of `Aarch64FrameProtocolPlan` live in
+// `target_aarch64::frame_protocol`; this module owns the AArch64 word emission
+// and unwind step recording.
 
 use calling_conventions::MachineRegister;
 use calling_conventions::frame_unwind::{
@@ -270,6 +277,8 @@ fn append_pair_memory(
     Ok(())
 }
 
+// `ldr xzr, [sp]`: touches the newly entered stack page to trigger guard-page
+// commitment without modifying any register or memory.
 fn append_probe_touch(bytes: &mut Vec<u8>) {
     append_word(bytes, 0xf940_03ff);
 }

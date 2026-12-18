@@ -1,3 +1,5 @@
+// Declares the immediate x86-64 I/O port-write (`out dx, al`) effect and fixed byte width.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -30,4 +32,6 @@ pub fn declaration(constraint: RegisterConstraintKey) -> MachineEffectDeclaratio
     )
 }
 
+// Matches `inspection::decode_immediate_port_write`: `mov r10, imm64` (10) +
+// `mov edx, r10d` (3) + `mov r11, imm64` (10) + `mov eax, r11d` (3) + `out dx, al` (1).
 pub const IMMEDIATE_PORT_WRITE_WIDTH: usize = 27;

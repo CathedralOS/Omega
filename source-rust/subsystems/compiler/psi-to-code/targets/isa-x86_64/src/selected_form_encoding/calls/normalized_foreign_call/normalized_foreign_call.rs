@@ -1,3 +1,19 @@
+// Normalized foreign-call template encoder and validator for x86-64.
+//
+// A normalized foreign-call template consists of zero or more callback-address
+// materialization groups followed by a 5-byte `call rel32` (`0xe8 00 00 00 00`).
+// Each callback group starts with a 7-byte RIP-relative `lea reg, [rip + disp32]`
+// whose unresolved 4-byte displacement sits at byte offset +3 (`CALLBACK_RELOC_OFFSET`),
+// followed by an optional stack store (`OutgoingStack`) or bitfield fragment
+// insertion (`RecordField` via `callback_field`). We record every callback group's
+// byte range and relocation offset alongside the `call` patch site in
+// `X86_64NormalizedForeignCallFixup`, and validate both the bytes and destinations
+// against `SelectedNormalizedForeignCall`.
+//
+// Scope: we only emit and check the call-site template and callback materialization
+// prologue. Marshaling ordinary arguments into ABI locations and patching the final
+// `rel32` displacements happen outside this module.
+
 mod callback_field;
 
 pub(crate) use target_x86_64::form_effects::normalized_foreign_call::x86_64_machine_register_encoding;
@@ -12,18 +28,18 @@ use selected_instructions::{
 use semantic_vocabulary::BoundaryMachineId;
 use target::NativeTarget;
 
-const PATCH_WIDTH: u8 = 4;
-const CALLBACK_RELOC_OFFSET: u16 = 3;
+const PATCH_WIDTH: u8 = 4; // 4-byte signed `rel32` displacement width for x86-64 `call` and `lea [rip + disp32]`.
+const CALLBACK_RELOC_OFFSET: u16 = 3; // Every callback group begins with `REX.W 0x8d ModRM disp32`, putting `disp32` at +3.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X86_64CallbackMaterializationDestination {
-    Register(calling_conventions::MachineRegister),
+    Register(calling_conventions::MachineRegister), // Materialize directly via `lea reg, [rip + disp32]`.
     OutgoingStack {
-        byte_offset: u32,
+        byte_offset: u32, // Non-negative `[rsp + byte_offset]` slot; must fit in `i32`.
     },
     RecordField {
-        root_register: calling_conventions::MachineRegister,
-        placements: calling_conventions::PrivateCallbackPlacements,
+        root_register: calling_conventions::MachineRegister, // Base pointer to the outgoing record; must not alias scratch `rax`/`r10`/`r11`.
+        placements: calling_conventions::PrivateCallbackPlacements, // Non-empty fragment list written into the record.
     },
 }
 
@@ -41,9 +57,9 @@ pub enum X86_64NormalizedForeignCallFixupState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X86_64CallbackAddressMaterialization {
     pub destination: X86_64CallbackMaterializationDestination,
-    pub materialization_byte_offset: u16,
-    pub materialization_byte_count: u16,
-    pub relocation_byte_offset: u16,
+    pub materialization_byte_offset: u16, // Start of this callback group relative to the template start.
+    pub materialization_byte_count: u16,  // Total encoded length of this callback group in bytes.
+    pub relocation_byte_offset: u16, // `materialization_byte_offset + 3`, pointing to the `lea` `disp32` field.
 }
 
 pub type X86_64NormalizedForeignCallFixup = Fixup<
@@ -93,6 +109,8 @@ fn append_callback_group_bytes(
             if placements.as_slice().is_empty() {
                 return None;
             }
+            // Load the RIP-relative callback address into `r11`, then use caller-saved
+            // `r10` (fragment scratch) and `rax` (container read-modify-write scratch).
             group.extend_from_slice(&[0x4c, 0x8d, 0x1d, 0, 0, 0, 0]);
             for &placement in placements.as_slice() {
                 callback_field::append_fragment(
@@ -138,6 +156,7 @@ fn build_bytes_and_fixup(
     fixed: bool,
 ) -> Result<(Vec<u8>, X86_64NormalizedForeignCallFixup), X86_64NormalizedForeignCallTemplateError> {
     let bad = X86_64NormalizedForeignCallTemplateError::MalformedTemplate;
+    // Fixed-activation calls cannot carry private callback materializations.
     if fixed && !destinations.is_empty() {
         return Err(bad);
     }

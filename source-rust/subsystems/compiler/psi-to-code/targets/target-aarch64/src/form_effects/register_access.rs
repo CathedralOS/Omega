@@ -1,3 +1,5 @@
+// Effect and size declarations for AArch64 system-register read/write and CPU feature-probe forms.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -70,6 +72,7 @@ pub fn probe_effects() -> MachineEncodedEffects {
     }
 }
 
+// @Volatile: must match the exact byte length emitted by `isa-aarch64` for `CpuFeatureProbe`.
 pub const PROBE_BYTES: u16 = 352;
 
 pub fn cpu_probe(constraint: RegisterConstraintKey) -> MachineEffectDeclaration {

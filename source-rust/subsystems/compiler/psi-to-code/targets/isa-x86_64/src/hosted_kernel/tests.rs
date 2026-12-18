@@ -1,3 +1,6 @@
+// Unit tests verifying hosted x86-64 kernel syscall tables cover Linux and
+// Intel macOS exclusively.
+
 use super::{hosted_exit_syscall_number, hosted_kernel};
 use target::NativeTarget;
 

@@ -1,7 +1,6 @@
-//! Hardware RV64F / RV64D floating-point selection. Every `f32` value is held
-//! NaN-boxed in its 64-bit `f` register (`flw`, `fmv.w.x`, and all `.s`
-//! operations produce canonical NaN-boxed results, and `fsgnj.d` / `fsd` / `fld`
-//! preserve NaN-boxing across register moves and spills).
+// Hardware RV64F/RV64D floating-point instruction selection; `f32` values
+// stay canonically NaN-boxed in 64-bit `f` registers across `fsgnj.d`/`fsd`/`fld`.
+
 use super::*;
 use legalized_operations::LegalizedValueDefinition;
 use semantic_vocabulary::{IeeeFloatComparisonOperation, IeeeFloatFormat};
@@ -54,6 +53,10 @@ const fn float_to_int_convert_op(format: IeeeFloatFormat, is_signed: bool) -> Fl
     }
 }
 
+// Returns `(lower_bits, lower_strict, upper_bits)` for trapping float-to-int
+// range checks before `fcvt`. When `-(2^(bits-1)) - 1` cannot be represented
+// distinctly from `-2^(bits-1)` in `format` (`i32`/`i64` in f32, `i64` in f64),
+// `lower_strict` is `false` so we test `>= -2^(bits-1)` instead of `> lower`.
 const fn trapping_float_to_int_bounds(
     format: IeeeFloatFormat,
     is_signed: bool,

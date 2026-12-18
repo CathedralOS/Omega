@@ -1,3 +1,7 @@
+// Verifies golden x86-64 machine-code bytes, exact validation, bit-flip and
+// truncation fragility, clobber footprints, and alias/range rejections for
+// packed SIMD selected forms.
+
 use super::*;
 use crate::selected_form_encoding::{
     assert_byte_fragility, assert_every_bit_flip_rejected, encode_x86_64_selected_form,

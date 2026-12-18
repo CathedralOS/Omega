@@ -1,10 +1,4 @@
-/*
-We test target-to-policy selection (`native_for_target`,
-`native_syscall_for_target`) for every architecture/object-format pair,
-architecture drift rejection on syscall
-plans, and multi-word integer formal placement across the six Linux syscall
-argument registers.
-*/
+// We test target-to-policy mapping, syscall register/clobber validation, Darwin vs. generic AAPCS64 stack packing, direct-only AArch64 integer banks, and RISC-V/Alpha/Wasm calling plans.
 
 use super::{call_signature, integer_signature};
 use crate::plans::{

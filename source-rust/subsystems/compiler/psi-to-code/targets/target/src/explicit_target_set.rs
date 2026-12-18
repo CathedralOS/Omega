@@ -1,9 +1,4 @@
-/*
-We normalize caller-supplied target profile sets (`ExplicitTargetSet`) at the
-request boundary. We reject empty requests, wildcard expansion spellings (`all`
-and `*`), and retired aliases while deduplicating and ordering valid profiles
-by our canonical `TargetProfile::ALL` catalog.
-*/
+// Normalizes caller-supplied target-profile lists into a deduplicated, canonically ordered `ExplicitTargetSet` without wildcard expansion.
 
 use crate::TargetProfile;
 use diagnostics::Diagnostic;
@@ -11,8 +6,8 @@ use std::fmt;
 
 #[derive(Clone, Eq)]
 pub struct ExplicitTargetSet {
-    len: u8,
-    profiles: [TargetProfile; TargetProfile::ALL.len()],
+    len: u8, // Active prefix length of `profiles` (1..=TargetProfile::ALL.len()).
+    profiles: [TargetProfile; TargetProfile::ALL.len()], // Inline buffer holding deduplicated profiles in `TargetProfile::ALL` order.
 }
 
 impl fmt::Debug for ExplicitTargetSet {
@@ -38,6 +33,8 @@ impl ExplicitTargetSet {
         S: AsRef<str>,
     {
         let mut any_input = false;
+        // Bitmask keyed by `TargetProfile::identity_tag()` (1..=16) so we
+        // deduplicate in one pass and materialize in `TargetProfile::ALL` order.
         let mut requested_mask = 0u32;
         let mut diagnostics = Vec::new();
         for name in names {

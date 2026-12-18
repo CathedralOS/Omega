@@ -1,13 +1,5 @@
-/*
-We define the compiler-private x86-64 static-interrupt token offsets (`root`,
-`acknowledgement`, `permit`) and the hardware arrival entry plan
-(`InstalledInterruptEntryPlan`, `InstalledInterruptFrame`,
-`InstalledInterruptProtocol`).
-
-These offsets and frame sizes describe admitted storage geometry; matching
-bytes alone never grants root identity, IST backing permission, or interrupt
-delivery authority.
-*/
+// Compiler-private x86-64 static-interrupt token offsets and hardware arrival
+// frame geometry; matching bytes alone never grants root or delivery authority.
 
 pub const WORD_BYTES: u32 = 8;
 pub const ALIGNMENT: u32 = 8;
@@ -61,9 +53,9 @@ pub enum InstalledInterruptProtocol {
 pub struct InstalledInterruptEntryPlan {
     pub frame: InstalledInterruptFrame,
     pub protocol: InstalledInterruptProtocol,
-    pub root_slot_from_top: u32, // Distance to the designated timer's IST top.
-    pub return_frame_bytes: u32,
-    pub saved_register_bytes: u32,
+    pub root_slot_from_top: u32, // Distance in bytes to the designated timer's IST top (canonical: 56).
+    pub return_frame_bytes: u32, // x86-64 5-word `IRETQ` frame size (canonical: 40).
+    pub saved_register_bytes: u32, // 15 saved GPRs excluding RSP (canonical: 120).
 }
 
 impl InstalledInterruptEntryPlan {
@@ -82,6 +74,8 @@ impl InstalledInterruptEntryPlan {
         entry_gate_byte_offset: u32,
         table_bytes: u32,
     ) -> Option<Self> {
+        // x86-64 IDT entries are 16 bytes each (max 256 entries = 4096 bytes),
+        // and the anchor and entry gates must be distinct in-bounds descriptors.
         if !anchor_gate_byte_offset.is_multiple_of(16)
             || !entry_gate_byte_offset.is_multiple_of(16)
             || anchor_gate_byte_offset == entry_gate_byte_offset

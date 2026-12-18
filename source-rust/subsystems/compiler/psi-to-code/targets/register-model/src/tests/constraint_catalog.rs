@@ -1,8 +1,5 @@
-/*
-We verify structural validation of `RegisterConstraintCatalog` against a
-validated physical register model, including required key inventories, operand
-domains, ties, early clobbers, implicit unit sets, and binary-search lookup.
-*/
+// Unit tests for `RegisterConstraintCatalog` validation (required inventories,
+// operand domains, ties, early clobbers, implicit units, and binary-search lookup).
 
 use super::{
     assert_rejected, catalog_rejection, instruction_key, miniature_catalog, miniature_model,

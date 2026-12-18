@@ -1,18 +1,4 @@
-//! Full `FixedActivation` lowering (`activation.omg`) for Wasm:
-//!
-//! - `EstablishActivationClaim` / `ReleaseActivationClaim`
-//!   / `SplitActivationClaim` / `MergeActivationClaim`
-//! - `Prepare`, `StepFixed` / `StepSplit`, `Park`, `Resume`,
-//!   `OpenLease`, `LeaseGet`, `ResumeLease`
-//!
-//! State buffer layout in linear memory (`@mutable [u8]` passed by caller as `(ptr, len)`):
-//! - `+0x00 (4B)`: `state_tag: i32` (`0` = initial, `1..` = parked step, `-1` = done)
-//! - `+0x04 (4B)`: `outcome_tag: i32` (`0` = returned, `1` = parked, `2` = rejected)
-//! - `+0x08 (8B)`: `anchor_or_progress: u64`
-//! - `+0x10 (8B)`: `lease_ptr: u64`
-//! - `+0x18 (8B)`: `lease_len: u64`
-//! - `+0x20 (8B)`: `reply_slot: u64`
-//! - `+0x28..`   : spilled frame payload (`MINIMUM_STATE_BUFFER_BYTES = 40`)
+// Defines the linear-memory coroutine control-block layout and emits `FixedActivation` claim/lifecycle instruction sequences for Wasm.
 
 use semantic_vocabulary::{MachineId, ScalarType};
 use target_vocabulary::{FixedActivationAction, FixedActivationCall};
@@ -24,12 +10,14 @@ use crate::wasm::lower::storage::{
 };
 use crate::wasm::memory::GLOBAL_HEAP_CURSOR;
 
-pub const STATE_TAG_OFFSET: u64 = 0;
-pub const OUTCOME_TAG_OFFSET: u64 = 4;
-pub const ANCHOR_OFFSET: u64 = 8;
-pub const LEASE_PTR_OFFSET: u64 = 16;
-pub const LEASE_LEN_OFFSET: u64 = 24;
-pub const REPLY_SLOT_OFFSET: u64 = 32;
+// @Volatile: byte offsets into the linear-memory activation/coroutine control block (`+0x00..+0x60`);
+// must stay in sync with `lower::coroutine` and `lower::function` return/park handlers.
+pub const STATE_TAG_OFFSET: u64 = 0; // i32: `0` = initial, `1..` = parked step id, `-1` = done.
+pub const OUTCOME_TAG_OFFSET: u64 = 4; // i32: `0` = returned, `1` = parked, `2` = rejected.
+pub const ANCHOR_OFFSET: u64 = 8; // u64: park anchor or progress token.
+pub const LEASE_PTR_OFFSET: u64 = 16; // u64: leased payload pointer (zero-extended on wasm32).
+pub const LEASE_LEN_OFFSET: u64 = 24; // u64: packed `(mode << 32) | payload_type` metadata.
+pub const REPLY_SLOT_OFFSET: u64 = 32; // u64: pointer to the reply slot inside the control block.
 pub const MINIMUM_STATE_BUFFER_BYTES: u64 = 40;
 
 pub const CORO_REPLY_TYPE_OFFSET: u64 = 40;
@@ -38,23 +26,23 @@ pub const CORO_RETAINED_PTR_OFFSET: u64 = 56;
 pub const CORO_RETAINED_LEN_OFFSET: u64 = 64;
 pub const CORO_EXEC_PTR_OFFSET: u64 = 72;
 pub const CORO_EXEC_LEN_OFFSET: u64 = 80;
-pub const CORO_HEADER_BYTES: u64 = 96;
+pub const CORO_HEADER_BYTES: u64 = 96; // Control block layout: `[0..96) header | args | result | reply | spilled locals | shadow frame`.
 pub const MINIMUM_EXECUTION_BUFFER_BYTES: u64 = 256;
 
 #[derive(Debug, Clone)]
 pub struct WorkerCoroutineLayout {
     pub machine_id: MachineId,
-    pub step_func_idx: u32,
-    pub arg_offset: u64,
+    pub step_func_idx: u32, // Wasm function index of `worker_step_<id>(ctrl_ptr) -> i32`.
+    pub arg_offset: u64,    // Always `CORO_HEADER_BYTES`.
     pub scalar_arg_offsets: Vec<(u64, ScalarType)>,
-    pub struct_arg_offsets: Vec<(u64, u64)>,
+    pub struct_arg_offsets: Vec<(u64, u64)>, // `(byte_offset, byte_size)` per structural arg.
     pub res_offset: u64,
     pub res_bytes: u64,
     pub reply_offset: u64,
     pub reply_area_bytes: u64,
-    pub locals_offset: u64,
-    pub frame_offset: u64,
-    pub total_retained_bytes: u64,
+    pub locals_offset: u64, // 8-byte aligned spill slots for `extra_locals`.
+    pub frame_offset: u64,  // 16-byte aligned embedded shadow frame for the worker.
+    pub total_retained_bytes: u64, // Minimum backing-slice size required by `Prepare`.
 }
 
 pub const STATE_INITIAL: i32 = 0;

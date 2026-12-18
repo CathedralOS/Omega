@@ -1,11 +1,5 @@
-/*
-Both ISA constraint catalogs derive some rows the same way and differ only in
-register names and key ranges: Linux system-call rows come from the kernel's
-argument, result and clobber registers, scalar-float call rows come from the
-integer call rows by pinning a result home, and each catalog validator compares
-a submitted catalog with its canonical rows. We keep each mechanism here once so
-an ISA supplies only its data and neither ISA can drift from the other.
-*/
+// Shared derivation of Linux supervisor-call rows, scalar-float call rows, and canonical
+// catalog diff checks so x86-64 and AArch64 supply only register names and key rosters.
 
 use crate::{
     RegisterClassId, RegisterConstraintCatalog, RegisterConstraintId, RegisterConstraintKey,

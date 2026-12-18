@@ -1,9 +1,5 @@
-//! In-process structural validator for Wasm Component Model binaries (`\0asm\x0d\x00\x01\x00`).
-//!
-//! Validates component magic/version, section lengths, UTF-8 names, index-space bounds
-//! across core and component entities, recursive core module validation via
-//! [`validate_wasm_binary`], and zero-ambient-import correspondence against
-//! admitted component imports.
+// Support validator in `wasm::validate` for WebAssembly Component Model binaries
+// (`\0asm\x0d\x00\x01\x00`), their index spaces, import contracts, and embedded core modules.
 
 use crate::wasm::validate::validator::{
     ExpectedWasmImport, ValidationContract, ValidationError, validate_wasm_binary,
@@ -12,9 +8,9 @@ use crate::wasm::validate::validator::{
 #[derive(Debug, Clone, Default)]
 pub struct ComponentValidationContract {
     pub expect_memory64: bool,
-    pub expected_core_imports: Vec<ExpectedWasmImport>,
+    pub expected_core_imports: Vec<ExpectedWasmImport>, // Enforced on the main embedded core module (not shim/fixup helpers).
     pub allowed_component_imports: Vec<String>,
-    pub require_exact_component_imports: bool,
+    pub require_exact_component_imports: bool, // When true, component imports must match `allowed_component_imports` with no extras or omissions.
 }
 
 #[derive(Default)]

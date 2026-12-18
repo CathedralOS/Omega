@@ -1,4 +1,6 @@
-//! Scalar/structural references, raw borrows, byte runs, and activation-storage claims.
+// Lowers scalar/structural references (including 16-byte `{address, codec}`
+// scalar descriptors), raw borrows, byte runs, and activation-storage claims
+// for Alpha selection.
 
 use super::*;
 
@@ -851,6 +853,9 @@ impl Selector<'_> {
         }
         let bound_bytes = u32::try_from(bound)
             .map_err(|_| "Alpha activation claim bound exceeds frame geometry")?;
+        // Place the claim's backing buffer inline after the sum value in the
+        // same frame slot: 8-byte aligned committed-length header followed by
+        // `bound` payload bytes.
         let backing_offset = layout
             .shape
             .byte_size

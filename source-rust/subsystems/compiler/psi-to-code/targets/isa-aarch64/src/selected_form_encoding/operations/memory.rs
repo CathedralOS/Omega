@@ -1,3 +1,5 @@
+// Encodes and validates AArch64 frame-relative, pointer-offset, indexed,
+// packed (3/5/6/7-byte), and scalar/vector memory forms.
 use super::super::selected_forms::{request_registers, resolve_gpr64};
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
@@ -99,6 +101,9 @@ fn resolve_float64_reg(
         .ok_or(Error::EncodedFormMismatch)
 }
 
+// Selects the shortest valid sp-relative addressing tier: dynamic alignment
+// masking, single scaled immediate (<= 4095*scale), single unscaled ldur/stur
+// (<= 255), page-stepped `add` + scaled immediate, or general materialization.
 fn encode_frame_ldst_bytes(
     scaled_op: u32,
     unscaled_op: u32,
@@ -396,6 +401,7 @@ pub fn encode_aarch64_selected_frame_form(
             };
             let vec0 = resolve_vec_reg(physical, vec0_id)?;
             let vec1 = resolve_vec_reg(physical, vec1_id)?;
+            // AArch64 `ldp Qt1, Qt2` with `t1 == t2` is UNPREDICTABLE.
             if is_load && vec0 == vec1 {
                 return Err(Error::EncodedFormMismatch);
             }
@@ -790,6 +796,8 @@ pub fn encode_aarch64_selected_memory_form(
             {
                 return Err(Error::EncodedFormMismatch);
             }
+            // Assemble/disassemble 3/5/6/7-byte packed values one byte at a
+            // time so we never read or write past the end of the packed field.
             let mut words = enc::WordBuf::<16>::new();
             if !load {
                 words.push(enc::mov(scratch, value_register));

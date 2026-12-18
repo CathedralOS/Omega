@@ -1,3 +1,6 @@
+// Builds 8-instruction AVX/AVX2 sequences for IEEE `minNum`/`maxNum` (with
+// `-0.0 < +0.0`) across `f32x4`, `f64x2`, and `f32x8` lanes.
+
 use super::Insn;
 
 pub(super) const MINMAX_LEN: usize = 8;

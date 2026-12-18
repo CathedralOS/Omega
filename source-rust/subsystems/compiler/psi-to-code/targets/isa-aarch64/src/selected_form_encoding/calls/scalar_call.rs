@@ -1,3 +1,7 @@
+// Encodes and validates AArch64 direct internal calls (`bl #0`), tail calls
+// (`b #0`), and indirect dynamic-dispatch call templates against the AAPCS64
+// and Darwin register-constraint catalogs.
+
 use super::super::enc;
 use crate::machine_effects::{Aarch64SelectedAbi, aarch64_selected_abi};
 use crate::{aarch64_aapcs64_register_call_keys, aarch64_register_constraint_catalog_for};
@@ -28,10 +32,10 @@ pub struct Aarch64ScalarCallFixup {
     pub kind: Aarch64ScalarCallFixupKind,
     pub state: Aarch64ScalarCallFixupState,
     pub callee: MachineId,
-    pub opcode_byte_offset: u16,
-    pub patch_byte_offset: u16,
-    pub reference_byte_offset: u16,
-    pub patch_byte_width: u8,
+    pub opcode_byte_offset: u16, // Always 0 for the single-word `bl`/`b` template.
+    pub patch_byte_offset: u16,  // Offset of the instruction word whose imm26 field is patched.
+    pub reference_byte_offset: u16, // PC-relative base offset (the branch instruction itself).
+    pub patch_byte_width: u8,    // Always 4 bytes (one AArch64 instruction word).
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,11 +218,13 @@ pub(in crate::selected_form_encoding) fn canonical_tail_fixup(
     }
 }
 
+// Sorted constraint-key subsets cached per ABI (`AAPCS64` / `Darwin`) so
+// call validation can binary-search instead of rebuilding key sets per call.
 struct CachedCallKeySets {
     unit: Vec<register_model::RegisterConstraintKey>,
     float_scalar: Vec<register_model::RegisterConstraintKey>,
     aggregate: Vec<register_model::RegisterConstraintKey>,
-    no_normal: Vec<register_model::RegisterConstraintKey>,
+    no_normal: Vec<register_model::RegisterConstraintKey>, // Union of all call families for `InvokeNoNormal`.
 }
 
 impl CachedCallKeySets {
@@ -465,16 +471,19 @@ pub fn encode_aarch64_selected_dynamic_call_template(
     if *abi_effects != expected {
         return Err(Aarch64ScalarCallTemplateError::EffectMismatch);
     }
+    // Materialize the 64-bit table offset into `x17`, add the selector base
+    // (`x16`), load the target code pointer from `[x17]`, trap via `brk #0` if
+    // the slot is null (`cbnz x17, +8` skips the trap), and call via `blr x17`.
     let words = [
         enc::movz(17, offset as u16, 0),
         enc::movk(17, (offset >> 16) as u16, 1),
         enc::movk(17, (offset >> 32) as u16, 2),
         enc::movk(17, (offset >> 48) as u16, 3),
-        0x8b11_0211,
-        0xf940_0231,
-        0xb500_0051,
+        0x8b11_0211, // add x17, x16, x17
+        0xf940_0231, // ldr x17, [x17]
+        0xb500_0051, // cbnz x17, #8
         enc::BRK_0,
-        0xd63f_0220,
+        0xd63f_0220, // blr x17
     ];
     Ok((enc::to_bytes(&words), effects.clone()))
 }

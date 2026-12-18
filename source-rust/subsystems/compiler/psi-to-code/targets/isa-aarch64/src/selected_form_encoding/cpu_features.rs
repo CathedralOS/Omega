@@ -1,5 +1,5 @@
-//! Hosted CPU observations are calls. Keep the scalar operation transparent
-//! to surrounding register allocation, including live vector lanes and NZCV.
+// Encodes hosted AArch64 CPU feature probes as register-transparent call stubs
+// that preserve caller-saved GPRs, all vector lanes, LR, and NZCV.
 use super::{
     Aarch64SelectedFormEncodingError as Error, ValidatedAarch64SelectedFormEncoding as Encoded,
     selected_forms,
@@ -11,6 +11,8 @@ use selected_instructions::{
 use target::{Aarch64TargetFeature as Feature, CpuFeature, NativeTarget, ObjectFormat};
 use target_aarch64::form_effects::register_access::PROBE_BYTES;
 
+// @Volatile: must match the relocation patch offset expected by the object
+// emitter for hosted CPU probe imports (36 instructions = 144 bytes).
 pub const PROBE_CALL_OFFSET: usize = 36 * 4;
 
 pub fn encode_cpu_probe(
@@ -93,6 +95,8 @@ fn probe(format: ObjectFormat, feature: Feature, destination: u8) -> Result<Vec<
         }
         _ => return Err(Error::AlternativeMismatch),
     }
+    // Pad per-OS argument setup with NOPs so the BL always lands at
+    // PROBE_CALL_OFFSET and the emitter can relocate a single fixed offset.
     words.resize(PROBE_CALL_OFFSET / 4, 0xd503_201f);
     words.push(0x9400_0000); // BL, relocated against the hosted import
     if format == ObjectFormat::Elf {
@@ -111,6 +115,9 @@ fn probe(format: ObjectFormat, feature: Feature, destination: u8) -> Result<Vec<
         }
         words.extend([0x7100_001f, 0x1a9f_07e0]); // cmp w0,#0; cset w0,ne
     }
+    // Stage the boolean in the scratch slot [sp, #672] before restoring
+    // x0..x17; destination may be one of those registers, so we load it after
+    // the restore loop and branch past the inline Mach-O sysctl name bytes.
     words.push(0xf900_03e0 | (84 << 10));
     for first in (0..32).step_by(2) {
         words.push(pair(0xad40_0000, first, first + 1, 10 + first));

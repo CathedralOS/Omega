@@ -1,7 +1,8 @@
-//! LP64D calling convention: float scalars and 1–2 member HFAs use `fa0..fa7`
-//! (and `fa0..fa1` for returns), integers and `<= 16`-byte aggregates use
-//! `a0..a7` followed by 8-byte stack slots, and `> 16`-byte aggregates pass
-//! and return indirectly (with indirect return pointer in `a0`).
+// Lowers LP64D function parameters, calls, returns, and Linux `ecall`
+// syscalls for RV64GC (floats/HFAs in `fa0..fa7`, integers and `<= 16`-byte
+// aggregates in `a0..a7` + stack, `> 16`-byte aggregates indirectly with
+// `sret` in `a0`).
+
 use super::*;
 use calling_conventions::{
     IndirectPointerLocation, MachineRegister, RISCV_ARGUMENT_REGISTERS,
@@ -307,6 +308,8 @@ impl Selector<'_> {
         source: Register,
         ty: ClosedScalarType,
     ) {
+        // RV64 LP64D requires 32-bit unsigned scalars passed or returned in
+        // 64-bit integer registers to be sign-extended from bit 31.
         if matches!(ty, ClosedScalarType::Integer(integer) if integer.bits() == 32 && integer.sign() == IntegerSign::Unsigned)
         {
             self.unary(Operation::ShiftLeft(32), TEMP, source);

@@ -1,19 +1,4 @@
-/*
-This test checks that Omega's default calling plans put each argument and
-result byte where C code built by clang expects it, so foreign imports and
-callbacks exchange the right values. It generates a fixed set of C signatures,
-asks clang where every byte goes on each hosted target (`clang_mir.rs`), asks
-`evaluate_call_plan` the same, and compares the two byte by byte.
-
-The platform ABI documents are the answer key; clang is only a cross-check.
-Every admitted signature must agree. A mismatch or unreadable clang output
-fails the test; refused signatures are reported separately.
-
-It needs clang with the AArch64 and X86 backends, so it is `#[ignore]`d; run
-it by hand on a LAN VM that has clang:
-`mbx test -p calling-conventions --lib clang_crosscheck -- --ignored --nocapture`.
-Set `OMEGA_CLANG` to choose the clang binary.
-*/
+// We cross-check `evaluate_call_plan` byte-for-byte against clang's `-stop-after=finalize-isel` MIR across hosted targets (`#[ignore]`; run manually via `mbx test -p calling-conventions --lib clang_crosscheck -- --ignored --nocapture`, with optional `OMEGA_CLANG`).
 
 mod clang_mir;
 mod signatures;

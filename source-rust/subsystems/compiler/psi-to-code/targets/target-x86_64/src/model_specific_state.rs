@@ -1,4 +1,5 @@
-//! Architectural state affected by a selected model-specific register.
+// Maps retained x86-64 MSR selector constants to their architectural `StateEffectsEvidence` (`ControlState` or `SegmentState`).
+
 use calling_conventions::{MachineState, MachineStateSet, RegisterSet, StateEffectsEvidence};
 use selected_instructions::RegisterOperation;
 
@@ -27,6 +28,8 @@ pub fn x86_64_model_specific_register_state(
     operation: RegisterOperation,
     selector: Option<u32>,
 ) -> Result<StateEffectsEvidence, &'static str> {
+    // APIC base and MTRR ranges are modeled as read-only `ControlState` (writes are
+    // rejected), while `IA32_FS_BASE`/`GS_BASE`/`KERNEL_GS_BASE` map to `SegmentState`.
     match operation {
         RegisterOperation::ModelSpecificRead => match selector {
             Some(

@@ -1,3 +1,5 @@
+// Encodes AArch64 atomic loads, stores, RMW fetch-ops, and 8..128-bit CAS
+// loops using `dmb ish` + `ldxr`/`stxr` (and `ldaxp`/`stlxp` for 128-bit CAS).
 use super::super::{Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint, enc};
 use register_model::RegisterViewId;
 use selected_instructions::{AtomicForm, AtomicOperation as Op, AtomicWidth as W};
@@ -28,6 +30,8 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
     if form.width == W::Bits128 {
         return encode_wide_compare_exchange(form, regs);
     }
+    // Retrying LL/SC loops pin operands to x9..x12 so fixed-offset retry
+    // branches and x16/x17 scratch temporaries never collide with caller regs.
     let expected_fixed: &[u8] = if form.operation == Op::CompareExchange {
         &[9, 10, 11, 12]
     } else {
@@ -45,6 +49,9 @@ pub(crate) fn encode(form: AtomicForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::EncodedFormMismatch);
     }
     let size = u32::from(form.width.ordinal()) << 30;
+    // Narrow `ldxr` zero-extends into a 32-bit register; mask `expected` with
+    // `uxtb`/`uxth` so stale upper bits in the caller's register do not cause
+    // spurious CAS mismatches.
     let narrow_norm = match form.width {
         W::Bits8 => Some(0x5300_1c00_u32),
         W::Bits16 => Some(0x5300_3c00_u32),

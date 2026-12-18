@@ -1,3 +1,5 @@
+// Verifies that AArch64 catalog validation rejects forged float-transport operand classes and dropped mixed-call clobbers.
+
 use super::{
     AARCH64_FLOAT32_TO_BITS, aarch64_aapcs64_mixed_unit_call_keys,
     aarch64_register_constraint_catalog, validate_aarch64_register_constraint_catalog,

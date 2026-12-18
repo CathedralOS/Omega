@@ -1,3 +1,7 @@
+// Software IEEE 754 binary32 and binary64 arithmetic, comparisons,
+// classification, and integer/format conversions for Alpha, which has no
+// hardware FPU or bitwise shift instructions.
+
 use calling_conventions::ConventionalSumLayout;
 use semantic_vocabulary::{
     ClosedScalarType, IeeeFloatComparisonOperation as Relation, IeeeFloatFormat, IntegerSign,
@@ -60,6 +64,8 @@ impl Selector<'_> {
                 let fix_neg = self.label();
                 let nonneg = self.label();
                 let split_done = self.label();
+                // Alpha's `Mod` is signed and keeps the dividend's sign, so
+                // adding 2^63 clears bit 63 first without changing bits 0..31.
                 self.code.extend([
                     Instruction::Mov(SCRATCH, src),
                     Instruction::Imm(AUXILIARY, 0),

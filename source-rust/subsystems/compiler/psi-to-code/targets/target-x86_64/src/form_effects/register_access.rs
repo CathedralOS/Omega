@@ -1,3 +1,5 @@
+// Maps x86-64 system, privileged, segment, port, MSR, and control-register operations to machine effects and size bounds.
+
 use crate::register_model::units_of;
 use register_model::RegisterConstraintKey;
 use selected_instructions::ControlRegister;
@@ -78,6 +80,9 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
     })
 }
 
+// Picks a representative `RegisterOperation` for each catalog `Semantic` because
+// the machine-effect catalog keys on semantic kind rather than per-register or
+// per-immediate variants.
 pub fn operation(semantic: Semantic) -> Option<Operation> {
     Some(match semantic {
         Semantic::ControlRegisterRead => {
@@ -203,6 +208,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     if operation == Operation::SystemRead(SystemRegister::Rflags)
         || operation == Operation::SystemWrite(SystemRegister::Rflags)
     {
+        // `pushfq`/`pop` and `push`/`popfq` transit through an 8-byte stack slot.
         let stack_pointer = cached.rsp_view;
         encoded.implicit_unit_uses = if operation.produces_value() {
             cached.rflags_rsp.to_vec()
@@ -249,6 +255,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         };
         encoded.stack = MachineEncodedStackEffect::TemporaryBytesV1 {
             stack_pointer,
+            // Code reload builds a 16-byte far-return (`cs:rip`) frame; data reload uses 8 bytes.
             byte_count: match kind {
                 SegmentReload::Code => 16,
                 SegmentReload::Data => 8,
@@ -256,6 +263,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
         };
     }
     match operation {
+        // `lgdt`/`sgdt` read/write a 10-byte pseudo-descriptor (`u16` limit + `u64` base).
         Operation::GlobalDescriptorTable(DescriptorOperation::Load) => {
             encoded.memory = MachineEncodedMemoryEffect::ReadPointerV1 {
                 pointer_operand: 0,
@@ -268,6 +276,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
                 byte_count: 10,
             };
         }
+        // `fxsave`/`fxrstor` touch the 512-byte FXSAVE area (and restore clobbers all XMMs + MXCSR).
         Operation::FxState(FxStateOperation::Save) => {
             encoded.implicit_unit_uses = cached.mxcsr.to_vec();
             encoded.memory = MachineEncodedMemoryEffect::WriteFixedPointerV1 {
@@ -287,6 +296,7 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
             encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();
             encoded.control = MachineEncodedControlEffect::PrivilegedStopV1;
         }
+        // Full-context returns load 15 saved 8-byte GPRs (120 bytes) before `iretq`/`sysretq`.
         Operation::PrivilegeExit(PrivilegeExitKind::InterruptReturnFullContext) => {
             encoded.implicit_unit_uses = cached.rsp.to_vec();
             encoded.implicit_unit_defs = cached.rflags_rsp.to_vec();

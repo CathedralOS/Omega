@@ -1,4 +1,5 @@
-//! Terminators, returns, block structural bindings, parallel copies, and calls for Alpha selection.
+// Lowers Alpha terminators, scalar/structural returns, block structural edge
+// bindings, cycle-safe parallel copies, and direct/indirect calls.
 
 use super::*;
 
@@ -298,6 +299,9 @@ impl Selector<'_> {
                 self.emit_copy_ptr_bytes(byte_size);
             }
         } else if owned_bindings.len() >= 2 {
+            // Multiple owned structural bindings on one edge may form a swap
+            // cycle, so stage every source into `owned_binding_scratch_base`
+            // before writing any destination slot.
             let mut staged: Vec<(PlaceId, usize, u32)> = Vec::with_capacity(owned_bindings.len());
             let mut scratch_cursor = 0usize;
             for (binding, byte_size) in owned_bindings {
@@ -472,6 +476,9 @@ impl Selector<'_> {
                     writes.push(Instruction::Mov(destination, staging));
                 }
                 ArgHome::Stack(offset) => {
+                    // Place outgoing stack arguments in descending order below
+                    // `FRAME + outgoing_stack_bytes` to match callee
+                    // `IncomingStackAddress(offset)` (`R1 - frame_size - 8 - offset`).
                     let disp = outgoing_stack_bytes
                         .checked_sub(WORD_BYTES)
                         .and_then(|top| top.checked_sub(u64::from(offset)))

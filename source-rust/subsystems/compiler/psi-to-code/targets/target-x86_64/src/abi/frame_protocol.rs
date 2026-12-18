@@ -1,17 +1,18 @@
-//! Validate the fixed frame and choose the registers used to address it.
+// Validates System V AMD64 fixed-frame geometry, stack-probe touches, and
+// canonical non-overlapping slot alignment before frame emission.
 use ::register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86_64FrameSlot {
-    pub view: RegisterViewId,
-    pub offset_bytes: u64,
-    pub size_bytes: u64,
+    pub view: RegisterViewId, // Preserved register view saved in this slot.
+    pub offset_bytes: u64,    // Byte offset from `rsp`; must be naturally aligned to `size_bytes`.
+    pub size_bytes: u64,      // Must be 8 (GPR) or 16 (XMM).
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct X86_64StackProbe {
-    pub interval_bytes: u64,
-    pub touches: u32,
+    pub interval_bytes: u64, // Must equal `X86_64_STACK_PROBE_INTERVAL_BYTES` (4 KiB).
+    pub touches: u32, // 0 when `frame_size_bytes <= 4096`, else `ceil(frame_size_bytes / 4096)`.
 }
 
 pub const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4_096;
@@ -36,10 +37,10 @@ impl std::error::Error for X86_64FrameProtocolError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X86_64FrameProtocolPlan {
-    model: register_model::PhysicalRegisterModelIdentity,
-    frame_size_bytes: u64,
+    model: register_model::PhysicalRegisterModelIdentity, // Bound to the canonical x86-64 physical model.
+    frame_size_bytes: u64, // Bounded by `i32::MAX` so `sub rsp, imm32` and `[rsp + disp32]` stay encodable.
     probe: X86_64StackProbe,
-    slots: Vec<X86_64FrameSlot>,
+    slots: Vec<X86_64FrameSlot>, // Sorted, non-overlapping, naturally aligned, and within `frame_size_bytes`.
 }
 
 pub fn plan_system_v_amd64_frame_protocol(
@@ -51,6 +52,7 @@ pub fn plan_system_v_amd64_frame_protocol(
     if model.identity() != crate::canonical_x86_64_physical_register_model_identity() {
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
+    // Signed 32-bit bound keeps `sub rsp, imm32` and `[rsp + disp32]` encodable.
     if frame_size_bytes > i32::MAX as u64 {
         return Err(X86_64FrameProtocolError::InvalidFrameSize);
     }

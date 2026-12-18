@@ -1,5 +1,5 @@
-//! Byte lengths of selected floating-point forms. The encoder tests these
-//! declarations against every supported operation and both register banks.
+// Declares exact and bounded byte lengths for x86-64 scalar IEEE floating-point
+// and float-result-policy codegen sequences (verified by encoder bank tests).
 
 use selected_instructions::{
     FloatResultPolicyForm, FloatResultPolicyKind, IeeeFloatArithmeticForm,
@@ -18,8 +18,10 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
     use IeeeFloatArithmeticOperation::*;
     use IeeeFloatIntegerCarrier::*;
 
-    // REX prefixes vary with the allocated register bank. Each pair gives
-    // the low- and high-bank byte counts for one floating-point format.
+    // REX prefixes vary with the allocated register bank: high-bank registers
+    // (`r8`..`r15`, `xmm8`..`xmm15`) require an extra REX byte where low-bank
+    // binary32 forms omit it, while binary64 forms often emit REX.W unconditionally.
+    // Each pair gives `(low_bank_bytes, high_bank_bytes)` for one format.
     let (binary32, binary64) = match form.operation {
         Add | Subtract | Multiply | Divide | Minimum | Maximum => ((16, 19), (19, 19)),
         Negate => ((20, 22), (23, 23)),
@@ -39,6 +41,7 @@ pub fn ieee_float_arithmetic_size(form: IeeeFloatArithmeticForm) -> MachineSizeK
                 I8 | I16 => ((66, 68), (63, 64)),
                 U8 | U16 => ((52, 54), (49, 50)),
             };
+            // Trapping float-to-int adds 72 bytes of NaN and range-bound guards.
             let check = match domain {
                 IeeeFloatToIntegerDomain::Trapping => 72,
                 IeeeFloatToIntegerDomain::Exact | IeeeFloatToIntegerDomain::Saturating => 0,

@@ -1,13 +1,5 @@
-/*
-The cross-check needs the same signatures every run, so a fixed seed drives a
-small SplitMix64 generator instead of a random crate. The mix of shapes follows
-the ABI pilot that found the first mismatches: integer and float scalars,
-mixed records (some holding an `i128`), float records of one to four members,
-and narrow integer records that exercise stack packing. Each signature becomes
-one C declaration plus a caller `c<k>` that loads its arguments from globals
-`g<k>_<i>` and stores the result to `r<k>`, so clang's caller code shows where
-every argument byte travels.
-*/
+// Deterministic C signature generator and translation-unit builder for the
+// clang calling-convention cross-check test harness.
 
 use std::fmt::Write as _;
 
@@ -62,15 +54,13 @@ impl Scalar {
     }
 }
 
-/// One argument or result: a bare scalar or a C struct of scalar fields.
 #[derive(Debug, Clone)]
 pub(super) struct GeneratedValue {
-    pub(super) record: bool,
+    pub(super) record: bool, // False for bare scalars (`fields.len() == 1`); true for C structs.
     pub(super) fields: Vec<Scalar>,
-    pub(super) byte_size: u32,
-    pub(super) alignment: u32,
-    /// `(byte offset, byte size, is float)` for each scalar field.
-    pub(super) leaves: Vec<(u32, u32, bool)>,
+    pub(super) byte_size: u32, // Padded to `alignment` following C struct layout rules.
+    pub(super) alignment: u32, // Maximum scalar field size (all scalars are naturally aligned).
+    pub(super) leaves: Vec<(u32, u32, bool)>, // `(byte_offset, byte_size, is_float)` per scalar leaf.
 }
 
 impl GeneratedValue {
@@ -135,6 +125,8 @@ impl GeneratedSignature {
     }
 }
 
+// Fixed-seed PRNG so cross-check runs reproduce the exact same signature mix
+// without pulling in a random crate.
 struct SplitMix64(u64);
 
 impl SplitMix64 {
@@ -219,7 +211,10 @@ pub(super) fn generated_signatures(seed: u64, count: usize) -> Vec<GeneratedSign
         .collect()
 }
 
-/// The C translation unit whose caller functions clang lowers.
+// Each signature becomes a C declaration plus a caller `c<k>` that loads its
+// arguments from extern globals `g<k>_<i>` and stores the return value to
+// `r<k>`, forcing clang's lowered caller code to expose where every argument
+// and result byte travels.
 pub(super) fn c_source(signatures: &[GeneratedSignature]) -> String {
     let mut translation_unit = String::new();
     for (signature_index, signature) in signatures.iter().enumerate() {

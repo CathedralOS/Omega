@@ -1,9 +1,5 @@
-//! Wasm target-aware structural and scalar storage layout resolution.
-//!
-//! Computes exact byte sizes, alignments, struct field offsets, tagged-union
-//! (`Sum` / `Mixed` / `TargetSum`) tag & payload offsets, fat slice descriptors,
-//! and `ScalarReferenceLayout` using the target's pointer width (`4` on `wasm32`,
-//! `8` on `wasm64`).
+// Support module in `wasm::memory` that resolves target-width byte sizes,
+// alignments, record field offsets, and tagged-union layouts for `wasm32` and `wasm64`.
 
 use crate::wasm::id_table::FlatIdMap;
 
@@ -43,7 +39,7 @@ pub enum WasmTypeLayoutKind {
     PointerSized,
     /// Fat descriptor `(ptr: addr_width, len: addr_width)`: 8 bytes on wasm32, 16 on wasm64.
     FatDescriptor,
-    /// `ScalarReferenceLayout`: `(addr, codec)` â€” 16 bytes on wasm32, 16 bytes on wasm64.
+    /// `ScalarReferenceLayout`: `(addr, codec)` -- 16 bytes on both wasm32 and wasm64.
     Reference(ScalarReferenceLayout),
     /// Fixed/owned byte array or fixed element array.
     FixedBytes {
@@ -72,8 +68,8 @@ pub struct WasmTypeLayout {
 }
 
 pub struct WasmLayouts {
-    pub pointer_size: u64,
-    pub pointer_align: u64,
+    pub pointer_size: u64,  // 4 on wasm32, 8 on wasm64.
+    pub pointer_align: u64, // 4 on wasm32, 8 on wasm64.
     pub reference_layout: ScalarReferenceLayout,
     pub is_memory64: bool,
     layouts: FlatIdMap<StructuralTypeId, WasmTypeLayout>,
@@ -199,6 +195,7 @@ impl WasmLayouts {
         if let Some(existing) = self.layouts.get(&id) {
             return (existing.size, existing.align);
         }
+        // Break self-referential cycles by falling back to pointer size/align.
         if visiting.contains(&id) {
             return (self.pointer_size, self.pointer_align);
         }

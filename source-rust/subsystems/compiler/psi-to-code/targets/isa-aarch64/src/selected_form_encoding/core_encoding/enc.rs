@@ -1,3 +1,6 @@
+// Low-level AArch64 instruction-word constructors, condition-code constants,
+// and fixed-capacity word-to-byte helpers shared across `selected_form_encoding`.
+
 use super::super::Aarch64SelectedFormEncodingError as Error;
 
 pub(in crate::selected_form_encoding) const BRK_0: u32 = 0xd420_0000;
@@ -6,8 +9,10 @@ pub(in crate::selected_form_encoding) const CLREX: u32 = 0xd503_3f5f;
 pub(in crate::selected_form_encoding) const BL_ZERO: u32 = 0x9400_0000;
 pub(in crate::selected_form_encoding) const SVC_0: u32 = 0xd400_0001;
 pub(in crate::selected_form_encoding) const SVC_80: u32 = 0xd400_1001;
+// Register encoding 31 means `xzr`/`wzr` or `sp` depending on the opcode.
 pub(in crate::selected_form_encoding) const ZR: u8 = 31;
 
+// AArch64 4-bit condition codes (`cond[3:0]`); flipping bit 0 inverts the condition.
 pub(in crate::selected_form_encoding) const EQ: u8 = 0x0;
 pub(in crate::selected_form_encoding) const NE: u8 = 0x1;
 pub(in crate::selected_form_encoding) const HS: u8 = 0x2;
@@ -126,9 +131,11 @@ pub(in crate::selected_form_encoding) const fn fmov_to_g(double: bool, rd: u8, v
     (if double { 0x9e66_0000 } else { 0x1e26_0000 }) | ((vn as u32) << 5) | rd as u32
 }
 
+// Stack-allocated instruction-word buffer so short multi-word encoders avoid
+// intermediate `Vec<u32>` heap allocations before packing into `Vec<u8>`.
 pub(in crate::selected_form_encoding) struct WordBuf<const N: usize> {
     words: [u32; N],
-    len: usize,
+    len: usize, // Number of initialized words in `words[..len]`; must stay `<= N`.
 }
 
 impl<const N: usize> WordBuf<N> {

@@ -1,20 +1,22 @@
-//! Physical AlphaBootstrapV5 encoding. The loader consumes raw instructions,
-//! without a seed container or length prefix. See bootstrap/alpha/SEMANTICS.md.
+// Encodes bound `AlphaBootstrapV5` physical instructions into a raw byte tape
+// with 64-bit little-endian absolute label fixups (see `bootstrap/alpha/SEMANTICS.md`).
 
 use super::{Instruction, Label, Register};
 use semantic_vocabulary::{BlockId, MachineId};
 
+// @Volatile: must match the seed loader's maximum raw tape size in
+// `bootstrap/alpha/SEMANTICS.md`.
 const MAX_TAPE_BYTES: usize = 16_777_212;
 
 #[derive(Default)]
 pub(crate) struct Tape {
     bytes: Vec<u8>,
-    function_offsets: Vec<(MachineId, usize)>,
-    block_offsets: Vec<((MachineId, BlockId), usize)>,
-    local_offsets: Vec<((MachineId, usize), usize)>,
-    indirect_dispatch_offset: Option<usize>,
-    indirect_dispatch_node_offsets: Vec<(usize, usize)>,
-    fixups: Vec<(usize, Label)>,
+    function_offsets: Vec<(MachineId, usize)>, // Sorted by `MachineId`; absolute byte offsets.
+    block_offsets: Vec<((MachineId, BlockId), usize)>, // Sorted by `(MachineId, BlockId)`.
+    local_offsets: Vec<((MachineId, usize), usize)>, // Sorted by `(MachineId, local_id)`.
+    indirect_dispatch_offset: Option<usize>,   // Single shared indirect-call dispatch stub offset.
+    indirect_dispatch_node_offsets: Vec<(usize, usize)>, // Sorted by binary-search node index.
+    fixups: Vec<(usize, Label)>, // `(byte_offset_of_u64_slot, target_label)` patched in `finish`.
 }
 
 fn insert_sorted_unique<K: Ord>(table: &mut Vec<(K, usize)>, key: K, offset: usize) -> bool {

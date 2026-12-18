@@ -1,3 +1,6 @@
+// Classifies x86-64 saturating integer arithmetic forms, their exact byte
+// counts, operand layouts, and fixed `rax`/`rdx` register rules.
+
 use selected_instructions::SaturatingCarrier;
 use selected_instructions::SaturatingOperation;
 
@@ -95,6 +98,10 @@ impl SaturatingForm {
         self.is_division() || matches!(self, Self::MultiplyU64)
     }
 
+    // x86-64 `div`/`idiv`/`mul` implicitly use `rax` (0) and `rdx` (2), so fixed
+    // forms pin `inputs[0]`/`outputs[0]` to `rax`, `outputs[1]` to `rdx`, and
+    // keep `inputs[1]` off `rdx`. Other forms keep outputs disjoint from inputs
+    // and each other so multi-instruction clamping never clobbers a live source.
     pub fn accepts_registers(self, registers: &[u8]) -> bool {
         if registers.len() != self.operand_count() {
             return false;

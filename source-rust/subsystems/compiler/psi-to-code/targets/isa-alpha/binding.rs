@@ -1,6 +1,5 @@
-//! Bind the selected Alpha instructions to physical registers and frame slots.
-//! The callee owns one upward-growing frame. Its top remains in R1 across all
-//! calls, including calls made while local or spilled values are live.
+// Binds symbolic Alpha instructions to physical registers and upward-growing
+// `R1`-relative frame slots, inserting spill loads/stores via `R6..R8`.
 
 use allocation::{ScalarFrame, ScalarHome};
 use calling_conventions::{
@@ -26,7 +25,7 @@ enum Location {
 
 struct Binding<'frame> {
     frame: &'frame ScalarFrame,
-    homes: Vec<(ValueId, Location)>,
+    homes: Vec<(ValueId, Location)>, // Sorted by `ValueId` for binary-search lookup.
     code: Vec<Instruction>,
 }
 
@@ -220,6 +219,8 @@ impl Binding<'_> {
                 self.address(SCRATCH, offset);
             }
             IncomingStackAddress(stack_byte_offset) => {
+                // Outgoing caller stack arguments sit immediately below this
+                // callee's frame (`R1 - frame_size - 8 - offset`).
                 let displacement = 0u64
                     .wrapping_sub(self.frame.size_bytes)
                     .wrapping_sub(WORD_BYTES)

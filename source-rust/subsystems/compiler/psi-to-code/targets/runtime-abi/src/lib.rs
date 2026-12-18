@@ -1,47 +1,43 @@
-/*
-We define the concrete target runtime ABI geometries (`FatDescriptorLayout`,
-`NativeForeignFrame`, `ScalarReferenceLayout`, `NativeBorrowedStorageLayout`,
-and `static_interrupts`) alongside the native host mechanism leaves consumed by
-Terminal execution and emitted foreign adapters.
+// We define the concrete target runtime ABI geometries (`FatDescriptorLayout`,
+// `NativeForeignFrame`, `ScalarReferenceLayout`, `NativeBorrowedStorageLayout`,
+// and `static_interrupts`) alongside the native host mechanism leaves consumed by
+// Terminal execution and emitted foreign adapters.
+//
+// Every two-word descriptor carrier -- slice `(ptr, len)`, text window
+// `(ptr, len)`, and borrowed dynamic-trait value `(instance, table)` -- shares
+// one target-derived shape computed by `fat_descriptor_layout`: two pointer-sized
+// words aligned to `target.pointer_alignment`. Similarly, `NativeForeignFrame`
+// fixes the 16-byte `{ arguments: *const *const u8, result: *mut u8 }` C frame
+// shared by emitted foreign ABI adapters and the host loader.
 
-Every two-word descriptor carrier—slice (`ptr, len`), text window (`ptr, len`),
-and borrowed dynamic-trait value (`instance, table`)—shares one target-derived
-shape computed by `fat_descriptor_layout`: two pointer-sized words aligned to
-`target.pointer_alignment`. Similarly, `NativeForeignFrame` fixes the 16-byte
-`{ arguments: *const *const u8, result: *mut u8 }` C frame shared by emitted
-foreign ABI adapters and the host loader.
-*/
+// We keep `fat_descriptor_layout` and `target_carrier_layout` agnostic to which
+// carrier a descriptor represents. The second word's semantic meaning (element
+// count, byte count, or conformance-table pointer) belongs to Checked/Terminal
+// Psi lowering, where applying a slice operation to a dynamic trait value is
+// rejected by type checking rather than runtime layout inspection. Likewise, host
+// mechanism leaves (`host_numeric.rs`, `network_address.rs`, `descriptor_io.rs`,
+// `capture_host_x86_flags`) operate strictly on primitive C ABI values and
+// bounded host snapshots so Psi never imports native ABI execution types.
 
-/*
-Why keep `fat_descriptor_layout` and `target_carrier_layout` agnostic to which
-carrier a descriptor represents? The second word's semantic meaning (element
-count, byte count, or conformance-table pointer) belongs to Checked/Terminal
-Psi lowering, where applying a slice operation to a dynamic trait value is
-rejected by type checking rather than runtime layout inspection. Likewise, host
-mechanism leaves (`host_numeric.rs`, `network_address.rs`, `descriptor_io.rs`,
-`capture_host_x86_flags`) operate strictly on primitive C ABI values and bounded
-host snapshots so Psi never imports native ABI execution types.
-*/
-
-/*
-Start in this file for descriptor geometry (`fat_descriptor_layout`,
-`target_carrier_layout`), the foreign-adapter frame (`NativeForeignFrame`), and
-x86 flags observation (`capture_host_x86_flags`). The domain modules cover:
-- `borrowed_storage/borrowed_storage.rs`: native scalar, discriminator, and opaque-region
-  coordinates inside borrowed structural storage.
-- `scalar_reference.rs`: two-word internal scalar-loan descriptors and the
-  20-value `ScalarStorageCodec` encoding.
-- `descriptor_io.rs`: normalized libc/CRT/kernel `read` and `write` entry
-  identities.
-- `host_numeric.rs`: C `abs`, `lldiv`, `strtol`, and macOS
-  `CGAffineTransformMake` leaves.
-- `network_address.rs` and `windows_provider.rs`: IPv4 classful
-  `inet_makeaddr`/`inet_lnaof` host evaluation and its Windows library coordinate.
-  The physical compiler plans the companion exports; image construction owns
-  their DLL container.
-- `static_interrupts.rs`: x86-64 static-interrupt token offsets and arrival
-  frame geometry.
-*/
+// Start in this file for descriptor geometry (`fat_descriptor_layout`,
+// `target_carrier_layout`), the foreign-adapter frame (`NativeForeignFrame`), and
+// x86 flags observation (`capture_host_x86_flags`). The domain modules cover:
+// - `activation_owners.rs`: pointer-sized custody homes for checked activations.
+// - `borrowed_storage/borrowed_storage.rs`: native scalar, discriminator, and
+//   opaque-region coordinates inside borrowed structural storage.
+// - `scalar_reference.rs`: two-word internal scalar-loan descriptors and the
+//   `ScalarStorageCodec` bit encoding.
+// - `descriptor_io.rs`: normalized libc/CRT/kernel `read` and `write` entry
+//   identities.
+// - `host_cpu_features.rs`: host ISA feature probing for native test targets.
+// - `host_numeric.rs`: C `abs`, `lldiv`, `strtol`, and macOS
+//   `CGAffineTransformMake` leaves.
+// - `network_address.rs` and `windows_provider.rs`: IPv4 classful
+//   `inet_makeaddr`/`inet_lnaof` host evaluation and its Windows library
+//   coordinate (`omega_host.dll`). The physical compiler plans the companion
+//   exports; image construction owns their DLL container.
+// - `static_interrupts.rs`: x86-64 static-interrupt token offsets and arrival
+//   frame geometry.
 
 mod activation_owners;
 pub use activation_owners::ExecutionOwnerHome;
@@ -79,8 +75,8 @@ use target::NativeTarget;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FatDescriptorLayout {
-    pub byte_size: usize,
-    pub alignment: usize,
+    pub byte_size: usize, // Always `2 * target.pointer_size`.
+    pub alignment: usize, // Matches `target.pointer_alignment` (power of two).
 }
 
 pub const fn fat_descriptor_layout(target: NativeTarget) -> FatDescriptorLayout {
@@ -104,10 +100,12 @@ pub const fn target_carrier_layout(
     }
 }
 
+// @Volatile: emitted foreign ABI adapters load these two fields via the byte
+// offsets below; keep this 16-byte C layout in sync with adapter emission.
 #[repr(C)]
 pub struct NativeForeignFrame {
     pub arguments: *const *const u8, // Points to complete aligned native argument buffers.
-    pub result: *mut u8,
+    pub result: *mut u8, // Points to the caller-owned aligned result buffer (or null for unit).
 }
 
 pub const NATIVE_FOREIGN_FRAME_ARGUMENTS_BYTE_OFFSET: u32 =

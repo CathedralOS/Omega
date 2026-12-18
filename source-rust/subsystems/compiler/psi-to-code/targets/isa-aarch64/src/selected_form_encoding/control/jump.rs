@@ -1,3 +1,5 @@
+// Encodes and validates AArch64 unconditional relative `b imm26` jump forms.
+
 use super::super::{
     Aarch64SelectedFormEncodingError as Error, Aarch64SelectedFormFootprint as Footprint,
     ValidatedAarch64SelectedFormEncoding as Encoded, enc,
@@ -39,6 +41,7 @@ pub fn encode_aarch64_selected_jump_form(
     alternative: MachineAlternativeKey,
     displacement: i64,
 ) -> Result<Encoded, Error> {
+    // `b` encodes a signed 26-bit word offset from itself (±128 MiB).
     if displacement % 4 != 0 {
         return Err(Error::BranchDisplacementMisaligned);
     }

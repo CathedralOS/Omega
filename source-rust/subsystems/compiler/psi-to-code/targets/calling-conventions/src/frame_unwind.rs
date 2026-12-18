@@ -1,12 +1,4 @@
-/*
-A stack unwinder (Windows exception dispatch, a debugger's stack walk) undoes
-a function's frame from the outside: it needs to know how far the prologue has
-moved the stack pointer and where it stored each register the function must
-preserve. The frame protocol encoder is the only owner of the instruction
-boundaries in a prologue or epilogue, so it records one `FrameProtocolStep` per
-emitted instruction. Image writers turn those steps into a container's unwind
-format (PE `.pdata`/`.xdata`) without decoding the bytes again.
-*/
+// We record instruction-level prologue and epilogue unwind steps (`FrameProtocolStep`, `FunctionFrameUnwind`) so image writers can emit container unwind metadata without re-decoding machine code.
 
 use crate::MachineRegister;
 
@@ -45,7 +37,7 @@ pub enum FrameProtocolEffect {
 /// the start of that prologue or epilogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameProtocolStep {
-    pub end_offset: u32,
+    pub end_offset: u32, // Cumulative byte offset at the end of this instruction from prologue/epilogue byte 0.
     pub effect: FrameProtocolEffect,
 }
 
@@ -53,8 +45,8 @@ pub struct FrameProtocolStep {
 /// prologue at offset 0 and one epilogue before every return instruction.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FunctionFrameUnwind {
-    pub prologue: Vec<FrameProtocolStep>,
-    pub epilogue: Vec<FrameProtocolStep>,
+    pub prologue: Vec<FrameProtocolStep>, // Strictly increasing `end_offset`, starting from function byte 0.
+    pub epilogue: Vec<FrameProtocolStep>, // Shared template steps for every epilogue instance.
     /// Function-relative offset of each epilogue's first byte, ascending.
     pub epilogue_offsets: Vec<u32>,
 }

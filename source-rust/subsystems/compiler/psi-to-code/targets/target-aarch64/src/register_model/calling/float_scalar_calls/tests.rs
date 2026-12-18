@@ -1,3 +1,5 @@
+// Verifies AArch64 floating-point return encoding and scalar-float call roster completeness.
+
 use super::super::{
     aarch64_register_constraint_catalog, validate_aarch64_register_constraint_catalog,
 };

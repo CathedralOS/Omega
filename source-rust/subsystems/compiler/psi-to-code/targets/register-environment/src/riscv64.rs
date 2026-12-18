@@ -24,6 +24,8 @@ pub const fn riscv64_register(view: RegisterViewId) -> Option<MachineRegister> {
     }
 }
 
+// Both GPR (`s0`/`s1`/`s2..s11`) and FPR (`fs0`/`fs1`/`fs2..fs11`) share the same
+// callee-saved architectural register numbers in RV64 LP64D.
 #[inline]
 const fn is_riscv_callee_saved_reg(number: u8) -> bool {
     matches!(number, 8 | 9 | 18..=27)
@@ -83,6 +85,7 @@ pub fn validated_riscv64_physical_register_model() -> &'static ValidatedPhysical
                         .map(|number| RegisterViewId(32 + u16::from(number))),
                 )
                 .collect(),
+            // `x10`/`x11` (a0/a1) and `f10`/`f11` (fa0/fa1, view IDs 32 + 10/11).
             result_views: vec![
                 RegisterViewId(10),
                 RegisterViewId(11),

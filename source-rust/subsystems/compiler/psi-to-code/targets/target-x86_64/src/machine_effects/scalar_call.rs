@@ -1,3 +1,5 @@
+// Builds x86-64 machine-effect declarations for direct calls, tail calls, Linux syscalls, and normalized foreign calls.
+
 use register_model::{PreparedRegisterConstraintCatalog, RegisterConstraintKey};
 use selected_instructions::{
     MachineAlternative, MachineAlternativeApplicability, MachineAlternativeKey, MachineBarrier,
@@ -112,6 +114,8 @@ pub fn x86_64_normalized_foreign_call_declaration(
         }
         match &callback.destination {
             calling_conventions::NativePlace::Parameter(_) => {
+                // Register callback: 7-byte `lea reg, [rip + disp32]`.
+                // Stack callback: `lea` (7) + `mov [rsp + disp8/disp32], reg` (5 or 8).
                 let bytes = match callback.application.placement.locations.as_slice() {
                     [calling_conventions::ValueLocation::Register { .. }] => {
                         register_destinations = register_destinations.checked_add(1)?;
@@ -151,10 +155,12 @@ pub fn x86_64_normalized_foreign_call_declaration(
     if supervisor && !record.call.callbacks.is_empty() {
         return None;
     }
+    // Bitmask distinguishing which callback materialization paths are present.
     let variant = u32::from(register_destinations != 0)
         | (u32::from(field_destinations != 0) << 1)
         | (u32::from(stack_destinations != 0) << 2);
     let byte_count = if let Some(binding) = record.call.binding.system_call() {
+        // `xor eax, eax; syscall` (4), `mov eax, imm32; syscall` (7), `mov rax, imm64; syscall` (12).
         match binding.number {
             ..0 => return None,
             0 => 4,
@@ -162,8 +168,10 @@ pub fn x86_64_normalized_foreign_call_declaration(
             _ => 12,
         }
     } else if table.is_some() {
+        // `mov r11, [reg + disp32]` (7) + `call r11` (3).
         10
     } else {
+        // 5-byte `call rel32` plus any callback materialization prologue.
         5_u16.checked_add(callback_byte_count)?
     };
     Some(MachineEffectDeclaration {

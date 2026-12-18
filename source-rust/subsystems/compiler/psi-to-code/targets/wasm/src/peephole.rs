@@ -1,5 +1,5 @@
-//! Compact generated instructions before serialization. Keep the codec literal so
-//! independent callers can still encode and validate malformed modules.
+// Support pass in `wasm` that compacts redundant local/stack instruction pairs
+// before serialization while keeping the codec literal for malformed-module tests.
 use super::codec::Instruction;
 
 pub(super) fn compact_body(body: &mut Vec<Instruction>, local_count: usize) {

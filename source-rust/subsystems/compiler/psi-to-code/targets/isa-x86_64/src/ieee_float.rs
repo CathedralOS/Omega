@@ -1,10 +1,9 @@
-/*
-We provide canonical x86-64 `RSP`-relative `STMXCSR`/`LDMXCSR` encodings for
-floating control-state custody (`OMEGA_CANONICAL_MXCSR`).
-*/
+// Encodes canonical `RSP`-relative `STMXCSR`/`LDMXCSR` instructions and
+// defines Omega's baseline MXCSR control word (`OMEGA_CANONICAL_MXCSR`).
 
 use diagnostics::Diagnostic;
 
+// Round-to-nearest-even, all 6 SSE exception masks set (bits 7..=12), FTZ/DAZ clear.
 pub const OMEGA_CANONICAL_MXCSR: u32 = 0x0000_1f80;
 
 const fn encode_mxcsr_rsp_fixed(reg_field: u8, byte_offset: u32) -> Option<([u8; 8], u8)> {

@@ -1,3 +1,7 @@
+// Encodes scalar integer, bitwise, shift, saturating, trapping, and
+// control-flow selected forms into x86-64 bytes and computes their register and
+// flag footprints.
+
 use super::emit::{
     append_boolean, append_self_clear, append_self_test, byte_literal_address_bytes, modrm, rex,
     rex64, rr64,
@@ -142,6 +146,9 @@ fn append_trap_unless(bytes: &mut Vec<u8>, cc: u8) {
 }
 
 fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, dst: u8) {
+    // `rbp` and `r13` (low 3 bits == 5) cannot serve as a SIB base with mod=00
+    // without forcing a `disp8 = 0` byte. Swapping a non-5 register into the
+    // base slot saves a byte whenever only one operand is `rbp`/`r13`.
     let (base, index) = if left & 7 == 5 && right & 7 != 5 {
         (right, left)
     } else {
@@ -166,6 +173,7 @@ fn append_lea_scaled(
     shift: u8,
     dst: u8,
 ) -> Result<(), Error> {
+    // SIB index code 4 (`100b`, normally `rsp`) means "no index register" in x86-64.
     if !(1..=3).contains(&shift) || index == 4 {
         return Err(Error::EncodedFormMismatch);
     }
@@ -184,6 +192,8 @@ fn append_lea_scaled(
 
 fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
     let d8 = i8::try_from(disp).is_ok();
+    // `rm == 4` (`rsp`/`r12`) is the SIB escape in ModRM, so we must emit a
+    // no-index SIB byte (`0x20 | (base & 7)`) to address through it.
     let sib = base & 7 == 4;
     bytes.extend([
         rex64(dst, 0, base),
@@ -244,6 +254,9 @@ fn append_saturating(
             rr64(bytes, 0x29, r, res);
         }
         SaturatingForm::AddU64 => {
+            // Compute `~((~l).saturating_sub(r))` so overflow clamps to `u64::MAX`
+            // without a branch: if `~l < r`, `cmovb` sets `res = r`, `sub` yields 0,
+            // and the final `not` turns 0 into `u64::MAX`.
             rr64(bytes, 0x89, l, res);
             bytes.extend([rex64(0, 0, res), 0xf7, modrm(3, 2, res)]);
             rr64(bytes, 0x39, r, res);
@@ -261,6 +274,9 @@ fn append_saturating(
             }
         }
         SaturatingForm::OverflowSelectI64 => {
+            // Precompute the saturation limit for signed overflow in `s`:
+            // `not l; sar 63; btc 63` yields `i64::MAX` when `l >= 0` and
+            // `i64::MIN` when `l < 0`, then `cmovo` selects it if the ALU op overflows.
             let s = regs[3];
             rr64(bytes, 0x89, l, s);
             bytes.extend([
@@ -289,6 +305,11 @@ fn append_saturating(
             append_clamp(bytes, 0, 2, carrier.maximum_bits(), CMOVG);
         }
         SaturatingForm::DivideI64 => {
+            // Avoid `#DE` on `i64::MIN / -1` without branching: `cmp r, -1`
+            // clears CF only when `r == -1` (since unsigned `r >= 0xffff...`),
+            // `sbb rdx, rdx` turns CF into `0` iff `r == -1` else `-1`, ORing with
+            // `rax` and `neg rdx` sets OF iff `rax == i64::MIN && r == -1`, and
+            // `cmovo` nudges `rax` to `i64::MIN + 1` so `idiv` yields `i64::MAX`.
             bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 7, r), 0xff]);
             rr64(bytes, 0x19, 2, 2);
             rr64(bytes, 0x09, 0, 2);
@@ -465,6 +486,9 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
     Ok(())
 }
 
+// x86-64 `div`/`idiv`/`mul`/`imul` hardwire operand 0 and the low result to
+// `rax` (0) and the high half/remainder to `rdx` (2), so the divisor/multiplier
+// (`regs[1]`) cannot alias `rdx`.
 fn require_div_layout(regs: &[u8]) -> Result<(), Error> {
     if regs[0] != 0 || regs[2] != 0 || regs[3] != 2 || regs[1] == 2 {
         return Err(Error::EncodedFormMismatch);
@@ -572,6 +596,8 @@ pub(crate) fn encode_unchecked(
                 (regs[1], regs[0])
             };
             let rex_byte = rex(wide, reg, 0, rm);
+            // `movzx r32, r/m8` needs a bare `0x40` REX prefix for codes 4..7 so
+            // it reads `spl`/`bpl`/`sil`/`dil` instead of `ah`/`ch`/`dh`/`bh`.
             if rex_byte != 0x40 || (matches!(kind, Kind::ZeroExtendU8) && rm >= 4) {
                 bytes.push(rex_byte);
             }
@@ -674,6 +700,8 @@ pub(crate) fn encode_unchecked(
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 5, regs[1])]);
         }
         Kind::WrappingDivideI64 { .. } => {
+            // When `divisor == -1`, bypass `idiv` and negate `rax` directly so
+            // `i64::MIN / -1` wraps to `i64::MIN` instead of faulting with `#DE`.
             require_div_layout(regs)?;
             bytes.extend([
                 rex64(0, 0, regs[1]),
@@ -859,6 +887,8 @@ pub(crate) fn encode_unchecked(
             0 => append_self_clear(&mut bytes, regs[2]),
             1 => rr64(&mut bytes, 0x29, regs[1], regs[2]),
             2 => {
+                // `dst == right` and `dst != left`: compute `(-r) + l` in place
+                // so we do not need a scratch register to preserve `left`.
                 bytes.extend([rex64(0, 0, regs[2]), 0xf7, modrm(3, 3, regs[2])]);
                 rr64(&mut bytes, 0x01, regs[0], regs[2]);
             }
@@ -928,11 +958,13 @@ fn views(positions: &[u16], operands: &[RegisterViewId]) -> Vec<RegisterViewId> 
         .collect()
 }
 
+// Pre-resolved register-unit sets from the canonical x86-64 physical model,
+// cached once so `footprint` avoids repeated name lookups per instruction.
 struct CanonicalScalarFootprintUnits {
     condition_flags: Vec<register_model::RegisterUnitId>,
     control_flags: Vec<register_model::RegisterUnitId>,
     rip: Vec<register_model::RegisterUnitId>,
-    rsp_view: RegisterViewId,
+    rsp_view: RegisterViewId, // View ID for `rsp`, embedded in stack-pop memory effects.
     rsp: Vec<register_model::RegisterUnitId>,
     rsp_and_rip: Vec<register_model::RegisterUnitId>,
     condition_flags_and_rip: Vec<register_model::RegisterUnitId>,

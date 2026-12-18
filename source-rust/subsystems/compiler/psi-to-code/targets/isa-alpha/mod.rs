@@ -1,6 +1,25 @@
-//! AlphaBootstrapV5 is a register ISA with absolute byte offsets on a raw tape.
-//! Selection keeps SSA operands symbolic. Only after shared register placement
-//! do we know which callee registers to preserve or where a block will land.
+// Entry point for the `AlphaBootstrapV5` target backend: symbolic instruction
+// selection, physical register/frame binding, and raw-tape byte encoding.
+//
+// Lowering runs in three linear passes:
+// 1. `selection::select_with_descriptors` lowers a `LegalizedScalarFunction`
+//    into symbolic `Instruction`s where SSA values remain `Register::Value`
+//    and frame operations stay abstract (`EnterFrame`, `LeaveFrame`,
+//    `LocalAddress`, `IncomingStackAddress`).
+// 2. Shared register placement assigns each `ValueId` a physical register or
+//    spill slot, and `binding::bind` rewrites symbolic operands and frame ops
+//    against an upward-growing callee frame whose top stays in `R1` (`FRAME`).
+// 3. `encoding::Tape` emits raw instruction bytes (no container or length
+//    prefix) and patches 64-bit absolute byte-offset fixups for branches/calls.
+//
+// Register and stack layout: `R0` (`RESULT`) carries scalar returns (and the
+// incoming `sret` pointer), `R1` (`FRAME`) starts at `STACK_ORIGIN`
+// (`0x1000_0000`, right above the seed's descending hidden return stack) and
+// grows upward, `R2` (`STRIDE`) holds the constant `8`, and `R128..R255`
+// (`FIRST_STAGING..`) act as parallel-copy staging registers.
+//
+// Provenance: ISA wire semantics live in `bootstrap/alpha/SEMANTICS.md`; unit
+// tests live in sibling `tests.rs`.
 
 mod binding;
 mod encoding;
@@ -20,12 +39,12 @@ pub(crate) use selection::{SelectedFunction, select_with_descriptors};
 
 // R0 carries scalar results. The seed's hidden return stack descends from
 // 0x10000000, so our activation records grow upwards from the same boundary.
-const RESULT: Register = Fixed(0);
-const FRAME: Register = Fixed(1);
-const STRIDE: Register = Fixed(2);
-const STACK_ORIGIN: u64 = 0x1000_0000;
+const RESULT: Register = Fixed(0); // Scalar return value and incoming sret pointer.
+const FRAME: Register = Fixed(1); // Top of the upward-growing callee activation frame.
+const STRIDE: Register = Fixed(2); // Constant 8 (`WORD_BYTES`), kept live across all calls.
+const STACK_ORIGIN: u64 = 0x1000_0000; // Base of upward-growing frames, above the seed's descending return stack.
 const WORD_BYTES: u64 = 8;
-const FIRST_STAGING: u8 = 128;
+const FIRST_STAGING: u8 = 128; // First high register reserved for cycle-safe parallel copies (`R128..R255`).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Register {

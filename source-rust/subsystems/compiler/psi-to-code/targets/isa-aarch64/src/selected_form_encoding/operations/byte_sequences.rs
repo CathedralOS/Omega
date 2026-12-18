@@ -1,3 +1,5 @@
+// Encodes AArch64 bulk memory loops (`CopyBytes`, `StreamingCopy`, `ZeroBytes`),
+// byte-sequence comparisons/UTF-8 scans, and variable-width scalar codecs.
 use super::super::plan_words::{self, Step};
 use super::super::selected_forms::request_registers;
 use super::super::{
@@ -230,6 +232,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
                         | (u32::from(pointer) << 5)
                         | u32::from(byte)
                 };
+                // Fast-path exact 16B and 32B streaming copies with `ldp` +
+                // non-temporal `stnp`; other sizes fall through to the 8B loop.
                 let prefix = [
                     enc::rri12(0xf100_0000, enc::ZR, count, 16),
                     enc::b_cond(enc::EQ, 5), // 1 -> 6
@@ -279,10 +283,12 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 stp_xzr_neg32,                        // 4: stp xzr, xzr, [cur, #-32]
                 stp_xzr_neg16,                        // 5: stp xzr, xzr, [cur, #-16]
                 enc::rrr(0xcb00_0000, cur, cur, dst), // 6: sub cur, cur, dst
+                // `adds` + `b.cs` catches u64 wraparound when `count` is near
+                // `u64::MAX` so `cur <= count` cannot loop forever.
                 enc::rri12(0xb100_0000, cur, cur, 32), // 7: adds cur, cur, #32
-                enc::b_cond(enc::HS, 3),              // 8: b.cs check16 (11) on u64 wrap
-                enc::cmp_reg(cur, count),             // 9: cur vs count
-                enc::b_cond(enc::LS, -7),             // 10: if cur <= count -> loop32 (3)
+                enc::b_cond(enc::HS, 3),               // 8: b.cs check16 (11) on u64 wrap
+                enc::cmp_reg(cur, count),              // 9: cur vs count
+                enc::b_cond(enc::LS, -7),              // 10: if cur <= count -> loop32 (3)
                 // check16 (11): cur == off + 32
                 enc::rri12(0xd100_0000, cur, cur, 16), // 11: cur = off + 16
                 enc::cmp_reg(cur, count),              // 12: cur vs count
@@ -402,7 +408,9 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 let [address, codec, _cursor, count, _byte, result] = regs;
                 let slow_steps = codec_plan(true, regs, CodecStep::Compare(regs[2], regs[3]));
                 let slow_len = slow_steps.len() as i32;
-                // Fast paths for canonical LE 8-byte (signed or unsigned) and unsigned 4/2/1-byte loads.
+                // Fast paths for canonical LE 8-byte (signed or unsigned) and
+                // unsigned 4/2/1-byte loads; 4/2/1 check full `codec` (not just
+                // `count`) so signed or big-endian codecs fall into `slow_steps`.
                 words.extend_slice(&[
                     enc::ubfm(true, count, codec, 0, 7), // 0: count = codec & 0xff
                     enc::cmp_imm(true, count, 8),        // 1: count == 8?

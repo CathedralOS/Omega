@@ -1,3 +1,5 @@
+// Tests AArch64 machine-effect catalog declarations, target ABI key selection, tail-call instantiation, and corruption rejection.
+
 use super::{
     AARCH64_AAPCS64_RETURN, AARCH64_AAPCS64_RETURN_UNIT, AARCH64_CONDITIONAL_BRANCH,
     AARCH64_COPY_I64, AARCH64_DARWIN_RETURN, AARCH64_DARWIN_RETURN_UNIT, AARCH64_SUBTRACT_I64,

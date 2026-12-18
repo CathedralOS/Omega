@@ -1,3 +1,6 @@
+// Canonical 1-to-4-word AArch64 64-bit integer constant materialization using
+// the minimal recipe chosen by `selected_instructions::instructions::aarch64_materialization`.
+
 use super::super::enc;
 use selected_instructions::instructions::{Aarch64Materialization, aarch64_materialization};
 
@@ -5,6 +8,8 @@ pub(crate) fn canonical_materialization_words(register: u8, value: u64) -> ([u32
     let mut output = [0u32; 4];
     let recipe = aarch64_materialization(value, register);
     let patches = match recipe {
+        // Logical immediate: `orr Rd/Wd, xzr/wzr, #imm` (`0xb200_03e0` / `0x3200_03e0`),
+        // followed by `movk` for any halfwords flagged in `patches`.
         Aarch64Materialization::Logical {
             field,
             is_32_bit,
@@ -14,6 +19,8 @@ pub(crate) fn canonical_materialization_words(register: u8, value: u64) -> ([u32
             output[0] = opcode | (field << 10) | u32::from(register);
             patches
         }
+        // Clearing bit 31 turns 64-bit `movn Xd` into 32-bit `movn Wd`, which
+        // zero-extends the inverted 32-bit immediate into the upper 32 bits of `Xd`.
         Aarch64Materialization::Invert32 {
             immediate,
             halfword,
@@ -22,6 +29,8 @@ pub(crate) fn canonical_materialization_words(register: u8, value: u64) -> ([u32
             output[0] = enc::movn(register, immediate, halfword) & !(1 << 31);
             patches
         }
+        // Wide recipe: `movz` (default 0x0000) or `movn` (default 0xffff) for
+        // the first non-default halfword, then `movk` for each remaining one.
         Aarch64Materialization::Wide { inverted, words } => {
             let default = if inverted { u16::MAX } else { 0 };
             let mut emitted = 0;

@@ -1,3 +1,14 @@
+// We define the Linux x86-64 `syscall` register-constraint roster and append
+// its 14 numbered rows (keys 100..114) into the x86-64 constraint catalog.
+// Unlike the System V user-space calling convention, the Linux kernel ABI
+// passes the fourth argument in `r10` instead of `rcx` because the `syscall`
+// instruction overwrites `rcx` with the saved `rip` and `r11` with `rflags`.
+// The result returns in `rax`, and `rax`, `rcx`, `r11`, and `rflags` are
+// clobbered across the transition.
+//
+// `tests.rs` alongside this file verifies that the appended rows preserve
+// those exact arguments, results, and clobbers under catalog validation.
+
 use register_model::{
     RegisterConstraintKey, RegisterInstructionConstraint, SystemCallRoster,
     ValidatedPhysicalRegisterModel,

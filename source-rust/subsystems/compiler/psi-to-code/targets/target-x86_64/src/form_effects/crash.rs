@@ -1,3 +1,6 @@
+// Declares machine effects for x86-64 user-mode crash (`ud2`, 2 bytes) and
+// privileged crash/halt sequences (4 bytes).
+
 use register_model::RegisterInstructionConstraint;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;

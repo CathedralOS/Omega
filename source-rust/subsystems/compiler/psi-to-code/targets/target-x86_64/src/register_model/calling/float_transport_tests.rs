@@ -1,3 +1,5 @@
+// Unit tests verifying that the register-constraint validator rejects forged float-transport operand classes and stripped mixed-call clobbers.
+
 use super::{
     X86_64_FLOAT32_TO_BITS, validate_x86_64_register_constraint_catalog,
     x86_64_register_constraint_catalog, x86_64_system_v_mixed_unit_call_keys,

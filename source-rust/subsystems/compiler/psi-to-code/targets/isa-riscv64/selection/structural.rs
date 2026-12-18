@@ -1,5 +1,6 @@
-//! Structural storage, records, sums/cases, arrays, references, byte
-//! sequences, element views (slices), and projected path addressing for RV64GC.
+// Lowers RV64GC structural storage, records, sums/cases, arrays, references,
+// byte sequences, element views, and projected path addressing.
+
 use super::*;
 use abstract_operations::StructuralCopyPath;
 use calling_conventions::{ConventionalSumLayout, SumDiscriminantEncoding};
@@ -1593,6 +1594,7 @@ impl Selector<'_> {
                 self.simple(Operation::Label(done));
                 self.copy(destination, TEMP);
             }
+            // @Incomplete: emit UTF-8 byte-sequence validation loop for RV64GC.
             ByteSequencePredicate::ValidUtf8 => {
                 return Err("RISC-V ValidUtf8 predicate not yet implemented".into());
             }

@@ -1,3 +1,5 @@
+// Unit tests verifying `peephole::compact_body` and `DenseSwitch` code-size reductions while preserving traps and Wasm validation.
+
 use super::cfg::*;
 use super::codec::{
     BlockType, DefinedFunction, FuncType,

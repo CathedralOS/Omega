@@ -1,3 +1,6 @@
+// Decodes a foreign borrowed-storage layout roster from its canonical wire
+// bytes and rejects truncated, overflowing, or noncanonical encodings.
+
 use super::*;
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, StructuralFieldId};
 
@@ -25,6 +28,9 @@ pub(super) fn decode(
     if !cursor.bytes.is_empty() {
         return Err(roster_error("trailing layout bytes"));
     }
+    // Re-sealing enforces every geometric and uniqueness invariant, and comparing
+    // canonical bytes rejects noncanonical inputs (such as a v2 header when all
+    // discriminator tags are 4 bytes).
     let sealed = NativeBorrowedStorageLayouts::seal(layouts)?;
     if sealed.canonical_bytes() != bytes {
         return Err(roster_error("noncanonical layout encoding"));
@@ -77,6 +83,8 @@ impl<'a> Cursor<'a> {
         minimum_row_bytes: usize,
         mut read: impl FnMut(&mut Self) -> Result<T, &'static str>,
     ) -> Result<Vec<T>, &'static str> {
+        // Bound the claimed row count against remaining payload bytes before
+        // reserving memory so a hostile count cannot trigger an OOM allocation.
         let count = self.length()?;
         let minimum_bytes = count
             .checked_mul(minimum_row_bytes)

@@ -1,10 +1,5 @@
-/*
-We define and validate the x86-64 ABI callee-saved preservation-storage catalog
-(`x86_64_preservation_storage_catalog`) across System V AMD64 (`linux_x86_64`,
-`macos_x86_64`) and Microsoft x64 (`windows_x86_64`, `uefi_x86_64`), binding
-preserved general-purpose and `XMM6`..`XMM15` vector registers to their
-canonical save/restore groups.
-*/
+// Defines and validates the x86-64 callee-saved preservation-storage catalog
+// across System V AMD64 (`linux_x86_64`, `macos_x86_64`) and Microsoft x64.
 
 use register_model::{
     PreservationStorageCatalog, PreservationStorageCatalogValidationError,
@@ -19,6 +14,8 @@ use crate::register_model::{
     x86_64_preservation_convention_for_target,
 };
 
+// System V AMD64 preserves 6 GPRs (48 bytes total); each GPR view coalesces its
+// 4 physical sub-register units into one 8-byte, 8-byte-aligned save group.
 const SYSTEM_V_GROUPS: [(&str, RegisterViewId, bool); 6] = [
     ("rbx", VIEW_RBX, false),
     ("rbp", VIEW_RBP, false),
@@ -28,6 +25,8 @@ const SYSTEM_V_GROUPS: [(&str, RegisterViewId, bool); 6] = [
     ("r15", VIEW_R15, false),
 ];
 
+// Microsoft x64 preserves 8 GPRs (adding `rsi`, `rdi`) plus 10 full 128-bit
+// `xmm6`..`xmm15` registers (224 bytes total; XMM slots are 16-byte aligned).
 const MICROSOFT_X64_GROUPS: [(&str, RegisterViewId, bool); 18] = [
     ("rbx", VIEW_RBX, false),
     ("rsi", VIEW_RSI, false),

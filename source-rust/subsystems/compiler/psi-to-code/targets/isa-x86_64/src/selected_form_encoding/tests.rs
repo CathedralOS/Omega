@@ -1,3 +1,6 @@
+// Unit tests for x86_64 selected-form encoders and validators: golden byte vectors,
+// bit-flip and overlong-encoding rejection, catalog size bounds, and assembler reference digests.
+
 use super::*;
 use optimization_core::AcceptedObligationFactIdentity;
 use selected_instructions::{

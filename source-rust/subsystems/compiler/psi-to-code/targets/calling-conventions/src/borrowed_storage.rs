@@ -1,6 +1,4 @@
-//! Describe the physical leaves a host may transfer at a structural boundary.
-//! A descriptor is opaque, an array is described once with a stride, and a sum
-//! exposes its tag and the fields of each case. Missing geometry has no recipe.
+// We flatten structural types into the physical scalar leaves, sum discriminators, and opaque descriptor regions a host may transfer across a borrowed-storage boundary.
 
 use crate::PackedFieldLayout;
 use crate::terminal_layout::{NativeGeometry, checked_align_up_u32};
@@ -62,9 +60,9 @@ type OpaqueRegion = (Vec<Path>, Vec<NativeStorageRepetition>, u32, u32);
 
 struct StorageRecipes<'geometry, 'types> {
     geometry: &'geometry NativeGeometry<'types>,
-    path: Vec<Path>,
-    repetitions: Vec<NativeStorageRepetition>,
-    active: Vec<StructuralTypeId>,
+    path: Vec<Path>, // Current canonical path from the root; pushed/popped in lockstep with recursion.
+    repetitions: Vec<NativeStorageRepetition>, // Enclosing fixed-array strides active at `path`.
+    active: Vec<StructuralTypeId>, // Ancestor stack for cycle detection during recursive traversal.
     fields: Vec<Field>,
     discriminators: Vec<Discriminator>,
     opaque_regions: Vec<OpaqueRegion>,

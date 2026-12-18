@@ -1,3 +1,6 @@
+// Encodes and validates fixed-register installed-interrupt CPU state checks,
+// task-register commits, and IDT publication selected forms.
+
 use super::super::{
     MachineAlternativeKey, RegisterViewId, SelectedInstructionKind as Kind,
     ValidatedPhysicalRegisterModel, ValidatedX86_64SelectedFormEncoding,
@@ -19,6 +22,8 @@ fn request(
 ) -> Result<Form, Error> {
     let form = Form::from_kind(kind).ok_or(Error::AlternativeMismatch)?;
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
+    // Enforce the exact fixed hardware register assignment because the
+    // descriptor-stream emitters hardwire those GPRs directly.
     let expected = form.registers();
     if operands.len() != expected.len() {
         return Err(Error::EncodedFormMismatch);

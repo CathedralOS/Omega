@@ -1,4 +1,5 @@
-//! Byte widths of private callback field materialization.
+// Computes exact x86-64 byte widths for private callback field materialization
+// sequences so layout and branch sizing match emitted machine code.
 use calling_conventions::MachineRegister;
 use layout_plans::{LayoutPlacementReport, private_address_fragment};
 
@@ -10,13 +11,16 @@ pub fn callback_field_bytes(
         return None;
     }
     let index = calling_conventions::gpr_code(root)?;
+    // `r11` carries the RIP-relative callback address and `r10`/`rax` act as
+    // scratch during bitfield extraction and insertion, so `root` cannot alias them.
     if matches!(
         root,
         MachineRegister::X86R11 | MachineRegister::X86R10 | MachineRegister::X86Rax
     ) {
         return None;
     }
-    // REX, opcode, ModR/M and disp32. RSP and R12 also require a SIB byte.
+    // REX, opcode, ModR/M, and disp32 (7 bytes); `rsp` (4) and `r12` (12) share
+    // low bits `0b100`, which escapes to a SIB byte (+1).
     let memory = 7 + u16::from(index & 7 == 4);
     // A RIP-relative LEA loads the callback address into r11.
     placements.iter().try_fold(7_u16, |total, &placement| {

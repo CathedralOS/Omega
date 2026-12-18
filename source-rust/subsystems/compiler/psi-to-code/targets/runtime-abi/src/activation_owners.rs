@@ -1,6 +1,5 @@
-//! Moving execution custody copies an address, not the stack behind it.
-//! The native program supplies these homes only for its checked activation
-//! declarations; other opaque values have no representation here.
+// Pointer-sized custody homes for checked activation declarations; moving
+// execution custody copies an address, never the stack behind it.
 
 use semantic_vocabulary::StructuralTypeId;
 use target::NativeTarget;
@@ -8,8 +7,8 @@ use target::NativeTarget;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExecutionOwnerHome {
     ty: StructuralTypeId,
-    bytes: u32,
-    alignment: u16,
+    bytes: u32,     // Target pointer width; nonzero and a multiple of `alignment`.
+    alignment: u16, // Target pointer alignment; guaranteed power of two.
 }
 
 impl ExecutionOwnerHome {

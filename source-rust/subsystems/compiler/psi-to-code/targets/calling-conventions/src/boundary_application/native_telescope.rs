@@ -1,10 +1,4 @@
-/*
-We close semantic formals and native-only direct callback arguments in authored
-order (`NativeParameterTelescope`), enforcing fresh compact parameter
-identities, contiguous zero-based native ordinals, and admitted 8/8 target
-function-pointer shapes while deriving direct callback demands directly from the
-emitted rows.
-*/
+// We close semantic formals and native-only direct callback arguments into a contiguous native parameter telescope and project foreign scalar formals onto their native ordinals.
 
 use crate::{
     BoundaryNativeParameterGeometry, BoundaryNativeParameterOrigin, BoundaryNativeParameterShape,
@@ -19,6 +13,8 @@ pub struct NativeParameterTelescope {
 }
 
 impl BoundaryNativeParameterShape {
+    // @Incomplete: 32-bit targets (e.g. wasm32) cannot pass direct callbacks
+    // until non-8/8 function-pointer shapes are admitted here.
     pub fn function_pointer(target: NativeTarget) -> Result<Self, String> {
         if target.pointer_size != 8 || target.pointer_alignment != 8 {
             return Err(format!(
@@ -34,6 +30,8 @@ impl BoundaryNativeParameterShape {
 }
 
 struct FreshParameterIdIndex {
+    // Open-addressed FNV-1a table storing indices into `parameters`; empty
+    // until `parameters.len() > LINEAR_THRESHOLD` so small signatures skip allocating.
     buckets: Vec<u32>,
 }
 
@@ -86,6 +84,7 @@ impl FreshParameterIdIndex {
             }
             self.rebuild(parameters, parameters.len() * 2);
         }
+        // Integer 0.7 load-factor check without floating-point or division.
         if (parameters.len() + 1) * 10 >= self.buckets.len() * 7 {
             self.rebuild(parameters, self.buckets.len() * 2);
         }

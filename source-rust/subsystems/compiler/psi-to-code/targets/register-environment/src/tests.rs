@@ -1,10 +1,5 @@
-/*
-We organize register-environment verification suites across supported targets,
-ABI call clobbers, and environment identity/reservation policy invariants. We
-verify here that baseline reservation profiles enforce platform applicability
-(such as Darwin AArch64 overlays) and that environment identity digests bind
-every component and policy variation.
-*/
+// Integration tests for target register-environment assembly, reservation overlay
+// applicability, and identity binding; dispatches to `supported_targets` and `abi_call_clobbers`.
 
 mod abi_call_clobbers;
 mod supported_targets;

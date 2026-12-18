@@ -1,3 +1,6 @@
+// Declares machine effects and exact leaf byte widths for the x86-64 hosted
+// single-byte stdout write sequence.
+
 use register_model::RegisterConstraintKey;
 use selected_instructions::MachineAlternativeFamily;
 use selected_instructions::MachineBarrier;
@@ -13,6 +16,8 @@ use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 use target::NativeTarget;
 
+// Darwin reports syscall failure via CF (42 bytes including the carry check),
+// whereas Linux returns negative errno in `rax` (40 bytes).
 pub fn leaf_bytes(target: NativeTarget) -> u16 {
     if crate::hosted_kernel::hosted_kernel(target)
         .is_some_and(|kernel| kernel.carry_reports_failure)

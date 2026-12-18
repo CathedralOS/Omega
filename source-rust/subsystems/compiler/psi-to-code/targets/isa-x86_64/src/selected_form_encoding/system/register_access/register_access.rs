@@ -1,3 +1,12 @@
+// Encodes and validates x86-64 system, control, MSR, I/O port, privilege-exit
+// (`iretq`/`sysretq`), `rdtsc`, `fxsave64`/`fxrstor64`, `prefetch`, `cpuid`
+// feature-probe, and descriptor-table operations under
+// `SelectedInstructionKind::RegisterAccess`.
+//
+// Submodules own the larger state-machine emitters: `cpu_features` (`cpuid` +
+// `xgetbv` probes), `descriptor` (GDT/TSS/segment reload sequences), and
+// `installed_table` (fixed-register GDT/IDT verification and commit streams).
+
 pub(crate) use target_x86_64::form_effects::register_access::effects;
 
 use super::super::emit::{assemble_labeled_stream, modrm, rex};
@@ -376,6 +385,10 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut bytes = Vec::with_capacity(11);
+            // `rdtsc` splits the 64-bit counter across `edx:eax`. `bswap edx`
+            // (zero-extending the upper 32 bits) followed by `bswap rdx` shifts
+            // `edx` into bits 32..63 without modifying RFLAGS, and `lea dst, [rax + rdx]`
+            // combines both halves flag-free.
             bytes.extend([0x0f, 0x31]);
             bswap(&mut bytes, 2, false);
             bswap(&mut bytes, 2, true);
@@ -402,6 +415,9 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut bytes = Vec::with_capacity(24);
+            // Stage `(first, second)` into scratch pair `(r10, r11)` without
+            // clobbering either input before moving them into hardware-fixed
+            // `dx`/`ax`/`cx` registers.
             if !op.produces_value() && second == 10 && first != 10 {
                 if first == 11 {
                     mov_reg(&mut bytes, 11, 0, true);

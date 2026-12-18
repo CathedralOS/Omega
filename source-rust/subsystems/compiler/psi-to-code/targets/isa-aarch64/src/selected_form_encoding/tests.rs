@@ -1,3 +1,5 @@
+// Golden-word, single-bit-flip rejection, and optional GNU `as`/Clang replay
+// tests covering every AArch64 selected-form encoder and validator.
 use super::*;
 use crate::saturating_forms::SaturatingRealization;
 use crate::test_support::{reject_every_bit_flip, rejects_every_bit_flip};
