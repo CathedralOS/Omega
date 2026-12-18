@@ -8,6 +8,7 @@ use entry_supply.omg as supply;
 use profiles.omg as prof;
 use resident_fields.omg as resident;
 use runs.omg as run_ops;
+use memory_providers_entrypoints.omg as mpe;
 
 public trait InterpreterMemoryProvidersExtraTests {
     machine run()
@@ -1720,4 +1721,191 @@ public machine test_memory_providers_fail_closed_invariants()
             receipt_count: 2u64
         }
     ).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+}
+
+machine insert_descending_domains(
+    domains: @mutable [u64],
+    current_count: u64,
+    target_count: u64,
+    step_index: u64
+) -> |life|::SliceCountOutcome
+    requires target_count <= 256u64 && step_index <= target_count && current_count <= domains.length
+    ensures result.count <= domains.length
+    terminates by target_count - step_index
+{
+    transition step_index == target_count {
+        true -> |life|::SliceCountOutcome { status: |life|::LIFECYCLE_OK, count: current_count },
+        false -> {
+            let domain_id: u64 = (target_count - step_index) * 10u64;
+            let outcome: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(domains, current_count, domain_id);
+            transition outcome.status != |life|::LIFECYCLE_OK || outcome.count > domains.length {
+                true -> |life|::SliceCountOutcome { status: outcome.status, count: current_count },
+                false -> insert_descending_domains(domains, outcome.count, target_count, step_index + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_sorted_domains(
+    domains: @[u64],
+    count: u64,
+    domain_index: u64
+) -> bool
+    requires count <= 256u64 && count <= domains.length && domain_index <= count
+    terminates by count - domain_index
+{
+    transition domain_index == count {
+        true -> true,
+        false ->
+            match domains[domain_index] == (domain_index + 1u64) * 10u64 {
+                false -> false,
+                true -> verify_sorted_domains(domains, count, domain_index + 1u64)
+            }
+    }
+}
+
+machine fill_unbounded_claims(
+    inputs: @mutable [|life|::TransportedClaim],
+    result_hashes: @mutable [u64],
+    result_active: @mutable [bool],
+    claim_count: u64,
+    claim_index: u64
+)
+    requires claim_count <= 256u64
+        && claim_count <= inputs.length
+        && claim_count <= result_hashes.length
+        && claim_count <= result_active.length
+        && claim_index <= claim_count
+    terminates by claim_count - claim_index
+{
+    transition claim_index == claim_count {
+        true -> {},
+        false -> {
+            // Insert in descending hash order to exercise binary-search shifting,
+            // and drain in ascending order on the result side.
+            let descending_hash: u64 = (claim_count - claim_index) * 100u64 + 7u64;
+            let claim_id: u64 = 1000u64 + (claim_count - claim_index);
+            inputs[claim_index] = |life|::TransportedClaim { path_hash: descending_hash, claim_id: claim_id };
+            result_hashes[claim_index] = (claim_index + 1u64) * 100u64 + 7u64;
+            result_active[claim_index] = true;
+            fill_unbounded_claims(inputs, result_hashes, result_active, claim_count, claim_index + 1u64)
+        }
+    }
+}
+
+public machine test_lifecycle_unbounded_slices_over_16_entries()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap
+{
+    // 1. 24 domains (> 16 legacy MAX_DOMAINS cap): descending insertion, sorted verification,
+    //    duplicate no-op, in-place removal, and fail-closed capacity twin.
+    mutable domains: [u64; 24];
+    let inserted_domains: |life|::SliceCountOutcome = insert_descending_domains(@mutable domains[..], 0u64, 24u64, 0u64);
+    assert_true(inserted_domains.status == |life|::LIFECYCLE_OK && inserted_domains.count == 24u64);
+    assert_true(verify_sorted_domains(@domains[..], 24u64, 0u64));
+    assert_true(|life|::domain_slice_contains(@domains[..], 24u64, 240u64));
+    // Duplicate insert succeeds without growing.
+    let dup_domain: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(@mutable domains[..], 24u64, 120u64);
+    assert_true(dup_domain.status == |life|::LIFECYCLE_OK && dup_domain.count == 24u64);
+    // Inserting a 25th distinct domain into a 24-slot slice fails closed with LIFECYCLE_ERR_CAPACITY.
+    let over_domain: |life|::SliceCountOutcome = |mpe|::mprov_domain_slice_insert_sorted(@mutable domains[..], 24u64, 999u64);
+    assert_true(over_domain.status == |life|::LIFECYCLE_ERR_CAPACITY && over_domain.count == 24u64);
+    // Removing domain 240 shrinks to 23.
+    let after_remove: u64 = |mpe|::mprov_domain_slice_remove(@mutable domains[..], 24u64, 240u64);
+    assert_true(after_remove == 23u64 && !|life|::domain_slice_contains(@domains[..], 23u64, 240u64));
+
+    // 2. 24 transported/received claims (> 16 legacy MAX_TRANSPORTED_CLAIMS cap) through
+    //    `reject_access_transfer_plan_with_scratch`.
+    mutable claim_inputs: [|life|::TransportedClaim; 24];
+    mutable result_hashes: [u64; 24];
+    mutable result_active: [bool; 24];
+    fill_unbounded_claims(@mutable claim_inputs[..], @mutable result_hashes[..], @mutable result_active[..], 24u64, 0u64);
+
+    let operand_ok: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
+        source_access: |life|::ACCESS_OWNED,
+        parameter_access: |life|::ACCESS_OWNED,
+        actual_type_id: 7u64,
+        expected_type_id: 7u64,
+        parameter_multiplicity: |life|::MULTIPLICITY_AFFINE,
+        transfers: true,
+        has_live_loan: false
+    };
+    mutable transported_scratch: [|life|::TransportedClaim; 24];
+    mutable received_scratch: [u64; 24];
+
+    let ok_outcome: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        operand_ok,
+        operand_ok,
+        @claim_inputs[..],
+        24u64,
+        @result_hashes[..],
+        @result_active[..],
+        24u64,
+        24u64,
+        @mutable transported_scratch[..],
+        @mutable received_scratch[..]
+    );
+    assert_true(ok_outcome.status == |life|::LIFECYCLE_OK && ok_outcome.failure_tag == |life|::REJECTION_OUT_OF_RANGE && ok_outcome.received_count == 24u64);
+
+    // 3. Negative twins: undersized transported_scratch (16 < 24) and undersized received_scratch (16 < 24)
+    //    fail closed with LIFECYCLE_ERR_CAPACITY.
+    let small_transport: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        operand_ok,
+        operand_ok,
+        @claim_inputs[..],
+        24u64,
+        @result_hashes[..],
+        @result_active[..],
+        24u64,
+        24u64,
+        @mutable transported_scratch[0u64..16u64],
+        @mutable received_scratch[..]
+    );
+    assert_true(small_transport.status == |life|::LIFECYCLE_ERR_CAPACITY);
+
+    let small_received: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        operand_ok,
+        operand_ok,
+        @claim_inputs[..],
+        24u64,
+        @result_hashes[..],
+        @result_active[..],
+        24u64,
+        24u64,
+        @mutable transported_scratch[..],
+        @mutable received_scratch[0u64..16u64]
+    );
+    assert_true(small_received.status == |life|::LIFECYCLE_ERR_CAPACITY);
+
+    // 4. Negative twin: missing active result claim beyond index 16 leaves transported non-empty.
+    result_active[22u64] = false;
+    let leftover: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        operand_ok,
+        operand_ok,
+        @claim_inputs[..],
+        24u64,
+        @result_hashes[..],
+        @result_active[..],
+        24u64,
+        23u64,
+        @mutable transported_scratch[..],
+        @mutable received_scratch[..]
+    );
+    assert_true(leftover.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 }
