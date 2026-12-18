@@ -25,17 +25,18 @@ public const ORDER_GOAL_PAD_LEFT_ZERO: u64 = 6u64;
 
 public const MAX_SOURCE_DEPTH: u64 = 128u64;
 
-// 1:1 with `SourceIntegerPositions::check` contiguous offset verification.
-machine check_offsets_loop(
+// 1:1 with `SourceIntegerPositions::check` contiguous offset verification over
+// arbitrary caller-owned position slices.
+machine check_offsets_slice_loop(
     carrier: u64,
     first_offset: u64,
-    positions: [u64; 9],
-    idx: u64,
-    rem: u64
+    positions: @[u64],
+    idx: u64
 ) -> bool
-    terminates by rem
+    requires idx <= positions.length
+    terminates by positions.length - idx
 {
-    transition rem == 0u64 || idx >= 9u64 {
+    transition idx >= positions.length {
         true -> true,
         false -> {
             let pos: u64 = positions[idx];
@@ -45,7 +46,29 @@ machine check_offsets_loop(
                     let rel: u64 = pos - carrier;
                     transition rel < first_offset || rel - first_offset != idx {
                         true -> false,
-                        false -> check_offsets_loop(carrier, first_offset, positions, idx + 1u64, rem - 1u64)
+                        false -> check_offsets_slice_loop(carrier, first_offset, positions, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_source_integer_positions_slice(
+    carrier: u64,
+    carrier_kind: u64,
+    inductive_model_len: u64,
+    rest_positions: @[u64]
+) -> bool {
+    transition rest_positions.length == 0u64 {
+        true -> false,
+        false -> {
+            transition carrier_kind == DECL_KIND_ORDINARY {
+                true -> check_offsets_slice_loop(carrier, 1u64, rest_positions, 0u64),
+                false -> {
+                    transition carrier_kind == DECL_KIND_INDUCTIVE && inductive_model_len > 0u64 {
+                        true -> check_offsets_slice_loop(carrier, inductive_model_len, rest_positions, 0u64),
+                        false -> false
                     }
                 }
             }
@@ -59,15 +82,7 @@ public machine validate_source_integer_positions(
     inductive_model_len: u64,
     rest_positions: [u64; 9]
 ) -> bool {
-    transition carrier_kind == DECL_KIND_ORDINARY {
-        true -> check_offsets_loop(carrier, 1u64, rest_positions, 0u64, 9u64),
-        false -> {
-            transition carrier_kind == DECL_KIND_INDUCTIVE && inductive_model_len > 0u64 {
-                true -> check_offsets_loop(carrier, inductive_model_len, rest_positions, 0u64, 9u64),
-                false -> false
-            }
-        }
-    }
+    validate_source_integer_positions_slice(carrier, carrier_kind, inductive_model_len, @rest_positions[..])
 }
 
 // 1:1 with `source_head` O(1) WHNF fast-path classification (avoids cloning

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -80,4 +79,57 @@ public machine test_rewrite_variable_lift_and_discriminant()
     assert_true(!dt.zero_is_self_id && dt.one_is_self_id);
     let df: |pb|::DiscriminantBranches = |pb|::two_identity_discriminant_branches(false);
     assert_true(df.zero_is_self_id && !df.one_is_self_id);
+}
+
+public machine test_boolean_eval_unbounded_slice_and_large_binder_index()
+    satisfies BoundedPropositionsBooleansTests::run
+    crashes? Trap
+{
+    // 32-node boolean DAG (> legacy 8-node nibble cap):
+    // Node 0: FALSE, Nodes 1..=29: NOT(i - 1) (alternates TRUE on odd, FALSE on even; node 29 is TRUE),
+    // Node 30: ATOM (blocked_node == 30), Node 31: EQ(29, 30) => Blocked(30).
+    mutable kinds: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable lefts: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable rights: [u64; 32] = zero_value::<[u64; 32]>();
+    kinds[0u64] = |pb|::NODE_FALSE;
+    fill_not_chain(@mutable kinds[..], @mutable lefts[..], 1u64);
+    kinds[30u64] = |pb|::NODE_ATOM;
+    kinds[31u64] = |pb|::NODE_EQ;
+    lefts[31u64] = 29u64;
+    rights[31u64] = 30u64;
+
+    mutable res_kinds: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable res_blks: [u64; 32] = zero_value::<[u64; 32]>();
+    let r29: |pb|::BoolEvalResult = |pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 29u64, @mutable res_kinds[..], @mutable res_blks[..]);
+    assert_true(r29.kind == |pb|::EVAL_LITERAL_TRUE);
+
+    let r31: |pb|::BoolEvalResult = |pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 31u64, @mutable res_kinds[..], @mutable res_blks[..]);
+    assert_true(r31.kind == |pb|::EVAL_BLOCKED && r31.blocked_node == 30u64);
+
+    // Negative twins: undersized scratch (31 <= 31), mismatched input lengths, out-of-range root.
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 31u64, @mutable res_kinds[0u64..31u64], @mutable res_blks[..]).kind == |pb|::EVAL_UNSUPPORTED);
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[0u64..31u64], @lefts[..], @rights[..], 29u64, @mutable res_kinds[..], @mutable res_blks[..]).kind == |pb|::EVAL_UNSUPPORTED);
+    assert_true(|pb|::eval_boolean_expr_slice(@kinds[..], @lefts[..], @rights[..], 32u64, @mutable res_kinds[..], @mutable res_blks[..]).kind == |pb|::EVAL_UNSUPPORTED);
+
+    // Binder variable lifting works past legacy 1_000_000 cap and never overflows u64::MAX.
+    assert_true(|pb|::rewrite_variable_index(5000000u64, 1u64, true) == 5000001u64);
+    assert_true(|pb|::rewrite_variable_index(18446744073709551615u64, 1u64, true) == 18446744073709551615u64);
+
+    machine fill_not_chain(
+        kinds: @mutable [u64],
+        lefts: @mutable [u64],
+        i: u64
+    )
+        requires kinds.length == 32u64 && lefts.length == 32u64 && i >= 1u64 && i <= 30u64
+        terminates by 30u64 - i
+    {
+        transition i < 30u64 {
+            false -> {},
+            true -> {
+                kinds[i] = |pb|::NODE_NOT;
+                lefts[i] = i - 1u64;
+                fill_not_chain(kinds, lefts, i + 1u64)
+            }
+        }
+    }
 }

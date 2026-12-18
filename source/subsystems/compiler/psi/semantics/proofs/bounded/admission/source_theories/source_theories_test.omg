@@ -85,3 +85,38 @@ public machine test_source_order_goal_dispatch()
     assert_true(|st|::classify_source_order_goal(0u64, false, false, true, false, true, false, false, true, false) == |st|::ORDER_GOAL_PAD_RIGHT_ZERO);
     assert_true(|st|::classify_source_order_goal(0u64, false, false, true, false, true, false, false, false, true) == |st|::ORDER_GOAL_PAD_LEFT_ZERO);
 }
+
+public machine test_source_integer_positions_slice_unbounded()
+    satisfies BoundedSourceTheoriesTests::run
+    crashes? Trap
+{
+    // 32 contiguous positions (> legacy 9-element fixed array) at high carrier 1_000_000_000.
+    mutable pos32: [u64; 32] = zero_value::<[u64; 32]>();
+    fill_contiguous(@mutable pos32[..], 1000000012u64, 0u64);
+    assert_true(|st|::validate_source_integer_positions_slice(1000000000u64, |st|::DECL_KIND_INDUCTIVE, 12u64, @pos32[..]));
+
+    // Negative twin: gap at final position 31 fails closed.
+    pos32[31u64] = 1000000044u64;
+    assert_true(!|st|::validate_source_integer_positions_slice(1000000000u64, |st|::DECL_KIND_INDUCTIVE, 12u64, @pos32[..]));
+
+    // Negative twin: empty slice fails closed.
+    let empty: [u64; 0] = [];
+    assert_true(!|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_ORDINARY, 0u64, @empty[..]));
+
+    machine fill_contiguous(
+        buf: @mutable [u64],
+        start: u64,
+        i: u64
+    )
+        requires buf.length == 32u64 && start <= 2000000000u64 && i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            false -> {},
+            true -> {
+                buf[i] = start + i;
+                fill_contiguous(buf, start, i + 1u64)
+            }
+        }
+    }
+}
