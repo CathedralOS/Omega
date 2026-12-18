@@ -637,3 +637,307 @@ public machine test_wired_authored_selection_ledger_entrypoints()
     assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, false), false);
     assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(false, false), true);
 }
+
+// 9. Indexed O(N) candidate grouping and O(M + O) static-operand finalization parity, prime/100% load, dirty scratch, and fail-closed twins.
+public machine test_indexed_grouping_and_static_operand_finalization_parity_and_scaling()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+{
+    // 61 unique groups (prime) with 2 candidates each (122 candidates): copy 0 is late-bound, copy 1 is resolved.
+    mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 61];
+    mutable candidates: [|selection_reconciliation_and_groups|::ExpressionCandidateRow; 122];
+    fill_custody(@mutable custody[..], 0u64);
+    fill_candidates(@mutable candidates[..], 0u64);
+
+    // Reference linear grouping
+    mutable ref_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
+    let ref_res: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates(
+        @custody[..],
+        @candidates[..],
+        @mutable ref_groups[..]
+    );
+    assert_equal_u32(ref_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
+    assert_equal_u32(ref_res.group_count, 61u32);
+
+    // Indexed grouping at EXACT 100% load with prime 61-slot table and dirty scratch!
+    mutable idx_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 61];
+    mutable dirty_slots: [u32; 61];
+    dirty_fill_u32(@mutable dirty_slots[..], 0u64);
+    let idx_res: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+        @custody[..],
+        @candidates[..],
+        @mutable idx_groups[..],
+        @mutable dirty_slots[..]
+    );
+    assert_equal_u32(idx_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_OK);
+    assert_equal_u32(idx_res.group_count, 61u32);
+    verify_groups_match(@ref_groups[..], @idx_groups[..], 0u64);
+
+    // Negative twin: undersized 60-slot hash table fails closed on 61st unique group.
+    mutable short_slots: [u32; 60];
+    let short_g: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+        @custody[..],
+        @candidates[..],
+        @mutable idx_groups[..],
+        @mutable short_slots[..]
+    );
+    assert_equal_u32(short_g.status, |selection_reconciliation_and_groups|::GROUP_STATUS_CAPACITY_EXCEEDED);
+    assert_equal_u32(short_g.failing_expression_id, 60u32);
+
+    // Negative twin: position conflict detected identically by indexed path.
+    candidates[61u64].top_level_static_position = 9u32;
+    let pos_err: |selection_reconciliation_and_groups|::GroupingResult = |ep|::authored_selection_group_expression_candidates_indexed(
+        @custody[..],
+        @candidates[..],
+        @mutable idx_groups[..],
+        @mutable dirty_slots[..]
+    );
+    assert_equal_u32(pos_err.status, |selection_reconciliation_and_groups|::GROUP_STATUS_POSITION_CONFLICT);
+    assert_equal_u32(pos_err.failing_expression_id, 1000u32);
+
+    // O(M + O) static-operand finalization: 72 occurrences (64 static + 8 non-static distractors),
+    // prime 29-bucket head table + dirty scratch, verifying exact parity with linear finalization.
+    mutable ref_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
+    mutable idx_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 72];
+    mutable operands: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 64];
+    fill_static_occurrences(@mutable ref_occs[..], @mutable idx_occs[..], @mutable operands[..], 0u64);
+
+    let ref_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands(
+        @mutable ref_occs[..],
+        @operands[..]
+    );
+    assert_equal_u32(ref_fin.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
+    assert_equal_u32(ref_fin.finalized_count, 64u32);
+
+    mutable bucket_heads: [u32; 29];
+    mutable next_links: [u32; 72];
+    dirty_fill_u32(@mutable bucket_heads[..], 0u64);
+    dirty_fill_u32(@mutable next_links[..], 0u64);
+    let idx_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
+        @mutable idx_occs[..],
+        @operands[..],
+        @mutable bucket_heads[..],
+        @mutable next_links[..]
+    );
+    assert_equal_u32(idx_fin.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_OK);
+    assert_equal_u32(idx_fin.finalized_count, 64u32);
+    verify_occurrences_match(@ref_occs[..], @idx_occs[..], 0u64);
+
+    // Negative twin: undersized next_links (71 < 72) fails closed with CAPACITY_EXCEEDED.
+    let cap_fin: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
+        @mutable idx_occs[..],
+        @operands[..],
+        @mutable bucket_heads[..],
+        @mutable next_links[0u64..71u64]
+    );
+    assert_equal_u32(cap_fin.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_CAPACITY_EXCEEDED);
+
+    // Negative twin: cross-partition ambiguity when has_exposure == false (even with 1-bucket table).
+    mutable amb_occs: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 2];
+    amb_occs[0u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+        source_span_key: 555u64,
+        exposure: 1u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_STATIC_ARGUMENT,
+        compiler_partition: 0u32,
+        target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+            target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+            symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_STATIC_ARGUMENT
+        }
+    };
+    amb_occs[1u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+        source_span_key: 555u64,
+        exposure: 1u32,
+        selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_STATIC_ARGUMENT,
+        compiler_partition: 1u32,
+        target: amb_occs[0u64].target
+    };
+    let amb_ops: [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow; 1] = [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow { source_span_key: 555u64, exposure: 1u32, has_exposure: false, compiler_partition: 0u32, resolved_entry_symbol: 777u32 }];
+    mutable one_head: [u32; 1];
+    mutable two_links: [u32; 2];
+    let amb_res: |selection_reconciliation_and_groups|::StaticOperandFinalizeResult = |ep|::authored_selection_finalize_normalized_static_operands_indexed(
+        @mutable amb_occs[..],
+        @amb_ops[..],
+        @mutable one_head[..],
+        @mutable two_links[..]
+    );
+    assert_equal_u32(amb_res.status, |selection_reconciliation_and_groups|::FINALIZE_OPERAND_AMBIGUOUS_OCCURRENCE);
+    assert_equal_u32(amb_res.failing_operand_index, 0u32);
+
+    machine dirty_fill_u32(
+        buf: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 7777u32;
+                dirty_fill_u32(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_custody(
+        cust: @mutable [|selection_reconciliation_and_groups|::SymbolCustodyRow],
+        idx: u64
+    )
+        requires cust.length == 61u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                cust[idx] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
+                    symbol_kind: 3u32,
+                    has_declaration_source: true,
+                    declaration_source_id: (idx as u32) + 100u32
+                };
+                fill_custody(cust, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_candidates(
+        cands: @mutable [|selection_reconciliation_and_groups|::ExpressionCandidateRow],
+        idx: u64
+    )
+        requires cands.length == 122u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                let id_u32: u32 = idx as u32;
+                let span_key: u64 = 10000u64 + idx * 17u64;
+                cands[idx] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+                    expression_id: id_u32,
+                    source_span_key: span_key,
+                    exposure: id_u32 % 3u32,
+                    selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+                    compiler_partition: id_u32 % 2u32,
+                    operator_question: 0u32,
+                    top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+                    target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+                        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+                        symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
+                    }
+                };
+                cands[idx + 61u64] = |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+                    expression_id: id_u32 + 1000u32,
+                    source_span_key: span_key,
+                    exposure: id_u32 % 3u32,
+                    selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+                    compiler_partition: id_u32 % 2u32,
+                    operator_question: 0u32,
+                    top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+                    target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+                        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+                        symbol_or_late_binding: id_u32
+                    }
+                };
+                fill_candidates(cands, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_groups_match(
+        a: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
+        b: @[|selection_reconciliation_and_groups|::GroupedOccurrenceRow],
+        idx: u64
+    )
+        crashes? Trap
+        requires a.length == 61u64 && b.length == 61u64 && idx <= 61u64
+        terminates by 61u64 - idx
+    {
+        transition idx < 61u64 {
+            false -> {},
+            true -> {
+                assert_equal_bool(a[idx].source_span_key == b[idx].source_span_key, true);
+                assert_equal_u32(a[idx].member_count, 2u32);
+                assert_equal_u32(b[idx].member_count, 2u32);
+                assert_equal_u32(a[idx].target.target_kind, b[idx].target.target_kind);
+                assert_equal_u32(a[idx].target.symbol_or_late_binding, b[idx].target.symbol_or_late_binding);
+                verify_groups_match(a, b, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_static_occurrences(
+        r_occs: @mutable [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        i_occs: @mutable [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        ops: @mutable [|selection_reconciliation_and_groups|::NormalizedStaticOperandRow],
+        idx: u64
+    )
+        requires r_occs.length == 72u64 && i_occs.length == 72u64 && ops.length == 64u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                match idx < 64u64 {
+                    true -> {
+                        let id_u32: u32 = idx as u32;
+                        let span_key: u64 = 5000u64 + (idx / 2u64) * 31u64;
+                        let part: u32 = id_u32 % 2u32;
+                        let occ: |selection_reconciliation_and_groups|::RecordedSelectionOccurrence = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+                            source_span_key: span_key,
+                            exposure: (id_u32 % 4u32),
+                            selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_STATIC_ARGUMENT,
+                            compiler_partition: part,
+                            target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+                                target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+                                symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_STATIC_ARGUMENT
+                            }
+                        };
+                        r_occs[idx] = occ;
+                        i_occs[idx] = occ;
+                        // Store operands in reverse order to stress bucket chaining.
+                        ops[63u64 - idx] = |selection_reconciliation_and_groups|::NormalizedStaticOperandRow {
+                            source_span_key: span_key,
+                            exposure: (id_u32 % 4u32),
+                            has_exposure: true,
+                            compiler_partition: part,
+                            resolved_entry_symbol: 2000u32 + id_u32
+                        };
+                    },
+                    false -> {
+                        let distractor: |selection_reconciliation_and_groups|::RecordedSelectionOccurrence = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
+                            source_span_key: 5000u64,
+                            exposure: 0u32,
+                            selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+                            compiler_partition: 0u32,
+                            target: |selection_reconciliation_and_groups|::CandidateTargetValue {
+                                target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_LATE_BOUND,
+                                symbol_or_late_binding: |selection_reconciliation_and_groups|::LATE_BINDING_CHECKED_CALL
+                            }
+                        };
+                        r_occs[idx] = distractor;
+                        i_occs[idx] = distractor;
+                    }
+                };
+                fill_static_occurrences(r_occs, i_occs, ops, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_occurrences_match(
+        a: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        b: @[|selection_reconciliation_and_groups|::RecordedSelectionOccurrence],
+        idx: u64
+    )
+        crashes? Trap
+        requires a.length == 72u64 && b.length == 72u64 && idx <= 72u64
+        terminates by 72u64 - idx
+    {
+        transition idx < 72u64 {
+            false -> {},
+            true -> {
+                assert_equal_u32(a[idx].target.target_kind, b[idx].target.target_kind);
+                assert_equal_u32(a[idx].target.symbol_or_late_binding, b[idx].target.symbol_or_late_binding);
+                verify_occurrences_match(a, b, idx + 1u64)
+            }
+        }
+    }
+}
