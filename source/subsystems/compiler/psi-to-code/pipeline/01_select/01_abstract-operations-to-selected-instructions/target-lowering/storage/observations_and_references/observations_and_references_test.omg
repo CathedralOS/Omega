@@ -1175,3 +1175,153 @@ public machine test_wired_all_observations_and_references_entrypoints()
     require_true(ok_sz.valid && ok_sz.value == 16u64);
     require_true(!bad_sz.valid);
 }
+
+public machine test_unbounded_observations_scalar_values_and_paths()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 1. ScalarValuesState past MAX_VALUES = 16: 24 live entries + 1 fast-slot + 24 sorted overflow entries.
+    mutable live: [|oar|::ScalarEntry; 24];
+    init_live(@mutable live[..], 0u64);
+
+    mutable st: |oar|::ScalarValuesState = |oare|::oar_scalar_values_state_init();
+    mutable overflow: [|oar|::ScalarEntry; 24];
+
+    // Insert 25 new values (first hits fast slot, next 24 fill overflow in reverse order to exercise sorted insertion).
+    require_true(insert_reverse_loop(@mutable st, @mutable overflow[..], @live[..], 0u64));
+    require_true(st.has_inserted && st.overflow_count == 24u64);
+
+    // Negative twin 1: duplicate live value_id (index 23 -> id 1023) fails closed.
+    require_true(!|oare|::oar_scalar_values_insert_into(
+        @mutable st,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 1023u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 9u64
+        }
+    ));
+
+    // Negative twin 2: full overflow slice (24/24) rejects 26th insert without corrupting state.
+    require_true(!|oare|::oar_scalar_values_insert_into(
+        @mutable st,
+        @mutable overflow[..],
+        @live[..],
+        |oar|::ScalarEntry {
+            value_id: 9999u64,
+            kind: |oar|::SCALAR_INT_RUNTIME,
+            payload: 1u64
+        }
+    ));
+    require_true(st.overflow_count == 24u64);
+
+    // Lookup fast slot (id 2024), sorted overflow extremes (2000, 2023), and live slot past 16 (1023).
+    let got_fast: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2024u64);
+    let got_min: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64);
+    let got_max: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2023u64);
+    let got_live: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 1023u64);
+    require_true(got_fast.kind == |oar|::SCALAR_INT_RUNTIME && got_fast.payload == 524u64);
+    require_true(got_min.kind == |oar|::SCALAR_INT_RUNTIME && got_min.payload == 500u64);
+    require_true(got_max.kind == |oar|::SCALAR_INT_RUNTIME && got_max.payload == 523u64);
+    require_true(got_live.kind == |oar|::SCALAR_BOOL_RUNTIME && got_live.payload == 23u64);
+
+    // Remove from overflow (id 2010) and from fast slot (id 2024), verifying remaining entries stay queryable.
+    let rem_ov: |oar|::ScalarEntry = |oare|::oar_scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2010u64);
+    require_true(rem_ov.kind == |oar|::SCALAR_INT_RUNTIME && rem_ov.payload == 510u64 && st.overflow_count == 23u64);
+    require_true(|oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2010u64).kind == |oar|::SCALAR_NONE);
+    let rem_fast: |oar|::ScalarEntry = |oare|::oar_scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2024u64);
+    require_true(rem_fast.kind == |oar|::SCALAR_INT_RUNTIME && !st.has_inserted);
+    require_true(|oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64).payload == 500u64);
+
+    // 2. SharedOwnerViewSpec with 12-segment path (> MAX_PATH = 8).
+    let view_spec: |oar|::SharedOwnerViewSpec = |oar|::SharedOwnerViewSpec {
+        bounded_capacity: 32u64,
+        source_byte_offset: 8u32,
+        root_byte_size: 48u32,
+        argument_access: |oar|::ACCESS_SHARED_BORROW,
+        declaration_access: |oar|::ACCESS_SHARED_BORROW,
+        declaration_multiplicity: |oar|::MULTIPLICITY_UNRESTRICTED,
+        source_access: |oar|::ACCESS_OWNED,
+        source_multiplicity: |oar|::MULTIPLICITY_UNRESTRICTED,
+        declaration_is_readable_byte_view: true,
+        declaration_has_projected_quals: false,
+        has_source_origin: true,
+        source_has_projected_quals: false,
+        home_has_claims_or_quals: false,
+        pointer_slots_empty: true,
+        selected_is_bounded_owned: true,
+        destination_is_borrowed_16_8: true
+    };
+    mutable deep_path: [u8; 12] = [
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX,
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX,
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX,
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX,
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX,
+        |oar|::PATH_FIELD,
+        |oar|::PATH_INDEX
+    ];
+    require_true(|oare|::oar_check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_OK);
+    // Negative twin: forbidden referent segment at index 11 (> MAX_PATH = 8) rejects with ERR_NOT_APPLICABLE.
+    deep_path[11u64] = |oar|::PATH_REFERENT;
+    require_true(|oare|::oar_check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_NOT_APPLICABLE);
+
+    machine init_live(
+        arr: @mutable [|oar|::ScalarEntry],
+        i: u64
+    )
+        requires arr.length == 24u64 && i <= 24u64
+        terminates by 24u64 - i
+    {
+        transition i < 24u64 {
+            true -> {
+                arr[i] = |oar|::ScalarEntry {
+                    value_id: 1000u64 + i,
+                    kind: |oar|::SCALAR_BOOL_RUNTIME,
+                    payload: i
+                };
+                init_live(arr, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine insert_reverse_loop(
+        state: @mutable |oar|::ScalarValuesState,
+        ov: @mutable [|oar|::ScalarEntry],
+        lv: @[|oar|::ScalarEntry],
+        step: u64
+    ) -> bool
+        requires state.overflow_count <= ov.length && step <= 25u64
+        ensures state.overflow_count <= ov.length
+        terminates by 25u64 - step
+    {
+        transition step < 25u64 {
+            false -> true,
+            true -> {
+                let offset: u64 = 24u64 - step;
+                let ok: bool = |oare|::oar_scalar_values_insert_into(
+                    state,
+                    ov,
+                    lv,
+                    |oar|::ScalarEntry {
+                        value_id: 2000u64 + offset,
+                        kind: |oar|::SCALAR_INT_RUNTIME,
+                        payload: 500u64 + offset
+                    }
+                );
+                match ok {
+                    true -> insert_reverse_loop(state, ov, lv, step + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}

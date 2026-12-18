@@ -441,72 +441,94 @@ machine shift_overflow_left(
     }
 }
 
-public machine scalar_values_get(
-    table: @ScalarValuesTable,
+public data ScalarValuesState [copy] {
+    inserted_id: u64;
+    inserted_payload: u64;
+    overflow_count: u64;
+    inserted_kind: u8;
+    has_inserted: bool;
+}
+
+public machine scalar_values_state_init(
+) -> ScalarValuesState
+    ensures !result.has_inserted && result.overflow_count == 0u64
+{
+    ScalarValuesState {
+        inserted_id: 0u64,
+        inserted_payload: 0u64,
+        overflow_count: 0u64,
+        inserted_kind: SCALAR_NONE,
+        has_inserted: false
+    }
+}
+
+public machine scalar_values_get_from(
+    state: @ScalarValuesState,
+    overflow: @[ScalarEntry],
+    live: @[ScalarEntry],
     value_id: u64
 ) -> ScalarEntry
-    requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES
+    requires state.overflow_count <= overflow.length
 {
-    match table.has_inserted && table.inserted_id == value_id {
+    match state.has_inserted && state.inserted_id == value_id {
         true -> ScalarEntry {
-                value_id: table.inserted_id,
-                kind: table.inserted_kind,
-                payload: table.inserted_payload
+                value_id: state.inserted_id,
+                kind: state.inserted_kind,
+                payload: state.inserted_payload
             },
         _ -> {
-            let ov: ScalarEntry = find_overflow_sorted(@table.overflow[..], table.overflow_count, value_id);
+            let ov: ScalarEntry = find_overflow_sorted(overflow, state.overflow_count, value_id);
             match ov.kind != SCALAR_NONE {
                 true -> ov,
-                _ -> find_scalar_loop(@table.live[..], table.live_count, value_id)
+                _ -> find_scalar_loop(live, live.length, value_id)
             }
         }
     }
 }
 
-public machine scalar_values_insert(
-    table: @mutable ScalarValuesTable,
+public machine scalar_values_insert_into(
+    state: @mutable ScalarValuesState,
+    overflow: @mutable [ScalarEntry],
+    live: @[ScalarEntry],
     entry: ScalarEntry
 ) -> bool
-    requires table.overflow_count <= MAX_VALUES
-    requires table.live_count <= MAX_VALUES
-    ensures table.overflow_count <= MAX_VALUES
-    ensures table.live_count <= MAX_VALUES
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
 {
     match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
         true -> false,
         _ -> {
-            let existing: ScalarEntry = scalar_values_get(table, entry.value_id);
+            let existing: ScalarEntry = scalar_values_get_from(state, @overflow[..], live, entry.value_id);
             match existing.kind != SCALAR_NONE {
                 true -> false,
                 _ ->
-                    match !table.has_inserted {
+                    match !state.has_inserted {
                         true -> {
-                            table.has_inserted = true;
-                            table.inserted_id = entry.value_id;
-                            table.inserted_kind = entry.kind;
-                            table.inserted_payload = entry.payload;
+                            state.has_inserted = true;
+                            state.inserted_id = entry.value_id;
+                            state.inserted_kind = entry.kind;
+                            state.inserted_payload = entry.payload;
                             true
                         },
                         _ ->
-                            match table.overflow_count < MAX_VALUES {
+                            match state.overflow_count < overflow.length {
                                 true -> {
-                                    let current_count: u64 = table.overflow_count;
+                                    let current_count: u64 = state.overflow_count;
                                     let append_at_tail: bool = match current_count == 0u64 {
                                         true -> true,
-                                        false -> table.overflow[current_count - 1u64].value_id < entry.value_id
+                                        false -> overflow[current_count - 1u64].value_id < entry.value_id
                                     };
                                     match append_at_tail {
                                         true -> {
-                                            table.overflow[current_count] = entry;
-                                            table.overflow_count = current_count + 1u64;
+                                            overflow[current_count] = entry;
+                                            state.overflow_count = current_count + 1u64;
                                             true
                                         },
                                         false -> {
-                                            let insert_index: u64 = find_overflow_position_sorted(@table.overflow[..], current_count, entry.value_id);
-                                            shift_overflow_right(@mutable table.overflow[..], insert_index, current_count);
-                                            table.overflow[insert_index] = entry;
-                                            table.overflow_count = current_count + 1u64;
+                                            let insert_index: u64 = find_overflow_position_sorted(@overflow[..], current_count, entry.value_id);
+                                            shift_overflow_right(overflow, insert_index, current_count);
+                                            overflow[insert_index] = entry;
+                                            state.overflow_count = current_count + 1u64;
                                             true
                                         }
                                     }
@@ -519,6 +541,83 @@ public machine scalar_values_insert(
     }
 }
 
+public machine scalar_values_remove_inserted_into(
+    state: @mutable ScalarValuesState,
+    overflow: @mutable [ScalarEntry],
+    value_id: u64
+) -> ScalarEntry
+    requires state.overflow_count <= overflow.length
+    ensures state.overflow_count <= overflow.length
+{
+    match state.has_inserted && state.inserted_id == value_id {
+        true -> {
+            let res: ScalarEntry = ScalarEntry {
+                value_id: state.inserted_id,
+                kind: state.inserted_kind,
+                payload: state.inserted_payload
+            };
+            state.has_inserted = false;
+            res
+        },
+        _ -> {
+            let current_count: u64 = state.overflow_count;
+            let entry_index: u64 = find_overflow_position_sorted(@overflow[..], current_count, value_id);
+            match entry_index < current_count && overflow[entry_index].value_id == value_id {
+                true -> {
+                    let removed_entry: ScalarEntry = overflow[entry_index];
+                    let new_count: u64 = current_count - 1u64;
+                    shift_overflow_left(overflow, entry_index, new_count);
+                    state.overflow_count = new_count;
+                    removed_entry
+                },
+                _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
+            }
+        }
+    }
+}
+
+public machine scalar_values_get(
+    table: @ScalarValuesTable,
+    value_id: u64
+) -> ScalarEntry
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+{
+    let st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    scalar_values_get_from(@st, @table.overflow[..], @table.live[0u64..table.live_count], value_id)
+}
+
+public machine scalar_values_insert(
+    table: @mutable ScalarValuesTable,
+    entry: ScalarEntry
+) -> bool
+    requires table.overflow_count <= MAX_VALUES
+    requires table.live_count <= MAX_VALUES
+    ensures table.overflow_count <= MAX_VALUES
+    ensures table.live_count <= MAX_VALUES
+{
+    mutable st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    let ok: bool = scalar_values_insert_into(@mutable st, @mutable table.overflow[..], @table.live[0u64..table.live_count], entry);
+    table.has_inserted = st.has_inserted;
+    table.inserted_id = st.inserted_id;
+    table.inserted_kind = st.inserted_kind;
+    table.inserted_payload = st.inserted_payload;
+    table.overflow_count = st.overflow_count;
+    ok
+}
+
 public machine scalar_values_remove_inserted(
     table: @mutable ScalarValuesTable,
     value_id: u64
@@ -528,31 +627,20 @@ public machine scalar_values_remove_inserted(
     ensures table.overflow_count <= MAX_VALUES
     ensures table.live_count <= MAX_VALUES
 {
-    match table.has_inserted && table.inserted_id == value_id {
-        true -> {
-            let res: ScalarEntry = ScalarEntry {
-                value_id: table.inserted_id,
-                kind: table.inserted_kind,
-                payload: table.inserted_payload
-            };
-            table.has_inserted = false;
-            res
-        },
-        _ -> {
-            let current_count: u64 = table.overflow_count;
-            let entry_index: u64 = find_overflow_position_sorted(@table.overflow[..], current_count, value_id);
-            match entry_index < current_count && table.overflow[entry_index].value_id == value_id {
-                true -> {
-                    let removed_entry: ScalarEntry = table.overflow[entry_index];
-                    let new_count: u64 = current_count - 1u64;
-                    shift_overflow_left(@mutable table.overflow[..], entry_index, new_count);
-                    table.overflow_count = new_count;
-                    removed_entry
-                },
-                _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
-            }
-        }
-    }
+    mutable st: ScalarValuesState = ScalarValuesState {
+        inserted_id: table.inserted_id,
+        inserted_payload: table.inserted_payload,
+        overflow_count: table.overflow_count,
+        inserted_kind: table.inserted_kind,
+        has_inserted: table.has_inserted
+    };
+    let removed: ScalarEntry = scalar_values_remove_inserted_into(@mutable st, @mutable table.overflow[..], value_id);
+    table.has_inserted = st.has_inserted;
+    table.inserted_id = st.inserted_id;
+    table.inserted_kind = st.inserted_kind;
+    table.inserted_payload = st.inserted_payload;
+    table.overflow_count = st.overflow_count;
+    removed
 }
 
 public data FieldLengthOpRow [copy] {
@@ -659,33 +747,77 @@ public machine path_has_forbidden_segment(
     path_has_forbidden_segment_loop(path, path.length)
 }
 
-public machine check_shared_owner_view(
-    q: SharedOwnerViewQuery
-) -> u8
-    requires q.path_len <= MAX_PATH
-{
-    match (q.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(@q.path[0u64..q.path_len]) || q.declaration_access != ACCESS_SHARED_BORROW
-            || !q.declaration_is_readable_byte_view || !q.has_source_origin || !q.pointer_slots_empty || !q.selected_is_bounded_owned) {
+public data SharedOwnerViewSpec [copy] {
+    bounded_capacity: u64;
+    source_byte_offset: u32;
+    root_byte_size: u32;
+    argument_access: u8;
+    declaration_access: u8;
+    declaration_multiplicity: u8;
+    source_access: u8;
+    source_multiplicity: u8;
+    declaration_is_readable_byte_view: bool;
+    declaration_has_projected_quals: bool;
+    has_source_origin: bool;
+    source_has_projected_quals: bool;
+    home_has_claims_or_quals: bool;
+    pointer_slots_empty: bool;
+    selected_is_bounded_owned: bool;
+    destination_is_borrowed_16_8: bool;
+}
+
+public machine check_shared_owner_view_with_path(
+    spec: SharedOwnerViewSpec,
+    path: @[u8]
+) -> u8 {
+    match spec.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(path) || spec.declaration_access != ACCESS_SHARED_BORROW
+            || !spec.declaration_is_readable_byte_view || !spec.has_source_origin || !spec.pointer_slots_empty || !spec.selected_is_bounded_owned {
         true -> ERR_NOT_APPLICABLE,
         _ -> {
-            let access_ok: bool = match q.source_access {
+            let access_ok: bool = match spec.source_access {
                 0u8 -> true,
                 1u8 -> true,
                 2u8 -> true,
                 _ -> false
             };
-            let root_size_u64: u64 = q.root_byte_size as u64;
-            let offset_u64: u64 = q.source_byte_offset as u64;
+            let root_size_u64: u64 = spec.root_byte_size as u64;
+            let offset_u64: u64 = spec.source_byte_offset as u64;
             let header_end: u64 = offset_u64 + 8u64;
-            let fits: bool = header_end <= root_size_u64 && q.bounded_capacity <= root_size_u64 - header_end;
-            match (q.home_has_claims_or_quals || !access_ok || q.source_multiplicity != MULTIPLICITY_UNRESTRICTED || q.source_has_projected_quals
-                    || q.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || q.declaration_has_projected_quals || !q.destination_is_borrowed_16_8
-                    || !fits) {
+            let fits: bool = header_end <= root_size_u64 && spec.bounded_capacity <= root_size_u64 - header_end;
+            match spec.home_has_claims_or_quals || !access_ok || spec.source_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.source_has_projected_quals
+                    || spec.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.declaration_has_projected_quals || !spec.destination_is_borrowed_16_8
+                    || !fits {
                 true -> ERR_UNSUPPORTED_CONTROL_FLOW,
                 _ -> ERR_OK
             }
         }
     }
+}
+
+public machine check_shared_owner_view(
+    q: SharedOwnerViewQuery
+) -> u8
+    requires q.path_len <= MAX_PATH
+{
+    let spec: SharedOwnerViewSpec = SharedOwnerViewSpec {
+        bounded_capacity: q.bounded_capacity,
+        source_byte_offset: q.source_byte_offset,
+        root_byte_size: q.root_byte_size,
+        argument_access: q.argument_access,
+        declaration_access: q.declaration_access,
+        declaration_multiplicity: q.declaration_multiplicity,
+        source_access: q.source_access,
+        source_multiplicity: q.source_multiplicity,
+        declaration_is_readable_byte_view: q.declaration_is_readable_byte_view,
+        declaration_has_projected_quals: q.declaration_has_projected_quals,
+        has_source_origin: q.has_source_origin,
+        source_has_projected_quals: q.source_has_projected_quals,
+        home_has_claims_or_quals: q.home_has_claims_or_quals,
+        pointer_slots_empty: q.pointer_slots_empty,
+        selected_is_bounded_owned: q.selected_is_bounded_owned,
+        destination_is_borrowed_16_8: q.destination_is_borrowed_16_8
+    };
+    check_shared_owner_view_with_path(spec, @q.path[0u64..q.path_len])
 }
 
 // ---------------------------------------------------------------------------
@@ -720,13 +852,8 @@ public machine propagate_reference_bearing_types_csr_into(
     write_cursors: @mutable [u64],
     reverse_parents: @mutable [u32]
 ) -> ReferenceBearingSliceOutcome {
-    let scratch_ok: bool = type_count <= 4294967295u64
-        && type_count <= is_direct_seed.length
-        && type_count <= marked.length
-        && type_count <= worklist.length
-        && type_count < reverse_offsets.length
-        && type_count <= write_cursors.length
-        && edges.length <= reverse_parents.length;
+    let scratch_ok: bool = type_count <= 4294967295u64 && type_count <= is_direct_seed.length && type_count <= marked.length && type_count <= worklist.length
+        && type_count < reverse_offsets.length && type_count <= write_cursors.length && edges.length <= reverse_parents.length;
     match scratch_ok {
         false -> {
             mark_all_true(marked, 0u64);
@@ -742,15 +869,7 @@ public machine propagate_reference_bearing_types_csr_into(
                     count_reverse_degrees(edges, type_count, edge_cap, reverse_offsets, 0u64);
                     prefix_sum_reverse_offsets(reverse_offsets, write_cursors, type_count, edge_cap, 0u64);
                     scatter_reverse_parents(edges, type_count, edge_cap, write_cursors, reverse_parents, 0u64);
-                    let final_count: u64 = bfs_propagate(
-                        type_count,
-                        @reverse_offsets[..],
-                        @reverse_parents[..],
-                        marked,
-                        worklist,
-                        0u64,
-                        seed_count
-                    );
+                    let final_count: u64 = bfs_propagate(type_count, @reverse_offsets[..], @reverse_parents[..], marked, worklist, 0u64, seed_count);
                     ReferenceBearingSliceOutcome { overflow: false, marked_count: final_count }
                 }
             }
