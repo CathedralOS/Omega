@@ -292,46 +292,40 @@ machine normal_params_sift_down(
     params: @mutable [u32],
     offsets: @mutable [u64],
     root: u64,
-    heap_len: u64,
-    fuel: u64
+    heap_len: u64
 )
     requires heap_len <= params.length && heap_len <= offsets.length && root < heap_len
-    terminates by fuel
+    terminates by heap_len - root
 {
-    transition fuel > 0u64 {
-        false -> {},
+    let tail_count: u64 = heap_len - root;
+    transition tail_count > root + 1u64 {
         true -> {
-            let rem_m1: u64 = (heap_len - root) - 1u64;
-            match root < rem_m1 {
-                false -> {},
+            let rem_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_len - rem_after_left;
+            let best: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let tail: u64 = rem_m1 - root;
-                    let left: u64 = heap_len - tail;
-                    let best: u64 = match tail > 1u64 {
-                        true -> {
-                            let right: u64 = heap_len - (tail - 1u64);
-                            match params[left] < params[right] {
-                                true -> right,
-                                false -> left
-                            }
-                        },
+                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    match params[left] < params[right] {
+                        true -> right,
                         false -> left
-                    };
-                    match params[root] < params[best] {
-                        true -> {
-                            let tp: u32 = params[root];
-                            let to: u64 = offsets[root];
-                            params[root] = params[best];
-                            offsets[root] = offsets[best];
-                            params[best] = tp;
-                            offsets[best] = to;
-                            normal_params_sift_down(params, offsets, best, heap_len, fuel - 1u64)
-                        },
-                        false -> {}
                     }
-                }
+                },
+                false -> left
+            };
+            match best > root && heap_len - best < heap_len - root && params[root] < params[best] {
+                true -> {
+                    let tp: u32 = params[root];
+                    let to: u64 = offsets[root];
+                    params[root] = params[best];
+                    offsets[root] = offsets[best];
+                    params[best] = tp;
+                    offsets[best] = to;
+                    normal_params_sift_down(params, offsets, best, heap_len)
+                },
+                false -> {}
             }
-        }
+        },
+        false -> {}
     }
 }
 
@@ -348,7 +342,7 @@ machine normal_params_build_heap(
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
-            normal_params_sift_down(params, offsets, root, count, 64u64);
+            normal_params_sift_down(params, offsets, root, count);
             normal_params_build_heap(params, offsets, count, root)
         }
     }
@@ -372,7 +366,7 @@ machine normal_params_drain_heap(
             offsets[0u64] = offsets[last];
             params[last] = tp;
             offsets[last] = to;
-            normal_params_sift_down(params, offsets, 0u64, last, 64u64);
+            normal_params_sift_down(params, offsets, 0u64, last);
             normal_params_drain_heap(params, offsets, last)
         }
     }

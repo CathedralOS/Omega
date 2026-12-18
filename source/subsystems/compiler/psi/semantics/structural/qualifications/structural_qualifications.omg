@@ -891,43 +891,37 @@ public machine collect_borrowed_block_params(
         machine sift_down(
             heap: @mutable [u64],
             heap_size: u64,
-            root_index: u64,
-            remaining_depth: u64
+            root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by remaining_depth
+            terminates by heap_size - root_index
         {
-            transition remaining_depth > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_size - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                    match root_index < remaining_after_root {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left_child: u64 = heap_size - rem_after_left;
+                    let largest_child: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail_count: u64 = remaining_after_root - root_index;
-                            let left_child: u64 = heap_size - tail_count;
-                            let largest_child: u64 = match tail_count > 1u64 {
-                                true -> {
-                                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                                    match heap[left_child] < heap[right_child] {
-                                        true -> right_child,
-                                        false -> left_child
-                                    }
-                                },
+                            let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                            match heap[left_child] < heap[right_child] {
+                                true -> right_child,
                                 false -> left_child
-                            };
-                            match heap[root_index] < heap[largest_child] {
-                                true -> {
-                                    let saved: u64 = heap[root_index];
-                                    heap[root_index] = heap[largest_child];
-                                    heap[largest_child] = saved;
-                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                                },
-                                false -> {}
                             }
-                        }
+                        },
+                        false -> left_child
+                    };
+                    match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                        true -> {
+                            let saved: u64 = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = saved;
+                            sift_down(heap, heap_size, largest_child)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -939,7 +933,7 @@ public machine collect_borrowed_block_params(
             requires heap_size <= heap.length && parent_index < heap_size
             terminates by parent_index
         {
-            sift_down(heap, heap_size, parent_index, 64u64);
+            sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
                 true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -960,7 +954,7 @@ public machine collect_borrowed_block_params(
                     let saved: u64 = heap[0u64];
                     heap[0u64] = heap[next_size];
                     heap[next_size] = saved;
-                    sift_down(heap, next_size, 0u64, 64u64);
+                    sift_down(heap, next_size, 0u64);
                     drain_max_heap(heap, next_size)
                 }
             }
@@ -1092,43 +1086,37 @@ public machine collect_borrowed_block_params(
         machine sift_down(
             heap: @mutable [BorrowedBlockParamCandidate],
             heap_size: u64,
-            root_index: u64,
-            remaining_depth: u64
+            root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by remaining_depth
+            terminates by heap_size - root_index
         {
-            transition remaining_depth > 0u64 {
-                false -> {},
+            let tail_count: u64 = heap_size - root_index;
+            transition tail_count > root_index + 1u64 {
                 true -> {
-                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                    match root_index < remaining_after_root {
-                        false -> {},
+                    let rem_after_left: u64 = tail_count - (root_index + 1u64);
+                    let left_child: u64 = heap_size - rem_after_left;
+                    let largest_child: u64 = match rem_after_left > 1u64 {
                         true -> {
-                            let tail_count: u64 = remaining_after_root - root_index;
-                            let left_child: u64 = heap_size - tail_count;
-                            let largest_child: u64 = match tail_count > 1u64 {
-                                true -> {
-                                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                                    match heap[left_child].place < heap[right_child].place {
-                                        true -> right_child,
-                                        false -> left_child
-                                    }
-                                },
+                            let right_child: u64 = heap_size - (rem_after_left - 1u64);
+                            match heap[left_child].place < heap[right_child].place {
+                                true -> right_child,
                                 false -> left_child
-                            };
-                            match heap[root_index].place < heap[largest_child].place {
-                                true -> {
-                                    let saved: BorrowedBlockParamCandidate = heap[root_index];
-                                    heap[root_index] = heap[largest_child];
-                                    heap[largest_child] = saved;
-                                    sift_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                                },
-                                false -> {}
                             }
-                        }
+                        },
+                        false -> left_child
+                    };
+                    match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].place < heap[largest_child].place {
+                        true -> {
+                            let saved: BorrowedBlockParamCandidate = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = saved;
+                            sift_down(heap, heap_size, largest_child)
+                        },
+                        false -> {}
                     }
-                }
+                },
+                false -> {}
             }
         }
 
@@ -1140,7 +1128,7 @@ public machine collect_borrowed_block_params(
             requires heap_size <= heap.length && parent_index < heap_size
             terminates by parent_index
         {
-            sift_down(heap, heap_size, parent_index, 64u64);
+            sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
                 true -> build_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1161,7 +1149,7 @@ public machine collect_borrowed_block_params(
                     let saved: BorrowedBlockParamCandidate = heap[0u64];
                     heap[0u64] = heap[next_size];
                     heap[next_size] = saved;
-                    sift_down(heap, next_size, 0u64, 64u64);
+                    sift_down(heap, next_size, 0u64);
                     drain_max_heap(heap, next_size)
                 }
             }

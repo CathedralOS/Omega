@@ -693,43 +693,37 @@ public machine forwarded_arg_targets_finish_slot(
     machine sift_down_targets(
         arr: @mutable [ForwardedArgTarget],
         heap_len: u64,
-        root: u64,
-        fuel: u64
+        root: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by fuel
+        terminates by heap_len - root
     {
-        transition fuel > 0u64 {
-            false -> {},
+        let tail_count: u64 = heap_len - root;
+        transition tail_count > root + 1u64 {
             true -> {
-                let rem_m1: u64 = (heap_len - root) - 1u64;
-                match root < rem_m1 {
-                    false -> {},
+                let rem_after_left: u64 = tail_count - (root + 1u64);
+                let left: u64 = heap_len - rem_after_left;
+                let best: u64 = match rem_after_left > 1u64 {
                     true -> {
-                        let tail: u64 = rem_m1 - root;
-                        let left: u64 = heap_len - tail;
-                        let best: u64 = match tail > 1u64 {
-                            true -> {
-                                let right: u64 = heap_len - (tail - 1u64);
-                                match arg_target_less(arr[left], arr[right]) {
-                                    true -> right,
-                                    false -> left
-                                }
-                            },
+                        let right: u64 = heap_len - (rem_after_left - 1u64);
+                        match arg_target_less(arr[left], arr[right]) {
+                            true -> right,
                             false -> left
-                        };
-                        match arg_target_less(arr[root], arr[best]) {
-                            false -> {},
-                            true -> {
-                                let tmp: ForwardedArgTarget = arr[root];
-                                arr[root] = arr[best];
-                                arr[best] = tmp;
-                                sift_down_targets(arr, heap_len, best, fuel - 1u64)
-                            }
                         }
-                    }
+                    },
+                    false -> left
+                };
+                match best > root && heap_len - best < heap_len - root && arg_target_less(arr[root], arr[best]) {
+                    true -> {
+                        let tmp: ForwardedArgTarget = arr[root];
+                        arr[root] = arr[best];
+                        arr[best] = tmp;
+                        sift_down_targets(arr, heap_len, best)
+                    },
+                    false -> {}
                 }
-            }
+            },
+            false -> {}
         }
     }
 
@@ -745,7 +739,7 @@ public machine forwarded_arg_targets_finish_slot(
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
-                sift_down_targets(arr, len, root, 64u64);
+                sift_down_targets(arr, len, root);
                 heapify_targets(arr, len, root)
             }
         }
@@ -765,7 +759,7 @@ public machine forwarded_arg_targets_finish_slot(
                 let tmp: ForwardedArgTarget = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = tmp;
-                sift_down_targets(arr, last, 0u64, 64u64);
+                sift_down_targets(arr, last, 0u64);
                 extract_targets(arr, last)
             }
         }
