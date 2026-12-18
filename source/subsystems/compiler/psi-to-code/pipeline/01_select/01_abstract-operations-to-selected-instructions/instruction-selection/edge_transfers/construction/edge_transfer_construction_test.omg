@@ -383,3 +383,242 @@ public machine test_wired_all_edge_transfer_construction_entrypoints()
     let out: |ir|::AbstractTerminatorEntry = |entry|::edge_transfer_scalar_branch_targets(term, 0u64);
     require_true(out.terminator_kind == term.terminator_kind);
 }
+
+machine push_edge(
+    pool: @mutable [u32],
+    cursor: u64,
+    value: u32
+) -> u64
+    requires cursor <= pool.length
+{
+    transition cursor < pool.length {
+        true -> {
+            pool[cursor] = value;
+            cursor + 1u64
+        },
+        false -> cursor
+    }
+}
+
+machine push_two_edges(
+    pool: @mutable [u32],
+    cursor: u64,
+    first: u32,
+    second: u32
+) -> u64
+    requires cursor <= pool.length
+{
+    let after_first: u64 = push_edge(pool, cursor, first);
+    transition after_first <= pool.length {
+        true -> push_edge(pool, after_first, second),
+        false -> cursor
+    }
+}
+
+machine build_300_block_cfg(
+    blocks: @mutable [|etc|::CfgBlockInfo],
+    succ_pool: @mutable [u32],
+    pred_pool: @mutable [u32],
+    block_index: u64,
+    succ_cursor: u64,
+    pred_cursor: u64
+)
+    requires
+    blocks.length == 300u64
+    requires succ_pool.length == 301u64
+    requires pred_pool.length == 301u64
+    requires block_index <= 300u64
+    requires succ_cursor <= 301u64
+    requires pred_cursor <= 301u64
+    terminates by 300u64 - block_index
+{
+    transition block_index < 300u64 {
+        false -> {},
+        true -> {
+            let block_id: u32 = block_index as u32;
+            let succ_start: u32 = succ_cursor as u32;
+            let pred_start: u32 = pred_cursor as u32;
+
+            let succ_count: u64 = match block_index == 299u64 {
+                true -> 0u64,
+                false ->
+                    match block_index == 60u64 || block_index == 150u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+            };
+            let pred_count: u64 = match block_index == 0u64 {
+                true -> 0u64,
+                false ->
+                    match block_index == 1u64 || block_index == 10u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+            };
+            let is_jump: bool = succ_count == 1u64;
+            let jump_target: u32 = match is_jump {
+                true -> block_id + 1u32,
+                false -> |etc|::NONE_BLOCK
+            };
+            blocks[block_index] = |etc|::CfgBlockInfo {
+                successor_start: succ_start,
+                successor_count: succ_count as u32,
+                pred_start: pred_start,
+                pred_count: pred_count as u32,
+                is_unconditional_jump: is_jump,
+                jump_target: jump_target
+            };
+
+            let next_succ_cursor: u64 = match succ_count {
+                0u64 -> succ_cursor,
+                1u64 -> push_edge(succ_pool, succ_cursor, block_id + 1u32),
+                _ -> {
+                    let back_target: u32 = match block_index == 60u64 {
+                        true -> 10u32,
+                        false -> 1u32
+                    };
+                    push_two_edges(succ_pool, succ_cursor, back_target, block_id + 1u32)
+                }
+            };
+
+            let next_pred_cursor: u64 = match pred_count {
+                0u64 -> pred_cursor,
+                1u64 -> push_edge(pred_pool, pred_cursor, block_id - 1u32),
+                _ -> {
+                    let latch_pred: u32 = match block_index == 10u64 {
+                        true -> 60u32,
+                        false -> 150u32
+                    };
+                    push_two_edges(pred_pool, pred_cursor, block_id - 1u32, latch_pred)
+                }
+            };
+
+            transition next_succ_cursor <= 301u64 && next_pred_cursor <= 301u64 {
+                true -> build_300_block_cfg(blocks, succ_pool, pred_pool, block_index + 1u64, next_succ_cursor, next_pred_cursor),
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
+    satisfies EdgeTransferConstructionTests::run
+    crashes? Trap
+{
+    // 300-block CFG (> legacy 256 cap):
+    //   0 -> 1 (entry)
+    //   1..=150: outer natural loop (header 1, latch 150 -> {1, 151})
+    //   10..=60: inner natural loop (header 10, latch 60 -> {10, 61})
+    //   151..=298: 148-hop unconditional jump chain to exit block 299
+    mutable blocks: [|etc|::CfgBlockInfo; 300];
+    mutable succ_pool: [u32; 301];
+    mutable pred_pool: [u32; 301];
+    build_300_block_cfg(@mutable blocks[..], @mutable succ_pool[..], @mutable pred_pool[..], 0u64, 0u64, 0u64);
+
+    mutable exits: [bool; 300];
+    mutable visited: [bool; 300];
+    mutable dfs_nodes: [u32; 1200];
+    mutable dfs_expanded: [bool; 1200];
+    mutable rpo_order: [u32; 300];
+    mutable rpo_num: [u32; 300];
+    mutable idom: [u32; 300];
+    mutable loop_depth: [u32; 300];
+    mutable seen_stamp: [u32; 300];
+    mutable loop_worklist: [u32; 300];
+    mutable heat: [u32; 300];
+
+    let rpo_len: u64 = |etc|::compute_block_heat(
+        @blocks[..],
+        @succ_pool[..],
+        @pred_pool[..],
+        0u32,
+        @mutable exits[..],
+        @mutable visited[..],
+        @mutable dfs_nodes[..],
+        @mutable dfs_expanded[..],
+        @mutable rpo_order[..],
+        @mutable rpo_num[..],
+        @mutable idom[..],
+        @mutable loop_depth[..],
+        @mutable seen_stamp[..],
+        @mutable loop_worklist[..],
+        @mutable heat[..]
+    );
+    require_true(rpo_len == 300u64);
+
+    // Entry (outside loops, non-exit) -> heat 1.
+    require_true(heat[0u64] == 1u32);
+    // Outer loop only -> heat 2.
+    require_true(heat[1u64] == 2u32);
+    require_true(heat[9u64] == 2u32);
+    require_true(heat[61u64] == 2u32);
+    require_true(heat[150u64] == 2u32);
+    // Inner nested loop -> heat 3.
+    require_true(heat[10u64] == 3u32);
+    require_true(heat[35u64] == 3u32);
+    require_true(heat[60u64] == 3u32);
+    // 148-hop unconditional jump chain to exit block 299 -> heat 0 across entire chain!
+    require_true(heat[151u64] == 0u32);
+    require_true(heat[220u64] == 0u32);
+    require_true(heat[298u64] == 0u32);
+    require_true(heat[299u64] == 0u32);
+
+    // Dominator positive + negative twins.
+    require_true(|etc|::dominates_in_idom_tree(@idom[..], 1u32, 150u32));
+    require_true(|etc|::dominates_in_idom_tree(@idom[..], 10u32, 60u32));
+    require_true(!|etc|::dominates_in_idom_tree(@idom[..], 60u32, 10u32));
+    require_true(!|etc|::dominates_in_idom_tree(@idom[..], 150u32, 1u32));
+
+    // Branch inversion positive + negative twins at scale (>256 blocks).
+    mutable claimed: [bool; 300];
+    mutable ft_next: [u32; 300];
+    init_none_u32(@mutable ft_next[..], 0u64);
+
+    // Outer latch 150: taken=1 (backedge dominating 150) vs fallthrough=151 -> keeps original direction.
+    let latch_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::U64LessThan,
+        150u32,
+        1u32,
+        151u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @heat[..],
+        @idom[..]
+    );
+    require_true(!latch_dec.should_invert);
+
+    // Header 10: taken=11 (hot inner body heat 3, does not dominate 10) vs fallthrough=151 (exit heat 0) -> inverts.
+    let header_dec: |etc|::BranchInversionDecision = |etc|::decide_branch_inversion(
+        |etc|::ConditionalBranchKind::U64LessThan,
+        10u32,
+        11u32,
+        151u32,
+        0u32,
+        true,
+        true,
+        @claimed[..],
+        @ft_next[..],
+        @heat[..],
+        @idom[..]
+    );
+    require_true(header_dec.should_invert);
+
+    machine init_none_u32(
+        arr: @mutable [u32],
+        index: u64
+    )
+        requires index <= arr.length
+        terminates by arr.length - index
+    {
+        transition index < arr.length {
+            false -> {},
+            true -> {
+                arr[index] = |etc|::NONE_BLOCK;
+                init_none_u32(arr, index + 1u64)
+            }
+        }
+    }
+}
