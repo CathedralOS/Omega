@@ -1506,16 +1506,7 @@ fn compile_product_for_extent_target(
                 &provider_conformance_symbols,
                 target,
             )
-            .map_err(|refusal| {
-                let diagnostic = Diagnostic::error(format!(
-                    "side-table lowering refused ({:?} at {:?}: {})",
-                    refusal.reason, refusal.site, refusal.detail
-                ));
-                vec![match refusal.source_span {
-                    Some(span) => diagnostic.with_source_span(span),
-                    None => diagnostic,
-                }]
-            })
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
         })?;
     stats.record_lowered_elaboration(&elaboration);
 

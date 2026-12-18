@@ -38,6 +38,21 @@ use crate::driver::side_table_core_store::{bundled_core_snapshot, default_bundle
 #[cfg(test)]
 mod tests;
 
+/// Stage 05 reports source violations in the language of the authored rule.
+/// Only compiler failures need the lowering reason and internal site.
+pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> Vec<Diagnostic> {
+    let mut diagnostic = match refusal.reason {
+        terminal_check_tables::RefusalReason::Violation => Diagnostic::error(refusal.detail)
+            .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation),
+        _ => Diagnostic::error(format!(
+            "side-table lowering refused ({:?} at {:?}: {})",
+            refusal.reason, refusal.site, refusal.detail
+        )),
+    };
+    diagnostic.source_span = refusal.source_span;
+    vec![diagnostic]
+}
+
 /// Request for compiling frozen [`syntax_trees::SyntaxTrees`] through the additive
 /// side-table frontend (`Stages 02 -> 06`).
 pub struct SideTablePipelineRequest {
@@ -817,23 +832,8 @@ fn lower_syntax_to_psi_via_side_tables_inner(
         entry_specialization,
     };
     let (elaboration, mathematics) =
-        lower_with_mathematics_and_sources(input, sources_for_usage.as_deref()).map_err(
-            |refusal| {
-                if matches!(
-                    refusal.reason,
-                    terminal_check_tables::RefusalReason::Violation
-                ) {
-                    let mut diagnostic = Diagnostic::error(refusal.detail)
-                        .with_refusal_kind(diagnostics::CheckingRefusalKind::RuleViolation);
-                    diagnostic.source_span = refusal.source_span;
-                    return vec![diagnostic];
-                }
-                vec![Diagnostic::error(format!(
-                    "side-table lowering refused ({:?}) at {:?}: {}",
-                    refusal.reason, refusal.site, refusal.detail
-                ))]
-            },
-        )?;
+        lower_with_mathematics_and_sources(input, sources_for_usage.as_deref())
+            .map_err(lowering_diagnostics)?;
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(
             SideTableLoweringInput {
@@ -846,12 +846,7 @@ fn lower_syntax_to_psi_via_side_tables_inner(
             },
             prepared_typed_trees_to_lowered_program::SideTableTarget::default(),
         )
-        .map_err(|refusal| {
-            vec![Diagnostic::error(format!(
-                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
-                refusal.reason, refusal.site, refusal.detail
-            ))]
-        })?;
+        .map_err(lowering_diagnostics)?;
 
     if let Some(stage_stats) = stats {
         stage_stats.record_lowered_elaboration(&elaboration);
