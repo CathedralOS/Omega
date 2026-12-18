@@ -419,6 +419,7 @@ machine emit_read(
 // A fixed read of an immutable array can still forward directly. Project only
 // the requested leaf, preserving all initializer producers in program order.
 machine load_element(
+    locals: @mutable LocalFields,
     home: ArrayHome,
     arguments: @[u64],
     op: |body|::ScalarOperation,
@@ -434,6 +435,15 @@ machine load_element(
     transition {
         !home.live || op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 -> rejected,
         op.result.id == 0 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || width == 0 || width > 8 || stride == 0 || stride > 8 -> rejected,
+        op.left > 0 && op.left <= (locals.layout.parameters.span.count as u64) && op.left <= locals.homes.length -> {
+            let field: LocalField = LocalField {
+                address: locals.homes[op.left - 1].address,
+                byte_size: geometry.byte_size,
+                byte_offset: (op.constant * stride) as u32,
+                ..
+            };
+            read_address(locals, field, op.result.scalar_type, op.result.id, result_type, dest, @mutable out_input.operations[..])
+        },
         home.first_value != 0 -> {
             let base: u64 = (home.first_value as u64) - 1;
             transition {
@@ -678,7 +688,7 @@ public machine bind_parameters(
                 let row: |inputs|::Input = records.rows[slot];
                 let width: u64 = |dense|::width(row);
                 transition {
-                    row.count == 0 || base > end || width > end - base -> false,
+                    width == 0 || base > end || width > end - base -> false,
                     !bind_input(locals, row, base, incoming) -> false,
                     _ -> bind(locals, records, slot + 1, remaining - 1, base + width, end, incoming)
                 }
@@ -693,9 +703,24 @@ machine bind_input(
     base: u64,
     incoming: bool
 ) -> bool {
+    let extent: u64 = row.array_extent;
     transition {
         !incoming -> !|dense|::by_address(row) && bind_record(locals, row.place, base, row.count),
         base == 0 || base > locals.incoming.length -> false,
+        extent != 0 -> {
+            transition {
+                row.place == 0 || row.place > locals.homes.length || row.place > locals.arrays.length || row.place > locals.layout.array_elements.length ->
+                    false,
+                extent > 4294967295 -> false,
+                row.count != 0 || locals.layout.array_elements[row.place - 1].tag == 0 -> false,
+                _ -> {
+                    locals.arrays[row.place - 1] = ArrayHome { live: true, extent: extent as u32, .. };
+                    locals.homes[row.place - 1].address = base;
+                    locals.incoming[base - 1] = |body|::unsigned_type(64);
+                    true
+                }
+            }
+        },
         |dense|::by_address(row) -> {
             transition row.place > 0 && row.place <= locals.homes.length && establish(locals, row.place, row.count) {
                 false -> false,
@@ -729,7 +754,7 @@ machine bind_input(
     }
 }
 
-// A writable argument is one pointer. Once a local is exposed to a call,
+// An immutable array or writable argument uses one pointer. Once a local is exposed to a call,
 // later calls forward the same pointer, including a reborrow by the callee.
 public machine call_arguments(
     locals: @mutable LocalFields,
@@ -768,7 +793,13 @@ machine reference(
     values: @mutable [u64]
 ) -> bool {
     transition {
-        values.length == 0 || row.place == 0 || row.place > locals.homes.length || row.count == 0 -> false,
+        values.length == 0 || row.place == 0 || row.place > locals.homes.length -> false,
+        row.array_extent != 0 -> {
+            values[0] = locals.homes[row.place - 1].address;
+            row.place <= locals.arrays.length && locals.arrays[row.place - 1].live && row.array_extent == (locals.arrays[row.place - 1].extent as u64)
+                && values[0] != 0
+        },
+        row.count == 0 -> false,
         locals.homes[row.place - 1].count != row.count -> false,
         _ -> {
             values[0] = record_address(locals, row.place, in_entry_chain, operations, cursor);
@@ -788,8 +819,10 @@ machine frame_address(
 ) -> u64 {
     let at: u64 = $cursor;
     let pointer: u64 = locals.next_register;
+    // The admitted byte count is u16. Allocation checks the combined
+    // frame, including register spills, against its target slot budget.
     transition {
-        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 512 -> 0,
+        !in_entry_chain || at >= operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || bytes == 0 || bytes > 65535 -> 0,
         _ -> {
             operations[at] = |ir|::AdmittedOpInput {
                 operation_kind: |ir|::ADMIT_OP_FRAME_ADDRESS,
@@ -1403,7 +1436,10 @@ public machine lower(
         op.left > locals.arrays.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0 ->
             indexed_read(locals, op, result_type, dest, @mutable out_input.operations[..]),
-        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.arrays[op.left - 1], arguments, op, result_type, dest, out_input),
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
+            let array: ArrayHome = locals.arrays[op.left - 1];
+            load_element(locals, array, arguments, op, result_type, dest, out_input)
+        },
         |body|::storage_observation(op.kind) && result_type == |ir|::SCALAR_TYPE_U64 ->
             observe(locals, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
         locals.arrays[op.left - 1].live -> rejected,
@@ -1422,7 +1458,7 @@ public machine lower(
                             false -> 0
                         }
                     };
-                    transition op.left <= locals.layout.indexed_arrays.length && locals.layout.indexed_arrays[op.left - 1] {
+                    transition op.left <= locals.layout.array_storage.length && locals.layout.array_storage[op.left - 1] {
                         false -> FieldStep { ok: true, next_dest: dest },
                         true -> {
                             let stride: u64 = location(locals, op.left, 0).stride;

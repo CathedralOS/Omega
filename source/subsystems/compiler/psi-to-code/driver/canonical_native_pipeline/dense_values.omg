@@ -98,7 +98,7 @@ machine bind(
 public machine by_address(
     row: |inputs|::Input
 ) -> bool {
-    |inputs|::writable(row.access) || (row.access == |selectors|::ACCESS_SHARED_BORROW && row.observes_address)
+    row.array_extent != 0 || |inputs|::writable(row.access) || (row.access == |selectors|::ACCESS_SHARED_BORROW && row.observes_address)
 }
 
 public machine width(

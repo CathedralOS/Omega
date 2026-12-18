@@ -336,7 +336,7 @@ public data FieldLayout [copy] {
     // Scalar arrays have no entries in the flattened record field table.
     array_elements: [ScalarType; |sets|::CAPACITY];
     // Materialize at construction so the frame dominates every indexed load.
-    indexed_arrays: [bool; |sets|::CAPACITY];
+    array_storage: [bool; |sets|::CAPACITY];
     fields: [ScalarType; 64];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
@@ -1271,12 +1271,6 @@ machine read_operations(
                                 },
                                 false -> {}
                             };
-                            match op.runtime_index.value != 0 && op.left > 0 && op.left <= body.layout.indexed_arrays.length {
-                                true -> {
-                                    body.layout.indexed_arrays[op.left - 1] = true;
-                                },
-                                false -> {}
-                            };
                             rows[op_index] = op;
                             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
                             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
@@ -1593,6 +1587,10 @@ machine pass_argument(
 ) -> bool {
     let place: u64 = source.place;
     transition {
+        locals.open_reference == 0 && place > 0 && place <= locals.slots.length && locals.slots[place - 1].element.tag != 0 -> {
+            let array: |local_records|::Place = locals.slots[place - 1];
+            source.path.len == 0 && source.access == |tags|::ACCESS_OWNED && array.live && array.extent != 0 && array.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+        },
         locals.open_reference == 0 -> source.path.len == 0 && |local_records|::pass_record(locals, place, source.access),
         place == 0 || place > locals.slots.length || locals.open_reference != place -> false,
         _ -> {
@@ -1640,6 +1638,7 @@ machine read_record_arguments(
                             true -> home.storage,
                             false -> home.referent
                         },
+                        array_extent: home.extent,
                         count: home.count,
                         access: source.access,
                         ..
@@ -1662,6 +1661,10 @@ machine mark_address(
     entry: bool
 ) -> bool {
     transition {
+        // An owned array is presented from immutable backing. A distinct
+        // observable address would require a private copy in this frame.
+        place > 0 && place <= (layout.parameters.span.count as u64) && place <= layout.array_elements.length && layout.array_elements[place - 1].tag != 0 ->
+            false,
         |local_records|::is_shared(locals, place) -> {
             let parameters: |inputs|::Span = layout.parameters.span;
             let index: u64 = (parameters.first as u64) +| (place -| 1);
@@ -3655,16 +3658,68 @@ machine dominates(
     }
 }
 
-// A decoded projection can name a place encountered on a sibling path.
-// Save the defining block for each immutable scalar array, then check the
-// same dominator tree used for scalar values before exposing any read.
-// A same-block use already passed the live check in wire order.
+data ArrayDefinitions {
+    blocks: [u64; |sets|::CAPACITY];
+    storage: [bool; |sets|::CAPACITY];
+}
+
+// Incoming arrays dominate the body. Local reads and call operands must
+// be dominated by the constructor, including across sibling blocks.
+machine array_use(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    definitions: @mutable ArrayDefinitions,
+    slot: u64,
+    place: u64,
+    needs_storage: bool
+) -> bool {
+    transition {
+        slot >= MAX_BLOCKS || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
+            false,
+        body.layout.array_elements[place - 1].tag == 0 -> false,
+        place <= (body.layout.parameters.span.count as u64) -> true,
+        definitions.blocks[place - 1] == 0 || !dominates(table, definitions.blocks[place - 1] - 1, slot, body.block_count) -> false,
+        _ -> {
+            match needs_storage {
+                true -> {
+                    definitions.storage[place - 1] = true;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine array_arguments(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    definitions: @mutable ArrayDefinitions,
+    slot: u64,
+    row: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        row >= table.records.count || row >= table.records.rows.length -> false,
+        _ -> {
+            let input: |inputs|::Input = table.records.rows[row];
+            transition input.array_extent == 0 || array_use(table, body, definitions, slot, input.place, true) {
+                true -> array_arguments(table, body, definitions, slot, row + 1, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
 machine check_array_reads(
     params: @[ScalarValue],
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     ops: @mutable [ScalarOperation],
-    definitions: @mutable [u64],
+    definitions: @mutable ArrayDefinitions,
     index: u64
 ) -> bool
     requires index <= ops.length
@@ -3675,50 +3730,46 @@ machine check_array_reads(
         _ -> {
             let operation: ScalarOperation = ops[index];
             let place: u64 = operation.left;
-            // Only a folded length retains a place on an integer literal.
+            let args: |inputs|::Span = operation.record_arguments;
+            let call: bool = direct_call(operation.kind) && args.count != 0;
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let read: bool = measure || observation || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let construct: bool = scalar_array_constructor(@operation);
-            transition {
-                !construct && !read -> check_array_reads(params, table, body, ops, definitions, index + 1),
-                place == 0 || place > definitions.length -> false,
-                _ -> {
-                    let slot: u64 = owner(table, body, index, body.block_count);
-                    let definition: u64 = definitions[place - 1];
+            let slot: u64 = match read || construct || call {
+                true -> owner(table, body, index, body.block_count),
+                false -> 0
+            };
+            let runtime: RuntimeIndex = operation.runtime_index;
+            let ok: bool = match {
+                slot >= MAX_BLOCKS -> false,
+                call -> array_arguments(table, body, definitions, slot, args.first as u64, args.count as u64),
+                construct -> {
                     transition {
-                        slot >= MAX_BLOCKS -> false,
-                        construct && definition != 0 -> false,
-                        read && (definition == 0 || !dominates(table, definition - 1, slot, body.block_count)) -> false,
+                        place <= (body.layout.parameters.span.count as u64) || place > definitions.blocks.length || definitions.blocks[place - 1] != 0 -> false,
                         _ -> {
-                            match construct {
-                                true -> {
-                                    definitions[place - 1] = slot + 1;
-                                },
-                                false -> {}
-                            };
-                            match measure {
-                                true -> {
-                                    ops[index].left = 0;
-                                },
-                                false -> {}
-                            };
-                            let runtime: RuntimeIndex = operation.runtime_index;
-                            transition {
-                                runtime.value == 0 -> check_array_reads(params, table, body, ops, definitions, index + 1),
-                                runtime.obligation >= body.first_call_obligation && runtime.obligation <= body.last_call_obligation -> false,
-                                _ -> {
-                                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
-                                    ops[index].runtime_index.carrier = carrier;
-                                    transition fixed_integer(carrier) && carrier.width <= 64 {
-                                        true -> check_array_reads(params, table, body, ops, definitions, index + 1),
-                                        false -> false
-                                    }
-                                }
-                            }
+                            definitions.blocks[place - 1] = slot + 1;
+                            true
                         }
                     }
+                },
+                !read -> true,
+                !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
+                measure -> {
+                    ops[index].left = 0;
+                    true
+                },
+                runtime.value == 0 -> true,
+                runtime.obligation >= body.first_call_obligation && runtime.obligation <= body.last_call_obligation -> false,
+                _ -> {
+                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                    ops[index].runtime_index.carrier = carrier;
+                    fixed_integer(carrier) && carrier.width <= 64
                 }
+            };
+            transition ok {
+                true -> check_array_reads(params, table, body, ops, definitions, index + 1),
+                false -> false
             }
         }
     }
@@ -4741,7 +4792,7 @@ public machine read_with_records(
         ..
     };
     mutable tails: TailSites;
-    mutable array_blocks: [u64; |sets|::CAPACITY];
+    mutable arrays: ArrayDefinitions;
     mutable locals: |local_records|::Locals;
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
@@ -4759,13 +4810,14 @@ public machine read_with_records(
         !signature(bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) -> body,
         !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
         body.operation_count > operations.length -> body,
-        locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
+        locals.count != 0 && !check_array_reads(parameters, table, @body, @mutable operations[..body.operation_count], @mutable arrays, 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameters.span.count != 0 -> body,
         body.result_bound.present && body.first_call_obligation == 1 -> body,
         body.result_bound.present && (locals.count != 0 || !proves_normal_bound(@body, table, parameters, operations)) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
+            body.layout.array_storage = arrays.storage;
             body.tail_count = tails.count;
             body.ok = true;
             body.next_offset = pos.offset;

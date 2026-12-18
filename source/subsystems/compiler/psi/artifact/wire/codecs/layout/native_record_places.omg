@@ -387,6 +387,31 @@ public machine declarations(
     }
 }
 
+machine read_parameter_layout(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    row: u64,
+    parameter: |inputs|::Input,
+    locals: @mutable Locals,
+    home: @mutable Place
+) -> bool {
+    transition {
+        row >= records.length -> false,
+        records[row].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY ->
+            parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && read_storage(
+                bytes,
+                records,
+                home,
+                locals,
+                row
+            ) && home.element.tag != 0 && home.extent != 0,
+        _ -> {
+            home.primitive = records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR;
+            read_slots(bytes, records, @records[row], locals, true, false)
+        }
+    }
+}
+
 machine read_parameters(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -412,6 +437,13 @@ machine read_parameters(
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let row: u64 = storage_index(records, parameter.storage, 0);
+            mutable home: Place = Place {
+                storage: parameter.storage,
+                order: index + 1,
+                first: start,
+                live: true,
+                ..
+            };
             pos.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != parameter.place || local_id(locals, id.value) != index + 1 || decoded.status != |codec|::CODEC_OK ->
@@ -421,22 +453,15 @@ machine read_parameters(
                 |inputs|::borrowed(parameter.access) && parameter.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
                 parameter.access == |tags|::ACCESS_WRITE_ONLY_BORROW && records[row].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR -> false,
                 parameter.access == |tags|::ACCESS_OWNED && parameter.multiplicity != records[row].header.multiplicity -> false,
-                !read_slots(bytes, records, @records[row], locals, true, false) -> false,
+                !read_parameter_layout(bytes, records, row, parameter, locals, @mutable home) -> false,
                 _ -> {
-                    let width: u64 = locals.total -| start;
+                    home.count = locals.total -| start;
+                    home.multiplicity = records[row].header.multiplicity;
                     parameters[index].place = index + 1;
                     parameters[index].identity = records[row].header.identity;
-                    parameters[index].count = width;
-                    locals.slots[index] = Place {
-                        storage: parameter.storage,
-                        primitive: records[row].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR,
-                        order: index + 1,
-                        multiplicity: records[row].header.multiplicity,
-                        first: start,
-                        count: width,
-                        live: true,
-                        ..
-                    };
+                    parameters[index].count = home.count;
+                    parameters[index].array_extent = home.extent;
+                    locals.slots[index] = home;
                     match {
                         |inputs|::borrowed(parameter.access) -> {
                             match parameter.access != |tags|::ACCESS_WRITE_ONLY_BORROW {
