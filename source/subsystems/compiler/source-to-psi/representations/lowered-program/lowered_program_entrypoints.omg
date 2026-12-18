@@ -9,6 +9,7 @@ use control_flow/refusals.omg as lp_ref;
 use proofs/knowledge.omg as lp_know;
 use proofs/obligations.omg as lp_obl;
 use proofs/propositions.omg as lp_prop;
+use proofs/propositions_arena.omg as lp_pa;
 use values/bindings.omg as lp_bind;
 use values/machine_values.omg as lp_mv;
 use values/names.omg as lp_names;
@@ -658,4 +659,128 @@ public machine lp_value_origin_is_storage_observation(
     origin: |lp_val|::ValueOrigin
 ) -> bool {
     |sub|::lp_value_origin_is_storage_observation(origin)
+}
+
+public machine lp_mp_find_node_slice(
+    nodes: @[|lp_prop|::PropNode],
+    node_len: u64,
+    node: |lp_prop|::PropNode
+) -> u64 {
+    |lp_prop|::mp_find_node_slice(nodes, node_len, node)
+}
+
+public machine lp_mp_intern_truth_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs]
+) -> u64 {
+    |lp_prop|::mp_intern_truth_slice(header, nodes, inputs)
+}
+
+public machine lp_mp_intern_falsehood_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs]
+) -> u64 {
+    |lp_prop|::mp_intern_falsehood_slice(header, nodes, inputs)
+}
+
+public machine lp_mp_intern_atom_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs],
+    prop_id: u64
+) -> u64 {
+    |lp_prop|::mp_intern_atom_slice(header, nodes, inputs, prop_id)
+}
+
+public machine lp_mp_intern_decl_identity_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs],
+    decl_id: u64
+) -> u64 {
+    |lp_prop|::mp_intern_decl_identity_slice(header, nodes, inputs, decl_id)
+}
+
+public machine lp_mp_intern_binary_values_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs],
+    input_values: @mutable [u64],
+    kind: u8,
+    left_val: u64,
+    right_val: u64
+) -> u64 {
+    |lp_prop|::mp_intern_binary_values_slice(header, nodes, inputs, input_values, kind, left_val, right_val)
+}
+
+public machine lp_mp_intern_conjunction_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs],
+    members: @mutable [u64],
+    input_values: @mutable [u64],
+    parts: @[u64],
+    part_len: u64,
+    scratch: @mutable [u64]
+) -> u64 {
+    |lp_prop|::mp_intern_conjunction_slice(header, nodes, inputs, members, input_values, parts, part_len, scratch)
+}
+
+public machine lp_mp_intern_implication_slice(
+    header: @mutable |lp_prop|::MachinePropositionsHeader,
+    nodes: @mutable [|lp_prop|::PropNode],
+    inputs: @mutable [|lp_prop|::PropInputs],
+    input_values: @mutable [u64],
+    premise: u64,
+    conclusion: u64,
+    scratch: @mutable [u64]
+) -> u64 {
+    |lp_prop|::mp_intern_implication_slice(header, nodes, inputs, input_values, premise, conclusion, scratch)
+}
+
+public machine lp_mp_inputs_of_slice(
+    inputs: @[|lp_prop|::PropInputs],
+    node_len: u64,
+    fact_id: u64
+) -> |lp_prop|::PropInputs {
+    |lp_prop|::mp_inputs_of_slice(inputs, node_len, fact_id)
+}
+
+public machine lp_mp_input_value_at_slice(
+    input_values: @[u64],
+    span: |lp_prop|::PropSpan,
+    index: u64
+) -> u64 {
+    |lp_prop|::mp_input_value_at_slice(input_values, span, index)
+}
+
+public machine lp_mp_is_declaration_identity_slice(
+    nodes: @[|lp_prop|::PropNode],
+    node_len: u64,
+    fact_id: u64
+) -> bool {
+    |lp_prop|::mp_is_declaration_identity_slice(nodes, node_len, fact_id)
+}
+
+public machine lp_mp_conjuncts_slice(
+    nodes: @[|lp_prop|::PropNode],
+    node_len: u64,
+    members: @[u64],
+    root: u64,
+    out: @mutable [u64],
+    out_len: @mutable u64,
+    stack: @mutable [u64],
+    visited: @mutable [u8]
+) -> bool {
+    |lp_prop|::mp_conjuncts_slice(nodes, node_len, members, root, out, out_len, stack, visited)
+}
+
+public machine lp_pa_hash_u32_slice(
+    elems: @[u32]
+) -> u64
+    reaches none
+{
+    |lp_pa|::pa_hash_u32_slice(elems)
 }
