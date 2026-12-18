@@ -4034,3 +4034,62 @@ public machine test_recolor_unbounded_slices_1030_domains_70_group_and_fail_clos
     ));
     require_ok(all_range_eq_u16_loop(@homes[..], 0u64, 70u64, 6u16));
 }
+
+machine verify_all_64_bitops_loop(
+    bit: u64
+)
+    requires bit <= 64u64
+    terminates by 64u64 - bit
+    crashes? Trap
+{
+    transition bit < 64u64 {
+        true -> {
+            let single: u64 = 1u64 << bit;
+            let expected_bit: u16 = bit as u16;
+            require_ok(|pp|::lowest_set_bit(single) == expected_bit);
+            require_ok(|pp|::highest_set_bit(single) == expected_bit);
+            require_ok(|pl|::popcount_u64(single) == 1u8);
+            require_ok(|pc|::popcount64(single) == 1u16);
+
+            let suffix: u64 = 18446744073709551615u64 <<% bit;
+            let expected_suffix_pop: u64 = 64u64 - bit;
+            require_ok(|pp|::lowest_set_bit(suffix) == expected_bit);
+            require_ok(|pp|::highest_set_bit(suffix) == 63u16);
+            require_ok(|pl|::popcount_u64(suffix) == (expected_suffix_pop as u8));
+            require_ok(|pc|::popcount64(suffix) == (expected_suffix_pop as u16));
+
+            let prefix: u64 = 18446744073709551615u64 >>(63u64 - bit);
+            let expected_prefix_pop: u64 = bit + 1u64;
+            require_ok(|pp|::lowest_set_bit(prefix) == 0u16);
+            require_ok(|pp|::highest_set_bit(prefix) == expected_bit);
+            require_ok(|pl|::popcount_u64(prefix) == (expected_prefix_pop as u8));
+            require_ok(|pc|::popcount64(prefix) == (expected_prefix_pop as u16));
+
+            verify_all_64_bitops_loop(bit + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_allocation_swar_popcount_and_binary_search_bitscan()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // Edge masks: zero, full, alternating, sparse multi-word patterns.
+    require_ok(|pp|::lowest_set_bit(0u64) == |pp|::VIEW_INVALID);
+    require_ok(|pp|::highest_set_bit(0u64) == |pp|::VIEW_INVALID);
+    require_ok(|pl|::popcount_u64(0u64) == 0u8);
+    require_ok(|pc|::popcount64(0u64) == 0u16);
+
+    require_ok(|pp|::lowest_set_bit(18446744073709551615u64) == 0u16);
+    require_ok(|pp|::highest_set_bit(18446744073709551615u64) == 63u16);
+    require_ok(|pl|::popcount_u64(18446744073709551615u64) == 64u8);
+    require_ok(|pc|::popcount64(18446744073709551615u64) == 64u16);
+
+    require_ok(|pp|::lowest_set_bit(0xaaaaaaaaaaaaaaaau64) == 1u16);
+    require_ok(|pp|::highest_set_bit(0x5555555555555555u64) == 62u16);
+    require_ok(|pl|::popcount_u64(0x5555555555555555u64) == 32u8);
+    require_ok(|pc|::popcount64(0xaaaaaaaaaaaaaaaau64) == 32u16);
+
+    verify_all_64_bitops_loop(0u64);
+}

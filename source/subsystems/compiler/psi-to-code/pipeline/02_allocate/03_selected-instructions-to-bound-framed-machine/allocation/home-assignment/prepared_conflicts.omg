@@ -710,33 +710,19 @@ public machine lookup_domain_pair(
 // and O(1) per-function `physical_counts` via `AND` + `popcount`
 // =========================================================================
 
-machine popcount64_loop(
-    x: u64,
-    bit: u64,
-    acc: u16
-) -> u16
-    requires bit <= 64u64 && acc <= 64u16
-    ensures result <= 64u16
-    terminates by 64u64 - bit
-{
-    transition bit < 64u64 {
-        true -> {
-            let next_acc: u16 = match (x & BIT64[bit]) != 0u64 && acc < 64u16 {
-                true -> {
-                    acc + 1u16
-                },
-                _ -> acc
-            };
-            popcount64_loop(x, bit + 1u64, next_acc)
-        },
-        _ -> acc
-    }
-}
-
-machine popcount64(
+public machine popcount64(
     x: u64
-) -> u16 {
-    popcount64_loop(x, 0u64, 0u16)
+) -> u16
+    ensures result <= 64u16
+{
+    let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
+    let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
+    let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
+    let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
+    match sum <= 64u64 {
+        true -> sum as u16,
+        false -> 64u16
+    }
 }
 
 machine zero_u64_loop(
