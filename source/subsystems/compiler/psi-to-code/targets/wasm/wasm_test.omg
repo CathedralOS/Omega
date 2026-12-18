@@ -23,7 +23,6 @@ use lowering/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize_recognize.omg as vrec;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
-use {operation_operands}/integer_arithmetic.omg as int_op;
 use binary/module_codec.omg as mc;
 use simd/simd_v128.omg as simd;
 use binary/validator_binary.omg as vb;
@@ -3236,8 +3235,8 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[2u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
     operations[2u64].left_value_id = 1u64;
     operations[2u64].right_value_id = 2u64;
-    operations[2u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
-    operations[2u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    operations[2u64].arithmetic.operator = |ia|::OP_SUBTRACT;
+    operations[2u64].arithmetic.policy = |ia|::OVERFLOW_EXACT;
     bindings[0u64] = |ir|::ScalarBinding {
         argument: 200u64,
         parameter: 300u64,
@@ -3256,8 +3255,8 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[3u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
     operations[3u64].left_value_id = 2u64;
     operations[3u64].right_value_id = 1u64;
-    operations[3u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
-    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    operations[3u64].arithmetic.operator = |ia|::OP_SUBTRACT;
+    operations[3u64].arithmetic.policy = |ia|::OVERFLOW_EXACT;
     bindings[1u64] = |ir|::ScalarBinding {
         argument: 201u64,
         parameter: 300u64,
@@ -3318,8 +3317,8 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[3u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
     operations[3u64].left_value_id = 12u64;
     operations[3u64].right_value_id = 1u64;
-    operations[3u64].arithmetic.operator = |int_op|::OP_SUBTRACT;
-    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_WRAPPING;
+    operations[3u64].arithmetic.operator = |ia|::OP_SUBTRACT;
+    operations[3u64].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
 
     // False arm (id=3, ge arm): identity jump binding x=1 -> 300
     blocks[2u64].operations_start = 4u64;
@@ -3345,7 +3344,7 @@ public machine test_wasm_vectorize_diff_diamond(
     require_ok(m_abs.left_value_id == 1u64 && m_abs.scalar_type == |ir|::SCALAR_TYPE_I16);
 
     // Negative twin: exact overflow policy on wrapped abs must be rejected.
-    operations[3u64].arithmetic.policy = |int_op|::OVERFLOW_EXACT;
+    operations[3u64].arithmetic.policy = |ia|::OVERFLOW_EXACT;
     require_ok(!|entry|::wasm_match_vectorize_diff_diamond(@blocks[..], @terminators[..], 4u64, @operations[..], 4u64, @bindings[..], 2u64, 0u64).found);
 }
 
@@ -4025,8 +4024,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[2u64].kind = |vrec|::REC_OP_INT_ARITH;
     tail_ops[2u64].result_value_id = 4u64;
     tail_ops[2u64].scalar_type = |ir|::SCALAR_TYPE_I32;
-    tail_ops[2u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
-    tail_ops[2u64].arith_operator = |int_op|::OP_MULTIPLY;
+    tail_ops[2u64].arith_policy = |ia|::OVERFLOW_WRAPPING;
+    tail_ops[2u64].arith_operator = |ia|::OP_MULTIPLY;
     tail_ops[2u64].left_value_id = 2u64;
     tail_ops[2u64].right_value_id = 3u64;
 
@@ -4034,8 +4033,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[3u64].kind = |vrec|::REC_OP_INT_ARITH;
     tail_ops[3u64].result_value_id = 5u64;
     tail_ops[3u64].scalar_type = |ir|::SCALAR_TYPE_I32;
-    tail_ops[3u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
-    tail_ops[3u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[3u64].arith_policy = |ia|::OVERFLOW_WRAPPING;
+    tail_ops[3u64].arith_operator = |ia|::OP_ADD;
     tail_ops[3u64].left_value_id = 4u64;
     tail_ops[3u64].right_value_id = 2u64;
 
@@ -4056,8 +4055,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[6u64].kind = |vrec|::REC_OP_INT_ARITH;
     tail_ops[6u64].result_value_id = 7u64;
     tail_ops[6u64].scalar_type = |ir|::SCALAR_TYPE_U64;
-    tail_ops[6u64].arith_policy = |int_op|::OVERFLOW_EXACT;
-    tail_ops[6u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[6u64].arith_policy = |ia|::OVERFLOW_EXACT;
+    tail_ops[6u64].arith_operator = |ia|::OP_ADD;
     tail_ops[6u64].left_value_id = 1u64;
     tail_ops[6u64].right_value_id = 6u64;
 
@@ -4178,8 +4177,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[1u64].kind = |vrec|::REC_OP_INT_ARITH;
     tail_ops[1u64].result_value_id = 24u64;
     tail_ops[1u64].scalar_type = |ir|::SCALAR_TYPE_I32;
-    tail_ops[1u64].arith_policy = |int_op|::OVERFLOW_WRAPPING;
-    tail_ops[1u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[1u64].arith_policy = |ia|::OVERFLOW_WRAPPING;
+    tail_ops[1u64].arith_operator = |ia|::OP_ADD;
     tail_ops[1u64].left_value_id = 10u64;
     tail_ops[1u64].right_value_id = 23u64;
 
@@ -4193,8 +4192,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     tail_ops[3u64].kind = |vrec|::REC_OP_INT_ARITH;
     tail_ops[3u64].result_value_id = 26u64;
     tail_ops[3u64].scalar_type = |ir|::SCALAR_TYPE_U64;
-    tail_ops[3u64].arith_policy = |int_op|::OVERFLOW_EXACT;
-    tail_ops[3u64].arith_operator = |int_op|::OP_ADD;
+    tail_ops[3u64].arith_policy = |ia|::OVERFLOW_EXACT;
+    tail_ops[3u64].arith_operator = |ia|::OP_ADD;
     tail_ops[3u64].left_value_id = 1u64;
     tail_ops[3u64].right_value_id = 25u64;
 

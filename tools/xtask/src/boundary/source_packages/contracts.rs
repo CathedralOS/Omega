@@ -82,6 +82,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         (WASM, "psi-to-code/representations/operation-operands") => {
             reads_from("/integer_arithmetic.omg", "integer_arithmetic.omg")
         }
+        // Like the Rust Wasm scheduler, read only the shared SIMD cost profile.
+        (WASM, "psi-to-code/representations/selected-instructions/analyses") => {
+            reads_from("/lowering/vectorize_schedule.omg", "simd_cost.omg")
+        }
         (WASM, "psi-to-code/representations/target-operations/target-vocabulary") => {
             reads_from("/emit.omg", "publication.omg")
         }
@@ -450,6 +454,33 @@ mod tests {
             &format!("{COMPILER}{WIRE}"),
             "build.omg",
             None
+        ));
+    }
+
+    #[test]
+    fn wasm_scheduler_reads_only_simd_costs_from_selected_analyses() {
+        let owner = format!("{COMPILER}{WASM}");
+        let scheduler = format!("{owner}/lowering/vectorize_schedule.omg");
+        let analyses =
+            format!("{COMPILER}psi-to-code/representations/selected-instructions/analyses");
+        assert!(permits(&owner, &analyses, "build.omg", None));
+        assert!(permits(
+            &owner,
+            &analyses,
+            &scheduler,
+            Some("simd_cost.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &analyses,
+            &scheduler,
+            Some("analyses.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &analyses,
+            &format!("{owner}/emit.omg"),
+            Some("simd_cost.omg")
         ));
     }
 
