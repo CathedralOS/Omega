@@ -500,3 +500,197 @@ public machine test_substitute_and_derive_fail_closed()
     );
     require_true(out_reach[0].concrete == |sr|::REACH_CEILING_MASK && out_suspend[0].concrete && out_block[0].concrete);
 }
+
+public machine test_static_reach_unbounded_slices()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    // 1. 70-step nested callback substitution (> 64 MAX_STACK & > 64 used_args bitmask, using req bit 40 > 32 MAX_MACHINES!):
+    mutable pub_reach: [|sr|::ReachTerm; 71] = zero_value::<[|sr|::ReachTerm; 71]>();
+    mutable pub_ops: [|sr|::OpTerm; 71] = zero_value::<[|sr|::OpTerm; 71]>();
+    mutable args_70: [|sr|::ReachArg; 70] = zero_value::<[|sr|::ReachArg; 70]>();
+    init_70_callback_chain(@mutable pub_reach[..], @mutable pub_ops[..], @mutable args_70[..], 0u64);
+    pub_reach[70u64] = |sr|::ReachTerm { concrete: |sr|::bit_u64(7u64), params: 0u64 };
+    pub_ops[70u64] = |sr|::OpTerm { concrete: true, params: 0u64 };
+
+    mutable rstack: [|sr|::ReachSubFrame; 80] = zero_value::<[|sr|::ReachSubFrame; 80]>();
+    mutable ostack: [|sr|::OpSubFrame; 80] = zero_value::<[|sr|::OpSubFrame; 80]>();
+    mutable used_80: [bool; 80] = zero_value::<[bool; 80]>();
+
+    let sub_r: |sr|::ReachTerm = |sr|::substitute_reach_into(
+        @pub_reach[..],
+        pub_reach[0u64],
+        @args_70[..],
+        0u64,
+        1u64,
+        @mutable rstack[..],
+        @mutable used_80[..]
+    );
+    require_true(sub_r.concrete == (|sr|::bit_u64(3u64) | |sr|::bit_u64(7u64)) && sub_r.params == 0u64);
+
+    let sub_op: |sr|::OpTerm = |sr|::substitute_operational_into(
+        @pub_ops[..],
+        pub_ops[0u64],
+        @args_70[..],
+        0u64,
+        1u64,
+        @mutable ostack[..],
+        @mutable used_80[..]
+    );
+    require_true(sub_op.concrete && sub_op.params == 0u64);
+
+    // Undersized used_args (32 < 70) fails closed to ceiling:
+    mutable tiny_used: [bool; 32] = zero_value::<[bool; 32]>();
+    let sub_ovf: |sr|::ReachTerm = |sr|::substitute_reach_into(
+        @pub_reach[..],
+        pub_reach[0u64],
+        @args_70[..],
+        0u64,
+        1u64,
+        @mutable rstack[..],
+        @mutable tiny_used[..]
+    );
+    require_true(sub_ovf.concrete == |sr|::REACH_CEILING_MASK && sub_ovf.params == |sr|::REACH_CEILING_MASK);
+    let op_ovf: |sr|::OpTerm = |sr|::substitute_operational_into(
+        @pub_ops[..],
+        pub_ops[0u64],
+        @args_70[..],
+        0u64,
+        1u64,
+        @mutable ostack[..],
+        @mutable tiny_used[..]
+    );
+    require_true(op_ovf.concrete);
+
+    // 2. 48-machine propagation chain (> 32 MAX_MACHINES!):
+    //    - Machine 0: fixed reach bit 5, decl_block = TRUE (phase-2 conservative ceiling)
+    //    - Machines 1..48: each calls machine i - 1
+    mutable machines_48: [|sr|::MachineStaticDesc; 48] = zero_value::<[|sr|::MachineStaticDesc; 48]>();
+    mutable contribs_48: [|sr|::ContribDesc; 48] = zero_value::<[|sr|::ContribDesc; 48]>();
+    init_48_chain(@mutable machines_48[..], @mutable contribs_48[..], 0u64);
+
+    mutable out_r: [|sr|::ReachTerm; 48] = zero_value::<[|sr|::ReachTerm; 48]>();
+    mutable out_s: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+    mutable out_b: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+    mutable out_t: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+    mutable out_a: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+    mutable out_d: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+
+    let ok: bool = |sr|::derive_static_reach_into(
+        @machines_48[..],
+        @contribs_48[..],
+        @args_70[0u64..0u64],
+        @mutable out_r[..],
+        @mutable out_s[..],
+        @mutable out_b[..],
+        @mutable out_t[..],
+        @mutable out_a[..],
+        @mutable out_d[..],
+        @mutable rstack[..],
+        @mutable ostack[..],
+        @mutable used_80[..]
+    );
+    require_true(ok);
+    require_true(out_r[47u64].concrete == |sr|::bit_u64(5u64) && out_r[47u64].params == 0u64);
+    require_true(out_b[0u64].concrete && out_b[47u64].concrete && !out_s[47u64].concrete);
+
+    // Undersized output slice (16 < 48) fails closed with false:
+    mutable tiny_r: [|sr|::ReachTerm; 16] = zero_value::<[|sr|::ReachTerm; 16]>();
+    require_true(!|sr|::derive_static_reach_into(
+        @machines_48[..],
+        @contribs_48[..],
+        @args_70[0u64..0u64],
+        @mutable tiny_r[..],
+        @mutable out_s[..],
+        @mutable out_b[..],
+        @mutable out_t[..],
+        @mutable out_a[..],
+        @mutable out_d[..],
+        @mutable rstack[..],
+        @mutable ostack[..],
+        @mutable used_80[..]
+    ));
+
+    machine init_70_callback_chain(
+        pr: @mutable [|sr|::ReachTerm],
+        po: @mutable [|sr|::OpTerm],
+        args: @mutable [|sr|::ReachArg],
+        i: u64
+    )
+        requires pr.length >= 70u64 && po.length >= 70u64 && args.length >= 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let req_slot: u64 = 40u64 + (i % 10u64);
+                let conc: u64 = match i == 0u64 {
+                    true -> |sr|::bit_u64(3u64),
+                    false -> 0u64
+                };
+                pr[i] = |sr|::ReachTerm { concrete: conc, params: |sr|::bit_u64(req_slot) };
+                po[i] = |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(req_slot) };
+                args[i] = |sr|::ReachArg {
+                    requirement: req_slot,
+                    selected: i + 1u64,
+                    nested_start: match i + 1u64 < 70u64 {
+                        true -> i + 1u64,
+                        false -> 0u64
+                    },
+                    nested_len: match i + 1u64 < 70u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                };
+                init_70_callback_chain(pr, po, args, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_48_chain(
+        ms: @mutable [|sr|::MachineStaticDesc],
+        cs: @mutable [|sr|::ContribDesc],
+        i: u64
+    )
+        requires ms.length == 48u64 && cs.length == 48u64 && i <= 48u64
+        terminates by 48u64 - i
+    {
+        transition i < 48u64 {
+            true -> {
+                match i == 0u64 {
+                    true -> {
+                        ms[0u64].reach_fixed = false;
+                        ms[0u64].op_fixed = false;
+                        ms[0u64].decl_block = |sr|::DECL_TRUE;
+                        ms[0u64].contrib_start = 0u64;
+                        ms[0u64].contrib_len = 1u64;
+                        cs[0u64] = |sr|::ContribDesc {
+                            kind: |sr|::CONTRIB_FIXED,
+                            callee: 0u64,
+                            fixed_reach: |sr|::bit_u64(5u64),
+                            fixed_op_mask: 0u32,
+                            args_start: 0u64,
+                            args_len: 0u64
+                        };
+                    },
+                    false -> {
+                        ms[i].reach_fixed = false;
+                        ms[i].op_fixed = false;
+                        ms[i].contrib_start = i;
+                        ms[i].contrib_len = 1u64;
+                        cs[i] = |sr|::ContribDesc {
+                            kind: |sr|::CONTRIB_CALL,
+                            callee: i - 1u64,
+                            fixed_reach: 0u64,
+                            fixed_op_mask: 0u32,
+                            args_start: 0u64,
+                            args_len: 0u64
+                        };
+                    }
+                };
+                init_48_chain(ms, cs, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
