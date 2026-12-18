@@ -1487,6 +1487,127 @@ public machine bi_spill_pow10(
 
 // --- Arbitrary-width exact division & GCD (inline fast path + single-scratch spill) ---
 
+// --- Trailing zeros, power-of-two, and packed base-2^32 word helpers ---
+
+machine spill_word_trailing_bits(
+    word: u64
+) -> u64
+    ensures result <= 64u64
+{
+    let lowest: u64 = word & u64_wrap_sub(0u64, word);
+    64u64 - |bn|::clz64(u64_wrap_sub(lowest, 1u64))
+}
+
+machine spill_trailing_bits(
+    value: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> u64 {
+    let limb_count: u64 = bi_limb_count(value);
+    transition limb_count == 0u64 || limb_count > MAX_BITLEN_LIMBS {
+        true -> 0u64,
+        _ -> scan(value, storage, 0u64, limb_count)
+    }
+    machine scan(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        limb_index: u64,
+        limb_count: u64
+    ) -> u64
+        requires limb_count <= MAX_BITLEN_LIMBS && limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                let word: u64 = bi_get_limb_mut(value, storage, limb_index);
+                transition word == 0u64 {
+                    true -> scan(value, storage, limb_index + 1u64, limb_count),
+                    _ -> limb_index * 64u64 + spill_word_trailing_bits(word)
+                }
+            },
+            _ -> 0u64
+        }
+    }
+}
+
+machine spill_is_power_of_two(
+    value: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> bool {
+    let limb_count: u64 = bi_limb_count(value);
+    transition limb_count == 0u64 || limb_count > MAX_BITLEN_LIMBS {
+        true -> false,
+        _ -> {
+            let top: u64 = bi_get_limb_mut(value, storage, limb_count - 1u64);
+            transition top == 0u64 || (top & (top - 1u64)) != 0u64 {
+                true -> false,
+                _ -> all_lower_zero(value, storage, 0u64, limb_count - 1u64)
+            }
+        }
+    }
+    machine all_lower_zero(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        limb_index: u64,
+        limit: u64
+    ) -> bool
+        requires limb_index <= limit
+        terminates by limit - limb_index
+    {
+        transition limb_index < limit {
+            true -> {
+                transition bi_get_limb_mut(value, storage, limb_index) == 0u64 {
+                    true -> all_lower_zero(value, storage, limb_index + 1u64, limit),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine spill_common_binary_shift(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> u64 {
+    let left_shift: u64 = spill_trailing_bits(left, storage);
+    let right_shift: u64 = spill_trailing_bits(right, storage);
+    match left_shift < right_shift {
+        true -> left_shift,
+        _ -> right_shift
+    }
+}
+
+machine read_u32_word(
+    storage: @mutable [u64],
+    offset: u64,
+    word_index: u64
+) -> u64
+    ensures result <= 4294967295u64
+{
+    let limb: u64 = storage_read(storage, offset, word_index >> 1u8);
+    match (word_index & 1u64) == 0u64 {
+        true -> limb & 4294967295u64,
+        _ -> limb >> 32u8
+    }
+}
+
+machine write_u32_word(
+    storage: @mutable [u64],
+    offset: u64,
+    word_index: u64,
+    word_val: u64
+) {
+    let limb_index: u64 = word_index >> 1u8;
+    let cur: u64 = storage_read(storage, offset, limb_index);
+    let masked: u64 = word_val & 4294967295u64;
+    let next: u64 = match (word_index & 1u64) == 0u64 {
+        true -> (cur & 0xffffffff00000000u64) | masked,
+        _ -> (cur & 4294967295u64) | (masked << 32u8)
+    };
+    storage_write(storage, offset, limb_index, next);
+}
+
 public machine bi_spill_div_rem(
     dividend: |bn|::BigInt,
     divisor: |bn|::BigInt,
@@ -1510,26 +1631,465 @@ public machine bi_spill_div_rem(
     ) -> |bn|::BigDivRem {
         match bi_spill_is_zero(dividend) {
             true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: true },
-            _ -> {
-                let mag_ord: u8 = bi_spill_cmp_mag_mut(dividend, divisor, storage);
-                match mag_ord == |bn|::CMP_LT {
-                    true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: dividend, ok: true },
-                    _ ->
-                        match mag_ord == |bn|::CMP_EQ {
-                            true -> {
-                                let quot_val: |bn|::BigInt = match bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor) {
-                                    true -> |bn|::bi_from_i64(-1i64),
-                                    _ -> |bn|::bi_one()
-                                };
-                                |bn|::BigDivRem { q: quot_val, r: |bn|::bi_zero(), ok: true }
-                            },
-                            _ -> run_spilled_div(dividend, divisor, storage, pool)
+            _ ->
+                match bi_limb_count(divisor) == 1u64 && bi_get_limb_mut(divisor, storage, 0u64) == 1u64 {
+                    true -> {
+                        let quot_val: |bn|::BigInt = match bi_spill_is_neg(divisor) {
+                            true -> bi_spill_negate(dividend),
+                            _ -> dividend
+                        };
+                        |bn|::BigDivRem { q: quot_val, r: |bn|::bi_zero(), ok: true }
+                    },
+                    _ -> {
+                        let mag_ord: u8 = bi_spill_cmp_mag_mut(dividend, divisor, storage);
+                        match mag_ord == |bn|::CMP_LT {
+                            true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: dividend, ok: true },
+                            _ ->
+                                match mag_ord == |bn|::CMP_EQ {
+                                    true -> {
+                                        let quot_val: |bn|::BigInt = match bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor) {
+                                            true -> |bn|::bi_from_i64(-1i64),
+                                            _ -> |bn|::bi_one()
+                                        };
+                                        |bn|::BigDivRem { q: quot_val, r: |bn|::bi_zero(), ok: true }
+                                    },
+                                    _ ->
+                                        match spill_is_power_of_two(divisor, storage) {
+                                            true -> div_power_of_two_spill(dividend, divisor, storage, pool),
+                                            _ -> run_spilled_div(dividend, divisor, storage, pool)
+                                        }
+                                }
                         }
+                    }
+                }
+        }
+    }
+
+    machine div_power_of_two_spill(
+        dividend: |bn|::BigInt,
+        divisor: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigDivRem {
+        let shift: u64 = spill_trailing_bits(divisor, storage);
+        let saved_used: u64 = pool.used_limbs;
+        let q_mag: |bn|::BigInt = bi_spill_shr_bits_mag(dividend, shift, storage, pool);
+        transition !bi_is_valid(q_mag) {
+            true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false },
+            _ -> {
+                let quot_val: |bn|::BigInt = match !bi_spill_is_zero(q_mag) && bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor) {
+                    true -> bi_spill_negate(q_mag),
+                    _ -> q_mag
+                };
+                let rem_val: |bn|::BigInt = mask_low_bits_spill(dividend, shift, bi_spill_is_neg(dividend), storage, pool);
+                transition !bi_is_valid(rem_val) {
+                    true -> {
+                        pool.used_limbs = saved_used;
+                        |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+                    },
+                    _ -> |bn|::BigDivRem { q: quot_val, r: rem_val, ok: true }
                 }
             }
         }
     }
 
+    machine mask_low_bits_spill(
+        value: |bn|::BigInt,
+        shift: u64,
+        negative: bool,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let src_limbs: u64 = bi_limb_count(value);
+        let full_limbs: u64 = shift / 64u64;
+        let rem_bits: u64 = shift % 64u64;
+        let want_limbs: u64 = match rem_bits > 0u64 {
+            true -> full_limbs + 1u64,
+            _ -> full_limbs
+        };
+        let out_limbs: u64 = match want_limbs < src_limbs {
+            true -> want_limbs,
+            _ -> src_limbs
+        };
+        transition out_limbs == 0u64 {
+            true -> |bn|::bi_zero(),
+            _ -> {
+                let res: SpillReserve = reserve_limbs(storage.length, pool, out_limbs);
+                transition res.ok && res.offset <= storage.length && out_limbs <= storage.length - res.offset {
+                    true -> {
+                        let copy_full: u64 = match full_limbs < out_limbs {
+                            true -> full_limbs,
+                            _ -> out_limbs
+                        };
+                        copy_value_limbs(value, storage, res.offset, 0u64, copy_full);
+                        match rem_bits > 0u64 && full_limbs < out_limbs {
+                            true -> {
+                                let mask: u64 = (1u64 << (rem_bits as u8)) - 1u64;
+                                let top_word: u64 = bi_get_limb_mut(value, storage, full_limbs) & mask;
+                                storage_write(storage, res.offset, full_limbs, top_word);
+                            },
+                            _ -> {}
+                        };
+                        finalize_window(storage, pool, res.offset, out_limbs, negative)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            }
+        }
+    }
+
+    machine copy_value_limbs(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        dst_offset: u64,
+        limb_index: u64,
+        limb_count: u64
+    )
+        requires limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                let word: u64 = bi_get_limb_mut(value, storage, limb_index);
+                storage_write(storage, dst_offset, limb_index, word);
+                copy_value_limbs(value, storage, dst_offset, limb_index + 1u64, limb_count)
+            },
+            _ -> {}
+        }
+    }
+
+    machine trim_u32_window(
+        storage: @mutable [u64],
+        offset: u64,
+        word_len: u64
+    ) -> u64
+        ensures result <= word_len
+        terminates by word_len
+    {
+        transition word_len == 0u64 {
+            true -> 0u64,
+            _ -> {
+                transition read_u32_word(storage, offset, word_len - 1u64) == 0u64 {
+                    true -> trim_u32_window(storage, offset, word_len - 1u64),
+                    _ -> word_len
+                }
+            }
+        }
+    }
+
+    machine shl_u32_window(
+        storage: @mutable [u64],
+        offset: u64,
+        word_len: u64,
+        shift: u64
+    ) -> u64
+        requires shift > 0u64 && shift < 32u64
+        ensures result <= 4294967295u64
+    {
+        shl_loop(storage, offset, word_len, shift, 0u64, 0u64)
+        machine shl_loop(
+            storage: @mutable [u64],
+            offset: u64,
+            word_len: u64,
+            shift: u64,
+            index: u64,
+            carry: u64
+        ) -> u64
+            requires shift > 0u64 && shift < 32u64 && index <= word_len && carry <= 4294967295u64
+            ensures result <= 4294967295u64
+            terminates by word_len - index
+        {
+            transition index < word_len {
+                true -> {
+                    let word: u64 = read_u32_word(storage, offset, index);
+                    let shifted: u64 = u64_wrap_shl(word, shift) | carry;
+                    write_u32_word(storage, offset, index, shifted & 4294967295u64);
+                    shl_loop(storage, offset, word_len, shift, index + 1u64, shifted >> 32u8)
+                },
+                _ -> carry
+            }
+        }
+    }
+
+    machine shr_u32_window(
+        storage: @mutable [u64],
+        offset: u64,
+        word_len: u64,
+        shift: u64
+    )
+        requires shift > 0u64 && shift < 32u64
+    {
+        shr_loop(storage, offset, word_len, shift, 0u64);
+        machine shr_loop(
+            storage: @mutable [u64],
+            offset: u64,
+            word_len: u64,
+            shift: u64,
+            index: u64
+        )
+            requires shift > 0u64 && shift < 32u64 && index <= word_len
+            terminates by word_len - index
+        {
+            transition index < word_len {
+                true -> {
+                    let lo: u64 = read_u32_word(storage, offset, index) >>(shift as u8);
+                    let hi: u64 = match index + 1u64 < word_len {
+                        true -> u64_wrap_shl(read_u32_word(storage, offset, index + 1u64), 32u64 - shift) & 4294967295u64,
+                        _ -> 0u64
+                    };
+                    write_u32_word(storage, offset, index, (lo | hi) & 4294967295u64);
+                    shr_loop(storage, offset, word_len, shift, index + 1u64)
+                },
+                _ -> {}
+            }
+        }
+    }
+
+    machine div_single_u32_in_place(
+        storage: @mutable [u64],
+        u_offset: u64,
+        divisor_word: u64,
+        index: u64,
+        rem: u64
+    ) -> u64
+        requires divisor_word > 0u64 && divisor_word <= 4294967295u64 && rem < divisor_word
+        terminates by index
+    {
+        transition index == 0u64 {
+            true -> rem,
+            _ -> {
+                let word_index: u64 = index - 1u64;
+                let cur: u64 = ((rem & 4294967295u64) << 32u8) | read_u32_word(storage, u_offset, word_index);
+                write_u32_word(storage, u_offset, word_index, (cur / divisor_word) & 4294967295u64);
+                div_single_u32_in_place(storage, u_offset, divisor_word, word_index, cur % divisor_word)
+            }
+        }
+    }
+
+    machine refine_q_hat(
+        q_hat: @mutable u64,
+        r_hat: @mutable u64,
+        v_hi: u64,
+        v_second: u64,
+        u_lo: u64
+    )
+        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64
+    {
+        transition $r_hat < 4294967296u64 && $q_hat > 0u64 && $q_hat <= 4294967295u64 {
+            true -> {
+                let lhs: u64 = $q_hat * v_second;
+                let rhs: u64 = (($r_hat & 4294967295u64) << 32u8) | u_lo;
+                match lhs > rhs {
+                    true -> {
+                        $q_hat = $q_hat - 1u64;
+                        $r_hat = $r_hat + v_hi;
+                    },
+                    _ -> {}
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine mul_sub_window(
+        storage: @mutable [u64],
+        u_offset: u64,
+        v_offset: u64,
+        word_offset: u64,
+        v_len: u64,
+        q_hat: u64
+    ) -> bool
+        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && q_hat <= 4294967295u64
+    {
+        sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, 0u64, 0u64, 0u64)
+        machine sub_loop(
+            storage: @mutable [u64],
+            u_offset: u64,
+            v_offset: u64,
+            word_offset: u64,
+            v_len: u64,
+            q_hat: u64,
+            index: u64,
+            prod_carry: u64,
+            sub_borrow: u64
+        ) -> bool
+            requires v_len >= 2u64
+                && v_len <= MAX_BITLEN_LIMBS * 2u64
+                && word_offset <= MAX_BITLEN_LIMBS * 2u64
+                && q_hat <= 4294967295u64
+                && index <= v_len
+                && prod_carry <= 4294967295u64
+                && sub_borrow <= 1u64
+            terminates by v_len - index
+        {
+            transition index < v_len {
+                true -> {
+                    let v_word: u64 = read_u32_word(storage, v_offset, index);
+                    let prod: u64 = q_hat * v_word + prod_carry;
+                    let prod_lo: u64 = prod & 4294967295u64;
+                    let next_carry: u64 = prod >> 32u8;
+                    let sub_val: u64 = prod_lo + sub_borrow;
+                    let u_cur: u64 = read_u32_word(storage, u_offset, word_offset + index);
+                    transition u_cur >= sub_val {
+                        true -> {
+                            write_u32_word(storage, u_offset, word_offset + index, u_cur - sub_val);
+                            sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, index + 1u64, next_carry, 0u64)
+                        },
+                        _ -> {
+                            write_u32_word(storage, u_offset, word_offset + index, (4294967296u64 + u_cur) - sub_val);
+                            sub_loop(storage, u_offset, v_offset, word_offset, v_len, q_hat, index + 1u64, next_carry, 1u64)
+                        }
+                    }
+                },
+                _ -> {
+                    let total_sub: u64 = prod_carry + sub_borrow;
+                    let u_top_cur: u64 = read_u32_word(storage, u_offset, word_offset + v_len);
+                    transition u_top_cur >= total_sub {
+                        true -> {
+                            write_u32_word(storage, u_offset, word_offset + v_len, u_top_cur - total_sub);
+                            false
+                        },
+                        _ -> {
+                            write_u32_word(storage, u_offset, word_offset + v_len, (4294967296u64 + u_top_cur) - total_sub);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_back_window(
+        storage: @mutable [u64],
+        u_offset: u64,
+        v_offset: u64,
+        word_offset: u64,
+        v_len: u64
+    )
+        requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64
+    {
+        add_loop(storage, u_offset, v_offset, word_offset, v_len, 0u64, 0u64);
+        machine add_loop(
+            storage: @mutable [u64],
+            u_offset: u64,
+            v_offset: u64,
+            word_offset: u64,
+            v_len: u64,
+            index: u64,
+            carry: u64
+        )
+            requires v_len >= 2u64 && v_len <= MAX_BITLEN_LIMBS * 2u64 && word_offset <= MAX_BITLEN_LIMBS * 2u64 && index <= v_len && carry <= 1u64
+            terminates by v_len - index
+        {
+            transition index < v_len {
+                true -> {
+                    let sum: u64 = read_u32_word(storage, u_offset, word_offset + index) + read_u32_word(storage, v_offset, index) + carry;
+                    write_u32_word(storage, u_offset, word_offset + index, sum & 4294967295u64);
+                    add_loop(storage, u_offset, v_offset, word_offset, v_len, index + 1u64, sum >> 32u8)
+                },
+                _ -> {
+                    let top_sum: u64 = read_u32_word(storage, u_offset, word_offset + v_len) + carry;
+                    write_u32_word(storage, u_offset, word_offset + v_len, top_sum & 4294967295u64);
+                }
+            }
+        }
+    }
+
+    machine knuth_spill_loop(
+        storage: @mutable [u64],
+        u_offset: u64,
+        v_offset: u64,
+        v_len: u64,
+        v_hi: u64,
+        v_second: u64,
+        step_plus_one: u64
+    )
+        requires v_len >= 2u64
+            && v_len <= MAX_BITLEN_LIMBS * 2u64
+            && step_plus_one <= MAX_BITLEN_LIMBS * 2u64
+            && v_hi > 0u64
+            && v_hi <= 4294967295u64
+            && v_second <= 4294967295u64
+        terminates by step_plus_one
+    {
+        transition step_plus_one == 0u64 {
+            true -> {},
+            _ -> {
+                let j: u64 = step_plus_one - 1u64;
+                let hi_idx: u64 = j + v_len;
+                let u_hi: u64 = read_u32_word(storage, u_offset, hi_idx);
+                let u_mid: u64 = read_u32_word(storage, u_offset, hi_idx - 1u64);
+                let u_lo: u64 = read_u32_word(storage, u_offset, hi_idx - 2u64);
+                let top: u64 = (u_hi << 32u8) | u_mid;
+                let raw_q: u64 = top / v_hi;
+                let raw_r: u64 = top % v_hi;
+                mutable q_hat: u64 = match raw_q >= 4294967296u64 {
+                    true -> 4294967295u64,
+                    _ -> raw_q
+                };
+                mutable r_hat: u64 = match raw_q >= 4294967296u64 {
+                    true -> u_mid + v_hi,
+                    _ -> raw_r
+                };
+                refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
+                refine_q_hat(@mutable q_hat, @mutable r_hat, v_hi, v_second, u_lo);
+                let underflow: bool = mul_sub_window(storage, u_offset, v_offset, j, v_len, q_hat & 4294967295u64);
+                match underflow && q_hat > 0u64 {
+                    true -> {
+                        q_hat = q_hat - 1u64;
+                        add_back_window(storage, u_offset, v_offset, j, v_len);
+                    },
+                    _ -> {}
+                };
+                // `u[j + v_len]` is never read by iterations `< j`, so store `q[j]` in-place!
+                write_u32_word(storage, u_offset, hi_idx, q_hat & 4294967295u64);
+                knuth_spill_loop(storage, u_offset, v_offset, v_len, v_hi, v_second, j)
+            }
+        }
+    }
+
+    machine shift_u32_words_down(
+        storage: @mutable [u64],
+        offset: u64,
+        src_word_offset: u64,
+        word_count: u64,
+        index: u64
+    )
+        requires src_word_offset <= MAX_BITLEN_LIMBS * 2u64 && word_count <= MAX_BITLEN_LIMBS * 2u64 && index <= word_count
+        terminates by word_count - index
+    {
+        transition index < word_count {
+            true -> {
+                let word: u64 = read_u32_word(storage, offset, src_word_offset + index);
+                write_u32_word(storage, offset, index, word);
+                shift_u32_words_down(storage, offset, src_word_offset, word_count, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_limbs_between(
+        storage: @mutable [u64],
+        src_offset: u64,
+        dst_offset: u64,
+        limb_index: u64,
+        limb_count: u64
+    )
+        requires limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                let word: u64 = storage_read(storage, src_offset, limb_index);
+                storage_write(storage, dst_offset, limb_index, word);
+                copy_limbs_between(storage, src_offset, dst_offset, limb_index + 1u64, limb_count)
+            },
+            _ -> {}
+        }
+    }
+
+    // In-place base-2^32 Knuth Algorithm D over the spill pool with the exact
+    // same `(dividend_len + 1) + divisor_len` scratch footprint.
     machine run_spilled_div(
         dividend: |bn|::BigInt,
         divisor: |bn|::BigInt,
@@ -1538,32 +2098,52 @@ public machine bi_spill_div_rem(
     ) -> |bn|::BigDivRem {
         let dividend_len: u64 = bi_limb_count(dividend);
         let divisor_len: u64 = bi_limb_count(divisor);
-        let dividend_bits: u64 = bi_spill_bit_length_mut(dividend, storage);
         let quot_neg: bool = bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor);
         let rem_neg: bool = bi_spill_is_neg(dividend);
-        transition dividend_len >= 1u64 && divisor_len >= 1u64 && dividend_bits >= 1u64 && divisor_len <= 18446744073709551614u64 && dividend_len <= 18446744073709551614u64 - divisor_len {
+        transition dividend_len >= 1u64 && divisor_len >= 1u64 && divisor_len <= dividend_len && dividend_len <= MAX_BITLEN_LIMBS && divisor_len <= MAX_BITLEN_LIMBS {
             true -> {
-                let rem_cap: u64 = divisor_len + 1u64;
-                let total_scratch: u64 = dividend_len + rem_cap;
+                let u_cap: u64 = dividend_len + 1u64;
+                let total_scratch: u64 = u_cap + divisor_len;
                 let res: SpillReserve = reserve_limbs(storage.length, pool, total_scratch);
-                transition res.ok && res.offset <= storage.length && total_scratch <= storage.length - res.offset && dividend_len <= storage.length - res.offset {
+                transition res.ok && res.offset <= storage.length && total_scratch <= storage.length - res.offset && u_cap <= storage.length - res.offset
+                        && u_cap <= 18446744073709551615u64 - res.offset {
                     true -> {
-                        let quot_offset: u64 = res.offset;
-                        let rem_offset: u64 = res.offset + dividend_len;
-                        zero_slice_range(storage, quot_offset, 0u64, total_scratch);
-                        let rem_len: u64 = div_bit_loop(
-                            dividend,
-                            divisor,
-                            divisor_len,
-                            storage,
-                            quot_offset,
-                            dividend_len,
-                            rem_offset,
-                            rem_cap,
-                            0u64,
-                            dividend_bits
-                        );
-                        finish_div_windows(storage, pool, quot_offset, dividend_len, rem_offset, rem_len, quot_neg, rem_neg)
+                        let u_offset: u64 = res.offset;
+                        let v_offset: u64 = res.offset + u_cap;
+                        copy_value_limbs(dividend, storage, u_offset, 0u64, dividend_len);
+                        storage_write(storage, u_offset, dividend_len, 0u64);
+                        copy_value_limbs(divisor, storage, v_offset, 0u64, divisor_len);
+                        let u_len: u64 = trim_u32_window(storage, u_offset, dividend_len * 2u64);
+                        let v_len: u64 = trim_u32_window(storage, v_offset, divisor_len * 2u64);
+                        transition v_len == 0u64 || u_len < v_len {
+                            true -> {
+                                pool.used_limbs = u_offset;
+                                |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+                            },
+                            _ -> {
+                                transition v_len == 1u64 {
+                                    true -> {
+                                        let d_word: u64 = read_u32_word(storage, v_offset, 0u64);
+                                        transition d_word == 0u64 {
+                                            true -> {
+                                                pool.used_limbs = u_offset;
+                                                |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+                                            },
+                                            _ -> {
+                                                let rem_word: u64 = div_single_u32_in_place(storage, u_offset, d_word, u_len, 0u64);
+                                                storage_write(storage, v_offset, 0u64, rem_word);
+                                                let rem_limbs: u64 = match rem_word != 0u64 {
+                                                    true -> 1u64,
+                                                    _ -> 0u64
+                                                };
+                                                finish_div_windows(storage, pool, u_offset, u_cap, v_offset, rem_limbs, quot_neg, rem_neg)
+                                            }
+                                        }
+                                    },
+                                    _ -> run_knuth_spilled(storage, pool, u_offset, u_cap, v_offset, divisor_len, u_len, v_len, quot_neg, rem_neg)
+                                }
+                            }
+                        }
                     },
                     _ -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
                 }
@@ -1572,210 +2152,86 @@ public machine bi_spill_div_rem(
         }
     }
 
-    machine div_bit_loop(
-        dividend: |bn|::BigInt,
-        divisor: |bn|::BigInt,
-        divisor_len: u64,
+    machine run_knuth_spilled(
         storage: @mutable [u64],
-        quot_offset: u64,
-        quot_len: u64,
-        rem_offset: u64,
-        rem_cap: u64,
-        rem_len: u64,
-        remaining_bits: u64
-    ) -> u64
-        requires divisor_len >= 1u64 && rem_cap >= 1u64 && divisor_len == rem_cap - 1u64 && rem_len <= rem_cap
-        requires quot_offset <= storage.length && quot_len <= storage.length - quot_offset
-        requires rem_offset <= storage.length && rem_cap <= storage.length - rem_offset
-        ensures result <= rem_cap
-        terminates by remaining_bits
+        pool: @mutable BigIntSpillPool,
+        u_offset: u64,
+        u_cap: u64,
+        v_offset: u64,
+        divisor_len: u64,
+        u_len: u64,
+        v_len: u64,
+        quot_neg: bool,
+        rem_neg: bool
+    ) -> |bn|::BigDivRem
+        requires u_offset <= storage.length && u_cap <= storage.length - u_offset
+        requires u_offset <= v_offset && u_cap == v_offset - u_offset
+        requires v_offset <= storage.length && divisor_len <= storage.length - v_offset && divisor_len <= MAX_BITLEN_LIMBS
+        requires v_len >= 2u64 && v_len <= u_len && u_len <= MAX_BITLEN_LIMBS * 2u64 && v_len <= divisor_len * 2u64
     {
-        transition remaining_bits == 0u64 {
-            true -> rem_len,
+        let v_top: u64 = read_u32_word(storage, v_offset, v_len - 1u64);
+        let clz: u64 = |bn|::clz64(v_top);
+        transition clz < 32u64 || clz >= 64u64 {
+            true -> {
+                pool.used_limbs = u_offset;
+                |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+            },
             _ -> {
-                let bit_index: u64 = remaining_bits - 1u64;
-                let word_index: u64 = bit_index / 64u64;
-                let bit_in_word: u64 = bit_index % 64u64;
-                let bit_val: u64 = (bi_get_limb_mut(dividend, storage, word_index) >>(bit_in_word as u8)) & 1u64;
-                let shifted_len: u64 = shl1_in_place(storage, rem_offset, rem_cap, rem_len, bit_val);
-                let ge: bool = cmp_window_ge_divisor(storage, rem_offset, shifted_len, divisor, divisor_len);
-                let next_rem_len: u64 = match ge {
+                let shift: u64 = clz - 32u64;
+                match shift > 0u64 {
                     true -> {
-                        match word_index < quot_len {
+                        let _vc: u64 = shl_u32_window(storage, v_offset, v_len, shift);
+                        let u_carry: u64 = shl_u32_window(storage, u_offset, u_len, shift);
+                        write_u32_word(storage, u_offset, u_len, u_carry);
+                    },
+                    _ -> {
+                        write_u32_word(storage, u_offset, u_len, 0u64);
+                    }
+                };
+                let v_hi: u64 = read_u32_word(storage, v_offset, v_len - 1u64);
+                let v_second: u64 = read_u32_word(storage, v_offset, v_len - 2u64);
+                transition v_hi == 0u64 {
+                    true -> {
+                        pool.used_limbs = u_offset;
+                        |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+                    },
+                    _ -> {
+                        let q_len: u64 = (u_len - v_len) + 1u64;
+                        knuth_spill_loop(storage, u_offset, v_offset, v_len, v_hi, v_second, q_len);
+                        match shift > 0u64 {
                             true -> {
-                                let cur_q: u64 = storage_read(storage, quot_offset, word_index);
-                                storage_write(storage, quot_offset, word_index, cur_q | (1u64 << (bit_in_word as u8)));
+                                shr_u32_window(storage, u_offset, v_len, shift);
                             },
                             _ -> {}
                         };
-                        sub_divisor_in_place(storage, rem_offset, shifted_len, divisor, divisor_len)
-                    },
-                    _ -> shifted_len
-                };
-                div_bit_loop(dividend, divisor, divisor_len, storage, quot_offset, quot_len, rem_offset, rem_cap, next_rem_len, bit_index)
-            }
-        }
-    }
-
-    machine shl1_in_place(
-        storage: @mutable [u64],
-        rem_offset: u64,
-        rem_cap: u64,
-        rem_len: u64,
-        low_bit: u64
-    ) -> u64
-        requires rem_cap >= 1u64 && rem_len <= rem_cap
-        ensures result <= rem_cap
-    {
-        transition rem_len == 0u64 {
-            true ->
-                match low_bit != 0u64 {
-                    true -> {
-                        storage_write(storage, rem_offset, 0u64, 1u64);
-                        1u64
-                    },
-                    _ -> 0u64
-                },
-            _ -> {
-                let carry: u64 = shift_up(storage, rem_offset, 0u64, rem_len, low_bit);
-                match carry != 0u64 && rem_len < rem_cap {
-                    true -> {
-                        storage_write(storage, rem_offset, rem_len, carry);
-                        rem_len + 1u64
-                    },
-                    _ -> rem_len
-                }
-            }
-        }
-    }
-
-    machine shift_up(
-        storage: @mutable [u64],
-        rem_offset: u64,
-        limb_index: u64,
-        rem_len: u64,
-        carry_in: u64
-    ) -> u64
-        requires limb_index <= rem_len
-        terminates by rem_len - limb_index
-    {
-        transition limb_index < rem_len {
-            true -> {
-                let cur: u64 = storage_read(storage, rem_offset, limb_index);
-                let next_carry: u64 = cur >> 63u8;
-                storage_write(storage, rem_offset, limb_index, u64_wrap_shl(cur, 1u64) | carry_in);
-                shift_up(storage, rem_offset, limb_index + 1u64, rem_len, next_carry)
-            },
-            _ -> carry_in
-        }
-    }
-
-    machine cmp_window_ge_divisor(
-        storage: @mutable [u64],
-        rem_offset: u64,
-        rem_len: u64,
-        divisor: |bn|::BigInt,
-        divisor_len: u64
-    ) -> bool {
-        match rem_len < divisor_len {
-            true -> false,
-            _ ->
-                match rem_len > divisor_len {
-                    true -> true,
-                    _ -> cmp_down(storage, rem_offset, divisor, rem_len)
-                }
-        }
-
-        machine cmp_down(
-            storage: @mutable [u64],
-            rem_offset: u64,
-            divisor: |bn|::BigInt,
-            remaining: u64
-        ) -> bool
-            terminates by remaining
-        {
-            transition remaining == 0u64 {
-                true -> true,
-                _ -> {
-                    let limb_index: u64 = remaining - 1u64;
-                    let rem_limb: u64 = storage_read(storage, rem_offset, limb_index);
-                    let div_limb: u64 = bi_get_limb_mut(divisor, storage, limb_index);
-                    match rem_limb > div_limb {
-                        true -> true,
-                        _ ->
-                            match rem_limb < div_limb {
-                                true -> false,
-                                _ -> cmp_down(storage, rem_offset, divisor, limb_index)
-                            }
+                        // Copy unnormalized remainder `u[0..v_len]` into `v_offset` (`divisor_len` limbs).
+                        let rem_limbs: u64 = (v_len + 1u64) / 2u64;
+                        copy_limbs_between(storage, u_offset, v_offset, 0u64, rem_limbs);
+                        match (v_len & 1u64) == 1u64 && rem_limbs > 0u64 {
+                            true -> {
+                                let masked_top: u64 = storage_read(storage, v_offset, rem_limbs - 1u64) & 4294967295u64;
+                                storage_write(storage, v_offset, rem_limbs - 1u64, masked_top);
+                            },
+                            _ -> {}
+                        };
+                        // Shift in-place quotient `u[v_len .. v_len + q_len]` down to `u[0 .. q_len]`.
+                        shift_u32_words_down(storage, u_offset, v_len, q_len, 0u64);
+                        match (q_len & 1u64) == 1u64 {
+                            true -> {
+                                write_u32_word(storage, u_offset, q_len, 0u64);
+                            },
+                            _ -> {}
+                        };
+                        let quot_limbs: u64 = (q_len + 1u64) / 2u64;
+                        match quot_limbs < u_cap {
+                            true -> {
+                                zero_slice_range(storage, u_offset, quot_limbs, u_cap);
+                            },
+                            _ -> {}
+                        };
+                        finish_div_windows(storage, pool, u_offset, u_cap, v_offset, rem_limbs, quot_neg, rem_neg)
                     }
                 }
-            }
-        }
-    }
-
-    machine sub_divisor_in_place(
-        storage: @mutable [u64],
-        rem_offset: u64,
-        rem_len: u64,
-        divisor: |bn|::BigInt,
-        divisor_len: u64
-    ) -> u64
-        ensures result <= rem_len
-    {
-        sub_loop(storage, rem_offset, 0u64, rem_len, divisor, divisor_len, 0u64);
-        trim_rem(storage, rem_offset, rem_len)
-
-        machine sub_loop(
-            storage: @mutable [u64],
-            rem_offset: u64,
-            limb_index: u64,
-            rem_len: u64,
-            divisor: |bn|::BigInt,
-            divisor_len: u64,
-            borrow: u64
-        )
-            requires limb_index <= rem_len
-            terminates by rem_len - limb_index
-        {
-            transition limb_index < rem_len {
-                true -> {
-                    let rem_limb: u64 = storage_read(storage, rem_offset, limb_index);
-                    let div_limb: u64 = match limb_index < divisor_len {
-                        true -> bi_get_limb_mut(divisor, storage, limb_index),
-                        _ -> 0u64
-                    };
-                    let diff1: u64 = u64_wrap_sub(rem_limb, div_limb);
-                    let borrow1: u64 = match rem_limb < div_limb {
-                        true -> 1u64,
-                        _ -> 0u64
-                    };
-                    let diff2: u64 = u64_wrap_sub(diff1, borrow);
-                    let borrow2: u64 = match diff1 < borrow {
-                        true -> 1u64,
-                        _ -> 0u64
-                    };
-                    storage_write(storage, rem_offset, limb_index, diff2);
-                    sub_loop(storage, rem_offset, limb_index + 1u64, rem_len, divisor, divisor_len, borrow1 + borrow2)
-                },
-                _ -> {}
-            }
-        }
-
-        machine trim_rem(
-            storage: @mutable [u64],
-            rem_offset: u64,
-            remaining: u64
-        ) -> u64
-            ensures result <= remaining
-            terminates by remaining
-        {
-            transition remaining == 0u64 {
-                true -> 0u64,
-                _ ->
-                    match storage_read(storage, rem_offset, remaining - 1u64) != 0u64 {
-                        true -> remaining,
-                        _ -> trim_rem(storage, rem_offset, remaining - 1u64)
-                    }
             }
         }
     }
@@ -1848,19 +2304,56 @@ public machine bi_spill_gcd(
                 _ -> {
                     let abs_left: |bn|::BigInt = bi_spill_abs(left);
                     let abs_right: |bn|::BigInt = bi_spill_abs(right);
-                    let left_bits: u64 = bi_spill_bit_length_mut(abs_left, storage);
-                    let right_bits: u64 = bi_spill_bit_length_mut(abs_right, storage);
-                    let max_bits: u64 = match left_bits >= right_bits {
-                        true -> left_bits,
-                        _ -> right_bits
-                    };
-                    let budget: u64 = match max_bits <= 4611686018427387890u64 {
-                        true -> max_bits * 4u64 + 32u64,
-                        _ -> 18446744073709551615u64
-                    };
-                    euclid_step(abs_left, abs_right, storage, pool, budget)
+                    transition bi_spill_is_zero(abs_left) {
+                        true -> abs_right,
+                        _ -> {
+                            transition bi_spill_is_zero(abs_right) {
+                                true -> abs_left,
+                                _ -> {
+                                    let common_shift: u64 = spill_common_binary_shift(abs_left, abs_right, storage);
+                                    transition common_shift > 0u64 {
+                                        true -> {
+                                            let reduced_left: |bn|::BigInt = bi_spill_shr_bits_mag(abs_left, common_shift, storage, pool);
+                                            let reduced_right: |bn|::BigInt = bi_spill_shr_bits_mag(abs_right, common_shift, storage, pool);
+                                            let reduced_gcd: |bn|::BigInt = run_euclid(reduced_left, reduced_right, storage, pool);
+                                            bi_spill_shl_bits(reduced_gcd, common_shift, storage, pool)
+                                        },
+                                        _ -> run_euclid(abs_left, abs_right, storage, pool)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
+    }
+
+    machine run_euclid(
+        abs_left: |bn|::BigInt,
+        abs_right: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        transition !bi_is_valid(abs_left) || !bi_is_valid(abs_right) {
+            true -> |bn|::bi_overflow(),
+            _ ->
+                match bi_is_inline(abs_left) && bi_is_inline(abs_right) {
+                    true -> |bn|::bi_gcd(abs_left, abs_right),
+                    _ -> {
+                        let left_bits: u64 = bi_spill_bit_length_mut(abs_left, storage);
+                        let right_bits: u64 = bi_spill_bit_length_mut(abs_right, storage);
+                        let max_bits: u64 = match left_bits >= right_bits {
+                            true -> left_bits,
+                            _ -> right_bits
+                        };
+                        let budget: u64 = match max_bits <= 4611686018427387890u64 {
+                            true -> max_bits * 4u64 + 32u64,
+                            _ -> 18446744073709551615u64
+                        };
+                        euclid_step(abs_left, abs_right, storage, pool, budget)
+                    }
+                }
+        }
     }
 
     machine euclid_step(
@@ -1877,13 +2370,17 @@ public machine bi_spill_gcd(
             _ ->
                 match bi_is_inline(current_a) && bi_is_inline(current_b) {
                     true -> |bn|::bi_gcd(current_a, current_b),
-                    _ -> {
-                        let div_res: |bn|::BigDivRem = bi_spill_div_rem(current_a, current_b, storage, pool);
-                        transition div_res.ok {
-                            true -> euclid_step(current_b, div_res.r, storage, pool, remaining_steps - 1u64),
-                            _ -> |bn|::bi_overflow()
+                    _ ->
+                        match spill_is_power_of_two(current_a, storage) || spill_is_power_of_two(current_b, storage) {
+                            true -> bi_spill_shl_bits(|bn|::bi_one(), spill_common_binary_shift(current_a, current_b, storage), storage, pool),
+                            _ -> {
+                                let div_res: |bn|::BigDivRem = bi_spill_div_rem(current_a, current_b, storage, pool);
+                                transition div_res.ok {
+                                    true -> euclid_step(current_b, div_res.r, storage, pool, remaining_steps - 1u64),
+                                    _ -> |bn|::bi_overflow()
+                                }
+                            }
                         }
-                    }
                 }
         }
     }

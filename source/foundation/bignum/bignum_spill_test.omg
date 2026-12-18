@@ -402,3 +402,141 @@ public machine test_rounding_scratch_exhaustion_and_retry(
     require_true(|bs|::br_spill_to_f64_bits(tiny.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 1u64);
     require_true(pool.used_limbs == live && !pool.capacity_exceeded);
 }
+
+machine verify_spill_div_identity(
+    dividend: |bn|::BigInt,
+    divisor: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable |bs|::BigIntSpillPool
+)
+    crashes? Trap
+{
+    let res: |bn|::BigDivRem = |bs|::bi_spill_div_rem(dividend, divisor, storage, pool);
+    require_true(res.ok && |bs|::bi_is_valid(res.q) && |bs|::bi_is_valid(res.r));
+    let prod: |bn|::BigInt = |bs|::bi_spill_mul(res.q, divisor, storage, pool);
+    let reconstructed: |bn|::BigInt = |bs|::bi_spill_add(prod, res.r, storage, pool);
+    require_true(|bs|::bi_spill_eq(reconstructed, dividend, @storage[..]));
+    require_true(|bs|::bi_spill_cmp_mag(res.r, divisor, @storage[..]) == |bn|::CMP_LT);
+    match !|bs|::bi_spill_is_zero(res.r) {
+        true -> {
+            require_true(|bs|::bi_spill_is_neg(res.r) == |bs|::bi_spill_is_neg(dividend));
+        },
+        _ -> {}
+    };
+}
+
+public machine test_spilled_knuth_division_add_back_pow2_and_shifted_gcd(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // 1. Unit divisor (+-1) fast path on spilled >1024-bit dividend.
+    let big_base: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(0x123456789abcdef1u64), 1400u64, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(0xfedcba9876543211u64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let div_neg_one: |bn|::BigDivRem = |bs|::bi_spill_div_rem(big_base, |bn|::bi_from_i64(-1i64), @mutable bufs.storage[..], @mutable pool);
+    require_true(div_neg_one.ok && |bs|::bi_spill_eq(div_neg_one.q, |bs|::bi_spill_negate(big_base), @bufs.storage[..]) && |bs|::bi_spill_is_zero(div_neg_one.r));
+
+    // 2. Non-word-aligned power-of-two divisor (2^1037) across all 4 sign combinations.
+    let pow2_1037: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1037u64, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(big_base, pow2_1037, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(|bs|::bi_spill_negate(big_base), pow2_1037, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(big_base, |bs|::bi_spill_negate(pow2_1037), @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(|bs|::bi_spill_negate(big_base), |bs|::bi_spill_negate(pow2_1037), @mutable bufs.storage[..], @mutable pool);
+
+    // 3. Single-32-bit-word divisor fast path (v_len == 1) on spilled 23-limb dividend.
+    let d_u32: |bn|::BigInt = |bn|::bi_from_u64(0xfffffffbu64);
+    verify_spill_div_identity(big_base, d_u32, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(|bs|::bi_spill_negate(big_base), |bn|::bi_negate(d_u32), @mutable bufs.storage[..], @mutable pool);
+
+    // 4. Spilled 18-limb base-2^32 Knuth D6 add-back trigger (v_len == 35 odd, u_len == 36 even):
+    //    v = 0x80000000 * 2^(34*32) + 0xffffffff, u = 0x7fffffff * 2^(35*32)
+    //    -> q = 0xfffffffd (add-back decrements q_hat from 0xfffffffe).
+    let ab_v_words: [u64; 18] = [
+        0x00000000ffffffffu64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0x0000000080000000u64
+    ];
+    let ab_u_words: [u64; 18] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0x7fffffff00000000u64
+    ];
+    let ab_v: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(false, @ab_v_words[..], @mutable bufs.storage[..], @mutable pool);
+    let ab_u: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(false, @ab_u_words[..], @mutable bufs.storage[..], @mutable pool);
+    let ab_res: |bn|::BigDivRem = |bs|::bi_spill_div_rem(ab_u, ab_v, @mutable bufs.storage[..], @mutable pool);
+    require_true(ab_res.ok && |bs|::bi_is_inline(ab_res.q) && |bn|::bi_eq(ab_res.q, |bn|::bi_from_u64(0xfffffffdu64)));
+    verify_spill_div_identity(ab_u, ab_v, @mutable bufs.storage[..], @mutable pool);
+
+    // 5. Large >2400-bit spilled dividend divided by 17-limb (odd/even u32 word lengths, non-zero shift).
+    let d17_odd: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(0x00000005u64), 1024u64, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(0xdeadbeefcafebabeu64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let d17_even: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(0x0005000100000003u64), 1024u64, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(0x0123456789abcdefu64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let big_u: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_mul(big_base, d17_odd, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(0x13579bdf2468ace0u64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    verify_spill_div_identity(big_u, d17_odd, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(|bs|::bi_spill_negate(big_u), d17_odd, @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(big_u, |bs|::bi_spill_negate(d17_odd), @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(|bs|::bi_spill_negate(big_u), |bs|::bi_spill_negate(d17_odd), @mutable bufs.storage[..], @mutable pool);
+    verify_spill_div_identity(big_u, d17_even, @mutable bufs.storage[..], @mutable pool);
+
+    // 6. Shifted multi-limb spilled GCD collapses directly via shared trailing-zero stripping.
+    let g_a: |bn|::BigInt = |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(360u64), 1500u64, @mutable bufs.storage[..], @mutable pool);
+    let g_b: |bn|::BigInt = |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(480u64), 1505u64, @mutable bufs.storage[..], @mutable pool);
+    let g_exp: |bn|::BigInt = |bs|::bi_spill_shl_bits(|bn|::bi_from_u64(120u64), 1500u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(|bs|::bi_spill_gcd(g_a, g_b, @mutable bufs.storage[..], @mutable pool), g_exp, @bufs.storage[..]));
+    // Non-dyadic spilled GCD with nontrivial common odd factor (17 * d17_odd vs 23 * d17_odd).
+    let odd_a: |bn|::BigInt = |bs|::bi_spill_mul(d17_odd, |bn|::bi_from_u64(17u64), @mutable bufs.storage[..], @mutable pool);
+    let odd_b: |bn|::BigInt = |bs|::bi_spill_mul(d17_odd, |bn|::bi_from_u64(23u64), @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(|bs|::bi_spill_gcd(odd_a, odd_b, @mutable bufs.storage[..], @mutable pool), d17_odd, @bufs.storage[..]));
+}
