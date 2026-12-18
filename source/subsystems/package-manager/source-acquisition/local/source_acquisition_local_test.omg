@@ -289,23 +289,23 @@ public machine test_unbounded_slice_canonical_path_and_digest_codec()
 {
     // 80-byte canonical external path (> legacy 64-byte Path64 cap)
     let long_ok: [u8; 80] = "/var/cache/omega/packages/subsystems/source-acquisition/local/workspace/main.omg";
-    let ok_res: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice(@long_ok[..]);
+    let ok_res: |loc|::CanonicalPathResult = |le|::local_validate_external_canonical_path_slice(@long_ok[..]);
     assert_true(ok_res.err == |loc|::LOCAL_OK && ok_res.component_passes == 1u64);
 
     // 83-byte path containing '..' past byte 64 is rejected cleanly
     let long_bad: [u8; 83] = "/var/cache/omega/packages/subsystems/source-acquisition/local/workspace/../main.omg";
-    let bad_res: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice(@long_bad[..]);
+    let bad_res: |loc|::CanonicalPathResult = |le|::local_validate_external_canonical_path_slice(@long_bad[..]);
     assert_true(bad_res.err == |loc|::ERR_INVALID_CANONICAL_PATH && bad_res.component_passes == 1u64);
 
     // Slice hex parse & encode roundtrip
     let hex_in: [u8; 64] = "0123456789ABCDEFabcdef01234567890123456789abcdefABCDEF0123456789";
-    let parsed: |loc|::Digest32Result = |loc|::parse_domain_digest_hex_slice(@hex_in[..]);
+    let parsed: |loc|::Digest32Result = |le|::local_parse_domain_digest_hex_slice(@hex_in[..]);
     assert_true(parsed.err == |loc|::LOCAL_OK);
     assert_true(parsed.bytes[0u64] == 1u8 && parsed.bytes[5u64] == 171u8);
 
     mutable hex_out: [u8; 64];
-    assert_true(|loc|::encode_domain_digest_hex_into(@parsed.bytes[..], @mutable hex_out[..]));
+    assert_true(|le|::local_encode_domain_digest_hex_into(@parsed.bytes[..], @mutable hex_out[..]));
     assert_true(hex_out[0u64] == 48u8 && hex_out[1u64] == 49u8 && hex_out[10u64] == 97u8 && hex_out[11u64] == 98u8);
-    assert_true(!|loc|::encode_domain_digest_hex_into(@parsed.bytes[..], @mutable hex_out[0u64..63u64]));
-    assert_true(|loc|::parse_domain_digest_hex_slice(@hex_in[0u64..63u64]).err == |loc|::ERR_INVALID_DIGEST);
+    assert_true(!|le|::local_encode_domain_digest_hex_into(@parsed.bytes[..], @mutable hex_out[0u64..63u64]));
+    assert_true(|le|::local_parse_domain_digest_hex_slice(@hex_in[0u64..63u64]).err == |loc|::ERR_INVALID_DIGEST);
 }
