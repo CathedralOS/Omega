@@ -10,12 +10,19 @@ When multiple cleanups run on one edge, each call records the claims transferred
 
 With `AutoVectorize` enabled, the [loop matcher](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
 first proves the input and output ranges disjoint and checks the loop body.
-For an independent halfword or word map with a shared byte counter, the
+For an independent byte, halfword or word map with a shared byte counter, the
 [loop selector](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs)
 compares one, two and four vectors per iteration. Pair forms require both
 target rows. The cost model counts two transfers per pair and charges for
 live registers above the target budget. Repeated smaller groups compete
 with each wider group over the same amount of work.
+
+Byte loops already count in bytes. They use `end - 15` as the first
+invalid vector start and pass the counter directly to scalar cleanup.
+Halfword loops use `(end - 7) * 2` and recover the element index on exit.
+The [M4 measurements](../../../../../../../../../../wiki/benchmarks/simd_narrow_integer_m4.md)
+show the selected groups and the build options for recursive array loops,
+including `InvariantBlockParameterElimination` to keep the bases in registers.
 
 For four-lane words, the first invalid one-vector start is
 `(end - 3) * 4` bytes. A four-vector group needs another 48 bytes.

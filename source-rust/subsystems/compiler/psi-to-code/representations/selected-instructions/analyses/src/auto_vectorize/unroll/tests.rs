@@ -171,9 +171,20 @@ fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
 
 #[test]
 fn fixed_group_tests_the_first_invalid_start_in_bytes() {
-    for (end, step, cutoff) in [(11u64, 32, 16), (19, 64, 16), (256, 64, 964)] {
+    for (fixture, end, step, cutoff) in [
+        (TestLoopKind::U8Add, 32u64, 32, 1),
+        (TestLoopKind::U8Add, 63, 32, 32),
+        (TestLoopKind::U8Add, 64, 64, 1),
+        (TestLoopKind::U8Add, 256, 64, 193),
+        (TestLoopKind::I16Add, 16, 32, 2),
+        (TestLoopKind::I16Add, 32, 64, 2),
+        (TestLoopKind::I16Add, 256, 64, 450),
+        (TestLoopKind::I32Mul, 11, 32, 16),
+        (TestLoopKind::I32Mul, 19, 64, 16),
+        (TestLoopKind::I32Mul, 256, 64, 964),
+    ] {
         let (mut function, structural, constraints, catalog) =
-            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
+            build_loop_fixture(NativeTarget::macos_arm64(), fixture);
         let compare = &mut function.blocks[0].instructions[0];
         *compare = build_inst(
             compare.id,
