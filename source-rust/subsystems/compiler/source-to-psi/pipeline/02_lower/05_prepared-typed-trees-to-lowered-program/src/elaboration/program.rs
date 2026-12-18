@@ -43,6 +43,7 @@ pub(crate) fn lower_side_table_program(
     nominal: &[qualifications::NominalApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
+    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -80,6 +81,7 @@ pub(crate) fn lower_side_table_program(
         domains,
         issued_domains,
         build_selections,
+        toolchain_records,
         worker_budget::current_workers() > 1,
     )
 }
@@ -133,6 +135,7 @@ pub(super) fn lower_program_with_parallel(
     domains: &[qualifications::ScalarApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
+    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
     parallel: bool,
 ) -> Checked<Elaboration> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -297,6 +300,46 @@ pub(super) fn lower_program_with_parallel(
         &plain_primitives,
     )?;
     qualifications.declare_applications(diagnostic, domains)?;
+    for entry in toolchain_records {
+        if let Some(declaration) = module
+            .types
+            .structural_types
+            .iter_mut()
+            .find(|ty| ty.id == entry.record_id)
+        {
+            declaration.declaration_identity = qualifications
+                .identities
+                .intern(&format!("toolchain::{}", entry.data_name));
+            match &mut declaration.shape {
+                terminal_psi::StructuralTypeShape::Record { fields, .. } => {
+                    for (field, field_name) in fields.iter_mut().zip(&entry.field_names) {
+                        field.declaration_identity = qualifications
+                            .identities
+                            .intern(&format!("toolchain::{}::{field_name}", entry.data_name));
+                    }
+                }
+                terminal_psi::StructuralTypeShape::Sum { cases, .. } => {
+                    for (case_index, (case, case_name)) in
+                        cases.iter_mut().zip(&entry.case_names).enumerate()
+                    {
+                        case.declaration_identity = qualifications
+                            .identities
+                            .intern(&format!("toolchain::{}::{case_name}", entry.data_name));
+                        if let Some(case_fields) = entry.case_field_names.get(case_index) {
+                            for (field, field_name) in case.fields.iter_mut().zip(case_fields) {
+                                field.declaration_identity =
+                                    qualifications.identities.intern(&format!(
+                                        "toolchain::{}::{case_name}::{field_name}",
+                                        entry.data_name
+                                    ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     qualifications.declare_issued_domains(
         diagnostic,
         issued_domains,

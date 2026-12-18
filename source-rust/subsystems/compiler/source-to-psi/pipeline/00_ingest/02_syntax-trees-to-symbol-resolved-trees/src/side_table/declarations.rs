@@ -646,16 +646,25 @@ pub(crate) fn index_all_declarations(
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
         if let Item::Machine(machine) = item
-            && machine.bodyless
-            && machine.is_public
-            && !machine.boundary
+            && (machine.bodyless || machine.boundary)
             && let Some(files) = sources
             && files.source_is_selected(source_id)
             && let Some(file) = files.bundled_core_file(source_id)
-            && let Some(operation) = core_observation(file, machine.name.as_str(ast))
             && let Some(symbol) = sink.item_symbol(item_handle)
         {
-            sink.side_table.core_observations.push((symbol, operation));
+            let machine_name = machine.name.as_str(ast);
+            if machine.bodyless
+                && machine.is_public
+                && !machine.boundary
+                && let Some(operation) = core_observation(file, machine_name)
+            {
+                sink.side_table.core_observations.push((symbol, operation));
+            }
+            if let Some(intrinsic) = sealed_boundary_intrinsic(file, machine_name) {
+                sink.side_table
+                    .sealed_boundary_intrinsics
+                    .push((symbol, intrinsic));
+            }
         }
     }
 
@@ -678,6 +687,18 @@ pub(crate) fn index_all_declarations(
     for (module_scope, item_handle) in deferred_attached_machines {
         if let Item::Machine(machine) = ast.root_item(item_handle) {
             index_attached_machine_item(ast, sink, symbols, module_scope, item_handle, machine);
+            let source_id = machine.name.source_span().source_id;
+            if (machine.bodyless || machine.boundary)
+                && let Some(files) = sources
+                && files.source_is_selected(source_id)
+                && let Some(file) = files.bundled_core_file(source_id)
+                && let Some(symbol) = sink.item_symbol(item_handle)
+                && let Some(intrinsic) = sealed_boundary_intrinsic(file, machine.name.as_str(ast))
+            {
+                sink.side_table
+                    .sealed_boundary_intrinsics
+                    .push((symbol, intrinsic));
+            }
         }
     }
 
@@ -777,6 +798,74 @@ fn core_observation(
             ScalarBitPrimitive::LeadingZerosU64 => CoreObservation::LeadingZeros(64),
             ScalarBitPrimitive::SwapBytesU32 => CoreObservation::SwapBytes(32),
             ScalarBitPrimitive::SwapBytesU64 => CoreObservation::SwapBytes(64),
+        },
+        _ => return None,
+    })
+}
+
+fn sealed_boundary_intrinsic(
+    file: BundledFile,
+    name: &str,
+) -> Option<symbol_resolved_trees::side_table::SealedBoundaryIntrinsic> {
+    use language_core::sealed_intrinsics::{
+        ByteRunOperation, CompilerPrimitive, PlacementContent, PlacementOperation,
+        RunPartitionOperation, RunSliceOperation, SealedIntrinsic, SealedIntrinsicCatalog,
+    };
+    use language_core::static_interrupts::StaticInterruptOperation;
+    use symbol_resolved_trees::side_table::SealedBoundaryIntrinsic;
+
+    let classified = SealedIntrinsicCatalog::classify_bundled(file, name)?;
+    Some(match classified {
+        SealedIntrinsic::EmptyRunRelease => SealedBoundaryIntrinsic::EmptyRunRelease,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Split,
+        )) => SealedBoundaryIntrinsic::RunPartitionSplit,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunPartition(
+            RunPartitionOperation::Merge,
+        )) => SealedBoundaryIntrinsic::RunPartitionMerge,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(
+            RunSliceOperation::Shared,
+        )) => SealedBoundaryIntrinsic::RunSliceShared,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::RunSlice(
+            RunSliceOperation::Mutable,
+        )) => SealedBoundaryIntrinsic::RunSliceMutable,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::InitializeZeroedBytes,
+        )) => SealedBoundaryIntrinsic::ByteRunInitializeZeroedBytes,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::RetireByteRun,
+        )) => SealedBoundaryIntrinsic::ByteRunRetireByteRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
+            ByteRunOperation::RetirePlainRun,
+        )) => SealedBoundaryIntrinsic::ByteRunRetirePlainRun,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ZeroedRun) => {
+            SealedBoundaryIntrinsic::ZeroedRun
+        }
+        SealedIntrinsic::LayoutTargetFacts => SealedBoundaryIntrinsic::LayoutTargetFacts,
+        SealedIntrinsic::FloatOperationRequirement => SealedBoundaryIntrinsic::NumericPrimitive,
+        SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Install) => {
+            SealedBoundaryIntrinsic::StaticInterruptInstall
+        }
+        SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::Context) => {
+            SealedBoundaryIntrinsic::StaticInterruptContext
+        }
+        SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::BeginCompletion) => {
+            SealedBoundaryIntrinsic::StaticInterruptBeginCompletion
+        }
+        SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::FinishCompletion) => {
+            SealedBoundaryIntrinsic::StaticInterruptFinishCompletion
+        }
+        SealedIntrinsic::StaticInterrupt(StaticInterruptOperation::ArrivalFrame) => {
+            SealedBoundaryIntrinsic::StaticInterruptArrivalFrame
+        }
+        SealedIntrinsic::PlacementLifecycle {
+            operation,
+            content: PlacementContent::Resident | PlacementContent::Run,
+        } => match operation {
+            PlacementOperation::Initialize => SealedBoundaryIntrinsic::AccessInitialize,
+            PlacementOperation::MoveOut => SealedBoundaryIntrinsic::AccessMoveOut,
+            PlacementOperation::Relocate => SealedBoundaryIntrinsic::AccessRelocate,
+            PlacementOperation::View => SealedBoundaryIntrinsic::AccessView,
         },
         _ => return None,
     })

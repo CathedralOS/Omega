@@ -583,6 +583,18 @@ impl Qualifications {
                 let name = self.identities.intern(&issuer.name);
                 let declaration = NominalDeclarationIdentity::new(name);
                 match issuer.kind {
+                    RouteKind::Boundary => {
+                        let semantic = self
+                            .identities
+                            .intern(&format!("side_table::boundary::{}", issuer.name));
+                        ordered.push((
+                            StructuralEstablishmentRoute::ExactMachine {
+                                declaration: NominalDeclarationIdentity::new(semantic),
+                                machine_identity: name,
+                            },
+                            Vec::new(),
+                        ));
+                    }
                     RouteKind::Exact => {
                         if issuer.bodies.is_empty() {
                             let path = format!("side_table::unselected::{}", issuer.name);
@@ -690,7 +702,7 @@ impl Qualifications {
                                 requirement_identity: name,
                             },
                         ),
-                        RouteKind::Exact => return Err(unsupported()),
+                        RouteKind::Exact | RouteKind::Boundary => return Err(unsupported()),
                     };
                     bound.push((description, route));
                 }
@@ -757,10 +769,24 @@ impl Qualifications {
                                 field.declaration_identity = field.identity;
                             }
                         }
+                        let owner_identity = self
+                            .identities
+                            .text(carrier_type.declaration_identity)
+                            .unwrap_or(record.identity.as_str())
+                            .to_owned();
+                        let carrier_field_identities: Vec<String> = fields
+                            .iter()
+                            .map(|field| {
+                                self.identities
+                                    .text(field.declaration_identity)
+                                    .unwrap_or("")
+                                    .to_owned()
+                            })
+                            .collect();
                         let mut nodes = vec![SchemaNode::Invalid];
                         let root = SchemaNodeHandle::from_index(1);
                         nodes.push(SchemaNode::Declaration(DeclarationDescription {
-                            owner_identity: record.identity.clone(),
+                            owner_identity,
                             identity_is_hermetic: true,
                             name: record.identity.clone(),
                             shape: SchemaShape::Record,
@@ -781,11 +807,16 @@ impl Qualifications {
                         let mut member_handles = Vec::new();
                         let mut field_coords = Vec::new();
                         let mut position = 0u32;
-                        for field in record.fields() {
+                        for (field_index, field) in record.fields().iter().enumerate() {
+                            let member_identity = carrier_field_identities
+                                .get(field_index)
+                                .filter(|id| !id.is_empty())
+                                .cloned()
+                                .unwrap_or_else(|| field.identity.clone());
                             let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
                             nodes.push(SchemaNode::Field(FieldDescription {
                                 name: field.identity.clone(),
-                                member_identity: field.identity.clone(),
+                                member_identity,
                                 declaration_position: position,
                                 stable_number: None,
                                 qualified_type: String::new(),
