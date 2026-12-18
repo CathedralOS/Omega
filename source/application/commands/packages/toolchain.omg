@@ -2,10 +2,12 @@
 // Mirror build/inputs/source/toolchain_library.rs. An override or installed
 // bundle takes precedence even when its contents are incomplete.
 use commands/packages/packages.omg as capture;
+use {backend_target}/target_profile.omg as targets;
 use {build_inputs_declarations_and_library}/toolchain_library.omg as policy;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/arguments.omg as argv;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as wire;
@@ -130,17 +132,55 @@ machine explicit_root(
     }
 }
 
+machine is_separator(
+    byte: u8,
+    windows: bool
+) -> bool {
+    byte == 47 || (windows && byte == 92)
+}
+
+machine is_ascii_alpha(
+    byte: u8
+) -> bool {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+}
+
+machine is_absolute_path(
+    path: @[u8],
+    windows: bool
+) -> bool {
+    transition windows {
+        false -> path.length > 0 && path[0] == 47,
+        true ->
+            (path.length >= 3 && is_ascii_alpha(path[0]) && path[1] == 58 && (path[2] == 92 || path[2] == 47)) || (path.length >= 2 && path[0] == 92
+                && path[1] == 92)
+    }
+}
+
+machine extended_drive_prefix_length(
+    path: @[u8]
+) -> u64
+    ensures result <= path.length
+{
+    transition path.length >= 7 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92 && is_ascii_alpha(path[4]) && path[5] == 58
+            && path[6] == 92 {
+        true -> 4,
+        false -> 0
+    }
+}
+
 machine parent(
     path: @[u8],
-    end: u64
+    end: u64,
+    windows: bool
 ) -> u64
     requires end <= path.length
     terminates by end
 {
     transition {
         end == 0 -> 0,
-        path[end - 1] == 47 -> end - 1,
-        _ -> parent(path, end - 1)
+        is_separator(path[end - 1], windows) -> end - 1,
+        _ -> parent(path, end - 1, windows)
     }
 }
 
@@ -202,21 +242,82 @@ machine inspect(
 
 machine development(
     directory: @[u8],
+    windows: bool,
     path: @mutable [u8]
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
-    let core: Probe = blocks? inspect(directory, "/source/library/core");
+    let core_suffix: @[u8] = match windows {
+        true -> "\\source\\library\\core",
+        false -> "/source/library/core"
+    };
+    let library_suffix: @[u8] = match windows {
+        true -> "\\source\\library",
+        false -> "/source/library"
+    };
+    let core: Probe = blocks? inspect(directory, core_suffix);
     transition {
-        core in Probe::Directory -> Location::Root { length: join(directory, "/source/library", path) },
+        core in Probe::Directory -> Location::Root { length: join(directory, library_suffix, path) },
         directory.length == 0 -> Location::Missing,
         _ -> {
-            let next: u64 = parent(directory, directory.length);
+            let next: u64 = parent(directory, directory.length, windows);
             transition next < directory.length {
-                true -> blocks? development(@directory[..next], path),
+                true -> blocks? development(@directory[..next], windows, path),
                 false -> Location::Invalid
+            }
+        }
+    }
+}
+
+machine installed_from_executable(
+    executable: @[u8],
+    allow_development: bool,
+    windows: bool,
+    path: @mutable [u8]
+) -> Location
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition !is_absolute_path(executable, windows) {
+        true -> Location::Invalid,
+        false -> {
+            let bin: u64 = parent(executable, executable.length, windows);
+            transition bin > 0 && bin < executable.length {
+                false -> Location::Invalid,
+                true -> {
+                    let root: u64 = parent(@executable[..bin], bin, windows);
+                    transition root < bin {
+                        false -> Location::Invalid,
+                        true -> {
+                            let base: @[u8] = @executable[..root];
+                            let library_suffix: @[u8] = match windows {
+                                true -> "\\lib\\omega\\library",
+                                false -> "/lib/omega/library"
+                            };
+                            let manifest_suffix: @[u8] = match windows {
+                                true -> "\\manifest.json",
+                                false -> "/manifest.json"
+                            };
+                            let bundle: Probe = blocks? inspect(base, library_suffix);
+                            let manifest: Probe = blocks? inspect(base, manifest_suffix);
+                            let candidates: |policy|::RootCandidates = |policy|::RootCandidates {
+                                has_installation: true,
+                                installed_exists: !(bundle in Probe::Missing),
+                                manifest_exists: !(manifest in Probe::Missing),
+                                has_development: allow_development,
+                                ..
+                            };
+                            transition |policy|::select_root(candidates) {
+                                |policy|::RootSelection::Installed -> Location::Root { length: join(base, library_suffix, path) },
+                                |policy|::RootSelection::Development -> blocks? development(@executable[..bin], windows, path),
+                                _ -> Location::Invalid
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -235,37 +336,9 @@ machine installed(
     mutable executable: [u8; 4096];
     transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
         |fs|::IoResult::Ok { count } -> {
-            transition {
-                count == 0 || count >= executable.length || executable[0] != 47 -> Location::Invalid,
-                _ -> {
-                    let bin: u64 = parent(@executable[..count], count);
-                    transition bin > 0 && bin < count {
-                        false -> Location::Invalid,
-                        true -> {
-                            let root: u64 = parent(@executable[..bin], bin);
-                            transition root < bin {
-                                false -> Location::Invalid,
-                                true -> {
-                                    let base: @[u8] = @executable[..root];
-                                    let bundle: Probe = blocks? inspect(base, "/lib/omega/library");
-                                    let manifest: Probe = blocks? inspect(base, "/manifest.json");
-                                    let candidates: |policy|::RootCandidates = |policy|::RootCandidates {
-                                        has_installation: true,
-                                        installed_exists: !(bundle in Probe::Missing),
-                                        manifest_exists: !(manifest in Probe::Missing),
-                                        has_development: allow_development,
-                                        ..
-                                    };
-                                    transition |policy|::select_root(candidates) {
-                                        |policy|::RootSelection::Installed -> Location::Root { length: join(base, "/lib/omega/library", path) },
-                                        |policy|::RootSelection::Development -> blocks? development(@executable[..bin], path),
-                                        _ -> Location::Invalid
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            transition count == 0 || count >= executable.length {
+                true -> Location::Invalid,
+                false -> blocks? installed_from_executable(@executable[..count], allow_development, false, path)
             }
         },
         _ -> Location::Invalid
@@ -288,6 +361,42 @@ machine has_core(
                 row.directory && row.start < row.end && row.end <= payload.length && |views|::view_bytes_equal(payload, |views|::FieldSpan { offset: row.start, length: row.end - row.start }, "core") ->
                     true,
                 _ -> has_core(payload, entries, index + 1)
+            }
+        }
+    }
+}
+
+machine verify_captured(
+    root: @[u8],
+    windows: bool,
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition !is_absolute_path(root, windows) {
+        true -> Snapshot::RelativeRoot,
+        false -> {
+            let prefix: u64 = match windows {
+                true -> extended_drive_prefix_length(root),
+                false -> 0
+            };
+            let normalized: @[u8] = @root[prefix..root.length];
+            let result: |capture|::FrozenLibrary = blocks? |capture|::capture_library(normalized, payload, scratch);
+            transition result {
+                |capture|::FrozenLibrary::Captured { count, used, identity } -> {
+                    transition {
+                        used > payload.length || count > scratch.records.length -> Snapshot::Unavailable,
+                        !has_core(@payload[..used], @scratch.records[..count], 0) -> Snapshot::MissingCore,
+                        expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
+                            Snapshot::InvalidDigest,
+                        _ -> Snapshot::Verified { count: count, used: used, identity: identity }
+                    }
+                },
+                _ -> Snapshot::Unavailable
             }
         }
     }
@@ -317,28 +426,75 @@ public machine capture_linux(
             };
             transition selected {
                 Location::Root { length } -> {
-                    transition {
-                        length == 0 || path[0] != 47 -> Snapshot::RelativeRoot,
-                        length >= path.length -> Snapshot::Unavailable,
-                        _ -> {
-                            let result: |capture|::FrozenLibrary = blocks? |capture|::capture_library(@path[..length], payload, scratch);
-                            transition result {
-                                |capture|::FrozenLibrary::Captured { count, used, identity } -> {
-                                    transition {
-                                        used > payload.length || count > scratch.records.length -> Snapshot::Unavailable,
-                                        !has_core(@payload[..used], @scratch.records[..count], 0) -> Snapshot::MissingCore,
-                                        expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
-                                            Snapshot::InvalidDigest,
-                                        _ -> Snapshot::Verified { count: count, used: used, identity: identity }
-                                    }
-                                },
-                                _ -> Snapshot::Unavailable
-                            }
-                        }
+                    transition length >= path.length {
+                        true -> Snapshot::Unavailable,
+                        false -> blocks? verify_captured(@path[..length], false, expected, payload, scratch)
                     }
                 },
                 _ -> Snapshot::Unavailable
             }
         }
+    }
+}
+
+public machine capture_windows(
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    mutable path: [u8; 4096];
+    transition {
+        expected.length != 0 && expected.length != 32 -> Snapshot::InvalidDigest,
+        _ -> {
+            let configured: Location = match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_LIBRARY_ROOT", @mutable path[..]) {
+                |argv|::EnvironmentRead::Ok { length } -> Location::Root { length: length },
+                |argv|::EnvironmentRead::Missing -> Location::Missing,
+                _ -> Location::Invalid
+            };
+            let selected: Location = match configured {
+                Location::Missing -> {
+                    mutable executable: [u8; 4096];
+                    match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable executable[..]) {
+                        |argv|::EnvironmentRead::Ok { length } ->
+                            match length > 0 && length < executable.length {
+                                true -> blocks? installed_from_executable(@executable[..length], expected.length == 0, true, @mutable path[..]),
+                                false -> Location::Invalid
+                            },
+                        _ -> Location::Invalid
+                    }
+                },
+                _ -> configured
+            };
+            transition selected {
+                Location::Root { length } -> {
+                    transition length >= path.length {
+                        true -> Snapshot::Unavailable,
+                        false -> blocks? verify_captured(@path[..length], true, expected, payload, scratch)
+                    }
+                },
+                _ -> Snapshot::Unavailable
+            }
+        }
+    }
+}
+
+public machine capture_host(
+    profile: u8,
+    expected: @[u8],
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch
+) -> Snapshot
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch),
+        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> blocks? capture_windows(expected, payload, scratch),
+        _ -> Snapshot::Unavailable
     }
 }

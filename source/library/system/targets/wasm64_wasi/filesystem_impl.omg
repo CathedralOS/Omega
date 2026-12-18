@@ -423,6 +423,7 @@ machine wasi64_decode_filestat(
         permissions: |filesystem|::Permissions::Default,
         nlink: words[3],
         posix: |filesystem|::PosixMetadataResult::Ok { details: posix },
+        windows_identity: |filesystem|::WindowsIdentityResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
         modified_secs: (words[6] / 1000000000u64) as i64,
         accessed_secs: (words[5] / 1000000000u64) as i64,
         creation_time: |filesystem|::TimestampResult::Ok { seconds: (words[7] / 1000000000u64) as i64 },

@@ -467,6 +467,7 @@ machine wasi_p2_decode_stat(
         permissions: |filesystem|::Permissions::Default,
         nlink: words[2u64],
         posix: |filesystem|::PosixMetadataResult::Ok { details: posix },
+        windows_identity: |filesystem|::WindowsIdentityResult::Error { kind: |filesystem|::ErrorKind::Unsupported },
         modified_secs: mod_s,
         accessed_secs: acc_s,
         creation_time: |filesystem|::TimestampResult::Ok { seconds: chg_s },

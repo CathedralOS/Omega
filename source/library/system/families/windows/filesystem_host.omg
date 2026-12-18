@@ -54,6 +54,10 @@ public data WindowsFileMetadata [copy] {
     access_ticks: u64;
     write_ticks: u64;
     change_ticks: u64;
+    has_file_id: bool;
+    volume_serial_number: u64;
+    file_id_low: u64;
+    file_id_high: u64;
 }
 public data WindowsMetadataResult {
     case Error(code: u32);
@@ -88,131 +92,229 @@ public boundary trait WindowsFilesystemHost {
     // Recursively remove a directory tree using open directory handles. Never
     // follows reparse points and rejects a reparse root. On failure, stops
     // immediately, closes every open handle once, and returns the first error.
-    machine remove_tree(path: @[u8] in |paths|::Path) -> i32
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? terminates?
-;
+    machine remove_tree(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration
+        blocks?
+        terminates?;
     // Read the stored symlink target (not the display `PrintName`) as UTF-8
     // without a trailing NUL. Writes at most `count` bytes and returns the
     // count written; a full buffer may be truncated. Rejects `count == 0` or
     // `count > output.length` before opening the path.
-    machine read_link(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> i64
-    reaches |authority|::FilesystemMetadataQuery blocks?
-;
+    machine read_link(
+        path: @[u8] in |paths|::Path,
+        output: @mutable [u8],
+        count: u64
+    ) -> i64
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
     // Synchronous whole-file lock (including future file growth) on `handle`.
     // Non-blocking lock contention returns `-33` (`-ERROR_LOCK_VIOLATION`);
     // repeated locks and unmatched unlocks follow native Win32 behavior. Does
     // not move the cursor, change access rights, or reopen the handle.
-    machine lock_file(handle: u64, exclusive: bool, nonblocking: bool) -> i32 reaches none blocks?
-;
-    machine unlock_file(handle: u64) -> i32 reaches none blocks?
-;
+    machine lock_file(
+        handle: u64,
+        exclusive: bool,
+        nonblocking: bool
+    ) -> i32
+        reaches none
+        blocks?;
+    machine unlock_file(
+        handle: u64
+    ) -> i32
+        reaches none
+        blocks?;
     // Pin this same open disk object and require synchronous I/O. Reject an
     // overlapped handle before borrowing the output for a directory query.
-    machine directory_page(handle: u64, output: @mutable WindowsDirectoryPage) -> WindowsDirectoryPageResult
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
-;
-    machine directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> WindowsDirectoryEntryResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? terminates?
-;
-    machine canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32
-    reaches |authority|::FilesystemMetadataQuery blocks?
-;
+    machine directory_page(
+        handle: u64,
+        output: @mutable WindowsDirectoryPage
+    ) -> WindowsDirectoryPageResult
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        blocks?;
+    machine directory_nth(
+        path: @[u8] in |paths|::Path,
+        ordinal: u64
+    ) -> WindowsDirectoryEntryResult
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        blocks?
+        terminates?;
+    machine canonicalize(
+        path: @[u8] in |paths|::Path,
+        output: @mutable [u8]
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
     // Count non-dot entries in `path` without decoding UTF-8 names or querying
     // per-entry metadata, using a temporary synchronous directory handle.
-    machine directory_count(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
-;
+    machine directory_count(
+        path: @[u8] in |paths|::Path
+    ) -> WindowsDirectoryCountResult
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+        blocks?
+        terminates?;
     // Return 1 as soon as a non-dot entry is found, or 0 if the directory is empty.
-    machine directory_has_entry(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
-;
+    machine directory_has_entry(
+        path: @[u8] in |paths|::Path
+    ) -> WindowsDirectoryCountResult
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+        blocks?
+        terminates?;
     // Read at `offset` via a reopened synchronous handle without widening the
     // original handle's granted rights or moving its cursor.
-    machine read_at(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64
-    reaches |authority|::FilesystemContentRead blocks?
-;
-    machine write_at(handle: u64, bytes: @[u8], offset: i64) -> i64
-    reaches |authority|::FilesystemContentWrite blocks?
-;
-    machine set_file_length(handle: u64, length: i64) -> i32
-    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation blocks?
-;
-    machine set_handle_readonly(handle: u64, readonly: bool) -> i32
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation blocks?
-;
-    machine set_path_readonly(path: @[u8] in |paths|::Path, readonly: bool) -> i32
-    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation blocks?
-;
-    machine metadata(handle: u64) -> WindowsMetadataResult
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-;
+    machine read_at(
+        handle: u64,
+        buffer: @mutable [u8],
+        count: u64,
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+        blocks?;
+    machine write_at(
+        handle: u64,
+        bytes: @[u8],
+        offset: i64
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
+    machine set_file_length(
+        handle: u64,
+        length: i64
+    ) -> i32
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+        blocks?;
+    machine set_handle_readonly(
+        handle: u64,
+        readonly: bool
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+        blocks?;
+    machine set_path_readonly(
+        path: @[u8] in |paths|::Path,
+        readonly: bool
+    ) -> i32
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+        blocks?;
+    machine metadata(
+        handle: u64
+    ) -> WindowsMetadataResult
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
     // `OPEN_EXISTING` with `FILE_READ_ATTRIBUTES` only; unlike `create_file`,
     // this needs no content or namespace mutation reach.
-    machine read_metadata(path: @[u8] in |paths|::Path, no_follow: bool) -> WindowsMetadataResult
-    reaches |authority|::FilesystemMetadataQuery
-    blocks?
-;
+    machine read_metadata(
+        path: @[u8] in |paths|::Path,
+        no_follow: bool
+    ) -> WindowsMetadataResult
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
     machine create_file(
         path: @[u8] in |paths|::Path,
         desired_access: u32,
         share_mode: u32,
         creation_disposition: u32,
         flags_and_attributes: u32
-    ) -> u64 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-;
-    machine write_file(handle: u64, bytes: @[u8]) -> i64 reaches |authority|::FilesystemContentWrite
-    blocks?
-;
+    ) -> u64
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
+    machine write_file(
+        handle: u64,
+        bytes: @[u8]
+    ) -> i64
+        reaches |authority|::FilesystemContentWrite
+        blocks?;
     // `count` must fit in `DWORD` and `buffer.length`; invalid counts fail
     // with `-ERROR_INVALID_PARAMETER` before calling the OS.
-    machine read_file(handle: u64, buffer: @mutable [u8], count: u64) -> i64 reaches |authority|::FilesystemContentRead
-    blocks?
-;
-    machine flush_file_buffers(handle: u64) -> i32 reaches none blocks?
-;
-    machine set_file_pointer(handle: u64, distance: i64, method: u32) -> i64 reaches none blocks?
-;
-    machine duplicate_handle(handle: u64) -> u64 reaches none;
-    machine set_file_attributes(path: @[u8] in |paths|::Path, attributes: u32) -> i32 reaches |authority|::FilesystemMetadataMutation
-    blocks?
-;
+    machine read_file(
+        handle: u64,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> i64
+        reaches |authority|::FilesystemContentRead
+        blocks?;
+    machine flush_file_buffers(
+        handle: u64
+    ) -> i32
+        reaches none
+        blocks?;
+    machine set_file_pointer(
+        handle: u64,
+        distance: i64,
+        method: u32
+    ) -> i64
+        reaches none
+        blocks?;
+    machine duplicate_handle(
+        handle: u64
+    ) -> u64
+        reaches none;
+    machine set_file_attributes(
+        path: @[u8] in |paths|::Path,
+        attributes: u32
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+        blocks?;
     // `flags` may include `MOVEFILE_COPY_ALLOWED`, which copies file data and
     // attributes across volumes before deleting, so this requires read, write,
     // metadata, and namespace reach.
-    machine move_file(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, flags: u32) -> i32 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-;
+    machine move_file(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path,
+        flags: u32
+    ) -> i32
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
     // Same-volume rename only (no copy fallback or delayed deletion). Separate
     // from `move_file` so callers need only `FilesystemNamespaceMutation`.
-    machine rename_file(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> i32
-    reaches |authority|::FilesystemNamespaceMutation
-    blocks?
-;
-    machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> i32
-    reaches |authority|::FilesystemNamespaceMutation
-    blocks?
-;
-    machine create_directory(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-;
-    machine remove_directory(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation
-    blocks?
-;
-    machine delete_file(path: @[u8] in |paths|::Path) -> i32 reaches |authority|::FilesystemNamespaceMutation
-    blocks?
-;
+    machine rename_file(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+    machine hard_link(
+        original: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+    machine create_directory(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        blocks?;
+    machine remove_directory(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
+    machine delete_file(
+        path: @[u8] in |paths|::Path
+    ) -> i32
+        reaches |authority|::FilesystemNamespaceMutation
+        blocks?;
     // `FILETIME` values are unsigned 100-ns ticks since 1601. Creation time is
     // unchanged; `0` leaves a timestamp unchanged and `u64::MAX` suppresses
     // automatic timestamp updates on this handle (standard Win32 semantics).
-    machine set_file_time(handle: u64, access_time: u64, write_time: u64) -> i32 reaches |authority|::FilesystemMetadataMutation
-    blocks?
-;
-    machine get_file_time(handle: u64) -> WindowsFileTimeResult reaches |authority|::FilesystemMetadataQuery
-    blocks?
-;
-    machine close_handle(handle: u64) -> i32 reaches none blocks?
-;
-    machine last_error() -> u32 reaches none;
+    machine set_file_time(
+        handle: u64,
+        access_time: u64,
+        write_time: u64
+    ) -> i32
+        reaches |authority|::FilesystemMetadataMutation
+        blocks?;
+    machine get_file_time(
+        handle: u64
+    ) -> WindowsFileTimeResult
+        reaches |authority|::FilesystemMetadataQuery
+        blocks?;
+    machine close_handle(
+        handle: u64
+    ) -> i32
+        reaches none
+        blocks?;
+    machine last_error(
+    ) -> u32
+        reaches none;
 }

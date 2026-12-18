@@ -1,7 +1,7 @@
 use filesystem_host.omg as paths;
 use {omega}/language/core/memory/access.omg;
-use {omega}/language/core/memory/layout.omg as layout;
-use {omega}/language/core/types/reflect.omg as reflect;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Portable filesystem values and one routed service slot. Target adapters own
@@ -9,7 +9,6 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 // Complete target adapters cover both Linux architectures, macos_arm64 and
 // windows_x86_64. Runtime acceptance is recorded per host, not inferred from
 // the availability of a provider or a foreign-target image.
-
 
 public data File [copy] {
     handle: u64;
@@ -73,14 +72,22 @@ public data DirectoryCursor {
 // An open stream keeps its descriptor and enumeration state together.
 public domain DirectoryCursor::Open access DirectoryCursorAccess;
 DirectoryCursorAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(
-            @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] }
-        );
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none
+    {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(Filesystem::open_dir)] });
         |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(Filesystem::read_dir_next)]);
         |access|::allow_writers(@mutable plan, |reflect|::field(DirectoryCursor::handle), []);
-        |access|::allow_readers(@mutable plan, |reflect|::field(DirectoryCursor::handle),
-            [|reflect|::callable(Filesystem::read_dir_next), |reflect|::callable(Filesystem::close_dir)]);
+        |access|::allow_readers(
+            @mutable plan,
+            |reflect|::field(DirectoryCursor::handle),
+            [
+                |reflect|::callable(Filesystem::read_dir_next),
+                |reflect|::callable(Filesystem::close_dir)
+            ]
+        );
         plan
     }
 }
@@ -138,7 +145,9 @@ public data OpenOptions [copy] {
 // Truncation needs write access; append-only access cannot satisfy it and is
 // never upgraded to make the combination fit. Each family's open_with checks
 // this before it reaches the OS, so a refused request leaves the file intact.
-machine open_options_truncate_conflict(options: OpenOptions) -> bool {
+machine open_options_truncate_conflict(
+    options: OpenOptions
+) -> bool {
     options.truncate && (!options.write || options.append) && !options.create_new
 }
 
@@ -152,7 +161,9 @@ public data Permissions [copy] {
     case Posix(mode: u32);
 }
 
-public machine permissions_readonly(permissions: @Permissions) -> bool {
+public machine permissions_readonly(
+    permissions: @Permissions
+) -> bool {
     transition permissions {
         Permissions::Default -> false,
         Permissions::Readonly { value } -> (value),
@@ -160,24 +171,40 @@ public machine permissions_readonly(permissions: @Permissions) -> bool {
     }
 }
 
-public machine permissions_set_readonly(permissions: @mutable Permissions, readonly: bool) {
+public machine permissions_set_readonly(
+    permissions: @mutable Permissions,
+    readonly: bool
+) {
     transition permissions {
         Permissions::Posix { mode } -> posix(permissions, mode, readonly),
         _ -> portable(permissions, readonly)
     }
-    machine posix(permissions: @mutable Permissions, mode: u32, readonly: bool) {
+    machine posix(
+        permissions: @mutable Permissions,
+        mode: u32,
+        readonly: bool
+    ) {
         let updated: u32 = posix_mode_with_readonly(mode, readonly);
         $permissions = Permissions::Posix { mode: updated };
     }
-    machine portable(permissions: @mutable Permissions, readonly: bool) {
+    machine portable(
+        permissions: @mutable Permissions,
+        readonly: bool
+    ) {
         $permissions = Permissions::Readonly { value: readonly };
     }
 }
 
 // Change only write bits, retaining sticky/set-ID and other mode bits. The
 // POSIX adapter uses the same operation for a portable read-only request.
-machine posix_mode_with_readonly(mode: u32, readonly: bool) -> u32 {
-    transition readonly { true -> (mode & 4294967149), false -> (mode | 146) }
+machine posix_mode_with_readonly(
+    mode: u32,
+    readonly: bool
+) -> u32 {
+    transition readonly {
+        true -> (mode & 4294967149),
+        false -> (mode | 146)
+    }
 }
 
 // Not every native metadata record contains a creation timestamp. Keep that
@@ -217,70 +244,141 @@ public data PosixMetadataResult [copy] {
     case Ok(details: PosixMetadata);
 }
 
+// Native Windows volume serial number and 128-bit file identifier (`FILE_ID_INFO`).
+// Kept distinct from `PosixMetadata` so neither platform fabricates the other's
+// identity representation or truncates the 128-bit identifier.
+public data WindowsIdentity [copy] {
+    volume_serial_number: u64;
+    file_id_low: u64;
+    file_id_high: u64;
+}
+public data WindowsIdentityResult [copy] {
+    case Error(kind: ErrorKind);
+    case Ok(details: WindowsIdentity);
+}
+
 public data Metadata [copy] {
     length: i64;
     kind: FileKind;
     permissions: Permissions;
     nlink: u64;
     posix: PosixMetadataResult;
+    windows_identity: WindowsIdentityResult;
     modified_secs: i64;
     accessed_secs: i64;
     creation_time: TimestampResult;
     changed_secs: i64;
 }
 
-public machine metadata_is_file(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::File -> true, _ -> false }
+public machine metadata_is_file(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::File -> true,
+        _ -> false
+    }
 }
-public machine metadata_is_dir(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::Directory -> true, _ -> false }
+public machine metadata_is_dir(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::Directory -> true,
+        _ -> false
+    }
 }
-public machine metadata_is_symlink(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::Symlink -> true, _ -> false }
+public machine metadata_is_symlink(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::Symlink -> true,
+        _ -> false
+    }
 }
 
-public machine metadata_is_char_device(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::CharacterDevice -> true, _ -> false }
+public machine metadata_is_char_device(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::CharacterDevice -> true,
+        _ -> false
+    }
 }
-public machine metadata_is_block_device(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::BlockDevice -> true, _ -> false }
+public machine metadata_is_block_device(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::BlockDevice -> true,
+        _ -> false
+    }
 }
-public machine metadata_is_fifo(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::Fifo -> true, _ -> false }
+public machine metadata_is_fifo(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::Fifo -> true,
+        _ -> false
+    }
 }
-public machine metadata_is_socket(metadata: @Metadata) -> bool {
-    transition metadata.kind { FileKind::Socket -> true, _ -> false }
+public machine metadata_is_socket(
+    metadata: @Metadata
+) -> bool {
+    transition metadata.kind {
+        FileKind::Socket -> true,
+        _ -> false
+    }
 }
 
-public machine metadata_readonly(metadata: @Metadata) -> bool {
+public machine metadata_readonly(
+    metadata: @Metadata
+) -> bool {
     permissions_readonly(@metadata.permissions)
 }
 
-public machine metadata_permissions(metadata: @Metadata) -> Permissions {
+public machine metadata_permissions(
+    metadata: @Metadata
+) -> Permissions {
     metadata.permissions
 }
 
-public machine metadata_nlink(metadata: @Metadata) -> u64 {
+public machine metadata_nlink(
+    metadata: @Metadata
+) -> u64 {
     metadata.nlink
 }
 
-public machine metadata_posix(metadata: @Metadata) -> PosixMetadataResult {
+public machine metadata_posix(
+    metadata: @Metadata
+) -> PosixMetadataResult {
     metadata.posix
 }
 
-public machine metadata_changed(metadata: @Metadata) -> i64 {
+public machine metadata_windows_identity(
+    metadata: @Metadata
+) -> WindowsIdentityResult {
+    metadata.windows_identity
+}
+
+public machine metadata_changed(
+    metadata: @Metadata
+) -> i64 {
     metadata.changed_secs
 }
 
-public machine metadata_modified(metadata: @Metadata) -> i64 {
+public machine metadata_modified(
+    metadata: @Metadata
+) -> i64 {
     metadata.modified_secs
 }
 
-public machine metadata_accessed(metadata: @Metadata) -> i64 {
+public machine metadata_accessed(
+    metadata: @Metadata
+) -> i64 {
     metadata.accessed_secs
 }
 
-public machine metadata_created(metadata: @Metadata) -> TimestampResult {
+public machine metadata_created(
+    metadata: @Metadata
+) -> TimestampResult {
     metadata.creation_time
 }
 public data MetadataResult {
@@ -295,207 +393,289 @@ public data MetadataResult {
 // stays identical on every target; a nonblocking implementation may fit it but
 // cannot remove the caller's acknowledgement of the portable requirement.
 public boundary trait Filesystem {
-    machine create(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine create_new(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine open(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine append(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine read(file: File, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemContentRead
-;
-    machine write(file: File, bytes: @[u8]) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemContentWrite
-;
-    machine close(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
-    machine write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> UnitResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine read_all(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine copy(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> IoResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-;
-    machine exists(path: @[u8] in |paths|::Path) -> bool
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine try_exists(path: @[u8] in |paths|::Path) -> ExistsResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine metadata_path(path: @[u8] in |paths|::Path) -> MetadataResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine symlink_metadata(path: @[u8] in |paths|::Path) -> MetadataResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine remove(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemNamespaceMutation
-;
-    machine create_dir(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine remove_dir(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemNamespaceMutation
-;
-    machine create_dir_all(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-;
-    machine read_dir_is_empty(path: @[u8] in |paths|::Path) -> EmptyResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-;
-    machine set_permissions(path: @[u8] in |paths|::Path, perms: Permissions) -> UnitResult
-    blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-;
-    machine symlink(target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemNamespaceMutation
-;
-    machine read_link(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine set_file_permissions(file: File, perms: Permissions) -> UnitResult
-    blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-;
-    machine rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemNamespaceMutation
-;
-    machine set_len(file: File, length: i64) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-;
-    machine sync(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
-    machine sync_data(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
-    machine try_clone(file: File) -> OpenResult
-    reaches none
-    blocks?
-;
-    machine set_owner(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation
-;
-    machine set_owner_no_follow(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation
-;
-    machine set_file_owner(file: File, uid: i32, gid: i32) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation
-;
-    machine metadata(file: File) -> MetadataResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine open_with(path: @[u8] in |paths|::Path, options: OpenOptions) -> OpenResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-;
-    machine open_dir(path: @[u8] in |paths|::Path) -> OpenDirResult
-    blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-;
-    machine read_dir_next(directory: @mutable ReadDir) -> DirEntryResult
-    blocks? terminates?
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-;
-    machine close_dir(directory: ReadDir) -> UnitResult
-    blocks?
-    reaches none
-;
-    machine read_dir_count(path: @[u8] in |paths|::Path) -> IoResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
-;
-    machine read_dir_nth(path: @[u8] in |paths|::Path, n: u64) -> DirEntryResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-;
-    machine remove_dir_all(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-;
-    machine read_at(file: File, buffer: @mutable [u8], count: u64, offset: i64) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemContentRead
-;
-    machine write_at(file: File, bytes: @[u8], offset: i64) -> IoResult
-    blocks?
-    reaches |authority|::FilesystemContentWrite
-;
-    machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemNamespaceMutation
-;
-    machine set_times(file: File, accessed: i64, modified: i64) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataMutation
-;
-    machine canonicalize(path: @[u8] in |paths|::Path, buffer: @mutable [u8]) -> UnitResult
-    blocks?
-    reaches |authority|::FilesystemMetadataQuery
-;
-    machine lock(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
-    machine lock_shared(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
-    machine try_lock(file: File) -> TryLockResult
-    reaches none
-    blocks?
-;
-    machine try_lock_shared(file: File) -> TryLockResult
-    reaches none
-    blocks?
-;
-    machine unlock(file: File) -> UnitResult
-    reaches none
-    blocks?
-;
+    machine create(
+        path: @[u8] in |paths|::Path
+    ) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine create_new(
+        path: @[u8] in |paths|::Path
+    ) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine open(
+        path: @[u8] in |paths|::Path
+    ) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine append(
+        path: @[u8] in |paths|::Path
+    ) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine read(
+        file: File,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+    machine write(
+        file: File,
+        bytes: @[u8]
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+    machine close(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
+    machine write_all(
+        path: @[u8] in |paths|::Path,
+        bytes: @[u8]
+    ) -> UnitResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine read_all(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine copy(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path,
+        buffer: @mutable [u8],
+        cap: u64
+    ) -> IoResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery;
+    machine exists(
+        path: @[u8] in |paths|::Path
+    ) -> bool
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine try_exists(
+        path: @[u8] in |paths|::Path
+    ) -> ExistsResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine metadata_path(
+        path: @[u8] in |paths|::Path
+    ) -> MetadataResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine symlink_metadata(
+        path: @[u8] in |paths|::Path
+    ) -> MetadataResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine remove(
+        path: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation;
+    machine create_dir(
+        path: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine remove_dir(
+        path: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation;
+    machine create_dir_all(
+        path: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery;
+    machine read_dir_is_empty(
+        path: @[u8] in |paths|::Path
+    ) -> EmptyResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+    machine set_permissions(
+        path: @[u8] in |paths|::Path,
+        perms: Permissions
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation;
+    machine symlink(
+        target: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation;
+    machine read_link(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8],
+        count: u64
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine set_file_permissions(
+        file: File,
+        perms: Permissions
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation;
+    machine rename(
+        from: @[u8] in |paths|::Path,
+        to: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation;
+    machine set_len(
+        file: File,
+        length: i64
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation;
+    machine sync(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
+    machine sync_data(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
+    machine try_clone(
+        file: File
+    ) -> OpenResult
+        reaches none
+        blocks?;
+    machine set_owner(
+        path: @[u8] in |paths|::Path,
+        uid: i32,
+        gid: i32
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation;
+    machine set_owner_no_follow(
+        path: @[u8] in |paths|::Path,
+        uid: i32,
+        gid: i32
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation;
+    machine set_file_owner(
+        file: File,
+        uid: i32,
+        gid: i32
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation;
+    machine metadata(
+        file: File
+    ) -> MetadataResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine open_with(
+        path: @[u8] in |paths|::Path,
+        options: OpenOptions
+    ) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine open_dir(
+        path: @[u8] in |paths|::Path
+    ) -> OpenDirResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+    machine read_dir_next(
+        directory: @mutable ReadDir
+    ) -> DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+    machine close_dir(
+        directory: ReadDir
+    ) -> UnitResult
+        blocks?
+        reaches none;
+    machine read_dir_count(
+        path: @[u8] in |paths|::Path
+    ) -> IoResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration;
+    machine read_dir_nth(
+        path: @[u8] in |paths|::Path,
+        n: u64
+    ) -> DirEntryResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+    machine remove_dir_all(
+        path: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        terminates?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery;
+    machine read_at(
+        file: File,
+        buffer: @mutable [u8],
+        count: u64,
+        offset: i64
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+    machine write_at(
+        file: File,
+        bytes: @[u8],
+        offset: i64
+    ) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentWrite;
+    machine hard_link(
+        original: @[u8] in |paths|::Path,
+        link: @[u8] in |paths|::Path
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemNamespaceMutation;
+    machine set_times(
+        file: File,
+        accessed: i64,
+        modified: i64
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation;
+    machine canonicalize(
+        path: @[u8] in |paths|::Path,
+        buffer: @mutable [u8]
+    ) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataQuery;
+    machine lock(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
+    machine lock_shared(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
+    machine try_lock(
+        file: File
+    ) -> TryLockResult
+        reaches none
+        blocks?;
+    machine try_lock_shared(
+        file: File
+    ) -> TryLockResult
+        reaches none
+        blocks?;
+    machine unlock(
+        file: File
+    ) -> UnitResult
+        reaches none
+        blocks?;
 }
-

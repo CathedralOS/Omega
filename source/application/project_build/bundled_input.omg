@@ -105,7 +105,7 @@ public machine collect(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -123,7 +123,7 @@ public machine collect_one(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -138,7 +138,7 @@ machine collect_range(
     expected: @[u8],
     workspace: @mutable Workspace
 ) -> Result
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates?
 {
@@ -150,11 +150,17 @@ machine collect_range(
         first > end || end > count -> Result::InvalidRequest,
         count == 0 -> Result::Empty,
         !all_bundled(@host.dependencies[first..end], 0) -> Result::OtherSource,
-        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 -> Result::UnsupportedHost,
+        profile != |targets|::PROFILE_LINUX_X64 && profile != |targets|::PROFILE_LINUX_ARM64 && profile != |targets|::PROFILE_WINDOWS_X64 && profile != |targets|::PROFILE_WINDOWS_ARM64 ->
+            Result::UnsupportedHost,
         _ -> {
             match workspace.opened {
                 false -> {
-                    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_linux(expected, @mutable workspace.bytes[..], @mutable workspace.audit);
+                    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_host(
+                        profile,
+                        expected,
+                        @mutable workspace.bytes[..],
+                        @mutable workspace.audit
+                    );
                     workspace.library = opened;
                     workspace.release = expected.length != 0;
                     workspace.opened = true;

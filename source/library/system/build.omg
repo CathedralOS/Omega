@@ -1660,6 +1660,21 @@ machine configure_arguments(
         }
     );
     Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_x86_64);
+    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_variable>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" }
+        }
+    );
+    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_module_file_name>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetModuleFileNameW" }
+        }
+    );
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |windows_argv|::WindowsProcessEnvironment>(builder, windows_x86_64);
 
     Build::bind_native::<|windows_argv|::WindowsWideCommandLine::get>(
         builder,
@@ -1676,6 +1691,21 @@ machine configure_arguments(
         }
     );
     Build::select_provider::<|arguments|::ProcessArgumentReader, |windows_argv|::WindowsProcessArguments>(builder, windows_arm64);
+    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_variable>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetEnvironmentVariableW" }
+        }
+    );
+    Build::bind_native::<|windows_argv|::WindowsWideEnvironment::get_module_file_name>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "kernel32.dll", export: "GetModuleFileNameW" }
+        }
+    );
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |windows_argv|::WindowsProcessEnvironment>(builder, windows_arm64);
 
     Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::get_command_line_a>(
         builder,
@@ -1714,12 +1744,14 @@ machine configure_arguments(
     Build::bind_native::<|linux_x86_64_arguments_impl|::LinuxX64CommandLineIo::close>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 3 });
     Build::select_provider::<|arguments|::CommandLine, |linux_x86_64_arguments_impl|::LinuxX64CommandLine>(builder, linux_x86_64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |linux_x86_64_arguments_impl|::LinuxX64ArgumentReader>(builder, linux_x86_64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, linux_x86_64);
 
     Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::openat>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 56 });
     Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::read>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 63 });
     Build::bind_native::<|linux_arm64_arguments_impl|::LinuxArm64CommandLineIo::close>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 57 });
     Build::select_provider::<|arguments|::CommandLine, |linux_arm64_arguments_impl|::LinuxArm64CommandLine>(builder, linux_arm64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |linux_arm64_arguments_impl|::LinuxArm64ArgumentReader>(builder, linux_arm64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, linux_arm64);
 
     Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(
         builder,
@@ -1743,6 +1775,7 @@ machine configure_arguments(
     );
     Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_arm64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_arm64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, macos_arm64);
     Build::bind_native::<|macos_arm64_arguments_impl|::MacosArm64CommandLineIo::getpid>(
         builder,
         macos_x86_64,
@@ -1765,10 +1798,13 @@ machine configure_arguments(
     );
     Build::select_provider::<|arguments|::CommandLine, |macos_arm64_arguments_impl|::MacosArm64CommandLine>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |macos_arm64_arguments_impl|::MacosArm64ArgumentReader>(builder, macos_x86_64);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, macos_x86_64);
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
 
     Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_arguments_impl|::Wasm32WasiCommandLine>(builder, wasm32_wasi);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_arguments_impl|::Wasm32WasiArgumentReader>(builder, wasm32_wasi);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm32_wasi);
     Build::bind_native::<|wasm32_wasi_arguments_impl|::Wasm32WasiArgumentsIo::args_sizes_get>(
         builder,
         wasm32_wasi,
@@ -1786,6 +1822,7 @@ machine configure_arguments(
 
     Build::select_provider::<|arguments|::CommandLine, |wasm64_wasi_arguments_impl|::Wasm64WasiCommandLine>(builder, wasm64_wasi);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm64_wasi_arguments_impl|::Wasm64WasiArgumentReader>(builder, wasm64_wasi);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm64_wasi);
     Build::bind_native::<|wasm64_wasi_arguments_impl|::Wasm64WasiArgumentsIo::args_sizes_get>(
         builder,
         wasm64_wasi,
@@ -1803,6 +1840,7 @@ machine configure_arguments(
 
     Build::select_provider::<|arguments|::CommandLine, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2CommandLine>(builder, wasm32_wasi_p2);
     Build::select_provider::<|arguments|::ProcessArgumentReader, |wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentReader>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, wasm32_wasi_p2);
     Build::bind_native::<|wasm32_wasi_p2_arguments_impl|::Wasm32WasiP2ArgumentsIo::get_arguments>(
         builder,
         wasm32_wasi_p2,

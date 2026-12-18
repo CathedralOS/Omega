@@ -17,6 +17,7 @@ public data OwnerCheckResult [copy] {
 public data ObjectIdentity [copy] {
     case Unavailable;
     case Known(dev: u64, ino: u64);
+    case Windows(volume_serial: u64, file_id_low: u64, file_id_high: u64);
 }
 
 machine owner_prefix(
@@ -109,6 +110,12 @@ public machine same_object(
         ObjectIdentity::Known { dev, ino } ->
             match second {
                 ObjectIdentity::Known { dev as other_dev, ino as other_ino } -> dev == other_dev && ino == other_ino,
+                _ -> false
+            },
+        ObjectIdentity::Windows { volume_serial, file_id_low, file_id_high } ->
+            match second {
+                ObjectIdentity::Windows { volume_serial as other_volume_serial, file_id_low as other_file_id_low, file_id_high as other_file_id_high } ->
+                    volume_serial == other_volume_serial && file_id_low == other_file_id_low && file_id_high == other_file_id_high,
                 _ -> false
             },
         _ -> false
