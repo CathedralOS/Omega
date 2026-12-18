@@ -9,6 +9,14 @@ public trait EntryHostedTests {
         crashes? Trap;
 }
 
+public data EntryHostedTestFn = machine() crashes? Trap;
+
+public machine run_entry_hosted_test<const Test: EntryHostedTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

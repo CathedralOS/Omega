@@ -6,5 +6,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_installation_binding" };
-    _ = builder.tests.group::<|test_mod|::Stage03InstallationBindingTests::run>();
+    _ = builder.tests.group::<|test_mod|::Stage03InstallationBindingTests::run, |test_mod|::run_installation_binding_test>();
 }

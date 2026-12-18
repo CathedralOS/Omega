@@ -9,6 +9,14 @@ public trait Stage03InstallationBindingTests {
         crashes? Trap;
 }
 
+public data Stage03InstallationBindingTestFn = machine() crashes? Trap;
+
+public machine run_installation_binding_test<const Test: Stage03InstallationBindingTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

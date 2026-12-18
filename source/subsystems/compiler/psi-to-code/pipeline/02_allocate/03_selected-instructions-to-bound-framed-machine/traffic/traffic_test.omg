@@ -8,6 +8,14 @@ public trait AllocationTrafficTests {
         crashes? Trap;
 }
 
+public data AllocationTrafficTestFn = machine() crashes? Trap;
+
+public machine run_allocation_traffic_test<const Test: AllocationTrafficTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

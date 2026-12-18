@@ -9,6 +9,14 @@ public trait NativeEntryBridgeTests {
         crashes? Trap;
 }
 
+public data NativeEntryBridgeTestFn = machine() crashes? Trap;
+
+public machine run_native_entry_bridge_test<const Test: NativeEntryBridgeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine assert_true(
     cond: bool
 )

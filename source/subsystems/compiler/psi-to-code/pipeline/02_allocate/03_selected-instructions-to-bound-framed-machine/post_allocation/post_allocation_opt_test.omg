@@ -8,6 +8,14 @@ public trait PostAllocationOptTests {
         crashes? Trap;
 }
 
+public data PostAllocationOptTestFn = machine() crashes? Trap;
+
+public machine run_post_allocation_opt_test<const Test: PostAllocationOptTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

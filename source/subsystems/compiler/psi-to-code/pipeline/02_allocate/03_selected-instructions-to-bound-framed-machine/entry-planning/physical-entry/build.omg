@@ -6,5 +6,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_physical_entry" };
-    _ = builder.tests.group::<|test_mod|::Stage03PhysicalEntryTests::run>();
+    _ = builder.tests.group::<|test_mod|::Stage03PhysicalEntryTests::run, |test_mod|::run_physical_entry_test>();
 }

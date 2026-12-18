@@ -6,6 +6,14 @@ public trait EntryPlanningEnvelopeTests {
         crashes? Trap;
 }
 
+public data EntryPlanningEnvelopeTestFn = machine() crashes? Trap;
+
+public machine run_entry_planning_envelope_test<const Test: EntryPlanningEnvelopeTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

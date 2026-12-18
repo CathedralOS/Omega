@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_allocation_traffic" };
-    _ = builder.tests.group::<|test|::AllocationTrafficTests::run>();
+    _ = builder.tests.group::<|test|::AllocationTrafficTests::run, |test|::run_allocation_traffic_test>();
 }
