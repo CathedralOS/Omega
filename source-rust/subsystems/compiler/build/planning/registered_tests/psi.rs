@@ -372,7 +372,7 @@ pub(super) fn execute(
 /// Executes a standalone side-table-published Psi test artifact (`PSITERM\0`)
 /// directly on `terminal_runtime::execute` without constructing `TypedTrees` or
 /// a native `CompletedProduct`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn execute_side_table_artifact(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     profile: TargetProfile,

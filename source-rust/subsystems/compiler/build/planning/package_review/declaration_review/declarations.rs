@@ -20,7 +20,6 @@ pub(in crate::planning::package_review) fn unavailable(
 
 /// Source-free package ownership predicate matching `source_subjects::contains`
 /// for Product/Build review without touching `TypedTrees`.
-#[allow(dead_code)]
 pub(in crate::planning::package_review) fn owns_in_scope_from_file(
     file: &source_admission::SourceFile,
     source_is_selected: bool,
@@ -35,7 +34,6 @@ pub(in crate::planning::package_review) fn owns_in_scope_from_file(
 
 /// Source-free nominal identity builder matching `compiler::reviewed_nominal_identity`
 /// over `(SourceFile, declaration_path, toolchain_sources)` without `TypedTrees`.
-#[allow(dead_code)]
 pub(in crate::planning::package_review) fn nominal_identity_from_parts(
     file: &source_admission::SourceFile,
     declaration_path: &str,

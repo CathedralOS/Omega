@@ -3,9 +3,7 @@ use diagnostics::Diagnostic;
 
 /// Source-free package review input backed by `TerminalModule` + source-free
 /// `CheckedSourceCustody` without retaining `AcceptedTerminalSource` / `TypedTrees`.
-#[allow(dead_code)]
 pub(super) struct SourceFreePolicySource<'a> {
-    pub(super) carried_types: super::carried_types::CarriedTypes,
     pub(super) module: &'a terminal_psi::TerminalModule,
     pub(super) sources: &'a package_compilation::CheckedSourceCustody,
     pub(super) source_map: Option<&'a source_compiler::representations::source_inputs::SourceMap>,
@@ -13,7 +11,6 @@ pub(super) struct SourceFreePolicySource<'a> {
     pub(super) evaluation: &'a crate::build_execution::EvaluatedBuild,
 }
 
-#[allow(dead_code)]
 impl<'a> SourceFreePolicySource<'a> {
     /// Construct a source-free package review input directly from Stage 07's
     /// [`source_compiler::publication::AcceptedTerminalSummary`] without touching
@@ -58,8 +55,8 @@ impl<'a> SourceFreePolicySource<'a> {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
             ]);
         }
+        super::carried_types::CarriedTypes::new(inputs, target)?;
         Ok(Self {
-            carried_types: super::carried_types::CarriedTypes::new(inputs, target)?,
             module,
             sources,
             source_map,

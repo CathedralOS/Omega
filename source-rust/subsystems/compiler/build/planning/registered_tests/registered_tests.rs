@@ -11,9 +11,13 @@ use super::super::ProductStage;
 use compiler::{Artifact, CompileRequest, Program, TestSelection};
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
+#[cfg(test)]
 use source_compiler::registered_tests::{
-    SideTableDiscoveredTest, TestEngineSelection, TestExpectations, TestInvocationInputs,
-    discover_stage_tests_via_side_tables, publish_discovered_test_via_side_tables,
+    SideTableDiscoveredTest, discover_stage_tests_via_side_tables,
+    publish_discovered_test_via_side_tables,
+};
+use source_compiler::registered_tests::{
+    TestEngineSelection, TestExpectations, TestInvocationInputs,
 };
 use source_declarations::declaration_selection::{
     BuildOperation, TestGroupConfiguration,
@@ -892,7 +896,7 @@ fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Optio
 /// One standalone registered test discovered and sealed into portable Psi
 /// directly through the additive side-table pipeline (`Stages 02 -> 07`, zero
 /// legacy `TypedTrees`).
-#[allow(dead_code)]
+#[cfg(test)]
 #[derive(Clone)]
 pub struct SideTableRegisteredTest {
     pub discovered: SideTableDiscoveredTest,
@@ -903,7 +907,7 @@ pub struct SideTableRegisteredTest {
 /// [`discover_stage_tests_via_side_tables`] and seals each discovered test into
 /// a portable `PublishedPsi` artifact via [`publish_discovered_test_via_side_tables`]
 /// without constructing legacy `TypedTrees`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn discover_and_publish_side_table_tests(
     source: &compiler::StageSource<'_>,
     name_prefix: Option<&str>,
