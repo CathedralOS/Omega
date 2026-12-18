@@ -295,3 +295,152 @@ public machine test_recast_storage_cycles_and_unplannable_stop()
     assert_eq_u64(res.count, 1u64);
     assert_eq_u32(out_storage[0u64], 50u32);
 }
+
+machine fill_constrained_chain_150(
+    nodes: @mutable [|rc|::TypeRefNode],
+    idx: u64
+)
+    requires nodes.length == 151u64 && idx <= 150u64
+    terminates by 150u64 - idx
+{
+    transition idx < 150u64 {
+        false -> {},
+        true -> {
+            nodes[idx] = |rc|::TypeRefNode {
+                kind: |rc|::KIND_CONSTRAINED,
+                inner: (idx + 1u64) as u32,
+                member_start: 0u32,
+                member_count: 0u32,
+                has_layout_storage: false,
+                can_be_planned: false,
+                semantic_type: 0u32,
+                storage_id: 0u32
+            };
+            fill_constrained_chain_150(nodes, idx + 1u64)
+        }
+    }
+}
+
+machine fill_wide_recast_160(
+    nodes: @mutable [|rc|::TypeRefNode],
+    members: @mutable [|rc|::MemberField],
+    idx: u64
+)
+    requires nodes.length == 162u64 && members.length == 160u64 && idx <= 160u64
+    terminates by 160u64 - idx
+{
+    transition idx < 160u64 {
+        false -> {},
+        true -> {
+            let n_idx: u64 = idx + 1u64;
+            members[idx] = |rc|::MemberField { type_ref: n_idx as u32, is_erased: false };
+            nodes[n_idx] = |rc|::TypeRefNode {
+                kind: |rc|::KIND_OTHER,
+                inner: 0u32,
+                member_start: 0u32,
+                member_count: 0u32,
+                has_layout_storage: true,
+                can_be_planned: true,
+                semantic_type: 161u32,
+                storage_id: (1000u64 + idx) as u32
+            };
+            fill_wide_recast_160(nodes, members, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_constrained_chain_and_wide_recast_graph()
+    satisfies CompileTimeFixedLayoutsRecastsTests::run
+    crashes? Trap
+{
+    // 1. 150-hop KIND_CONSTRAINED chain (> legacy 128-hop cutoff) unwraps cleanly to node 150.
+    mutable chain_nodes: [|rc|::TypeRefNode; 151];
+    fill_constrained_chain_150(@mutable chain_nodes[..], 0u64);
+    chain_nodes[150u64] = |rc|::TypeRefNode {
+        kind: |rc|::KIND_OTHER,
+        inner: 0u32,
+        member_start: 0u32,
+        member_count: 0u32,
+        has_layout_storage: false,
+        can_be_planned: false,
+        semantic_type: 0u32,
+        storage_id: 0u32
+    };
+    assert_eq_u32(|rc|::unconstrained_type_ref(@chain_nodes[..], 0u32), 150u32);
+
+    // 2. 162-node wide KIND_DATA graph with 160 non-erased storage members (> legacy 128-node/128-stack caps).
+    mutable nodes: [|rc|::TypeRefNode; 162];
+    mutable members: [|rc|::MemberField; 160];
+    nodes[0u64] = |rc|::TypeRefNode {
+        kind: |rc|::KIND_DATA,
+        inner: 0u32,
+        member_start: 0u32,
+        member_count: 160u32,
+        has_layout_storage: false,
+        can_be_planned: false,
+        semantic_type: 0u32,
+        storage_id: 0u32
+    };
+    nodes[161u64] = |rc|::TypeRefNode {
+        kind: |rc|::KIND_OTHER,
+        inner: 0u32,
+        member_start: 0u32,
+        member_count: 0u32,
+        has_layout_storage: false,
+        can_be_planned: false,
+        semantic_type: 0u32,
+        storage_id: 0u32
+    };
+    fill_wide_recast_160(@mutable nodes[..], @mutable members[..], 0u64);
+
+    mutable visited: [u8; 162];
+    visited[0u64] = 1u8;
+    visited[160u64] = 1u8;
+    mutable pending: [u32; 160];
+    mutable out_storage: [u32; 160];
+
+    let ok_res: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(ok_res.status, |rc|::RECAST_OK);
+    assert_eq_u64(ok_res.count, 160u64);
+    assert_eq_u32(out_storage[0u64], 1159u32);
+    assert_eq_u32(out_storage[159u64], 1000u32);
+
+    // 3. Negative twins: undersized visited, pending, or out_storage slices fail closed.
+    let small_vis: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[0u64..161u64],
+        @mutable pending[..],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(small_vis.status, |rc|::RECAST_ERR_CAPACITY);
+
+    let small_pend: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[0u64..128u64],
+        @mutable out_storage[..]
+    );
+    assert_eq_u8(small_pend.status, |rc|::RECAST_ERR_CAPACITY);
+
+    let small_out: |rc|::RecastOutcome = |rc|::collect_recast_storage(
+        @nodes[..],
+        @members[..],
+        0u32,
+        @mutable visited[..],
+        @mutable pending[..],
+        @mutable out_storage[0u64..159u64]
+    );
+    assert_eq_u8(small_out.status, |rc|::RECAST_ERR_CAPACITY);
+}
+
