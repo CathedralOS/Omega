@@ -514,15 +514,42 @@ impl Prover<'_> {
         &self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
-        let Proposition::ScalarIeeeFloatComparison { kind, format, .. } = goal else {
+        let Proposition::ScalarIeeeFloatComparison {
+            kind,
+            format,
+            left,
+            right,
+        } = goal
+        else {
             return None;
         };
+        if self.float_endpoint_has_no_order_edges(left)
+            || self.float_endpoint_has_no_order_edges(right)
+        {
+            return None;
+        }
         if *kind == IeeeFloatComparisonKind::Equal {
             return self.ieee_equality(goal);
         }
         let desired = order(goal, *format)?;
         let graph = self.ieee_order_graph(*format, &[desired.left, desired.right])?;
         self.ieee_order_from_graph(goal, &graph)
+    }
+
+    /// O(1) bitmask check: every positive IEEE order/equality edge in `OrderGraph`
+    /// sets `FLOAT_FACT_NON_NAN` on its `ScalarTerm::Value` endpoints in `BoundFacts`.
+    /// A tracked float value without `NON_NAN` has zero incident edges in `OrderGraph`.
+    #[inline]
+    fn float_endpoint_has_no_order_edges(&self, term: &ScalarTerm) -> bool {
+        let ScalarTerm::Value {
+            id,
+            scalar_type: semantic_vocabulary::ScalarType::IeeeFloat(_),
+        } = term
+        else {
+            return false;
+        };
+        let bound_facts = self.bound_facts();
+        bound_facts.tracks_value(*id) && !bound_facts.float_facts(*id).is_non_nan()
     }
 
     /// `left == right` through a chain of IEEE equality premises, joined by

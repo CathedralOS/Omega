@@ -207,13 +207,25 @@ impl<'a> Storage<'a> {
                             "reference view offset without captured geometry evidence",
                         ));
                     }
-                    terminal_semantics::reference_formation_view_compatible(
-                        self.module,
-                        self.lowered,
-                        operation,
-                        self.root_type(source.place, concerns)?,
-                        &source.path,
-                    )
+                    if let Some(properties) = self.layout_properties {
+                        terminal_semantics::reference_formation_view_compatible_with_properties(
+                            self.module,
+                            self.type_index,
+                            properties,
+                            self.lowered,
+                            operation,
+                            self.root_type(source.place, concerns)?,
+                            &source.path,
+                        )
+                    } else {
+                        terminal_semantics::reference_formation_view_compatible(
+                            self.module,
+                            self.lowered,
+                            operation,
+                            self.root_type(source.place, concerns)?,
+                            &source.path,
+                        )
+                    }
                     .map_err(|reason| self.reference_view_refusal(concerns, reason))?
                 }
             } else {

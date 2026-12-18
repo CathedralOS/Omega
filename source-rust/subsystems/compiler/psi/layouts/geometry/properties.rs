@@ -1,5 +1,6 @@
-//! Precomputed layout property bit flags (`TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`)
-//! for O(1) recast and byte-view admission checks without re-walking aggregate trees.
+//! Precomputed layout property bit flags (`TYF_NO_PADDING`, `TYF_ALL_BITS_VALID`,
+//! `TYF_HAS_BORROWED_STORAGE`) for O(1) recast, byte-view, and borrowed-storage
+//! admission checks without re-walking aggregate trees.
 
 use crate::packing::{conventional_sum_geometry, zero_sentinel_sum_geometry};
 use crate::{AggregateGeometryError, ConventionalSumGeometry, StorageGeometry};
@@ -14,7 +15,14 @@ pub const TYF_NO_PADDING: u32 = 1 << 0;
 /// or domain-constrained types).
 pub const TYF_ALL_BITS_VALID: u32 = 1 << 1;
 
-/// Precomputed bitmask of storage-level byte-view and recast properties.
+/// At least one reachable component carries borrowed storage (a reference,
+/// borrowed/bounded byte view, element view, erased lifetime, type parameter,
+/// or borrowing opaque).
+pub const TYF_HAS_BORROWED_STORAGE: u32 = 1 << 2;
+
+const ALL_KNOWN_BITS: u32 = TYF_NO_PADDING | TYF_ALL_BITS_VALID | TYF_HAS_BORROWED_STORAGE;
+
+/// Precomputed bitmask of storage-level byte-view, recast, and borrowed-storage properties.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
 )]
@@ -24,11 +32,12 @@ impl LayoutPropertyFlags {
     pub const EMPTY: Self = Self(0);
     pub const NO_PADDING: Self = Self(TYF_NO_PADDING);
     pub const ALL_BITS_VALID: Self = Self(TYF_ALL_BITS_VALID);
+    pub const HAS_BORROWED_STORAGE: Self = Self(TYF_HAS_BORROWED_STORAGE);
     pub const BYTE_VIEW_SAFE: Self = Self(TYF_NO_PADDING | TYF_ALL_BITS_VALID);
 
     #[inline]
     pub const fn from_bits(bits: u32) -> Self {
-        Self(bits & (TYF_NO_PADDING | TYF_ALL_BITS_VALID))
+        Self(bits & ALL_KNOWN_BITS)
     }
 
     #[inline]
@@ -46,18 +55,24 @@ impl LayoutPropertyFlags {
         (self.0 & TYF_ALL_BITS_VALID) != 0
     }
 
+    #[inline]
+    pub const fn has_borrowed_storage(self) -> bool {
+        (self.0 & TYF_HAS_BORROWED_STORAGE) != 0
+    }
+
     /// True when a value of this layout can be viewed as raw bytes in O(1)
-    /// without exposing uninitialized padding bytes.
+    /// without exposing uninitialized padding bytes or borrowed descriptors.
     #[inline]
     pub const fn can_view_as_bytes(self) -> bool {
-        self.has_no_padding()
+        (self.0 & (TYF_NO_PADDING | TYF_HAS_BORROWED_STORAGE)) == TYF_NO_PADDING
     }
 
     /// True when arbitrary raw bytes of matching size/alignment can be safely
-    /// recast into this layout in O(1) (both no padding and all bit patterns valid).
+    /// recast into this layout in O(1) (no padding, all bit patterns valid,
+    /// and no borrowed storage).
     #[inline]
     pub const fn can_recast_from_bytes(self) -> bool {
-        (self.0 & (TYF_NO_PADDING | TYF_ALL_BITS_VALID)) == (TYF_NO_PADDING | TYF_ALL_BITS_VALID)
+        (self.0 & ALL_KNOWN_BITS) == (TYF_NO_PADDING | TYF_ALL_BITS_VALID)
     }
 
     #[inline]
@@ -107,6 +122,7 @@ impl LayoutSummary {
         let mut covered_bytes = 0u64;
         let mut all_fields_no_padding = true;
         let mut all_fields_all_bits_valid = true;
+        let mut any_field_borrowed = false;
         let mut offsets = Vec::with_capacity(fields.len());
 
         for field in fields {
@@ -125,13 +141,15 @@ impl LayoutSummary {
             byte_alignment = byte_alignment.max(align);
             all_fields_no_padding &= field.properties.has_no_padding();
             all_fields_all_bits_valid &= field.properties.all_bits_valid();
+            any_field_borrowed |= field.properties.has_borrowed_storage();
         }
 
         let byte_size = align_up(current_end_offset, byte_alignment)?;
         let no_padding = all_fields_no_padding && covered_bytes == byte_size;
-        let all_bits_valid = no_padding && all_fields_all_bits_valid;
+        let all_bits_valid = no_padding && all_fields_all_bits_valid && !any_field_borrowed;
         let bits = (u32::from(no_padding) * TYF_NO_PADDING)
-            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID);
+            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID)
+            | (u32::from(any_field_borrowed) * TYF_HAS_BORROWED_STORAGE);
 
         Ok((
             offsets,
@@ -156,11 +174,14 @@ impl LayoutSummary {
         let byte_size = stride
             .checked_mul(count)
             .ok_or(AggregateGeometryError::SizeOverflow)?;
+        let has_borrowed = count > 0 && element.properties.has_borrowed_storage();
         let no_padding = count == 0
             || (stride == element.geometry.byte_size && element.properties.has_no_padding());
-        let all_bits_valid = count == 0 || (no_padding && element.properties.all_bits_valid());
+        let all_bits_valid =
+            count == 0 || (no_padding && element.properties.all_bits_valid() && !has_borrowed);
         let bits = (u32::from(no_padding) * TYF_NO_PADDING)
-            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID);
+            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID)
+            | (u32::from(has_borrowed) * TYF_HAS_BORROWED_STORAGE);
         Ok(Self {
             geometry: StorageGeometry {
                 byte_size,
@@ -196,10 +217,16 @@ impl LayoutSummary {
         })?;
         let common_no_padding = common.iter().all(|field| field.properties.has_no_padding());
         let common_all_bits = common.iter().all(|field| field.properties.all_bits_valid());
+        let mut any_borrowed = common
+            .iter()
+            .any(|field| field.properties.has_borrowed_storage());
 
         let mut all_cases_no_padding = common_no_padding;
         let mut all_cases_all_bits = common_all_bits && tag_covers_all_bit_patterns;
         for case_fields in cases {
+            any_borrowed |= case_fields
+                .iter()
+                .any(|field| field.properties.has_borrowed_storage());
             let case_bytes: u64 = case_fields.iter().try_fold(0u64, |acc, field| {
                 acc.checked_add(field.geometry.byte_size)
                     .ok_or(AggregateGeometryError::SizeOverflow)
@@ -221,8 +248,10 @@ impl LayoutSummary {
             all_cases_all_bits &= case_all_bits;
         }
 
+        let all_cases_all_bits = all_cases_all_bits && !any_borrowed;
         let bits = (u32::from(all_cases_no_padding) * TYF_NO_PADDING)
-            | (u32::from(all_cases_all_bits) * TYF_ALL_BITS_VALID);
+            | (u32::from(all_cases_all_bits) * TYF_ALL_BITS_VALID)
+            | (u32::from(any_borrowed) * TYF_HAS_BORROWED_STORAGE);
         Ok((
             sum.clone(),
             Self {
@@ -241,11 +270,13 @@ impl LayoutSummary {
         payload: LayoutSummary,
     ) -> Result<(ConventionalSumGeometry, Self), AggregateGeometryError> {
         let sum = zero_sentinel_sum_geometry(payload.geometry)?;
+        let has_borrowed = payload.properties.has_borrowed_storage();
         let no_padding = sum.storage.byte_size == payload.geometry.byte_size
             && payload.properties.has_no_padding();
-        let all_bits_valid = no_padding && payload.properties.all_bits_valid();
+        let all_bits_valid = no_padding && payload.properties.all_bits_valid() && !has_borrowed;
         let bits = (u32::from(no_padding) * TYF_NO_PADDING)
-            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID);
+            | (u32::from(all_bits_valid) * TYF_ALL_BITS_VALID)
+            | (u32::from(has_borrowed) * TYF_HAS_BORROWED_STORAGE);
         Ok((
             sum.clone(),
             Self {
@@ -364,5 +395,29 @@ mod tests {
         // Zero-sentinel sum over u32 has no padding and all bit patterns are valid.
         let (_, zero_sent) = LayoutSummary::zero_sentinel_sum(U32).expect("zero sentinel u32");
         assert!(zero_sent.properties.can_recast_from_bytes());
+
+        // Borrowed-storage propagation: any record, non-empty array, or sum containing
+        // borrowed storage sets TYF_HAS_BORROWED_STORAGE and blocks byte-view/recast.
+        let borrowed_ptr = LayoutSummary::new(
+            StorageGeometry {
+                byte_size: 8,
+                byte_alignment: 8,
+            },
+            LayoutPropertyFlags::NO_PADDING.union(LayoutPropertyFlags::HAS_BORROWED_STORAGE),
+        );
+        let (_, rec_borrowed) =
+            LayoutSummary::record(&[U32, U32, borrowed_ptr]).expect("borrowed record");
+        assert!(rec_borrowed.properties.has_borrowed_storage());
+        assert!(!rec_borrowed.properties.can_view_as_bytes());
+        assert!(!rec_borrowed.properties.can_recast_from_bytes());
+
+        let arr_borrowed = LayoutSummary::fixed_array(borrowed_ptr, 2).expect("borrowed array");
+        assert!(arr_borrowed.properties.has_borrowed_storage());
+        assert!(!arr_borrowed.properties.can_view_as_bytes());
+
+        // Empty array of borrowed elements carries zero borrowed storage.
+        let empty_borrowed = LayoutSummary::fixed_array(borrowed_ptr, 0).expect("empty borrowed");
+        assert!(!empty_borrowed.properties.has_borrowed_storage());
+        assert!(empty_borrowed.properties.can_recast_from_bytes());
     }
 }

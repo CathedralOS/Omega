@@ -379,13 +379,13 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     let (ranking_bindings, result) = {
         let independent;
         let kind = terminal_semantics::descriptor_results::DescriptorSlotKind::BorrowedStorage;
-        let (mut references, type_index) = match shared {
+        let (mut references, type_index, layout_properties) = match shared {
             Some((analyses, summaries)) => {
                 let mut references = analyses.analysis(kind, &reference_graph);
                 if let terminal_semantics::DescriptorRows::Owned(_) = &reference_graph {
                     references.share_summaries(&summaries.borrowed_storage, formed.nominal_calls());
                 }
-                (references, analyses.types())
+                (references, analyses.types(), analyses.layout_properties())
             }
             None => {
                 let result = match inference_analyses {
@@ -403,7 +403,11 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                         &error.in_module(module),
                     )
                 })?;
-                (analyses.analysis(kind, &reference_graph), analyses.types())
+                (
+                    analyses.analysis(kind, &reference_graph),
+                    analyses.types(),
+                    analyses.layout_properties(),
+                )
             }
         };
         let mut storage = match inputs.get() {
@@ -430,6 +434,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
             )?,
         };
         storage.formed = Some(formed);
+        storage.layout_properties = Some(layout_properties);
         // Form the body facts during the first real check. The descriptor
         // analysis and storage are already live here, including for a witness.
         // Requirements with no body never request these facts.

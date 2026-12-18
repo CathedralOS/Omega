@@ -587,7 +587,16 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
         )
     })?;
     let contains = |root| {
-        terminal_psi::structural_type_has_borrowed_storage_by(|id| module.structural_type(id), root)
+        if let Some(analyses) = analyses {
+            analyses
+                .layout_properties()
+                .has_borrowed_storage(analyses.type_index(), root)
+        } else {
+            terminal_psi::structural_type_has_borrowed_storage_by(
+                |id| module.structural_type(id),
+                root,
+            )
+        }
     };
     let callee_publishes_sum_write = |callee_id| {
         let Some(callee) = module.machine(callee_id) else {

@@ -732,6 +732,10 @@ pub struct ModuleAnalyses<'m> {
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     /// The instantiated field and call types for each verified package use.
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+    /// Pass-1 precomputed structural layout property bitmasks (`TYF_NO_PADDING`,
+    /// `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) indexed by dense
+    /// declaration slot.
+    layout_properties: OnceLock<crate::StructuralLayoutProperties>,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -749,11 +753,20 @@ pub struct ReusableModuleAnalyses {
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
+    layout_properties: OnceLock<crate::StructuralLayoutProperties>,
 }
 
 impl<'m> ModuleAnalyses<'m> {
     pub fn type_index(&self) -> &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'m> {
         self.zeroed_cases.types()
+    }
+
+    /// Pass-1 precomputed structural layout property bitmasks for every
+    /// declaration in the module, initialized once on first demand.
+    pub fn layout_properties(&self) -> &crate::StructuralLayoutProperties {
+        self.layout_properties.get_or_init(|| {
+            crate::StructuralLayoutProperties::precompute(self.module, self.type_index())
+        })
     }
 
     /// Refuses a module that declares one machine identity twice.
@@ -782,6 +795,7 @@ impl<'m> ModuleAnalyses<'m> {
             type_permissions: crate::plain_affine::TypePermissions::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
+            layout_properties: OnceLock::new(),
         })
     }
 
@@ -810,6 +824,7 @@ impl<'m> ModuleAnalyses<'m> {
             clause_operations: self.clause_operations,
             callable_values: self.callable_values,
             package_sites: self.package_sites,
+            layout_properties: self.layout_properties,
         }
     }
 
@@ -878,6 +893,7 @@ impl<'m> ModuleAnalyses<'m> {
             type_permissions: carried.type_permissions,
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,
+            layout_properties: carried.layout_properties,
         })
     }
 

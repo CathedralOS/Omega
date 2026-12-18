@@ -23,7 +23,10 @@ pub mod overlay;
 pub mod packing;
 pub mod properties;
 pub mod tagged;
-pub use properties::{LayoutPropertyFlags, LayoutSummary, TYF_ALL_BITS_VALID, TYF_NO_PADDING};
+pub use properties::{
+    LayoutPropertyFlags, LayoutSummary, TYF_ALL_BITS_VALID, TYF_HAS_BORROWED_STORAGE,
+    TYF_NO_PADDING,
+};
 
 mod layout_reports;
 mod materialization_records;
