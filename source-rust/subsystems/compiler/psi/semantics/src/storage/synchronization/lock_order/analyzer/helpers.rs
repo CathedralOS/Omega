@@ -12,11 +12,59 @@ pub(super) fn is_zero_scalar(scalar: Scalar) -> bool {
 }
 
 pub(super) fn insert_resource(list: &mut Vec<LockResource>, resource: LockResource) {
-    if !list.contains(&resource) {
-        list.push(resource);
+    match list.last() {
+        None => list.push(resource),
+        Some(last) => match resource.cmp(last) {
+            std::cmp::Ordering::Greater => list.push(resource),
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Less => {
+                if let Err(insert_index) = list.binary_search(&resource) {
+                    list.insert(insert_index, resource);
+                }
+            }
+        },
     }
 }
 
+fn intersect_resource_slices_in_place(
+    existing: &mut Vec<LockResource>,
+    incoming: &[LockResource],
+) -> bool {
+    if existing.is_empty() {
+        return false;
+    }
+    if incoming.is_empty() {
+        existing.clear();
+        return true;
+    }
+    let before = existing.len();
+    if existing.is_sorted_by(|left, right| left < right)
+        && incoming.is_sorted_by(|left, right| left < right)
+    {
+        let mut incoming_cursor = 0usize;
+        let mut write_cursor = 0usize;
+        for read_cursor in 0..existing.len() {
+            while incoming_cursor < incoming.len()
+                && incoming[incoming_cursor] < existing[read_cursor]
+            {
+                incoming_cursor += 1;
+            }
+            if incoming_cursor < incoming.len()
+                && incoming[incoming_cursor] == existing[read_cursor]
+            {
+                if write_cursor != read_cursor {
+                    existing.swap(write_cursor, read_cursor);
+                }
+                write_cursor += 1;
+                incoming_cursor += 1;
+            }
+        }
+        existing.truncate(write_cursor);
+    } else {
+        existing.retain(|resource| incoming.contains(resource));
+    }
+    existing.len() != before
+}
 pub(super) fn intersect_resources(
     slot: &mut Option<Vec<LockResource>>,
     incoming: &[LockResource],
@@ -26,11 +74,7 @@ pub(super) fn intersect_resources(
             *slot = Some(incoming.to_vec());
             true
         }
-        Some(existing) => {
-            let before = existing.len();
-            existing.retain(|r| incoming.contains(r));
-            existing.len() != before
-        }
+        Some(existing) => intersect_resource_slices_in_place(existing, incoming),
     }
 }
 
@@ -59,20 +103,34 @@ pub(super) fn record_guaranteed_writes_from_summary(
     }
 }
 
+fn merge_write_effect(existing: &mut WriteEffect, effect: WriteEffect) {
+    *existing = match (*existing, effect) {
+        (WriteEffect::FetchOrConst(a), WriteEffect::FetchOrConst(b)) => {
+            WriteEffect::FetchOrConst(a | b)
+        }
+        _ => effect,
+    };
+}
+
 pub(super) fn insert_write_effect(
     dest: &mut Vec<(LockResource, WriteEffect)>,
     resource: LockResource,
     effect: WriteEffect,
 ) {
-    if let Some((_, existing)) = dest.iter_mut().find(|(r, _)| *r == resource) {
-        *existing = match (*existing, effect) {
-            (WriteEffect::FetchOrConst(a), WriteEffect::FetchOrConst(b)) => {
-                WriteEffect::FetchOrConst(a | b)
+    match dest.last_mut() {
+        None => dest.push((resource, effect)),
+        Some((last_resource, last_effect)) => match resource.cmp(last_resource) {
+            std::cmp::Ordering::Greater => dest.push((resource, effect)),
+            std::cmp::Ordering::Equal => merge_write_effect(last_effect, effect),
+            std::cmp::Ordering::Less => {
+                match dest
+                    .binary_search_by(|(existing_resource, _)| existing_resource.cmp(&resource))
+                {
+                    Ok(hit_index) => merge_write_effect(&mut dest[hit_index].1, effect),
+                    Err(insert_index) => dest.insert(insert_index, (resource, effect)),
+                }
             }
-            _ => effect,
-        };
-    } else {
-        dest.push((resource, effect));
+        },
     }
 }
 
@@ -86,20 +144,58 @@ pub(super) fn intersect_write_effects(
             true
         }
         Some(existing) => {
+            if existing.is_empty() {
+                return false;
+            }
+            if incoming.is_empty() {
+                existing.clear();
+                return true;
+            }
             let mut changed = false;
-            existing.retain_mut(|(res, eff)| {
-                if let Some((_, inc_eff)) = incoming.iter().find(|(r, _)| r == res) {
-                    let next = eff.meet(*inc_eff);
-                    if next != *eff {
-                        *eff = next;
+            if existing.is_sorted_by(|left, right| left.0 < right.0)
+                && incoming.is_sorted_by(|left, right| left.0 < right.0)
+            {
+                let mut incoming_cursor = 0usize;
+                let mut write_cursor = 0usize;
+                for read_cursor in 0..existing.len() {
+                    while incoming_cursor < incoming.len()
+                        && incoming[incoming_cursor].0 < existing[read_cursor].0
+                    {
+                        incoming_cursor += 1;
+                    }
+                    if incoming_cursor < incoming.len()
+                        && incoming[incoming_cursor].0 == existing[read_cursor].0
+                    {
+                        let next_effect = existing[read_cursor].1.meet(incoming[incoming_cursor].1);
+                        if next_effect != existing[read_cursor].1 {
+                            existing[read_cursor].1 = next_effect;
+                            changed = true;
+                        }
+                        if write_cursor != read_cursor {
+                            existing.swap(write_cursor, read_cursor);
+                        }
+                        write_cursor += 1;
+                        incoming_cursor += 1;
+                    } else {
                         changed = true;
                     }
-                    true
-                } else {
-                    changed = true;
-                    false
                 }
-            });
+                existing.truncate(write_cursor);
+            } else {
+                existing.retain_mut(|(res, eff)| {
+                    if let Some((_, inc_eff)) = incoming.iter().find(|(r, _)| r == res) {
+                        let next = eff.meet(*inc_eff);
+                        if next != *eff {
+                            *eff = next;
+                            changed = true;
+                        }
+                        true
+                    } else {
+                        changed = true;
+                        false
+                    }
+                });
+            }
             changed
         }
     }
@@ -165,28 +261,75 @@ pub(super) fn record_returned_case_predicates_from_summary(
     }
 }
 
+fn merge_async_backed_waits(
+    existing: &mut AsyncBackedField<LockResource>,
+    blocked_on: Option<Vec<LockResource>>,
+) {
+    match (&mut existing.blocked_on, blocked_on) {
+        (_, None) => existing.blocked_on = None,
+        (None, _) => {}
+        (Some(existing_waits), Some(new_waits)) => {
+            for wait in new_waits {
+                insert_resource(existing_waits, wait);
+            }
+        }
+    }
+}
+
 pub(super) fn insert_async_backed(
     async_backed: &mut Vec<AsyncBackedField<LockResource>>,
     mutated: LockResource,
-    blocked_on: Option<Vec<LockResource>>,
+    mut blocked_on: Option<Vec<LockResource>>,
 ) {
-    if let Some(existing) = async_backed.iter_mut().find(|e| e.mutated == mutated) {
-        match (&mut existing.blocked_on, blocked_on) {
-            (_, None) => existing.blocked_on = None,
-            (None, _) => {}
-            (Some(existing_waits), Some(new_waits)) => {
-                for w in new_waits {
-                    if !existing_waits.contains(&w) {
-                        existing_waits.push(w);
-                    }
-                }
-            }
-        }
-    } else {
-        async_backed.push(AsyncBackedField {
+    if let Some(waits) = &mut blocked_on
+        && waits.len() > 1
+        && !waits.is_sorted_by(|left, right| left < right)
+    {
+        waits.sort_unstable();
+        waits.dedup();
+    }
+    match async_backed.last_mut() {
+        None => async_backed.push(AsyncBackedField {
             mutated,
             blocked_on,
-        });
+        }),
+        Some(last) => match mutated.cmp(&last.mutated) {
+            std::cmp::Ordering::Greater => async_backed.push(AsyncBackedField {
+                mutated,
+                blocked_on,
+            }),
+            std::cmp::Ordering::Equal => merge_async_backed_waits(last, blocked_on),
+            std::cmp::Ordering::Less => {
+                match async_backed.binary_search_by(|entry| entry.mutated.cmp(&mutated)) {
+                    Ok(hit_index) => {
+                        merge_async_backed_waits(&mut async_backed[hit_index], blocked_on)
+                    }
+                    Err(insert_index) => async_backed.insert(
+                        insert_index,
+                        AsyncBackedField {
+                            mutated,
+                            blocked_on,
+                        },
+                    ),
+                }
+            }
+        },
+    }
+}
+
+fn intersect_async_backed_entry(
+    entry: &mut AsyncBackedField<LockResource>,
+    incoming: &AsyncBackedField<LockResource>,
+) -> bool {
+    match (&mut entry.blocked_on, &incoming.blocked_on) {
+        (None, None) | (Some(_), None) => false,
+        (None, Some(waits)) => {
+            entry.blocked_on = Some(waits.clone());
+            true
+        }
+        (Some(existing_waits), Some(incoming_waits)) => {
+            intersect_resource_slices_in_place(existing_waits, incoming_waits)
+        }
     }
 }
 
@@ -200,28 +343,56 @@ pub(super) fn intersect_async_backed(
             true
         }
         Some(existing) => {
+            if existing.is_empty() {
+                return false;
+            }
+            if incoming.is_empty() {
+                existing.clear();
+                return true;
+            }
             let mut changed = false;
-            existing.retain_mut(|entry| {
-                let Some(inc) = incoming.iter().find(|e| e.mutated == entry.mutated) else {
-                    changed = true;
-                    return false;
-                };
-                match (&mut entry.blocked_on, &inc.blocked_on) {
-                    (None, None) | (Some(_), None) => {}
-                    (None, Some(w)) => {
-                        entry.blocked_on = Some(w.clone());
-                        changed = true;
+            if existing.is_sorted_by(|left, right| left.mutated < right.mutated)
+                && incoming.is_sorted_by(|left, right| left.mutated < right.mutated)
+            {
+                let mut incoming_cursor = 0usize;
+                let mut write_cursor = 0usize;
+                for read_cursor in 0..existing.len() {
+                    while incoming_cursor < incoming.len()
+                        && incoming[incoming_cursor].mutated < existing[read_cursor].mutated
+                    {
+                        incoming_cursor += 1;
                     }
-                    (Some(a), Some(b)) => {
-                        let before = a.len();
-                        a.retain(|w| b.contains(w));
-                        if a.len() != before {
+                    if incoming_cursor < incoming.len()
+                        && incoming[incoming_cursor].mutated == existing[read_cursor].mutated
+                    {
+                        if intersect_async_backed_entry(
+                            &mut existing[read_cursor],
+                            &incoming[incoming_cursor],
+                        ) {
                             changed = true;
                         }
+                        if write_cursor != read_cursor {
+                            existing.swap(write_cursor, read_cursor);
+                        }
+                        write_cursor += 1;
+                        incoming_cursor += 1;
+                    } else {
+                        changed = true;
                     }
                 }
-                true
-            });
+                existing.truncate(write_cursor);
+            } else {
+                existing.retain_mut(|entry| {
+                    let Some(inc) = incoming.iter().find(|e| e.mutated == entry.mutated) else {
+                        changed = true;
+                        return false;
+                    };
+                    if intersect_async_backed_entry(entry, inc) {
+                        changed = true;
+                    }
+                    true
+                });
+            }
             changed
         }
     }
@@ -249,9 +420,7 @@ pub(super) fn record_async_worker_mutations(
                     let mut waits = Vec::with_capacity(wait_paths.len());
                     for wp in wait_paths.iter() {
                         let wait_res = resource.extended(wp).unwrap_or_else(|| resource.clone());
-                        if !waits.contains(&wait_res) {
-                            waits.push(wait_res);
-                        }
+                        insert_resource(&mut waits, wait_res);
                     }
                     waits
                 });
@@ -293,9 +462,7 @@ pub(super) fn record_async_worker_subjects(
                 if let Some(w_targets) = w_binding.targets_at(&[]) {
                     for w_res in w_targets.resources() {
                         let extended = w_res.extended(&w.path).unwrap_or_else(|| w_res.clone());
-                        if !resolved.contains(&extended) {
-                            resolved.push(extended);
-                        }
+                        insert_resource(&mut resolved, extended);
                     }
                 }
             }

@@ -160,3 +160,104 @@ public machine test_fail_closed_write_effects_and_resource_intersection()
     let dedup_step: |loah|::IntersectResult = |loah|::intersect_resources_step(true, dup_arr, 2u64, one_arr, 1u64);
     assert_true(dedup_step.changed && dedup_step.remaining == 1u64);
 }
+
+public machine test_unbounded_slice_and_sorted_linear_intersections()
+    satisfies LockOrderAnalyzerHelpersTests::run
+    crashes? Trap
+{
+    // 1. Unbounded slice intersection works cleanly past the legacy 8-element cap (16 elements).
+    let wide_existing: [u64; 16] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        50u64,
+        60u64,
+        70u64,
+        80u64,
+        90u64,
+        100u64,
+        110u64,
+        120u64,
+        130u64,
+        140u64,
+        150u64,
+        160u64
+    ];
+    let wide_incoming: [u64; 12] = [
+        20u64,
+        40u64,
+        60u64,
+        80u64,
+        100u64,
+        120u64,
+        140u64,
+        160u64,
+        180u64,
+        200u64,
+        220u64,
+        240u64
+    ];
+    let wide_init: |loah|::IntersectResult = |loah|::intersect_resources_slice(false, @wide_existing[..], 0u64, @wide_incoming[..], 12u64);
+    assert_true(wide_init.changed && wide_init.remaining == 12u64);
+    let wide_kept: |loah|::IntersectResult = |loah|::intersect_resources_slice(true, @wide_existing[..], 16u64, @wide_incoming[..], 12u64);
+    assert_true(wide_kept.changed && wide_kept.remaining == 8u64);
+    // Out-of-bounds count fails closed.
+    let wide_oob: |loah|::IntersectResult = |loah|::intersect_resources_slice(true, @wide_existing[..], 17u64, @wide_incoming[..], 12u64);
+    assert_true(wide_oob.changed && wide_oob.remaining == 0u64);
+
+    // 2. Linear O(N + M) sorted in-place resource intersection past legacy cap.
+    mutable sorted_resources: [u64; 12] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        50u64,
+        60u64,
+        70u64,
+        80u64,
+        90u64,
+        100u64,
+        110u64,
+        120u64
+    ];
+    let res_out: |loah|::IntersectResult = |loah|::intersect_sorted_resources_in_place(@mutable sorted_resources[..], 12u64, @wide_incoming[..], 12u64);
+    assert_true(res_out.changed && res_out.remaining == 6u64);
+    assert_true(sorted_resources[0u64] == 20u64 && sorted_resources[5u64] == 120u64);
+
+    // Intersecting again with a superset leaves sorted_resources unchanged.
+    let same_out: |loah|::IntersectResult = |loah|::intersect_sorted_resources_in_place(@mutable sorted_resources[..], 6u64, @wide_incoming[..], 12u64);
+    assert_true(!same_out.changed && same_out.remaining == 6u64);
+
+    // 3. Linear O(N + M) sorted in-place write-effect intersection meets matching effects and drops missing ones.
+    mutable effects: [|loah|::WriteEffectEntry; 3] = [
+        |loah|::WriteEffectEntry {
+            resource: 1u64,
+            kind: |loah|::WRITE_EFFECT_FETCH_OR,
+            bits: 7u64
+        },
+        |loah|::WriteEffectEntry { resource: 2u64, kind: |loah|::WRITE_EFFECT_CONST, bits: 9u64 },
+        |loah|::WriteEffectEntry {
+            resource: 4u64,
+            kind: |loah|::WRITE_EFFECT_FETCH_OR,
+            bits: 3u64
+        }
+    ];
+    let incoming_effects: [|loah|::WriteEffectEntry; 3] = [
+        |loah|::WriteEffectEntry {
+            resource: 1u64,
+            kind: |loah|::WRITE_EFFECT_FETCH_OR,
+            bits: 6u64
+        },
+        |loah|::WriteEffectEntry { resource: 3u64, kind: |loah|::WRITE_EFFECT_CONST, bits: 5u64 },
+        |loah|::WriteEffectEntry {
+            resource: 4u64,
+            kind: |loah|::WRITE_EFFECT_FETCH_OR,
+            bits: 3u64
+        }
+    ];
+    let eff_out: |loah|::IntersectResult = |loah|::intersect_sorted_write_effects_in_place(@mutable effects[..], 3u64, @incoming_effects[..], 3u64);
+    assert_true(eff_out.changed && eff_out.remaining == 2u64);
+    assert_true(effects[0u64].resource == 1u64 && effects[0u64].kind == |loah|::WRITE_EFFECT_FETCH_OR && effects[0u64].bits == 6u64);
+    assert_true(effects[1u64].resource == 4u64 && effects[1u64].kind == |loah|::WRITE_EFFECT_FETCH_OR && effects[1u64].bits == 3u64);
+}

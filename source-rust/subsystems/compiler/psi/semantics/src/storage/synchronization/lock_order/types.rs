@@ -963,17 +963,31 @@ impl LockOrderSummary {
         let mut mapped_effects: Vec<(
             LockSubject,
             crate::storage::synchronization::sync_model::WriteEffect,
-        )> = Vec::new();
+        )> = Vec::with_capacity(self.guaranteed_write_effects.len());
         for (mut subject, effect) in std::mem::take(&mut self.guaranteed_write_effects) {
             map_one(&mut subject)?;
-            if let Some((_, existing)) = mapped_effects.iter_mut().find(|(s, _)| *s == subject) {
-                *existing = existing.meet(effect);
-            } else {
-                mapped_effects.push((subject, effect));
-            }
+            mapped_effects.push((subject, effect));
         }
-        if mapped_effects.len() > 1 && !mapped_effects.is_sorted() {
-            mapped_effects.sort();
+        if mapped_effects.len() > 1 && !mapped_effects.is_sorted_by(|left, right| left.0 < right.0)
+        {
+            if !mapped_effects.is_sorted_by(|left, right| left.0 <= right.0) {
+                mapped_effects.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            }
+            let mut write_cursor = 0usize;
+            for read_cursor in 1..mapped_effects.len() {
+                if mapped_effects[read_cursor].0 == mapped_effects[write_cursor].0 {
+                    let next_effect = mapped_effects[write_cursor]
+                        .1
+                        .meet(mapped_effects[read_cursor].1);
+                    mapped_effects[write_cursor].1 = next_effect;
+                } else {
+                    write_cursor += 1;
+                    if write_cursor != read_cursor {
+                        mapped_effects.swap(write_cursor, read_cursor);
+                    }
+                }
+            }
+            mapped_effects.truncate(write_cursor + 1);
         }
         self.guaranteed_write_effects = mapped_effects;
         for (subject, _) in &mut self.interrupt_wait_predicates {
