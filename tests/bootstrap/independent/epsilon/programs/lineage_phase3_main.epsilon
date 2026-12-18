@@ -43,7 +43,9 @@ machine Main::main(@mutable self) {
     machine inspect(length: i32) {
         let request: @[u8] = self.bytes[0..length];
         self.structure.check(request);
-        transition self.structure.complete {
+        // Observe both validators independently on the same framed subject.
+        // Graph checks can reject a row whose key order also needs testing.
+        transition self.structure.envelope.complete {
             1 -> run_phase3(request)
             _ -> emit()
         }
