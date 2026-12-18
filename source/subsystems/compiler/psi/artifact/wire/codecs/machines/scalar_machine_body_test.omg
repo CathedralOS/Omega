@@ -17,6 +17,7 @@ use {wire}/cursor.omg;
 use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/record_inputs.omg as inputs;
 use codecs/layout/native_record_places.omg as homes;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use codecs/structural/structural_operation_encode.omg as structural;
 
 public trait ScalarMachineBodyTests {
@@ -450,6 +451,50 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
     require_true(!|homes|::block_parameter(@mutable locals, 11, 1, @mutable formal));
     require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
     require_true(!|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_OWNED));
+}
+
+public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable locals: |homes|::Locals;
+    locals.count = 4;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, .. };
+    let affine: |homes|::Place = |homes|::Place {
+        live: true,
+        storage: 7,
+        case_count: 2,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.slots[0] = affine;
+    locals.slots[1] = affine;
+    locals.slots[2] = affine;
+    locals.slots[3] = affine;
+    locals.slots[3].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.roots = |sets|::set(|sets|::set(|sets|::single(1), 2, true), 3, true);
+    require_true(!|homes|::bind_case(@mutable locals, 1, 3));
+    require_true(|homes|::bind_case(@mutable locals, 1, 5));
+    require_true(|homes|::bind_case(@mutable locals, 2, 9));
+    require_true(!|homes|::bind_case(@mutable locals, 1, 9));
+    let source: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 1, access: |tags|::ACCESS_OWNED, .. };
+    require_true(|homes|::transfer(@mutable locals, 3, @source));
+    require_true(|homes|::active_case(@locals, 1) == 0 && |homes|::active_case(@locals, 2) == 9 && |homes|::active_case(@locals, 3) == 5);
+    let roots: |sets|::PlaceSet = locals.roots;
+    require_true(|homes|::record_arrival(@mutable locals, 10, roots));
+    require_true(|homes|::record_arrival(@mutable locals, 11, roots));
+    locals.closed = true;
+    require_true(|homes|::enter_branch(@mutable locals, 10));
+    require_true(|homes|::bind_case(@mutable locals, 4, 5));
+    require_true(|homes|::active_case(@locals, 4) == 5);
+    require_true(|homes|::record_arrival(@mutable locals, 12, roots));
+    require_true(|homes|::enter_branch(@mutable locals, 11));
+    require_true(|homes|::active_case(@locals, 4) == 0);
+    require_true(|homes|::record_arrival(@mutable locals, 12, roots));
+    require_true(|homes|::enter_branch(@mutable locals, 12));
+    require_true(|homes|::active_case(@locals, 4) == 0 && |homes|::active_case(@locals, 3) == 5);
 }
 
 public machine test_record_availability_at_sibling_returns_and_joins()
