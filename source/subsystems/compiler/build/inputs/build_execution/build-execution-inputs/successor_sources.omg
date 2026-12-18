@@ -23,6 +23,33 @@ public data Selection [copy] {
 // Entry reservations and their local imports share one index. An import
 // can supply a helper, but cannot select a stage by itself. The caller
 // lends only the retained prefixes of the file table and original bytes.
+public machine select_slices(
+    path: @[u8],
+    slot: u64,
+    entries: @[bool],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    request_count: u64,
+    visited: @mutable [bool]
+) -> Selection {
+    transition {
+        request_count != 0 -> Selection::NeedsJoin,
+        slot >= entries.length || slot >= visited.length || !entries[slot] -> Selection::Missing,
+        !|declarations|::build_entry_is_valid(path) -> Selection::Missing,
+        _ -> {
+            let found: Selection = captured(path, slot, files, pool);
+            transition {
+                !(found in Selection::Selected) -> found,
+                visited[slot] -> Selection::Repeated,
+                _ -> {
+                    visited[slot] = true;
+                    found
+                }
+            }
+        }
+    }
+}
+
 public machine select(
     path: @[u8],
     slot: u64,
@@ -32,22 +59,7 @@ public machine select(
     request_count: u64,
     chain: @mutable ClosedChain
 ) -> Selection {
-    transition {
-        request_count != 0 -> Selection::NeedsJoin,
-        slot >= entries.length || slot >= chain.visited.length || !entries[slot] -> Selection::Missing,
-        !|declarations|::build_entry_is_valid(path) -> Selection::Missing,
-        _ -> {
-            let found: Selection = captured(path, slot, files, pool);
-            transition {
-                !(found in Selection::Selected) -> found,
-                chain.visited[slot] -> Selection::Repeated,
-                _ -> {
-                    chain.visited[slot] = true;
-                    found
-                }
-            }
-        }
-    }
+    select_slices(path, slot, entries, files, pool, request_count, @mutable chain.visited[..])
 }
 
 public machine captured(

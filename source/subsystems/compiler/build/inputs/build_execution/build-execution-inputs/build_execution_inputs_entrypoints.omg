@@ -12,6 +12,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {build_inputs}/dependency_graph.omg as graph;
+use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {wire}/hashes/digest_encoder.omg as dde;
 use build_imports.omg as bei_imp;
@@ -382,6 +383,89 @@ public machine bei_bind_prelude(
     |bei_ps|::bind_prelude(decision, entry_source_id, files, bytes)
 }
 
+public machine bei_prelude_selected_slices(
+    units: @|bei_ps|::PreludeSources,
+    selection_kind: u8,
+    selection_flags: @[bool],
+    selection_flag_len: u64
+) -> bool {
+    |bei_ps|::prelude_selected_slices(units, selection_kind, selection_flags, selection_flag_len)
+}
+
+public machine bei_install_prelude_slices(
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    selection_kind: u8,
+    selection_flags: @mutable [bool],
+    selection_flag_len: u64,
+    scratch_flags: @mutable [bool]
+) -> |bei_ps|::PreludeSources {
+    |bei_ps|::install_prelude_slices(decision, entry_source_id, files, bytes, selection_kind, selection_flags, selection_flag_len, scratch_flags)
+}
+
+public machine bei_retain_supplied_core_slices(
+    page: |custody|::SourceFile,
+    requests: |bei_imp|::EntryImportsHeader,
+    request_edges: @[|bei_imp|::Occurrence],
+    selection_kind: u8,
+    selection_flags: @[bool],
+    selection_flag_len: u64,
+    imports_buf: @mutable [|sources|::SourceImportBinding],
+    prepared: @mutable |bei_ps|::PreparedSourcesHeader
+) -> u8 {
+    |bei_ps|::retain_supplied_core_slices(page, requests, request_edges, selection_kind, selection_flags, selection_flag_len, imports_buf, prepared)
+}
+
+public machine bei_prepare_sources_slices(
+    imports_header: |bei_imp|::EntryImportsHeader,
+    imports_edges: @[|bei_imp|::Occurrence],
+    imports_package_capacity: u64,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection_kind: u8,
+    selection_flags: @mutable [bool],
+    selection_flag_len: @mutable u64,
+    pending_flags: @mutable [bool],
+    scratch_flags: @mutable [bool],
+    selection_active: @mutable [bool],
+    selection_edges: @mutable [|bei_imp|::Occurrence],
+    expanded: @mutable [bool],
+    selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+    requests_buf: @mutable [|bindings|::ResolvedImportRow],
+    retained_buf: @mutable [|bindings|::RetainedImportBinding],
+    imports_out: @mutable [|sources|::SourceImportBinding]
+) -> |bei_ps|::PreparedSourcesHeader {
+    |bei_ps|::prepare_sources_slices(
+        imports_header,
+        imports_edges,
+        imports_package_capacity,
+        decision,
+        entry_source_id,
+        files,
+        file_count,
+        bytes,
+        byte_count,
+        selection_kind,
+        selection_flags,
+        selection_flag_len,
+        pending_flags,
+        scratch_flags,
+        selection_active,
+        selection_edges,
+        expanded,
+        selected_buf,
+        requests_buf,
+        retained_buf,
+        imports_out
+    )
+}
+
 public machine bei_classify_grant_root(
     row: |bei_rr|::FilesystemGrantRootRow,
     has_scope_captured: bool,
@@ -400,4 +484,16 @@ public machine bei_select_successor(
     chain: @mutable |bei_ss|::ClosedChain
 ) -> |bei_ss|::Selection {
     |bei_ss|::select(path, slot, entries_flags, files, pool, request_count, chain)
+}
+
+public machine bei_select_successor_slices(
+    path: @[u8],
+    slot: u64,
+    entries_flags: @[bool],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    request_count: u64,
+    visited: @mutable [bool]
+) -> |bei_ss|::Selection {
+    |bei_ss|::select_slices(path, slot, entries_flags, files, pool, request_count, visited)
 }
