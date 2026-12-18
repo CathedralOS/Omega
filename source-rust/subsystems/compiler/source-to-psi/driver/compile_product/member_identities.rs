@@ -200,3 +200,229 @@ pub(super) fn review_type(
 ) -> Result<String, String> {
     member_type(program, files, reference, Qualification::PackageQualified)
 }
+
+fn opaque_declaration_identity(
+    files: &SourceMap,
+    declared_at: SourceSpan,
+    local: &str,
+) -> Result<String, String> {
+    let (source, path) = source_path(files, declared_at, local)?;
+    if let Some(package) = source.package_identity {
+        return Ok(package_declaration_identity(package, &path));
+    }
+    let prefix = match source.origin {
+        SourceOrigin::Toolchain => "toolchain",
+        SourceOrigin::ToolchainContract => "toolchain-contract",
+        SourceOrigin::ToolchainLibrary => "toolchain-library",
+        SourceOrigin::User => "user",
+    };
+    Ok(format!("{prefix}::{path}"))
+}
+
+fn find_root_item_by_symbol(
+    program: &TypedSyntaxProgram,
+    symbol: symbol_resolved_trees::side_table::SymbolId,
+) -> Option<&syntax_trees::item::Item> {
+    program
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find(|&handle| program.resolved.item_symbol(&program.dense_index, handle) == Some(symbol))
+        .map(|handle| program.ast.root_item(handle))
+}
+
+fn canonical_opaque_type_identity(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    reference: syntax_trees::types::TypeReferenceHandle,
+    depth: usize,
+) -> Result<String, String> {
+    if depth > 64 {
+        return Err("opaque carrier type exceeds maximum nesting depth".into());
+    }
+    let syntax = &program.ast;
+    match syntax.type_references.type_reference(reference) {
+        TypeReferenceNode::Named(name) => {
+            if let Some(symbol) = program
+                .resolved
+                .type_symbol(&program.dense_index, reference)
+                && let Some(syntax_trees::item::Item::Data(data)) =
+                    find_root_item_by_symbol(program, symbol)
+            {
+                return opaque_declaration_identity(
+                    files,
+                    data.name.source_span(),
+                    data.name.as_str(syntax),
+                );
+            }
+            Ok(name.as_str(syntax).to_owned())
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
+            let base = if let Some(symbol) = program
+                .resolved
+                .type_symbol(&program.dense_index, reference)
+                && let Some(syntax_trees::item::Item::Data(data)) =
+                    find_root_item_by_symbol(program, symbol)
+            {
+                opaque_declaration_identity(
+                    files,
+                    data.name.source_span(),
+                    data.name.as_str(syntax),
+                )?
+            } else {
+                base_name.as_str(syntax).to_owned()
+            };
+            let args = syntax
+                .type_references
+                .type_reference_handles(*arguments)
+                .iter()
+                .map(|&arg| canonical_opaque_type_identity(program, files, arg, depth + 1))
+                .collect::<Result<Vec<_>, _>>()?;
+            if args.is_empty() {
+                Ok(base)
+            } else {
+                Ok(format!("{base}<{}>", args.join(", ")))
+            }
+        }
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length,
+        } => Ok(format!(
+            "[{}; {}]",
+            canonical_opaque_type_identity(program, files, *element_type, depth + 1)?,
+            length.display_name(syntax)
+        )),
+        TypeReferenceNode::Constrained { base_type, .. } => {
+            canonical_opaque_type_identity(program, files, *base_type, depth + 1)
+        }
+        _ => Err("opaque carrier has an unsupported type reference form".into()),
+    }
+}
+
+pub(crate) fn opaque_representation_application(
+    program: &TypedSyntaxProgram,
+    files: &SourceMap,
+    selection: &super::policy::declaration_lookup::SideTableOpaqueRepresentationSelection,
+) -> Result<application_identity::opaque_representations::SelectedOpaqueApplication, String> {
+    use application_identity::conformance_identity::{
+        ConformanceIdentityDescription, source_identity_commitments,
+    };
+    use application_identity::opaque_representations::{
+        OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION, OpaqueRepresentationApplicationOrigin,
+        OpaqueRepresentationCopyDisposition, OpaqueRepresentationLifecycleDisposition,
+        SelectedOpaqueApplication, selected_application_commitment,
+    };
+    let syntax = &program.ast;
+    let Some(syntax_trees::item::Item::Data(opaque_data)) =
+        find_root_item_by_symbol(program, selection.opaque_symbol)
+    else {
+        return Err("selected opaque representation lost its opaque data declaration".into());
+    };
+    let opaque_identity = opaque_declaration_identity(
+        files,
+        opaque_data.name.source_span(),
+        opaque_data.name.as_str(syntax),
+    )?;
+    let carrier_identity = match selection.carrier_type_reference {
+        Some(carrier_reference) => {
+            canonical_opaque_type_identity(program, files, carrier_reference, 0)?
+        }
+        None => {
+            let Some(syntax_trees::item::Item::Data(carrier_data)) =
+                find_root_item_by_symbol(program, selection.carrier_symbol)
+            else {
+                return Err(
+                    "selected opaque representation lost its carrier data declaration".into(),
+                );
+            };
+            opaque_declaration_identity(
+                files,
+                carrier_data.name.source_span(),
+                carrier_data.name.as_str(syntax),
+            )?
+        }
+    };
+    let (conformance_identity, trait_identity) =
+        match (selection.conformance_symbol, selection.trait_symbol) {
+            (Some(conformance_symbol), Some(trait_symbol)) => {
+                let Some(syntax_trees::item::Item::Conformance(conformance)) =
+                    find_root_item_by_symbol(program, conformance_symbol)
+                else {
+                    return Err(
+                        "selected opaque representation lost its conformance declaration".into(),
+                    );
+                };
+                let alias = conformance
+                    .alias
+                    .as_ref()
+                    .ok_or("selected opaque representation conformance lost its alias")?;
+                let conformance_id =
+                    opaque_declaration_identity(files, alias.source_span(), alias.as_str(syntax))?;
+                let Some(syntax_trees::item::Item::Trait(trait_def)) =
+                    find_root_item_by_symbol(program, trait_symbol)
+                else {
+                    return Err("selected opaque representation lost its trait declaration".into());
+                };
+                let trait_id = opaque_declaration_identity(
+                    files,
+                    trait_def.name.source_span(),
+                    trait_def.name.as_str(syntax),
+                )?;
+                (conformance_id, trait_id)
+            }
+            _ => (
+                format!("{opaque_identity}::{carrier_identity}"),
+                "toolchain::OpaqueRepresentation".to_owned(),
+            ),
+        };
+    let trait_arguments = [opaque_identity.clone(), carrier_identity.clone()];
+    let description = ConformanceIdentityDescription {
+        declaration: &conformance_identity,
+        trait_name: &trait_identity,
+        lifetime_arguments: &[],
+        type_arguments: &[],
+        trait_lifetime_arguments: &[],
+        trait_arguments: &trait_arguments,
+        const_arguments: Vec::new(),
+        machine_arguments: Vec::new(),
+        machine_operands: Vec::new(),
+        rows: Vec::new(),
+    };
+    let identity_encoding = description.encoded_bytes();
+    let (application_report_fingerprint, conformance_application_commitment) =
+        source_identity_commitments(&identity_encoding);
+    let lifecycle = OpaqueRepresentationLifecycleDisposition::Inert;
+    let copy_disposition = match selection.copy {
+        crate::OpaqueRepresentationCopyDisposition::CheckedSemanticCopy => {
+            OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
+        }
+        crate::OpaqueRepresentationCopyDisposition::PlacementOnly => {
+            OpaqueRepresentationCopyDisposition::PlacementOnly
+        }
+    };
+    let origin = OpaqueRepresentationApplicationOrigin::NamedConformance;
+    let commitment = selected_application_commitment(
+        conformance_application_commitment,
+        lifecycle,
+        copy_disposition,
+        origin,
+    );
+    Ok(SelectedOpaqueApplication {
+        opaque_identity,
+        carrier_identity,
+        conformance_identity,
+        application_report_fingerprint,
+        conformance_application_commitment,
+        identity_encoding,
+        schema_version: OPAQUE_REPRESENTATION_APPLICATION_SCHEMA_VERSION,
+        origin,
+        lifecycle,
+        copy_disposition,
+        selected_application_commitment: commitment,
+    })
+}

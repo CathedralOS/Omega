@@ -24,6 +24,10 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 pub struct SideTableOpaqueRepresentationSelection {
     pub opaque_symbol: SymbolId,
     pub carrier_symbol: SymbolId,
+    pub conformance_symbol: Option<SymbolId>,
+    pub trait_symbol: Option<SymbolId>,
+    pub opaque_type_reference: Option<TypeReferenceHandle>,
+    pub carrier_type_reference: Option<TypeReferenceHandle>,
     pub copy: OpaqueRepresentationCopyDisposition,
     pub source_span: source_text::SourceSpan,
 }
@@ -168,7 +172,14 @@ impl<'syntax> CarrierGraph<'syntax> {
         sources: &crate::source_inputs::SourceMap,
         operand: &crate::declaration_selection::ProductDeclarationOperand,
         opaque: SymbolId,
-    ) -> Option<(SymbolId, &'syntax DataDefinition, TypeReferenceHandle)> {
+    ) -> Option<(
+        SymbolId,
+        SymbolId,
+        SymbolId,
+        &'syntax DataDefinition,
+        TypeReferenceHandle,
+        TypeReferenceHandle,
+    )> {
         let scope = super::SideTableProductScope::new(
             sources,
             self.resolved,
@@ -176,25 +187,31 @@ impl<'syntax> CarrierGraph<'syntax> {
             &operand.path,
         );
         let syntax = self.syntax;
-        let mut candidates = syntax.root_items().filter_map(|item| {
-            let Item::Conformance(witness) = item else {
-                return None;
-            };
-            let alias = witness.alias.as_ref()?;
-            let span = alias.source_span();
-            (sources.source_is_selected(span.source_id)
-                && sources.get(span.source_id)?.dependency_scope
-                    == source_provenance::DependencyScope::Product
-                && scope.contains(sources, alias.as_str(syntax), span, witness.is_public))
-            .then_some(witness)
-        });
-        let (Some(witness), None) = (candidates.next(), candidates.next()) else {
+        let mut candidates = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let Item::Conformance(witness) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let alias = witness.alias.as_ref()?;
+                let span = alias.source_span();
+                (sources.source_is_selected(span.source_id)
+                    && sources.get(span.source_id)?.dependency_scope
+                        == source_provenance::DependencyScope::Product
+                    && scope.contains(sources, alias.as_str(syntax), span, witness.is_public))
+                .then_some((handle, witness))
+            });
+        let (Some((conformance_handle, witness)), None) = (candidates.next(), candidates.next())
+        else {
             return None;
         };
-        let (_, schema) = self
+        let conformance_symbol = self.resolved.item_symbol(self.dense, conformance_handle)?;
+        let (_, schema_symbol) = self
             .resolved
             .static_conformance_argument(witness.trait_name.source_span())?;
-        let Item::Trait(schema) = self.item(schema)? else {
+        let Item::Trait(schema) = self.item(schema_symbol)? else {
             return None;
         };
         if !is_representation_trait(syntax, sources, schema)
@@ -217,7 +234,14 @@ impl<'syntax> CarrierGraph<'syntax> {
         let Item::Data(data) = self.item(symbol)? else {
             return None;
         };
-        Some((symbol, data, *carrier))
+        Some((
+            conformance_symbol,
+            schema_symbol,
+            symbol,
+            data,
+            *subject,
+            *carrier,
+        ))
     }
 }
 
@@ -323,8 +347,9 @@ pub fn collect_opaque_representations_from_side_tables(
             ));
         }
         let witness = graph.witness(sources, carrier_operand, opaque_symbol);
-        let Some((carrier_symbol, carrier_data)) =
-            witness.map(|(symbol, data, _)| (symbol, data)).or_else(|| {
+        let Some((carrier_symbol, carrier_data)) = witness
+            .map(|(_, _, symbol, data, _, _)| (symbol, data))
+            .or_else(|| {
                 find_unique_product_data_in_syntax(
                     syntax,
                     dense_index,
@@ -345,7 +370,7 @@ pub fn collect_opaque_representations_from_side_tables(
             ));
         };
         let inert = match witness {
-            Some((_, _, reference)) => graph.inert(reference, &[], 128),
+            Some((_, _, _, _, _, reference)) => graph.inert(reference, &[], 128),
             None => graph.inert_data(carrier_data, &[], &[], 128),
         };
         if inert.is_none() {
@@ -370,6 +395,12 @@ pub fn collect_opaque_representations_from_side_tables(
         Ok(SideTableOpaqueRepresentationSelection {
             opaque_symbol,
             carrier_symbol,
+            conformance_symbol: witness.map(|(conformance_symbol, ..)| conformance_symbol),
+            trait_symbol: witness.map(|(_, trait_symbol, ..)| trait_symbol),
+            opaque_type_reference: witness
+                .map(|(_, _, _, _, opaque_reference, _)| opaque_reference),
+            carrier_type_reference: witness
+                .map(|(_, _, _, _, _, carrier_reference)| carrier_reference),
             copy,
             source_span: request.source_span,
         })
