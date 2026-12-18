@@ -17,7 +17,7 @@ use {encoding_admission_layout_validation}/layout_validation.omg as rep_15;
 use {encoding_admission_row_validation}/row_validation.omg as rep_16;
 use {placed_body}/branches.omg as rep_17;
 use {encoded_scalar_plan}/plan_scalar_encoding.omg as rep_18;
-use {native_stack_demand}/physical_stack.omg as rep_19;
+use {native_stack_demand}/model/physical_stack.omg as rep_19;
 use {object_file}/object_plan.omg as rep_20;
 use {published_object}/sections.omg as rep_21;
 use {boundary_applications}/realization.omg as rep_22;
