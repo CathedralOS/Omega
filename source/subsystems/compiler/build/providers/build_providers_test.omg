@@ -2297,3 +2297,207 @@ public machine test_unbounded_provider_acceptance_and_closure_recovery_slices(
     );
     require_true(bad_reach.status == |prov|::CLOSURE_VERIFY_ERR_REACH_UPPER_BOUND);
 }
+
+machine intern_evaluated_receipts_loop(
+    pkg_d: [u8; 32],
+    closure_d: [u8; 32],
+    eval_d: [u8; 32],
+    mat_d: [u8; 32],
+    loc_d: [u8; 32],
+    usage: |eb|::EvaluatedBindingUsage,
+    dst_bytes: @mutable [u8],
+    dst_spans: @mutable [|acc|::TextSpan],
+    enc: @mutable |dde|::DomainDigestEncoder,
+    out_receipt: @mutable |eb|::EvaluatedBindingReceipt,
+    idx: u64,
+    byte_len: u64,
+    ident_count: u64
+) -> |eb|::EvaluatedBindingSliceResult
+    requires idx <= 70u64 && byte_len <= dst_bytes.length && ident_count <= dst_spans.length
+    crashes? Trap
+    terminates by 70u64 - idx
+{
+    transition idx < 70u64 {
+        false -> |eb|::EvaluatedBindingSliceResult {
+                status: |eb|::EVAL_BIND_OK,
+                ident_count: ident_count,
+                ident_byte_len: byte_len
+            },
+        true -> {
+            // 20-byte callable name: "provider::bind_fn_XX" (70 * 20 = 1400 > MAX_IDENT_BYTES = 1024)
+            mutable name: [u8; 20] = "provider::bind_fn_00";
+            name[18u64] = (48u64 + (idx / 10u64)) as u8;
+            name[19u64] = (48u64 + (idx % 10u64)) as u8;
+            let step: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+                true,
+                pkg_d,
+                @name[..],
+                dst_bytes,
+                byte_len,
+                dst_spans,
+                ident_count,
+                closure_d,
+                11u32,
+                usage,
+                eval_d,
+                3u32,
+                mat_d,
+                loc_d,
+                enc,
+                out_receipt
+            );
+            require_true(step.status == |eb|::EVAL_BIND_OK);
+            require_true((out_receipt.producer_callable_identity as u64) == idx);
+            match step.status == |eb|::EVAL_BIND_OK {
+                true ->
+                    intern_evaluated_receipts_loop(
+                        pkg_d,
+                        closure_d,
+                        eval_d,
+                        mat_d,
+                        loc_d,
+                        usage,
+                        dst_bytes,
+                        dst_spans,
+                        enc,
+                        out_receipt,
+                        idx + 1u64,
+                        step.ident_byte_len,
+                        step.ident_count
+                    ),
+                false -> step
+            }
+        }
+    }
+}
+
+public machine test_evaluated_binding_receipt_new_into_beyond_legacy_caps(
+    bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap
+{
+    let pkg_d: [u8; 32] = fill32(1u8);
+    let closure_d: [u8; 32] = fill32(2u8);
+    let eval_d: [u8; 32] = fill32(3u8);
+    let mat_d: [u8; 32] = fill32(4u8);
+    let loc_d: [u8; 32] = fill32(5u8);
+    let usage: |eb|::EvaluatedBindingUsage = |eb|::EvaluatedBindingUsage {
+        usage_schema_version: 1u32,
+        step_schedule_marker: 2u32,
+        work_units: 10u64,
+        work_budget: 100u64,
+        build_log_bytes: 64u64,
+        filesystem_operation_attempts: 1u64,
+        peak_live_cells: 16u64,
+        peak_live_text_bytes: 256u64,
+        result_cells: 4u64,
+        result_text_bytes: 32u64
+    };
+
+    mutable ident_bytes: [u8; 1400];
+    mutable ident_spans: [|acc|::TextSpan; 70];
+
+    // 1. Scale past BOTH legacy caps (70 > MAX_IDENTS = 64; 1400 > MAX_IDENT_BYTES = 1024).
+    let final_res: |eb|::EvaluatedBindingSliceResult = intern_evaluated_receipts_loop(
+        pkg_d,
+        closure_d,
+        eval_d,
+        mat_d,
+        loc_d,
+        usage,
+        @mutable ident_bytes[..],
+        @mutable ident_spans[..],
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a,
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(final_res.status == |eb|::EVAL_BIND_OK && final_res.ident_count == 70u64 && final_res.ident_byte_len == 1400u64);
+    require_true(ident_spans[69u64].start == 1380u32 && ident_spans[69u64].len == 20u32);
+
+    // 2. Bit-exact receipt identity parity between slice entrypoint and legacy IdentityTable wrapper.
+    bufs.identities.count = 0u64;
+    bufs.identities.byte_len = 0u64;
+    let last_name: [u8; 20] = "provider::bind_fn_69";
+    let leg_status: u8 = |eb|::evaluated_binding_receipt_new(
+        true,
+        pkg_d,
+        @last_name[..],
+        @mutable bufs.identities,
+        closure_d,
+        11u32,
+        usage,
+        eval_d,
+        3u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_b
+    );
+    require_true(leg_status == |eb|::EVAL_BIND_OK);
+    require_true(|acc|::digest32_eq(@bufs.receipt_a.identity[..], @bufs.receipt_b.identity[..]));
+
+    // 3. Negative twins: full span slice, full byte slice, and empty callable all fail closed without mutating counts.
+    let cap_spans: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+        true,
+        pkg_d,
+        @last_name[..],
+        @mutable ident_bytes[..],
+        0u64,
+        @mutable ident_spans[..],
+        70u64,
+        closure_d,
+        11u32,
+        usage,
+        eval_d,
+        3u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    );
+    require_true(cap_spans.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_spans.ident_count == 70u64);
+
+    let cap_bytes: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+        true,
+        pkg_d,
+        @last_name[..],
+        @mutable ident_bytes[0u64..19u64],
+        0u64,
+        @mutable ident_spans[..],
+        0u64,
+        closure_d,
+        11u32,
+        usage,
+        eval_d,
+        3u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    );
+    require_true(cap_bytes.status == |eb|::EVAL_BIND_ERR_CAPACITY && cap_bytes.ident_byte_len == 0u64);
+
+    let empty_name: [u8; 0] = [];
+    let bad_name: |eb|::EvaluatedBindingSliceResult = |pe|::prov_evaluated_binding_receipt_new_into(
+        true,
+        pkg_d,
+        @empty_name[..],
+        @mutable ident_bytes[..],
+        0u64,
+        @mutable ident_spans[..],
+        0u64,
+        closure_d,
+        11u32,
+        usage,
+        eval_d,
+        3u32,
+        mat_d,
+        loc_d,
+        @mutable bufs.enc,
+        @mutable bufs.receipt_a
+    );
+    require_true(bad_name.status == |eb|::EVAL_BIND_ERR_EMPTY_PRODUCER && bad_name.ident_count == 0u64);
+}
