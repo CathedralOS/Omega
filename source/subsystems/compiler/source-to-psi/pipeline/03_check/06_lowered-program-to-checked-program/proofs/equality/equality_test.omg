@@ -366,3 +366,154 @@ public machine test_wired_equality_entrypoints()
     assert_true(|ep|::equality_classify_declaration_refusal(|ds|::DECL_ERR_MODULE_NO_MACHINE) == |ds|::REFUSAL_REASON_FOREIGN_IDENTITY);
     assert_true(|ep|::equality_classify_declaration_refusal(|ds|::DECL_ERR_NONE) != |ds|::REFUSAL_REASON_FOREIGN_IDENTITY);
 }
+
+machine fill_one_way_distribution_laws(
+    laws: @mutable [|rear|::DistributionLaw],
+    law_index: u64,
+    one_way_count: u64
+)
+    requires one_way_count <= laws.length && law_index <= one_way_count
+    terminates by one_way_count - law_index
+{
+    transition law_index < one_way_count {
+        false -> {},
+        true -> {
+            laws[law_index] = |rear|::DistributionLaw {
+                outer_op: 100u64 +% law_index,
+                inner_op: 1u64,
+                from_left: true,
+                product_first: true
+            };
+            fill_one_way_distribution_laws(laws, law_index + 1u64, one_way_count)
+        }
+    }
+}
+
+public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
+    satisfies EqualityTests::run
+    crashes? Trap
+{
+    // 40 one-way laws + 2 mutual laws = 42 laws (> legacy 32 one-way cap).
+    mutable laws: [|rear|::DistributionLaw; 42];
+    fill_one_way_distribution_laws(@mutable laws[..], 0u64, 40u64);
+    laws[40u64] = |rear|::DistributionLaw {
+        outer_op: 500u64,
+        inner_op: 501u64,
+        from_left: true,
+        product_first: true
+    };
+    laws[41u64] = |rear|::DistributionLaw {
+        outer_op: 501u64,
+        inner_op: 500u64,
+        from_left: true,
+        product_first: true
+    };
+
+    mutable offsets: [u64; 8];
+    mutable entries: [u64; 128];
+    mutable one_way_scratch: [u64; 40];
+    mutable dirs_scratch: [u64; 2];
+
+    // Negative twin: legacy fixed-32 wrapper refuses 40 one-way laws.
+    assert_true(!|rear|::build_expansion_attempts(@laws[..], @mutable offsets[..], @mutable entries[..]).ok);
+
+    // Negative twins: undersized one_way_scratch (39) and undersized dirs_scratch (1) fail closed.
+    assert_true(!|rear|::build_expansion_attempts_with_scratch(
+        @laws[..],
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[0u64..39u64],
+        @mutable dirs_scratch[..]
+    ).ok);
+    assert_true(!|rear|::build_expansion_attempts_with_scratch(
+        @laws[..],
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[0u64..1u64]
+    ).ok);
+
+    // Positive run: 40 one-way + 2 mutual directions produce 3 attempts (0, 41, 41 => 82 entries).
+    let built: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+        @laws[..],
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    );
+    assert_true(built.ok && built.attempt_count == 3u64 && built.total_entries == 82u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 41u64 && offsets[3u64] == 82u64);
+    assert_true(entries[40u64] == 40u64 && entries[81u64] == 41u64);
+
+    // Caller-owned scratch for count_summands_with_scratch and canonicalize_ac_operands_with_scratch.
+    mutable nodes: [|abs|::TermNode; 32];
+    nodes[0u64] = make_const(10u64);
+    nodes[1u64] = make_const(30u64);
+    nodes[2u64] = make_const(20u64);
+    nodes[3u64] = make_const(100u64); // add
+    nodes[4u64] = make_const(200u64); // mul
+    nodes[5u64] = make_app(3u64, 1u64);
+    nodes[6u64] = make_app(5u64, 2u64); // add(30, 20)
+    nodes[7u64] = make_app(4u64, 6u64);
+    nodes[8u64] = make_app(7u64, 6u64); // mul(add(30, 20), add(30, 20)) -> 4 summands
+
+    mutable summand_stack: [|rear|::SummandFrame; 16];
+    mutable summand_results: [u64; 16];
+    assert_true(!|rear|::count_summands_with_scratch(
+        @nodes[..],
+        9u64,
+        4u64,
+        3u64,
+        |rear|::EXPAND_BOTH,
+        8u64,
+        @mutable summand_stack[0u64..0u64],
+        @mutable summand_results[..]
+    ).ok);
+    assert_true(!|rear|::count_summands_with_scratch(
+        @nodes[..],
+        9u64,
+        4u64,
+        3u64,
+        |rear|::EXPAND_BOTH,
+        8u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[0u64..0u64]
+    ).ok);
+    let counted: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+        @nodes[..],
+        9u64,
+        4u64,
+        3u64,
+        |rear|::EXPAND_BOTH,
+        8u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..]
+    );
+    assert_true(counted.ok && counted.count == 4u64);
+
+    // Build add(add(30, 20), 10) at node 10 -> 3 operands [30, 20, 10] -> sorted [10, 20, 30] with 3 swaps.
+    nodes[9u64] = make_app(3u64, 6u64);
+    nodes[10u64] = make_app(9u64, 0u64);
+    mutable operands_out: [u64; 8];
+    mutable flatten_stack: [|rear|::FlattenFrame; 16];
+    assert_true(!|rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        3u64,
+        true,
+        10u64,
+        @mutable operands_out[..],
+        @mutable flatten_stack[0u64..0u64]
+    ).ok);
+    let canonical: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        3u64,
+        true,
+        10u64,
+        @mutable operands_out[..],
+        @mutable flatten_stack[..]
+    );
+    assert_true(canonical.ok && canonical.operand_count == 3u64 && canonical.commute_swaps == 3u64);
+    assert_true(operands_out[0u64] == 0u64 && operands_out[1u64] == 2u64 && operands_out[2u64] == 1u64);
+}

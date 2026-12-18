@@ -39,7 +39,7 @@ public data AcCanonicalResult [copy] {
     next_len: u64;
 }
 
-data SummandFrame [copy] {
+public data SummandFrame [copy] {
     term: u64;
     tree_depth: u64;
     combine_kind: u8;
@@ -47,7 +47,7 @@ data SummandFrame [copy] {
     left_count: u64;
 }
 
-data FlattenFrame [copy] {
+public data FlattenFrame [copy] {
     term: u64;
     tree_depth: u64;
 }
@@ -372,6 +372,33 @@ machine count_summands_step(
     }
 }
 
+public machine count_summands_with_scratch(
+    nodes: @[|abs|::TermNode],
+    len: u64,
+    outer_op: u64,
+    inner_op: u64,
+    expands_mode: u8,
+    root: u64,
+    stack_scratch: @mutable [SummandFrame],
+    results_scratch: @mutable [u64]
+) -> SummandCountResult
+    requires len <= nodes.length
+{
+    match stack_scratch.length == 0u64 || results_scratch.length == 0u64 {
+        true -> SummandCountResult { ok: false, count: 0u64 },
+        false -> {
+            stack_scratch[0u64] = SummandFrame {
+                term: root,
+                tree_depth: 0u64,
+                combine_kind: COMBINE_LEAF,
+                state: 0u8,
+                left_count: 0u64
+            };
+            count_summands_step(nodes, len, outer_op, inner_op, expands_mode, stack_scratch, 1u64, results_scratch, 0u64, |abs|::postorder_weight(0u64, 0u8))
+        }
+    }
+}
+
 public machine count_summands(
     nodes: @[|abs|::TermNode],
     len: u64,
@@ -384,14 +411,7 @@ public machine count_summands(
 {
     mutable stack: [SummandFrame; 64];
     mutable results: [u64; 64];
-    stack[0u64] = SummandFrame {
-        term: root,
-        tree_depth: 0u64,
-        combine_kind: COMBINE_LEAF,
-        state: 0u8,
-        left_count: 0u64
-    };
-    count_summands_step(nodes, len, outer_op, inner_op, expands_mode, @mutable stack[..], 1u64, @mutable results[..], 0u64, |abs|::postorder_weight(0u64, 0u8))
+    count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, @mutable stack[..], @mutable results[..])
 }
 
 public machine summands_within_budget(
@@ -658,13 +678,15 @@ machine emit_mutual_attempts_step(
     }
 }
 
-// Flat CSR port of `search.rs::expansion_attempts`:
+// Flat CSR port of `search.rs::expansion_attempts` over caller-owned scratch slices:
 // Attempt `k` occupies `entries_out[offsets_out[k] .. offsets_out[k + 1]]`.
 // Attempt 0 is always empty (`[0..0)`).
-public machine build_expansion_attempts(
+public machine build_expansion_attempts_with_scratch(
     dists: @[DistributionLaw],
     offsets_out: @mutable [u64],
-    entries_out: @mutable [u64]
+    entries_out: @mutable [u64],
+    one_way_scratch: @mutable [u64],
+    dirs_scratch: @mutable [u64]
 ) -> ExpansionAttemptsResult
     requires offsets_out.length >= 2u64
 {
@@ -673,10 +695,8 @@ public machine build_expansion_attempts(
     match dists.length == 0u64 {
         true -> ExpansionAttemptsResult { ok: true, attempt_count: 1u64, total_entries: 0u64 },
         false -> {
-            mutable one_way: [u64; 32];
-            mutable dirs: [u64; 32];
-            let part: PartitionDistsResult = partition_dists_step(dists, 0u64, @mutable one_way[..], 0u64, @mutable dirs[..], 0u64);
-            match !part.overflow && part.one_way_len <= 32u64 && part.dir_len <= 32u64 {
+            let part: PartitionDistsResult = partition_dists_step(dists, 0u64, one_way_scratch, 0u64, dirs_scratch, 0u64);
+            match !part.overflow && part.one_way_len <= one_way_scratch.length && part.dir_len <= dirs_scratch.length {
                 false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
                 true ->
                     match part.dir_len == 0u64 {
@@ -684,7 +704,7 @@ public machine build_expansion_attempts(
                             match offsets_out.length >= 3u64 {
                                 false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: 0u64 },
                                 true -> {
-                                    let end1: CopySliceResult = copy_u64_slice_step(@one_way[..], part.one_way_len, 0u64, entries_out, 0u64);
+                                    let end1: CopySliceResult = copy_u64_slice_step(@one_way_scratch[..], part.one_way_len, 0u64, entries_out, 0u64);
                                     match end1.ok {
                                         false -> ExpansionAttemptsResult { ok: false, attempt_count: 1u64, total_entries: end1.next_at },
                                         true -> {
@@ -697,9 +717,9 @@ public machine build_expansion_attempts(
                         false ->
                             emit_mutual_attempts_step(
                                 dists,
-                                @one_way[..],
+                                @one_way_scratch[..],
                                 part.one_way_len,
-                                @dirs[..],
+                                @dirs_scratch[..],
                                 part.dir_len,
                                 0u64,
                                 offsets_out,
@@ -711,6 +731,18 @@ public machine build_expansion_attempts(
             }
         }
     }
+}
+
+public machine build_expansion_attempts(
+    dists: @[DistributionLaw],
+    offsets_out: @mutable [u64],
+    entries_out: @mutable [u64]
+) -> ExpansionAttemptsResult
+    requires offsets_out.length >= 2u64
+{
+    mutable one_way: [u64; 32];
+    mutable dirs: [u64; 32];
+    build_expansion_attempts_with_scratch(dists, offsets_out, entries_out, @mutable one_way[..], @mutable dirs[..])
 }
 
 // Flattens an associative chain of `op` in left-to-right operand order.
@@ -886,6 +918,56 @@ machine rebuild_right_nested_step(
     }
 }
 
+public machine canonicalize_ac_operands_with_scratch(
+    nodes: @mutable [|abs|::TermNode],
+    len: u64,
+    op: u64,
+    has_commutes: bool,
+    root: u64,
+    operands_out: @mutable [u64],
+    stack_scratch: @mutable [FlattenFrame]
+) -> AcCanonicalResult
+    requires len <= nodes.length
+{
+    match stack_scratch.length == 0u64 {
+        true -> AcCanonicalResult {
+                ok: false,
+                operand_count: 0u64,
+                commute_swaps: 0u64,
+                root: |abs|::NO_TERM,
+                next_len: len
+            },
+        false -> {
+            stack_scratch[0u64] = FlattenFrame { term: root, tree_depth: 0u64 };
+            let flat: FlattenAssocResult = flatten_assoc_step(@nodes[..], len, op, stack_scratch, 1u64, operands_out, 0u64, |abs|::preorder_weight(0u64));
+            let count: u64 = flat.count;
+            match !flat.ok || count == 0u64 {
+                true -> AcCanonicalResult {
+                        ok: false,
+                        operand_count: 0u64,
+                        commute_swaps: 0u64,
+                        root: |abs|::NO_TERM,
+                        next_len: len
+                    },
+                false -> {
+                    let swaps: u64 = match has_commutes && count > 1u64 {
+                        true -> sort_operands_step(@nodes[..], len, operands_out, count, 1u64, 0u64),
+                        false -> 0u64
+                    };
+                    let built: |abs|::ArenaWriteResult = rebuild_right_nested_step(nodes, len, op, @operands_out[..], count - 1u64, operands_out[count - 1u64]);
+                    AcCanonicalResult {
+                        ok: built.ok,
+                        operand_count: count,
+                        commute_swaps: swaps,
+                        root: built.handle,
+                        next_len: built.next_len
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine canonicalize_ac_operands(
     nodes: @mutable [|abs|::TermNode],
     len: u64,
@@ -897,30 +979,5 @@ public machine canonicalize_ac_operands(
     requires len <= nodes.length
 {
     mutable stack: [FlattenFrame; 64];
-    stack[0u64] = FlattenFrame { term: root, tree_depth: 0u64 };
-    let flat: FlattenAssocResult = flatten_assoc_step(@nodes[..], len, op, @mutable stack[..], 1u64, operands_out, 0u64, |abs|::preorder_weight(0u64));
-    let count: u64 = flat.count;
-    match !flat.ok || count == 0u64 {
-        true -> AcCanonicalResult {
-                ok: false,
-                operand_count: 0u64,
-                commute_swaps: 0u64,
-                root: |abs|::NO_TERM,
-                next_len: len
-            },
-        false -> {
-            let swaps: u64 = match has_commutes && count > 1u64 {
-                true -> sort_operands_step(@nodes[..], len, operands_out, count, 1u64, 0u64),
-                false -> 0u64
-            };
-            let built: |abs|::ArenaWriteResult = rebuild_right_nested_step(nodes, len, op, @operands_out[..], count - 1u64, operands_out[count - 1u64]);
-            AcCanonicalResult {
-                ok: built.ok,
-                operand_count: count,
-                commute_swaps: swaps,
-                root: built.handle,
-                next_len: built.next_len
-            }
-        }
-    }
+    canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, @mutable stack[..])
 }
