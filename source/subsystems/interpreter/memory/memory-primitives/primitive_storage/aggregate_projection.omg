@@ -2,7 +2,7 @@
 // write observation, and read-modify-write projection staging.
 // Mirrors `source-rust/subsystems/interpreter/memory/primitives/primitive_storage/aggregate_projection.rs`.
 
-use primitive_storage.omg as ps;
+use primitive_storage/primitive_storage.omg as ps;
 
 public const PROJECTION_OK: u8 = 0u8;
 public const PROJECTION_INVALID_BIT_MASK: u8 = 1u8;

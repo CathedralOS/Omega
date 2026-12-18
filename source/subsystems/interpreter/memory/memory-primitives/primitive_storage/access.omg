@@ -8,7 +8,7 @@
 // primitive-loan reborrow matrix, bound byte-element storage, aggregate-view
 // encoding attachment, and primitive-home contract admission.
 
-use primitive_storage.omg as ps;
+use primitive_storage/primitive_storage.omg as ps;
 
 public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 

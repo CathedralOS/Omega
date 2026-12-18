@@ -5,7 +5,7 @@
 // CaseTagByte extraction, read/commit endpoint validation, streaming RFC 3629
 // UTF-8 byte-array write validation, and reentered-block retirement custody checks.
 
-use primitive_storage.omg as ps;
+use primitive_storage/primitive_storage.omg as ps;
 
 public const ACCESS_OWNED: u8 = 0u8;
 public const ACCESS_SHARED_BORROW: u8 = 1u8;

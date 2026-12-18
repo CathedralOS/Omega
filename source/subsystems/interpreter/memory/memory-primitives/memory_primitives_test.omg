@@ -1,10 +1,10 @@
-use memory_primitives_entrypoints.omg as mpe;
-use overlay.omg as ovl;
-use primitive_storage_operations.omg as pops;
-use sorted_id_tables.omg as sid;
-use storage_addresses.omg as sa;
-use guest_memory.omg as gm;
-use storage_access.omg as acc;
+use memory_primitives.omg as mpe;
+use storage/overlay.omg as ovl;
+use primitive_storage/operations.omg as pops;
+use tables/sorted_id_tables.omg as sid;
+use storage/storage_addresses.omg as sa;
+use storage/guest_memory.omg as gm;
+use storage/storage_access.omg as acc;
 
 public trait InterpreterMemoryPrimitivesTests {
     machine run()
