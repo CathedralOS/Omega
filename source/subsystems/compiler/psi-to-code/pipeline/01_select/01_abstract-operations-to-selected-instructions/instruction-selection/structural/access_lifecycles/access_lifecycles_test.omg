@@ -1229,3 +1229,168 @@ public machine test_resource_profile_exceeds_32_regions_and_reach_services()
     regions[39u64].reach_count = 41u64;
     assert_true(!|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
 }
+
+public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    mutable placements: [|it|::LayoutPlacementSpec; 48];
+    mutable sorted_offsets: [u32; 48];
+    mutable chunks_out: [|it|::ImageChunk; 48];
+
+    // 1. 48 unsorted/reverse-interleaved PLACEMENT_AT offsets for a 48-element array
+    //    (element_size=4, align=4, authored_stride=8, byte_count=384).
+    fill_unsorted_placements(@mutable placements[..], 0u64);
+    let res_unsorted: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @placements[..],
+        384u64,
+        true,
+        48u64,
+        4u32,
+        4u32,
+        true,
+        8u64,
+        @mutable sorted_offsets[..],
+        @mutable chunks_out[..]
+    );
+    assert_true(res_unsorted.ok && res_unsorted.count == 48u64);
+    verify_48_chunks(@chunks_out[..], 0u64);
+
+    // 2. Already-sorted fast path produces identical 48 chunks.
+    fill_sorted_placements(@mutable placements[..], 0u64);
+    let res_sorted: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @placements[..],
+        384u64,
+        true,
+        48u64,
+        4u32,
+        4u32,
+        true,
+        8u64,
+        @mutable sorted_offsets[..],
+        @mutable chunks_out[..]
+    );
+    assert_true(res_sorted.ok && res_sorted.count == 48u64);
+    verify_48_chunks(@chunks_out[..], 0u64);
+
+    // 3. Negative twin 1: non-PLACEMENT_AT entry at index 47 fails closed.
+    placements[47u64] = make_placement(|it|::PLACEMENT_BITS, 100u64);
+    let bad_kind: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @placements[..],
+        384u64,
+        true,
+        48u64,
+        4u32,
+        4u32,
+        true,
+        8u64,
+        @mutable sorted_offsets[..],
+        @mutable chunks_out[..]
+    );
+    assert_true(!bad_kind.ok);
+
+    // 4. Negative twin 2: offset overflowing u32 fails closed.
+    placements[47u64] = make_placement(|it|::PLACEMENT_AT, |al|::U32_MAX_U64 + 1u64);
+    let bad_u32: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @placements[..],
+        384u64,
+        true,
+        48u64,
+        4u32,
+        4u32,
+        true,
+        8u64,
+        @mutable sorted_offsets[..],
+        @mutable chunks_out[..]
+    );
+    assert_true(!bad_u32.ok);
+
+    // 5. Negative twin 3: undersized sorted_offsets scratch (32 < 48) fails closed.
+    placements[47u64] = make_placement(|it|::PLACEMENT_AT, 100u64 + 47u64 * 12u64);
+    let bad_cap: |it|::AggregateChunksResult = |it|::plan_aggregate_chunks(
+        @placements[..],
+        384u64,
+        true,
+        48u64,
+        4u32,
+        4u32,
+        true,
+        8u64,
+        @mutable sorted_offsets[0u64..32u64],
+        @mutable chunks_out[..]
+    );
+    assert_true(!bad_cap.ok);
+
+    machine make_placement(
+        kind: u8,
+        byte_offset: u64
+    ) -> |it|::LayoutPlacementSpec
+        reaches none
+    {
+        |it|::LayoutPlacementSpec {
+            kind: kind,
+            byte_offset: byte_offset,
+            container: 0u64,
+            container_width: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            bit_width: 0u64
+        }
+    }
+
+    machine fill_unsorted_placements(
+        out: @mutable [|it|::LayoutPlacementSpec],
+        idx: u64
+    )
+        requires idx <= out.length && out.length == 48u64
+        terminates by out.length - idx
+        reaches none
+    {
+        match idx == 48u64 {
+            true -> {},
+            false -> {
+                let perm: u64 = ((47u64 - idx) * 7u64 + 11u64) % 48u64;
+                out[idx] = make_placement(|it|::PLACEMENT_AT, 100u64 + perm * 12u64);
+                fill_unsorted_placements(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_sorted_placements(
+        out: @mutable [|it|::LayoutPlacementSpec],
+        idx: u64
+    )
+        requires idx <= out.length && out.length == 48u64
+        terminates by out.length - idx
+        reaches none
+    {
+        match idx == 48u64 {
+            true -> {},
+            false -> {
+                out[idx] = make_placement(|it|::PLACEMENT_AT, 100u64 + idx * 12u64);
+                fill_sorted_placements(out, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_48_chunks(
+        chunks: @[|it|::ImageChunk],
+        idx: u64
+    )
+        requires idx <= chunks.length && chunks.length == 48u64
+        terminates by chunks.length - idx
+        crashes? Trap
+    {
+        match idx == 48u64 {
+            true -> {},
+            false -> {
+                let expected_src: u32 = (100u64 + idx * 12u64) as u32;
+                let expected_dst: u32 = (idx * 8u64) as u32;
+                assert_true(chunks[idx].source_offset == expected_src);
+                assert_true(chunks[idx].destination_offset == expected_dst);
+                assert_true(chunks[idx].byte_count == 4u32);
+                verify_48_chunks(chunks, idx + 1u64)
+            }
+        }
+    }
+}
