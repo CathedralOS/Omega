@@ -1,3 +1,6 @@
+// Binds host-supplied scalar and boolean record fields at entry, applies
+// zero-initialized scalar overrides, and checks required scalar-field evidence.
+
 use crate::storage::runtime_rows::RuntimeRows;
 
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
@@ -199,10 +202,10 @@ pub(crate) mod entry {
 
     #[derive(Default)]
     struct TypeContentsRequirements {
-        known: arena::IdSet<StructuralTypeId>,
-        requiring: arena::IdSet<StructuralTypeId>,
-        pending: Vec<StructuralTypeId>,
-        visited: arena::IdSet<StructuralTypeId>,
+        known: arena::IdSet<StructuralTypeId>, // Types whose contents requirement has been conclusively decided.
+        requiring: arena::IdSet<StructuralTypeId>, // Subset of `known` that require entry scalar evidence.
+        pending: Vec<StructuralTypeId>, // Reusable DFS worklist cleared at the start of every walk.
+        visited: arena::IdSet<StructuralTypeId>, // Nodes explored in the current walk; unioned into `known` only on a complete non-requiring traversal.
     }
 
     impl TypeContentsRequirements {
@@ -351,7 +354,7 @@ pub struct TerminalStructuralScalarFieldValue {
     pub argument_index: u32,
     pub path: Vec<StructuralPathSegment>,
     pub field: StructuralFieldId,
-    pub value: TerminalScalarValue,
+    pub value: TerminalScalarValue, // Must match the field's declared scalar type and integer range.
 }
 
 impl From<&TerminalStructuralBooleanFieldValue> for TerminalStructuralScalarFieldValue {

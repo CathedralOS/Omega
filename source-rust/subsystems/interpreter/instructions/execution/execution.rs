@@ -1,11 +1,30 @@
-/*
-    Resumable Terminal Psi execution state, step dispatch loop, capability
-    preflight, atomic and scalar operations, and content transformations.
+// Resumable Terminal Psi execution engine: step dispatch loop, capability
+// preflight, processor-state operations, atomic and scalar evaluation, and
+// content transformations.
+//
+// `resume_with_components` is the single entry point for stepping a live
+// `TerminalExecution`. On the first resume it closes entry storage and
+// captures entry reference backings; on any error it wraps the failure in
+// `ExecutionSite` and latches it into `self.failure` so subsequent resumes
+// cannot step past a broken invariant. Inside `resume_operations` we resolve
+// `(current_machine, current)` once into a `DispatchBlock` and loop over
+// operations under the sponsor's `ExecutionMeter`. When a compiled translation
+// is present and no accounting lease, pending effect, owned-step control,
+// observer, or dirty retired storage interferes, we execute directly through
+// `try_execute_compiled_op` and `CompiledTerminator` fast edges without
+// re-resolving or projecting runtime indices. Otherwise we collect retired
+// descriptor storage, resolve any runtime index projections, verify via
+// `projected::validate` that projection did not alter the operation identity
+// or call/atomic target, and dispatch through `dispatch_operations!`.
 
-    We step through verified blocks and operations under the sponsor's work
-    meter, enforce admitted projection capabilities, and evaluate integer,
-    boolean, IEEE floating-point, and atomic operations.
-*/
+// Scope boundary: this module owns the step loop, block/terminator dispatch,
+// and direct operation execution. Call-frame suspension, argument binding, and
+// boundary-call custody live in `instructions/calls/`; runtime storage tables
+// live in `storage/`; and bytecode lowering lives in `instructions/vm/`.
+
+// Provenance: cursor restoration and `DispatchBlock` mismatch tests live in
+// `cursor_tests.rs`; capability preflight and modeled processor-state tests
+// live in `capabilities/tests.rs`.
 
 pub(crate) mod atomic_operations;
 pub(crate) mod capabilities;

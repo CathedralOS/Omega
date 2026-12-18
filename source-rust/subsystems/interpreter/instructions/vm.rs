@@ -1,10 +1,32 @@
-//! Pre-compiled flat VM representation for an `AdmittedTerminalProgram`.
-//!
-//! Lowers each admitted `TerminalMachine` once into integer-indexed blocks,
-//! dense scalar register-slot instructions, pre-resolved call/jump targets,
-//! and pre-validated scalar record field read/store descriptors. Execution
-//! falls back to the general reference interpreter for any operation or
-//! runtime state outside the fast paths, preserving exact Psi semantics.
+// Pre-compiled flat VM representation and fast-path executor for an
+// `AdmittedTerminalProgram`.
+//
+// Each admitted `TerminalMachine` is lowered lazily on first visit (stored in a
+// per-machine `OnceLock`) into integer-indexed blocks, dense `ScalarSlots`
+// register instructions, pre-resolved call/jump targets, and pre-validated
+// record field and fixed-array accessors. Every lowered machine passes through
+// `control::CheckedMachine::check` before publication so control-flow targets,
+// call sites, and cleanup boundaries match the source Psi module.
+//
+// At runtime, `try_execute_compiled_op`, `try_execute_fast_edge`, and
+// `try_execute_fast_return` execute the common dense paths directly and return
+// `Ok(None)` whenever an operation encounters state outside the fast path
+// (storage accounting, overlays, views, claims, wide integers, or non-local
+// cells), falling back to the general reference interpreter with exact Psi
+// semantics.
+
+// Scope boundary: this module is strictly an execution accelerator over an
+// already-admitted `TerminalModule`. It never relaxes semantic validation,
+// never persists compiled bytecode across runs, and leaves all custody,
+// cleanup, effect, and host-boundary semantics to the general interpreter.
+
+// Justification: machines compile lazily via `OnceLock` so short invocations
+// (such as calling policies or layout policies) never pay to lower unvisited
+// machines. For hot record/array loops, `FastFieldTable` and `FastArrayTable`
+// cache one version-tagged object at a time so repeated reads hit a flat `Vec`
+// instead of hashing runtime place keys; `FastArrayTable` resets `active_count`
+// on version turnover instead of dropping inner `Vec`s so backing capacity is
+// reused across objects.
 
 mod control;
 
@@ -164,10 +186,10 @@ pub(crate) enum CompiledOp {
 
 #[derive(Debug, Default)]
 pub(crate) struct FastFieldTable {
-    version: u64,
-    opaque_identity: u64,
-    valid: bool,
-    fields: Vec<Option<TerminalScalarValue>>,
+    version: u64, // Must match `structural_scalar_fields.version()` for cached entries to be valid.
+    opaque_identity: u64, // Single cached root record identity (only empty-path roots are cached).
+    valid: bool,  // False until the first `set`; distinguishes empty cache from version 0.
+    fields: Vec<Option<TerminalScalarValue>>, // Indexed by `StructuralFieldId::get()` up to `MAX_FIELD_INDEX`.
 }
 
 impl FastFieldTable {
@@ -216,14 +238,14 @@ impl FastFieldTable {
 
 #[derive(Debug, Default)]
 pub(crate) struct FastArrayTable {
-    version: u64,
-    opaque_identity: u64,
-    valid: bool,
-    active_count: usize,
+    version: u64, // Must match `structural_primitive_storage.version()` for cached entries to be valid.
+    opaque_identity: u64, // Single cached root record identity.
+    valid: bool,  // False until the first `set`.
+    active_count: usize, // Prefix of `arrays` currently populated for `(version, opaque_identity)`; reset to 0 on turnover to reuse Vec capacity.
     arrays: Vec<(
         terminal_psi::TerminalIdentityIndex,
         Vec<Option<TerminalScalarValue>>,
-    )>,
+    )>, // Up to `MAX_TRACKED_ARRAYS` fixed-array fields, each up to `MAX_ARRAY_LEN` elements.
 }
 
 impl FastArrayTable {
@@ -339,11 +361,11 @@ pub(crate) struct CompiledBlock {
 
 #[derive(Debug)]
 pub(crate) struct CompiledMachine {
-    pub(crate) id: MachineId,
-    pub(crate) entry_block_id: BlockId,
-    pub(crate) blocks: Vec<CompiledBlock>,
-    pub(crate) scalar_params: Box<[(usize, ScalarType)]>,
-    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId)]>,
+    pub(crate) id: MachineId, // Source machine identity; verified against `module.machines[idx]`.
+    pub(crate) entry_block_id: BlockId, // Entry block ID entered on fast call dispatch.
+    pub(crate) blocks: Vec<CompiledBlock>, // Indexed 1:1 with `TerminalMachine::blocks`.
+    pub(crate) scalar_params: Box<[(usize, ScalarType)]>, // Dense `(slot, type)` pairs for entry scalar parameters.
+    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId)]>, // Entry borrowed structural parameters for `FastBorrowedUnitCall`.
 }
 
 impl CompiledMachine {

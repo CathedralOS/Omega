@@ -1,3 +1,6 @@
+// Sum-type discriminator lookup (`CaseSelections`), active storage-path walking,
+// and filtering of projected qualifications and claims to currently active cases.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralFieldNamespace, StructuralRuntimePlace, TerminalStructuralValue,
@@ -16,7 +19,7 @@ use terminal_psi::{
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StructuralCaseContents {
-    pub(crate) structural_type: StructuralTypeId,
+    pub(crate) structural_type: StructuralTypeId, // Must match the sum declaration at this home; mismatches reject as malformed.
     pub(crate) case: StructuralCaseId,
 }
 

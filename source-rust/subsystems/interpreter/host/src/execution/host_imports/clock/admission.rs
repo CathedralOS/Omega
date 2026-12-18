@@ -1,8 +1,5 @@
-// We select exact foreign clock implementations and validate their declarations
-// and ABIs. Kernel syscall numbers are platform data (Linux syscall_64.tbl and
-// asm-generic/unistd.h) rather than requirement names. Scalar carriers and thin
-// loan pointers follow the authored parameter order while storage permissions
-// are checked separately from native pointer representation.
+// Selects admitted Darwin, Linux, and Windows clock/sleep imports and validates
+// their declarations, parameter ordering, and native ABI signatures.
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -20,6 +17,8 @@ pub(super) fn select(
     binding: &NormalizedForeignCallBinding,
 ) -> Result<Option<(ClockNamespace, ClockImplementation)>, TerminalRuntimeError> {
     if let Some(system_call) = binding.system_call() {
+        // Linux syscall numbers from syscall_64.tbl (x86_64) and
+        // asm-generic/unistd.h (arm64): clock_gettime, poll, nanosleep.
         let implementation = match (system_call.target, system_call.number) {
             (TargetProfile::LinuxX64, 228) | (TargetProfile::LinuxArm64, 113) => {
                 ClockImplementation::ReadTimespec

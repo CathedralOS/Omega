@@ -1,7 +1,5 @@
-// The target identifies each Linux filesystem syscall. This adapter checks its
-// arguments against the declared ABI before granting access to the host or
-// the test runner's private filesystem. Captured buffers provide paths, bytes
-// and stat storage. The selected filesystem owns the descriptors and statuses.
+// Validates and executes Linux filesystem syscalls (and descriptor read/write
+// forwarding) against the matching host or the test runner's private namespace.
 
 use calling_conventions::{CallSignature, ValueShape};
 use native_provider_runtime::{KernelOperand, KernelResult, LinuxFilesystemOperation};
@@ -374,12 +372,12 @@ impl Operand {
 pub(in super::super) struct LinuxFilesystemImport {
     signature: TerminalImportSignature,
     boundary: semantic_vocabulary::BoundaryMachineId,
-    number: i64,
-    arm64: bool,
+    number: i64, // Raw target Linux syscall number dispatched to `LinuxFilesystem`.
+    arm64: bool, // Selects `struct stat` size (128 bytes on arm64 vs 144 on x86_64).
     call: KernelCall,
     /// Each captured structural argument's index and exact produced layout.
     captured: Vec<(usize, NativeBorrowedStorageLayout)>,
-    captured_arguments: Vec<usize>,
+    captured_arguments: Vec<usize>, // Structural argument indices passed to `storage_requirements`.
     context: FilesystemContext,
     authority: Result<(), &'static str>,
 }

@@ -1,3 +1,5 @@
+// Executes `ByteSequencePredicate` by evaluating a byte-sequence predicate against the operand's observed bytes.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, operation_kind};

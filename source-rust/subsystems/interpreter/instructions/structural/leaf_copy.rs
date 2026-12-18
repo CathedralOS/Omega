@@ -1,3 +1,5 @@
+// Executes `StructuralLeafCopy` and `StructuralCaseLeafCopy` across bounded byte sequences, representation views, packed scalar arrays, descriptors, and copyable subtrees.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -323,6 +325,8 @@ impl TerminalExecution<'_> {
             let descriptor = descriptor.detached_descriptor();
             self.element_view_values.insert(result.place, descriptor)?;
         }
+        // Byte-sequence copies already installed their reborrowed binding in
+        // `byte_sequence_values` above; only non-byte shapes carry subtree rows.
         if result_kind != 2 {
             self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
         }

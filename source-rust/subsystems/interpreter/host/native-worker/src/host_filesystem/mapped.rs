@@ -1,5 +1,5 @@
-//! Resolve guest path operands under retained directory handles before invoking
-//! a matching Linux kernel. Descriptor operations reuse the guest descriptor table.
+// Linux mapped-directory backend for `host_filesystem`, resolving guest paths
+// under retained directory handles and enforcing mount access modes.
 use super::{KernelOperand as Arg, KernelResult, LINUX_AT_FDCWD, LinuxFilesystem};
 use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMapping, DirectoryMappings};
 use std::{
@@ -12,22 +12,22 @@ use target::LinuxFilesystemOperation as Op;
 
 pub(super) struct Filesystem {
     roots: DirectoryMappings,
-    fd_directory: std::os::fd::BorrowedFd<'static>,
-    descriptors: Vec<Option<IssuedDescriptor>>,
+    fd_directory: std::os::fd::BorrowedFd<'static>, // Retained `/proc/self/fd` handle for reopening `O_PATH` pins.
+    descriptors: Vec<Option<IssuedDescriptor>>, // Parallel to `LinuxFilesystem::descriptors`; tracks mount grant per guest fd.
 }
 
 #[derive(Clone)]
 struct IssuedDescriptor {
     access: DirectoryAccess,
-    guest_path: Vec<u8>,
+    guest_path: Vec<u8>, // Canonical guest path used to re-resolve relative directory operations.
 }
 
 struct Entry {
     guest_path: Vec<u8>,
-    parent: File,
+    parent: File, // Retained host directory handle for the resolved parent.
     leaf: CString,
     mapping: DirectoryMapping,
-    root: bool,
+    root: bool, // True when this entry names a mount root itself (cannot be unlinked/renamed).
 }
 
 impl Entry {
@@ -118,6 +118,8 @@ impl Entry {
     }
 }
 
+// Format a raw fd as a NUL-terminated decimal string on the stack to avoid a
+// heap allocation on every `/proc/self/fd/<n>` reopen.
 fn format_raw_fd_cstr(raw_fd: i32, buffer: &mut [u8; 16]) -> io::Result<*const libc::c_char> {
     let mut remaining = u32::try_from(raw_fd).map_err(|_| io::ErrorKind::InvalidInput)?;
     if remaining == 0 {

@@ -1,6 +1,5 @@
-// Select and validate `calloc`, `free`, and `memset` foreign call bindings
-// (`select`, `validate`, `AddressLocation`), checking both bare scalar pointers
-// and single-scalar owned record envelopes (`Allocation { pointer }`).
+// We select and validate `calloc`, `free`, and `memset` foreign call bindings
+// across both bare scalar pointers and single-scalar owned record envelopes.
 
 use super::{AllocationOperation, TerminalRuntimeError};
 use calling_conventions::{

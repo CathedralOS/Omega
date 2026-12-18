@@ -1,4 +1,6 @@
-//! A completed native product carries the runtime inputs for the same published Psi.
+// Integration test verifying that retained native artifacts enforce manifest
+// and target identity, support sliced/prepared/cohort execution, and avoid
+// redundant Psi module decoding.
 
 use compiler::{Artifact, CompileRequest, NativeTarget, Program, TargetProviderInstallation};
 use psi_authorization::{HostProducerTrust, authorize_terminal_artifact};

@@ -1,3 +1,5 @@
+// Admits host-supplied provider storage at invocation entry, verifies live ownership and extent geometry, and hands back vacant allocations on return.
+
 use super::{ProviderByteAllocation, ProviderStorageBinding, ProviderStorageSlot};
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::structural_inputs::case_membership::{
@@ -394,6 +396,8 @@ impl TerminalExecution<'_> {
             .profile
             .restrict_to_loan(&loan)
             .map_err(|reason| format!("provider storage profile: {reason}"))?;
+        // Reject any overlap with an already bound live issuance in the same
+        // `(origin, address_space, era)` before allocating a descriptor slot.
         for (_, existing) in self.provider_storage.allocations.iter() {
             if let ProviderStorageSlot::Live { allocation, .. } = existing {
                 let existing = allocation.extent();

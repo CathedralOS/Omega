@@ -1,3 +1,5 @@
+// Sorted declaration table views with optional target-layout or scalar-geometry replacement overlays.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use terminal_psi::{BoundaryMachineDeclaration, StructuralTypeDeclaration, TerminalMachine};
 
@@ -10,6 +12,8 @@ pub(crate) trait ProgramDeclaration {
     }
 }
 
+// Bounds-check endpoints and try the 1-based `dense_index` slot before binary
+// search on the interior slice.
 #[inline]
 fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
     slice: &'storage [Declaration],
@@ -49,8 +53,8 @@ fn lookup_sorted_declaration<'storage, Declaration: ProgramDeclaration>(
 }
 
 pub(crate) struct ProgramDeclarations<'storage, Declaration> {
-    declarations: &'storage [Declaration],
-    replacements: &'storage [Declaration],
+    declarations: &'storage [Declaration], // Canonical module slice, sorted by unique `Identity`.
+    replacements: &'storage [Declaration], // Sorted overlay slice; entries matching a base ID shadow it.
 }
 
 impl<Declaration> Clone for ProgramDeclarations<'_, Declaration> {
@@ -180,6 +184,9 @@ impl<'storage, Declaration: ProgramDeclaration> Iterator
         if self.replacements.is_empty() {
             return Some(row);
         }
+        // Lockstep merge over sorted base and replacement slices: skip any
+        // replacement whose ID precedes `target` so unmatched overlay rows
+        // never appear in iteration.
         let target = row.identity();
         while let Some((replacement, remaining)) = self.replacements.split_first() {
             match replacement.identity().cmp(target) {
@@ -209,6 +216,7 @@ impl<'storage, Declaration: ProgramDeclaration> DoubleEndedIterator
         if self.replacements.is_empty() {
             return Some(row);
         }
+        // Reverse lockstep merge: skip any replacement whose ID follows `target`.
         let target = row.identity();
         while let Some((replacement, remaining)) = self.replacements.split_last() {
             match replacement.identity().cmp(target) {
@@ -247,6 +255,8 @@ impl<'storage> ProgramDeclarations<'storage, StructuralTypeDeclaration> {
         else {
             return None;
         };
+        // Bound traversal by the declaration table size so a cyclic array
+        // declaration terminates and returns `None`.
         let limit = self.declarations.len();
         let mut current = element;
         let mut leaf_count = Some(first_length);

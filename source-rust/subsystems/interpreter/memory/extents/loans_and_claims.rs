@@ -1,6 +1,4 @@
-/*
-We manage runtime-sized activation storage claims (`activation_claims`).
-*/
+// LIFO-scoped activation storage claim ledger (`ActivationClaimLedger`) with bound/alignment validation, binary claim splitting, and sibling merging.
 
 pub(crate) mod activation_claims {
     #[cfg(test)]
@@ -295,8 +293,8 @@ pub(crate) mod activation_claims {
 
     #[derive(Debug, Default)]
     pub struct ActivationClaimLedger {
-        next_identity: u64,
-        live: Vec<ActivationClaim>,
+        next_identity: u64, // Monotonic 1-based counter; guarantees `live` stays strictly sorted by `id`.
+        live: Vec<ActivationClaim>, // Ordered oldest-to-newest; `release` pops the tail and `merge_claims` joins the top two entries.
     }
 
     impl ActivationClaimLedger {
@@ -309,6 +307,7 @@ pub(crate) mod activation_claims {
         }
 
         fn live_index(&self, id: ActivationClaimId) -> Option<usize> {
+            // Check the newest/oldest endpoints and the contiguous-ID direct offset before binary search.
             let last_index = self.live.len().checked_sub(1)?;
             let last = &self.live[last_index];
             if id > last.id {

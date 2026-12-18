@@ -1,4 +1,18 @@
-//! Install completed, content-identified adapters in the explicitly authorized native host.
+// We launch an isolated, resource-bounded native provider worker and install
+// compiler-published foreign adapter images from a fixed roster.
+//
+// Each session creates a private temporary directory (`0o700` on Unix) and a
+// private duplex channel (`transport::prepare`), spawns the worker under
+// `BoundedProcessLimits` with null stdio, and hands the channel and roster to
+// `PublishedAdapterSession`. When the runtime asks to install an adapter, we
+// match its `PublishedForeignAdapterIdentity` (image digest, application,
+// locator, and bridge ABI) against the roster before transmitting the image
+// bytes and digest over the channel.
+//
+// We only sponsor pre-compiled adapter images and never invoke the compiler or
+// admit semantic ownership, borrow lifetimes, or completion obligations; those
+// remain with Terminal Psi and `native_provider_runtime`.
+
 #![forbid(unsafe_code)]
 
 use bounded_process::{BoundedProcessChild, BoundedProcessLimits, BoundedProcessPrepared};
@@ -29,6 +43,7 @@ pub fn for_adapters<'a>(
     })
 }
 
+// @Volatile: must match the install request tag dispatched in `native_worker.rs`.
 const INSTALL_COMMAND_TAG: u8 = 1;
 const MAX_SPONSOR_TIMEOUT: Duration = Duration::from_secs(3600);
 const WORKER_CPU_SECONDS: u64 = 120;
@@ -44,9 +59,9 @@ fn invalid(reason: &'static str) -> io::Error {
 }
 
 struct PublishedAdapterSession {
-    directory: std::path::PathBuf,
-    channel: Box<dyn Duplex>,
-    roster: Vec<Arc<NativeForeignAdapterImage>>,
+    directory: std::path::PathBuf, // Private worker home directory; removed on release or launch failure.
+    channel: Box<dyn Duplex>,      // Authenticated duplex IPC stream to the spawned worker.
+    roster: Vec<Arc<NativeForeignAdapterImage>>, // Pre-compiled adapters this sponsor is allowed to install.
 }
 
 impl NativeProviderSession for PublishedAdapterSession {

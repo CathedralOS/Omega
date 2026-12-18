@@ -1,3 +1,5 @@
+// Models `ByteSequenceBinding` variants and resolves, validates, reborrows, and mutates live byte descriptors across frames, fields, and arrays.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage;
 use crate::boundary::values::StructuralByteSequenceRuntimeField;
@@ -88,28 +90,28 @@ fn contains_sorted_domain(
 
 #[derive(Clone)]
 pub(crate) enum ByteSequenceBinding {
-    Immutable(ByteSequenceView),
-    Representation(std::sync::Arc<crate::storage::element_views::ElementView>),
+    Immutable(ByteSequenceView), // Shared/owned immutable byte slice or snapshot.
+    Representation(std::sync::Arc<crate::storage::element_views::ElementView>), // Byte view backed by a representation element view.
     MutableArray {
-        array: ArrayStorage,
-        array_type: StructuralTypeId,
-        offset: u64,
-        length: u64,
-        referent: TerminalStructuralValue,
-        descriptor_home: Option<TerminalStructuralValue>,
+        array: ArrayStorage,               // Backing byte-array storage coordinate.
+        array_type: StructuralTypeId,      // Declared fixed-array type of `array`.
+        offset: u64, // Start byte offset within `array`; `offset + length` must fit within array extent.
+        length: u64, // Window byte length.
+        referent: TerminalStructuralValue, // Referent home at `array` (optionally with trailing `FixedRange`).
+        descriptor_home: Option<TerminalStructuralValue>, // Reborrowed descriptor home if distinct from `referent`.
     },
     MutableField {
-        field: StructuralByteSequenceRuntimeField,
-        capacity: u64,
-        parent_type: StructuralTypeId,
-        referent: TerminalStructuralValue,
-        descriptor_home: Option<TerminalStructuralValue>,
+        field: StructuralByteSequenceRuntimeField, // Live inline byte-sequence field key.
+        capacity: u64,                             // Declared `BoundedOwned` capacity of `field`.
+        parent_type: StructuralTypeId,             // Enclosing record/sum type containing `field`.
+        referent: TerminalStructuralValue, // Referent path ending at the field's identity segment.
+        descriptor_home: Option<TerminalStructuralValue>, // Reborrowed descriptor home if distinct from `referent`.
     },
     MutableOwner {
-        home: ByteOwnerHome,
-        capacity: u64,
-        referent: TerminalStructuralValue,
-        descriptor_home: Option<TerminalStructuralValue>,
+        home: ByteOwnerHome, // Frame local or structural storage place owning the bounded byte buffer.
+        capacity: u64,       // Declared `BoundedOwned` capacity.
+        referent: TerminalStructuralValue, // Referent home of the bounded byte owner.
+        descriptor_home: Option<TerminalStructuralValue>, // Reborrowed descriptor home if distinct from `referent`.
     },
 }
 
@@ -122,11 +124,11 @@ enum ByteDescriptorSource {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum ByteOwnerHome {
     Frame {
-        depth: usize,
-        machine: semantic_vocabulary::MachineId,
-        place: semantic_vocabulary::PlaceId,
+        depth: usize, // Call-stack frame depth owning `place`; checked against `machine` before access.
+        machine: semantic_vocabulary::MachineId, // Expected machine at `depth` to guard against stale frame reuse.
+        place: semantic_vocabulary::PlaceId, // Place key in that frame's `byte_sequence_values`.
     },
-    Storage(crate::boundary::values::StructuralRuntimePlace),
+    Storage(crate::boundary::values::StructuralRuntimePlace), // Inline byte storage entry in `structural_byte_storage`.
 }
 
 impl ByteSequenceBinding {

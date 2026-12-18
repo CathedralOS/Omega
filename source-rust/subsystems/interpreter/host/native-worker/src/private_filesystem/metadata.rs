@@ -1,3 +1,5 @@
+// Target-specific `struct stat` and directory entry (`getdents64`,
+// `getdirentries64`) serializers for `private_filesystem`.
 use super::*;
 
 impl PrivateLinuxFilesystem {
@@ -31,6 +33,8 @@ impl PrivateLinuxFilesystem {
         let mut put = |offset: usize, bytes: &[u8]| {
             buffer[offset..offset + bytes.len()].copy_from_slice(bytes);
         };
+        // @Volatile: byte offsets below must match target `struct stat` ABI
+        // layouts (Linux arm64: 128B, Linux x86-64: 144B, Darwin LP64: 144B).
         match self.abi {
             PrivatePosixAbi::LinuxArm64 => {
                 put(8, &inode.to_le_bytes());
@@ -92,11 +96,9 @@ impl PrivateLinuxFilesystem {
         Ok(())
     }
 
-    /*
-        Emit `linux_dirent64` records from the description's position: `.` and
-        `..` first, then entries by name. A record that does not fit ends the
-        batch; if not even one fits the buffer is too small.
-    */
+    // Emit `linux_dirent64` records from the description's position: `.` and
+    // `..` first, then sorted entries. Stop before overflowing `buffer`; if not
+    // even one record fits, report `EINVAL`.
     pub(super) fn getdents64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<i64, i64> {
         let description = self.description_of(guest)?;
         let open = self.descriptions[description].as_ref().ok_or(EBADF)?;

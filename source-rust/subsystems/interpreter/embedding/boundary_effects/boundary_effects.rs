@@ -1,11 +1,29 @@
-/*
-    External boundary effects, effect handler traits, boundary predicates,
-    byte-buffer and scalar loans, crash outcomes, and host result binding.
+// External boundary effects, effect-handler dispatch, runtime supply binding,
+// and host-supplied hardware-state environments for Terminal Psi execution.
+//
+// When a guest invokes an external boundary, we stage any mutable byte-buffer,
+// scalar, or structural loans (via `byte_buffers`, `scalar_loans`, and
+// `storage_inputs`), validate `scalar_requires` (via `boundary_predicates`),
+// and dispatch a `TerminalEffect` to the host's `TerminalEffectHandler`. The
+// handler trait layers default fallbacks from `handle_effect_with_buffers` down
+// to `handle_effect_with_byte_buffers`, `handle_effect_result`, and finally
+// `handle_effect`, rejecting any call that supplies buffers or structural
+// results the handler does not implement.
+//
+// On return, we check normal responses against `scalar_ensures` and
+// `normal_qualifications`, validate crash causes against `crash_outcome`, and
+// commit writebacks and returned values (via `results`) only after every check
+// passes.
+//
+// `TerminalRuntimeSupplies` binds the admitted providers, component providers,
+// host imports, external completions, target layouts, and optional hardware
+// models (`TerminalX86FlagsEnvironment`, `TerminalProcessorStateEnvironment`)
+// that an instance may draw on.
 
-    We stage pre-call byte and scalar buffers, validate normal and crashing
-    host responses against declared boundary contracts, and commit authorized
-    qualifications and buffer writebacks on completion.
-*/
+// Scope boundary: this module owns effect dispatch contracts, runtime supply
+// tables, and processor-state models. Concrete entry-input binding lives in
+// `boundary_inputs`, and structural/original-residence loan staging lives in
+// `boundary_storage_inputs`.
 
 pub(crate) mod boundary_predicates;
 #[path = "byte_buffers/byte_buffers.rs"]
@@ -221,7 +239,7 @@ pub trait TerminalEffectHandler {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalEffectRejection {
     pub reason: String,
-    sponsor_exhausted: bool,
+    sponsor_exhausted: bool, // True when rejection stems from host resource/sponsor exhaustion rather than contract failure.
 }
 
 pub use psi_provider_selections::ProviderInstallationSelection;
@@ -231,7 +249,7 @@ pub use psi_target_layouts::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalRuntimeSupplies {
-    pub(crate) require_all_exit_sites: bool,
+    pub(crate) require_all_exit_sites: bool, // Forces checking dormant exit sites too; does not grant exit permission.
     pub(crate) native_code_layouts:
         Option<std::sync::Arc<crate::TerminalNativeCodeLayoutEnvironment>>,
     pub(crate) provider_selections: Option<psi_provider_selections::AdmittedProviderSelections>,
@@ -239,7 +257,7 @@ pub struct TerminalRuntimeSupplies {
     pub(crate) memory_ordering: Option<crate::TerminalMemoryOrderingEnvironment>,
     pub(crate) processor_state: Option<TerminalProcessorStateEnvironment>,
     pub(crate) entry: Option<terminal_psi::TargetMachineCallable>,
-    pub(crate) code_identity: terminal_codec::TerminalExecutionIdentity,
+    pub(crate) code_identity: terminal_codec::TerminalExecutionIdentity, // Custody identity the supplies were admitted for; mismatches reject.
     pub(crate) supplies: crate::SortedIdMap<BoundaryMachineId, AdmittedBoundarySupply>,
     pub(crate) folded_constant_target: Option<String>,
     pub(crate) target_machines: Option<TerminalTargetContext>,
@@ -431,10 +449,12 @@ impl TerminalEffectRejection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalX86FlagsEnvironment {
-    rflags: u64,
+    rflags: u64, // Bit 1 is always set; all reserved bits outside 0x3f7fd7 are guaranteed 0.
 }
 impl TerminalX86FlagsEnvironment {
     pub fn new(rflags: u64) -> Result<Self, TerminalInterpretError> {
+        // Architectural x86 RFLAGS requires bit 1 set and every bit outside
+        // 0x3f7fd7 (defined status/control/system flags) cleared.
         if rflags & 2 == 0 || rflags & !0x3f7fd7 != 0 {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "invalid x86 flags environment: reserved RFLAGS bits",
@@ -443,15 +463,18 @@ impl TerminalX86FlagsEnvironment {
         Ok(Self { rflags })
     }
     pub fn snapshot(self) -> u64 {
+        // PUSHF clears RF (bit 16) and VM (bit 17) in the pushed image.
         self.rflags & !((1 << 16) | (1 << 17))
     }
 
     pub(crate) fn restore_arithmetic_bits(&mut self, image: u64) {
+        // CF (0), PF (2), AF (4), ZF (6), SF (7), and OF (11).
         const ARITHMETIC: u64 = 0x8d5;
         self.rflags = (self.rflags & !ARITHMETIC) | (image & ARITHMETIC);
     }
 
     pub(crate) fn interrupts_enabled(self) -> bool {
+        // IF (bit 9).
         self.rflags & 0x200 != 0
     }
 
@@ -506,6 +529,8 @@ impl TerminalDescriptorTableState {
     }
 }
 
+// Check endpoints before binary-searching the interior so small sorted tables
+// (common for seeded registers/MSRs/ports) hit in O(1) without extra branches.
 fn sorted_position<K: Ord, V>(rows: &[(K, V)], key: &K) -> Option<usize> {
     let first = rows.first()?;
     match key.cmp(&first.0) {
@@ -589,12 +614,12 @@ fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalProcessorStateEnvironment {
     target: terminal_psi::RegisterTargetApplicability,
-    cpu_features: Option<CpuFeatureSet>,
-    system_registers: Vec<(terminal_psi::SystemRegister, u64)>,
-    descriptor_tables: Option<TerminalDescriptorTableState>,
-    model_specific_registers: Option<Vec<(u32, u64)>>,
-    port_inputs: Option<Vec<(u16, u8)>>,
-    interrupt_control: bool,
+    cpu_features: Option<CpuFeatureSet>, // Cleared on CR0/CR4 writes because control-register changes can invalidate observed features.
+    system_registers: Vec<(terminal_psi::SystemRegister, u64)>, // Sorted by register; never holds RFLAGS (owned by TerminalX86FlagsEnvironment).
+    descriptor_tables: Option<TerminalDescriptorTableState>,    // x86-64 only.
+    model_specific_registers: Option<Vec<(u32, u64)>>,          // Sorted by MSR index; x86-64 only.
+    port_inputs: Option<Vec<(u16, u8)>>, // Sorted by port number; x86-64 only.
+    interrupt_control: bool,             // x86-64 only.
 }
 
 impl TerminalProcessorStateEnvironment {
@@ -787,6 +812,8 @@ impl TerminalProcessorStateEnvironment {
             return false;
         };
         *slot = value;
+        // Modifying CR0 or CR4 can toggle SIMD/ISA enablement (e.g. OSXSAVE),
+        // so any previously seeded CPU feature observation is no longer valid.
         if matches!(
             register,
             terminal_psi::SystemRegister::Control(

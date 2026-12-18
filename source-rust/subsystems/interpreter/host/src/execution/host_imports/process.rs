@@ -1,13 +1,6 @@
-/*
-We admit and execute Linux kernel process-identity syscalls (`getpid`,
-`getpgid`) and hosted C-library process-identity imports (`msvcrt.dll::_getpid`
-on Windows, `/usr/lib/libSystem.B.dylib::_getpid` on macOS) on matching hosts.
-
-Admission selects each operation by exact target profile and kernel number or
-foreign locator, checks the declaration and validated ABI plan, and refuses any
-non-matching host before guest effects without substituting another OS's
-process query.
-*/
+// We admit and execute host process-identity imports (Linux `getpid`/`getpgid`
+// syscalls and hosted Windows/macOS `_getpid`) alongside modeled Windows,
+// Linux, and macOS command-line argument readers.
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -385,6 +378,8 @@ impl CommandLineEncoding {
         }
     }
 
+    // Disjoint synthetic pointer bases so `lstrcpynA` and `lstrcpynW` cannot
+    // read across narrow and wide command-line buffers.
     fn base(self) -> u128 {
         match self {
             Self::Narrow => 1,
@@ -466,7 +461,7 @@ pub(super) struct WindowsCommandLineImport {
     u64_type: IntegerType,
     i32_type: IntegerType,
     layout: Option<NativeBorrowedStorageLayout>,
-    command_line: Vec<u8>,
+    command_line: Vec<u8>, // Encoded narrow or UTF-16LE line (no trailing NUL); empty for GetCommandLine*.
 }
 
 impl WindowsCommandLineImport {
@@ -749,7 +744,7 @@ pub(super) struct LinuxCommandLineImport {
     i64_type: IntegerType,
     path_layout: Option<NativeBorrowedStorageLayout>,
     payload: Vec<u8>,
-    files: Arc<LinuxArgumentFiles>,
+    files: Arc<LinuxArgumentFiles>, // Shared per-invocation /proc/self/cmdline cursor table across openat/read/close.
 }
 
 impl LinuxCommandLineImport {
@@ -964,6 +959,7 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                     .iter()
                     .position(|&b| b == 0)
                     .unwrap_or(captured.bytes.len());
+                // AT_FDCWD (-100), O_RDONLY (0), mode 0 for `/proc/self/cmdline`; else -ENOENT (-2).
                 if *dirfd == -100
                     && *flags == 0
                     && *mode == 0
@@ -995,7 +991,7 @@ impl TerminalEffectHandler for LinuxCommandLineImport {
                     self.files
                         .reserve_read(*fd, self.payload.len(), destination.len())?
                 else {
-                    return self.i64_result(-9);
+                    return self.i64_result(-9); // -EBADF for closed or unknown descriptor.
                 };
                 let copy_len = range.len();
                 destination[..copy_len].copy_from_slice(&self.payload[range]);
@@ -1070,7 +1066,7 @@ pub(super) struct MacosCommandLineImport {
     i32_type: IntegerType,
     name_layout: Option<NativeBorrowedStorageLayout>,
     oldp_layout: Option<NativeBorrowedStorageLayout>,
-    payload: Vec<u8>,
+    payload: Vec<u8>, // Modeled KERN_PROCARGS2 buffer: u32 argc, exec_path, argv[0], and guest args.
 }
 
 impl MacosCommandLineImport {
@@ -1282,6 +1278,7 @@ impl TerminalEffectHandler for MacosCommandLineImport {
                 let m0 = i32::from_le_bytes(mib.bytes[0..4].try_into().unwrap());
                 let m1 = i32::from_le_bytes(mib.bytes[4..8].try_into().unwrap());
                 let m2 = i32::from_le_bytes(mib.bytes[8..12].try_into().unwrap());
+                // Match (CTL_KERN = 1, KERN_PROCARGS2 = 49, modeled pid).
                 if (m0, m1, m2) != (1, 49, MODELED_MACOS_PID) {
                     return self.i32_result(-1);
                 }

@@ -1,3 +1,6 @@
+// Reachability tracer (`RetainedStorage`) and garbage collector for retired
+// reference referents, element views, resident cells, and frame scalar arrays.
+
 use crate::boundary::results::TerminalExecutionResult;
 use crate::boundary::structural_inputs::byte_arrays::storage::{ArrayStorage, ArrayStorageHome};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
@@ -9,9 +12,11 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::ops::Range;
 use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
 
+// Linear-scan cutoff before promoting a per-identity or frame-array bucket to
+// an open-addressed `u32` slot table; keeps small traces allocation-free.
 const BUCKET_SET_THRESHOLD: usize = 8;
-const EMPTY_SLOT: u32 = 0;
-const TOMBSTONE_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: u32 = 0; // Stored indices are 1-based so `0` is unoccupied.
+const TOMBSTONE_SLOT: u32 = u32::MAX; // Preserves probe chains across `IdentityRegionMap::remove`.
 
 #[derive(Clone, PartialEq, Eq)]
 enum Region {
@@ -144,9 +149,9 @@ impl Region {
 /// `u64` table avoids 72-byte `IdentityRegions` buckets and path `Vec` clones.
 #[derive(Default)]
 struct WholeIdentityTable {
-    slots: Vec<u64>,
-    len: usize,
-    has_zero: bool,
+    slots: Vec<u64>, // Power-of-two linear-probing table; `0` marks an empty slot.
+    len: usize,      // Number of nonzero identities currently stored in `slots`.
+    has_zero: bool,  // Out-of-band flag for identity `0` since `0` is the empty-slot sentinel.
 }
 
 impl WholeIdentityTable {
@@ -559,10 +564,10 @@ impl FrameArraySet {
 
 #[derive(Default)]
 pub(crate) struct RetainedStorage {
-    regions: Vec<Region>,
-    whole_identities: WholeIdentityTable,
-    by_identity: IdentityRegionMap,
-    frame_arrays: FrameArraySet,
+    regions: Vec<Region>, // Worklist of all discovered retained regions, drained in FIFO order by `trace_retained_storage`.
+    whole_identities: WholeIdentityTable, // Fast set for identities retained in full (subsumes any partial paths).
+    by_identity: IdentityRegionMap, // Partial-path regions keyed by `opaque_identity`, removed once promoted to whole.
+    frame_arrays: FrameArraySet, // Retained `(frame_depth, PlaceId)` pairs for retired `ScalarArrayBindings`.
 }
 
 impl RetainedStorage {
@@ -965,6 +970,8 @@ impl TerminalExecution<'_> {
             }
         }
 
+        // Fast path: if none of the indirect-edge tables contain any entries,
+        // no retained region can discover transitive referents, so skip the BFS.
         let ref_span = super::identity_span(&self.reference_referents);
         let byte_field_span = super::identity_span(&self.structural_byte_sequence_fields);
         let byte_desc_span = super::identity_span(&self.structural_byte_descriptors);

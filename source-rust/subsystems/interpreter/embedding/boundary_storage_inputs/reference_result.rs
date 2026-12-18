@@ -1,3 +1,6 @@
+// Validates host-returned captured references (`TerminalEffectResult::CapturedReference`)
+// against declared borrowed input regions, post-mutation case activity, and normal qualifications.
+
 use super::{BoundaryStorageInputs, structural_buffer::TerminalBoundaryReferenceSelection};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
@@ -42,6 +45,8 @@ impl BoundaryStorageInputs {
         selection: &TerminalBoundaryReferenceSelection,
         identity_cursor: &mut Option<u64>,
     ) -> Result<PreparedReference, TerminalInterpretError> {
+        // When `exact_capture` is set, the boundary contract requires returning
+        // the captured input root verbatim with no sub-path projection.
         if exact_capture && !selection.path.is_empty() {
             return Err(malformed());
         }

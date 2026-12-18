@@ -1,7 +1,6 @@
-// Resolve checked `Extent` requests against live `AllocationValues`
-// (`AllocationStorage`). Receipt identities are scoped to this host store: the
-// allocating import is the issuer and its never-recycled allocation address
-// identifies the issuance without minting any guest domain or ownership claim.
+// We resolve checked `Extent` requests against live `AllocationValues`,
+// deriving host-scoped receipt identities from the allocating import and its
+// never-recycled allocation address without minting guest ownership claims.
 
 use super::AllocationValues;
 use access_vocabulary::AtomicCapability;

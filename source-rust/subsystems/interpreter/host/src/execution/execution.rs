@@ -1,20 +1,22 @@
-/*
-We execute a produced Terminal program under an explicit isolated host root
-(`execute`, `execute_sliced`).
+// We execute a canonical Terminal Psi program under an explicit isolated host
+// root (`HostedTerminalProgram`, `execute_installed`, `execute_installed_streaming`).
+//
+// `HostedTerminalProgram::prepare` checks either host producer authorization or
+// contained-interpretation admission, cross-checks `RuntimeExecutionProvisions`,
+// target selection, and provider proposals, and admits target layouts and host
+// boundary selections. `execute_installed_with_analysis_mode` then establishes
+// entry inputs, instantiates the program, binds host imports and child
+// components, seals the instance inside `serial::Invocation`, and steps it in
+// bounded `quantum` slices until completion or work-budget exhaustion.
 
-The native producer retains its admitted entry and provider provisions
-(`TerminalRuntimeProvisions`). Reference execution consumes those exact records
-without rebuilding source or re-running Build. They identify what to establish;
-we create the actual zero-initialized private entry RAM backing and explicitly
-supplied host bindings (`host_imports`).
-
-Containing-domain exit (`TerminalDomainExitDelegation`), host filesystem access
-(`TerminalFilesystemDelegation`), and package-owned native service reach
-(`TerminalNativeServiceDelegation`) require explicit receiving choices; none is
-inferred from a provider name, reach declaration, or artifact possession.
-Guest storage never escapes, no placed host loans are admitted, and host
-standard output/error is copied into `TerminalRuntimeObservation`.
-*/
+// Scope boundary: no host capability is inferred from provider names, reach
+// declarations, or artifact possession. Containing-domain exit, filesystem
+// access, package-owned native services, and native provider workers all
+// require explicit delegation on `TerminalRuntimeRequest`. Untrusted guests
+// under `TerminalRuntimeContainment` are further confined by `require_containable`
+// to no native providers/services, only standard-stream or mapped filesystems,
+// and mandatory output limits. Guest storage never escapes and no placed host
+// loans are admitted.
 
 mod components;
 mod entry;
@@ -658,13 +660,13 @@ impl CohortTestEntry {
 /// Checked host choices for PSI's explicit low-level installation API.
 pub struct HostedTerminalProgram<'program> {
     request: TerminalRuntimeRequest<'program>,
-    program: TerminalProgram<'program>,
+    program: TerminalProgram<'program>, // Authorized or contained; never unverified bytes.
     providers:
         Option<std::borrow::Cow<'program, psi_provider_selections::AdmittedProviderSelections>>,
     host_boundaries: host_imports::HostBoundarySelections,
     target_machines: Option<terminal_interpreter::TerminalTargetContext>,
     target_layouts: Option<terminal_interpreter::AdmittedTargetLayouts>,
-    cohort_entry: Option<semantic_vocabulary::MachineId>,
+    cohort_entry: Option<semantic_vocabulary::MachineId>, // Overrides default entry only for shared test cohorts.
 }
 
 impl<'program> HostedTerminalProgram<'program> {

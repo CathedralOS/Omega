@@ -1,10 +1,5 @@
-//! Safe Psi host-import adapters for read-only CPU topology queries and
-//! thread scheduling hints across hosted targets:
-//! - Darwin (`/usr/lib/libSystem.B.dylib`): `_sysctlbyname`, `_sysconf`,
-//!   `_pthread_set_qos_class_self_np`.
-//! - Linux (`libc.so.6`): `sysconf`, and `LinuxCpuTopologyIo::{open_topology, read, close}`
-//!   restricted to read-only `/sys/devices/system/cpu/...` topology files.
-//! - Windows (`kernel32.dll`): `GetSystemInfo`, `GetLogicalProcessorInformation`.
+// We adapt read-only CPU topology queries and thread QoS hints across Darwin,
+// Linux, and Windows onto safe host-side probes and a synthetic sysfs table.
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -24,21 +19,23 @@ use terminal_psi::{
 use super::TerminalRuntimeError;
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
-const LINUX_O_RDONLY_CLOEXEC: i128 = 524_288;
+const LINUX_O_RDONLY_CLOEXEC: i128 = 524_288; // @Volatile: Linux `O_RDONLY | O_CLOEXEC`.
 const LINUX_TOPOLOGY_PATH_BYTES: usize = 80;
 const LINUX_TOPOLOGY_READ_BYTES: usize = 4096;
+// Offset synthetic fds far above normal POSIX descriptor numbers so they never
+// collide with real host fds or stdin/stdout/stderr.
 const FIRST_LINUX_TOPOLOGY_FD: i32 = 0x4001_0000;
 
 struct LinuxTopologyFile {
-    bytes: Vec<u8>,
-    offset: usize,
+    bytes: Vec<u8>, // Full snapshot captured at `open` time, capped at `LINUX_TOPOLOGY_READ_BYTES`.
+    offset: usize,  // Byte cursor advanced by each `LinuxTopologyRead`.
 }
 
 /// Synthetic read-only file table shared across `LinuxCpuTopologyIo`
 /// `open_topology`, `read`, and `close` calls in one Psi instance.
 #[derive(Default)]
 pub(super) struct LinuxTopologyFiles {
-    entries: Vec<Option<LinuxTopologyFile>>,
+    entries: Vec<Option<LinuxTopologyFile>>, // Indexed by `fd - FIRST_LINUX_TOPOLOGY_FD`; closed slots are reused.
 }
 
 impl LinuxTopologyFiles {
@@ -64,6 +61,9 @@ impl LinuxTopologyFiles {
     }
 }
 
+// Strict allowlist: we only allow `/sys/devices/system/cpu/online` and
+// `cpu<digits>/topology/thread_siblings_list` so guest calls cannot read
+// arbitrary host files or traverse with `..`.
 fn is_allowed_linux_cpu_topology_path(path: &str) -> bool {
     if path == "/sys/devices/system/cpu/online" {
         return true;
@@ -207,8 +207,8 @@ pub(super) struct SystemTopologyImport {
     operation: TopologyOperation,
     i32_type: IntegerType,
     i64_type: IntegerType,
-    primary_layout: Option<NativeBorrowedStorageLayout>,
-    linux_topology_files: Arc<Mutex<LinuxTopologyFiles>>,
+    primary_layout: Option<NativeBorrowedStorageLayout>, // Layout of structural arg 0 when the op stages borrowed storage.
+    linux_topology_files: Arc<Mutex<LinuxTopologyFiles>>, // Shared across open/read/close adapters in the same instance.
 }
 
 impl SystemTopologyImport {
@@ -649,7 +649,7 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 else {
                     return Err(invalid());
                 };
-                // Darwin `_SC_NPROCESSORS_ONLN` = 58.
+                // @Volatile: Darwin `_SC_NPROCESSORS_ONLN` = 58.
                 let value = match *name {
                     58 => host_logical_cpus() as i64,
                     _ => -1,
@@ -666,7 +666,7 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 else {
                     return Err(invalid());
                 };
-                // Linux glibc: _SC_NPROCESSORS_ONLN=84, L1d=188, line=190, L2=191.
+                // @Volatile: Linux glibc `_SC_NPROCESSORS_ONLN`=84, L1d=188, line=190, L2=191.
                 let value = match *name {
                     84 => host_logical_cpus() as i64,
                     188 => 32768,
@@ -814,7 +814,7 @@ impl TerminalEffectHandler for SystemTopologyImport {
                 )?;
                 info.bytes[..48].fill(0);
                 let cpus = u32::try_from(host_logical_cpus()).unwrap_or(1);
-                // `dwNumberOfProcessors` is bytes 32..36 of 64-bit SYSTEM_INFO.
+                // @Volatile: `dwNumberOfProcessors` is bytes 32..36 of 64-bit `SYSTEM_INFO`.
                 info.bytes[32..36].copy_from_slice(&cpus.to_le_bytes());
                 info.stage(&mut storage_buffers[info_slot..=info_slot], 48)?;
                 Ok(TerminalEffectResult::Unit)

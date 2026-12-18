@@ -1,3 +1,5 @@
+// Manages per-frame activation storage ledgers, backing-home grants, and the establish/split/merge/release lifecycle for activation claims.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::execution::{OperationFlow, TerminalExecution};
@@ -14,6 +16,8 @@ use semantic_vocabulary::{MachineId, OperationId};
 use terminal_psi::{Operation, OperationKind, StructuralPathSegment};
 use terminal_semantics::resource_bounds::ActivationClaimBranch;
 
+// Checks the endpoints first, then probes the dense offset `target - first`
+// in O(1) before falling back to binary search when place IDs have gaps.
 fn contains_sorted_place(
     places: &[semantic_vocabulary::PlaceId],
     target: semantic_vocabulary::PlaceId,
@@ -56,7 +60,7 @@ pub(crate) mod ledger {
 
     pub(crate) struct RuntimeActivationLedger {
         ledger: ActivationClaimLedger,
-        lease: Option<EvaluationStorageLease>,
+        lease: Option<EvaluationStorageLease>, // Tracks one storage cell per live claim in `ledger`.
         account: Option<EvaluationInvocationAccount>,
     }
 
@@ -144,9 +148,9 @@ use ledger::RuntimeActivationLedger;
 
 type Frame = (usize, MachineId);
 pub(crate) struct RuntimeActivationStorage {
-    ledgers: RuntimeRows<Frame, RuntimeActivationLedger>,
+    ledgers: RuntimeRows<Frame, RuntimeActivationLedger>, // One claim ledger per `(call_depth, machine)` frame.
     grants: RuntimeRows<
-        StructuralRuntimePlace,
+        StructuralRuntimePlace, // Keyed by the backing byte-storage home, not the descriptor place.
         (
             Frame,
             ActivationClaimId,
@@ -156,7 +160,7 @@ pub(crate) struct RuntimeActivationStorage {
     >,
     pub(crate) owners: RuntimeRows<StructuralRuntimePlace, TerminalStructuralValue>,
     pub(crate) claim_descriptors: RuntimeRows<StructuralRuntimePlace, ByteSequenceBinding>,
-    split_children: RuntimeRows<StructuralRuntimePlace, (ActivationClaimId, ActivationClaimId)>,
+    split_children: RuntimeRows<StructuralRuntimePlace, (ActivationClaimId, ActivationClaimId)>, // Active `(lower, upper)` child claim IDs for a split backing home.
 }
 
 impl RuntimeActivationStorage {
@@ -481,6 +485,8 @@ impl TerminalExecution<'_> {
                 }
                 Ok(false)
             };
+        // Scan owned activations, current and caller frames, and live structural
+        // fields so we refuse release if any byte loan still aliases this backing.
         let mut retained_loan = self.owned_activations.holds_byte_loan(targets_backing)
             || frame_has_loan(&self.byte_sequence_values, &self.structural_values, true)?;
         for frame in self.call_stack.values() {
@@ -677,6 +683,8 @@ impl TerminalExecution<'_> {
         }
     }
 
+    // Stage and lease-validate all result rows before mutating the ledger so a
+    // storage-budget failure cannot leave the ledger split without descriptors.
     fn prepare_activation_division(
         &mut self,
         operation: &Operation,

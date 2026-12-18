@@ -1,5 +1,5 @@
-//! Integration fixture for malformed handles, worker faults and persistent
-//! mappings. It uses the real bounded process and published adapter loader.
+// Test-only provider process wrapper that drives the real bounded worker and
+// published adapter loader for malformed-handle, fault, and persistence tests.
 
 use super::*;
 use image_emission::NativeForeignAdapterImage;
@@ -22,6 +22,8 @@ impl NativeProviderSession for FixtureSession {
         self.worker.borrow_mut().release_home_directory();
     }
 
+    // Fixture tests install via `TestProviderProcess::install_with_result`,
+    // which forwards the concrete `NativeForeignAdapterImage` directly.
     fn install(
         &mut self,
         _: &PublishedForeignAdapterIdentity,

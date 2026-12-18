@@ -1,3 +1,5 @@
+// Non-mutating overlay tables (`CleanupHomes`, `CleanupFrontier`, `ProjectedTransfers`) used to preflight terminator cleanup schedules before charging the work meter.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::custody::{AffineFrontier, StructuralHomes};
@@ -9,9 +11,9 @@ use terminal_psi::StructuralAffineDiscard;
 /// Homes only disappear during cleanup. Keep the two kinds of removal distinct:
 /// an owned call can transfer the structural value before a packed home retires.
 pub(super) struct CleanupHomes<'a, 'program> {
-    execution: &'a TerminalExecution<'program>,
-    removed: RuntimeRows<PlaceId, ()>,
-    retired_arrays: RuntimeRows<PlaceId, ()>,
+    execution: &'a TerminalExecution<'program>, // Live frame state read through the delta without mutating it.
+    removed: RuntimeRows<PlaceId, ()>, // Structural or linear homes retired during preflight; charged against the invocation account.
+    retired_arrays: RuntimeRows<PlaceId, ()>, // Packed scalar-array homes retired during preflight, tracked separately from `removed`.
 }
 
 impl<'a, 'program> CleanupHomes<'a, 'program> {
@@ -69,8 +71,8 @@ impl StructuralHomes for CleanupHomes<'_, '_> {
 }
 
 pub(super) struct CleanupFrontier<'a, F> {
-    pub(super) base: &'a F,
-    pub(super) changes: RuntimeRows<StructuralAffineDiscard, bool>,
+    pub(super) base: &'a F, // Underlying frontier (`live_affine_frontier` or an outer `CleanupFrontier`).
+    pub(super) changes: RuntimeRows<StructuralAffineDiscard, bool>, // `true` = added above `base`, `false` = discarded from `base`; absent = inherited.
 }
 
 impl<F: AffineFrontier> AffineFrontier for CleanupFrontier<'_, F> {
@@ -153,8 +155,8 @@ impl<F: AffineFrontier> AffineFrontier for CleanupFrontier<'_, F> {
 /// Projected edge operands transfer before the first cleanup call. Their
 /// validated edits survive preflight and become visible only after edge charge.
 pub(crate) struct ProjectedTransfers {
-    pub(super) frontier: RuntimeRows<StructuralAffineDiscard, bool>,
-    pub(super) claims: RuntimeRows<ClaimId, ()>,
+    pub(super) frontier: RuntimeRows<StructuralAffineDiscard, bool>, // Frontier additions/removals from projected edge operands, applied once the edge is charged.
+    pub(super) claims: RuntimeRows<ClaimId, ()>, // Claim IDs transferred out by projected operands, removed from `live_claims` on commit.
 }
 
 impl ProjectedTransfers {

@@ -1,3 +1,5 @@
+// Affine cleanup frontier construction, range lookup, linear-region exclusion, and projection splitting.
+
 use super::*;
 
 pub(crate) fn bind_affine_frontier(
@@ -227,6 +229,7 @@ fn contains_sorted_place(roots: &[PlaceId], target: PlaceId) -> bool {
     if last_index <= 1 {
         return false;
     }
+    // Probe the dense contiguous-ID slot directly before falling back to binary search.
     if let Ok(offset) = usize::try_from(target.get() - first.get())
         && roots.get(offset) == Some(&target)
     {
@@ -592,6 +595,8 @@ pub(super) fn cleanup_field_type(
     }
 }
 
+// Recursively replace `current` with its non-erased siblings at each step along `projected_path`,
+// removing only the target projection from the affine cleanup frontier.
 pub(crate) fn split_affine_frontier_at_projection(
     structural_types: &crate::embedding::program::ProgramDeclarations<
         '_,

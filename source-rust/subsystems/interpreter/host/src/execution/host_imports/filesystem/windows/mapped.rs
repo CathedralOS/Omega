@@ -1,11 +1,5 @@
-//! Confined in-host Windows filesystem adapter (`WindowsFilesystemImport`).
-//!
-//! When a Windows host runs a Windows-targeted program under
-//! `TerminalFilesystemDelegation::Mapped`, this adapter executes admitted
-//! `kernel32.dll` and `ntdll.dll` filesystem operations directly against the
-//! instance's confined `WindowsFilesystem` (`DirectoryMappings`), enforcing
-//! read-only mounts, symlink/escape confinement, and private handle tables
-//! without starting a native worker or touching the raw host namespace.
+// Confined Windows in-host filesystem adapter executing admitted `kernel32.dll`
+// and `ntdll.dll` calls directly against `WindowsFilesystem` directory mappings.
 
 #[cfg(windows)]
 use std::rc::Rc;
@@ -528,13 +522,13 @@ pub(in super::super::super) struct WindowsFilesystemImport {
     #[cfg(windows)]
     effect: Effect,
     #[cfg(windows)]
-    layouts: Vec<Option<NativeBorrowedStorageLayout>>,
+    layouts: Vec<Option<NativeBorrowedStorageLayout>>, // Parallel to `signature.structural_parameters`; `None` for byte views and scalar refs.
     #[cfg(windows)]
-    aggregate_arguments: Vec<usize>,
+    aggregate_arguments: Vec<usize>, // Structural indices whose buffers are captured by `storage_requirements`.
     #[cfg(windows)]
-    open_relative_fields: Option<OpenRelativeFields>,
+    open_relative_fields: Option<OpenRelativeFields>, // Resolved once at admission for `NtOpenFile` object-attributes decoding.
     #[cfg(windows)]
-    pending_open_relative: Option<PendingOpenRelative>,
+    pending_open_relative: Option<PendingOpenRelative>, // Stashed by `prepare_original_storage` and consumed in `handle_effect_with_buffers`.
     context: FilesystemContext,
 }
 

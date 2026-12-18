@@ -1,13 +1,5 @@
-/*
-We load compiler-produced native adapter images and invoke them through the
-compiler's fixed two-pointer frame ABI (`NativeForeignFrame`).
-
-Foreign C signatures are never cast at runtime. The worker's authenticated
-parent must have admitted the exact image/export and complete argument/result
-geometry before reaching this physical leaf. Loaded libraries are wrapped in
-`ManuallyDrop` because native constructors can register callbacks that outlive a
-failed symbol lookup or adapter; the dedicated worker exits with code resident.
-*/
+// Fixed-frame native shared-library loader (`LoadedFrame`) and aligned value
+// storage (`NativeValue`) for `runtime`.
 
 use std::{
     alloc::{Layout, alloc_zeroed, dealloc},
@@ -21,6 +13,8 @@ use std::{
 use runtime_abi::NativeForeignFrame;
 type FrameEntry = unsafe extern "C" fn(*mut NativeForeignFrame);
 
+// Allocate at least 1 byte because `alloc_zeroed` has UB on zero-sized layouts;
+// `NativeValue::extent` still records 0 so `bytes()` returns an empty slice.
 fn validate_native_value_layout(extent: usize, alignment: usize) -> io::Result<Layout> {
     Layout::from_size_align(extent.max(1), alignment).map_err(|_| {
         io::Error::new(
@@ -31,9 +25,9 @@ fn validate_native_value_layout(extent: usize, alignment: usize) -> io::Result<L
 }
 
 pub(crate) struct NativeValue {
-    address: NonNull<u8>,
-    layout: Layout,
-    extent: usize,
+    address: NonNull<u8>, // Heap allocation sized by `layout` (`extent.max(1)` bytes).
+    layout: Layout,       // Allocation layout passed back to `dealloc` on drop.
+    extent: usize,        // Logical byte extent exposed to the foreign adapter (may be 0).
 }
 impl NativeValue {
     pub(crate) fn zeroed(extent: usize, alignment: usize) -> io::Result<Self> {
@@ -74,8 +68,8 @@ impl Drop for NativeValue {
 }
 
 pub(crate) struct LoadedFrame {
-    entry: FrameEntry,
-    _library: ManuallyDrop<Library>, // Retained until worker exit so atexit/TLS callbacks never jump into unloaded code.
+    entry: FrameEntry, // Fixed two-pointer `NativeForeignFrame` entry; never cast to arbitrary C signatures.
+    _library: ManuallyDrop<Library>, // @Leak: retained until worker exit so atexit/TLS callbacks never jump into unloaded code.
 }
 impl LoadedFrame {
     // SAFETY: the isolated worker has authenticated its producing parent, and

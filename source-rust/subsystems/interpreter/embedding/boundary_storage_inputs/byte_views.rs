@@ -1,3 +1,6 @@
+// Captures, validates, and commits original-residence byte-view loans
+// (`TerminalBoundaryByteViewBuffer`), requiring explicit write acknowledgment on mutable borrows.
+
 use super::{BoundaryStorageInputs, TerminalBoundaryStorageBuffer};
 use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::effects::original_storage::TerminalOriginalStorageLoan;
@@ -15,12 +18,12 @@ use terminal_semantics::descriptor_parameter_access;
 
 #[derive(Debug)]
 pub struct TerminalBoundaryByteViewBuffer {
-    pub(crate) identity: Arc<()>,
+    pub(crate) identity: Arc<()>, // Pointer-compared token pairing this buffer with its `BoundaryByteViewBinding`.
     pub(crate) argument_index: usize,
     pub(crate) access: StructuralAccess,
     length: u64,
-    pub(crate) original_storage: Option<TerminalOriginalStorageLoan>,
-    acknowledged: bool,
+    pub(crate) original_storage: Option<TerminalOriginalStorageLoan>, // Must be populated by `original_residence` before `validate_byte_views`.
+    acknowledged: bool, // Mutable borrows require exactly one `acknowledge_original_write()` call from the host.
 }
 
 impl TerminalBoundaryByteViewBuffer {
@@ -56,8 +59,8 @@ pub(crate) struct BoundaryByteViewBinding {
     pub(crate) access: StructuralAccess,
     pub(crate) source: ByteSequenceBinding,
     referent: TerminalStructuralValue,
-    original: ByteSequenceStorage,
-    pub(crate) residents: Vec<std::rc::Rc<dyn crate::TerminalScalarBacking>>,
+    original: ByteSequenceStorage, // Pre-call byte snapshot checked for immutability on shared borrows.
+    pub(crate) residents: Vec<std::rc::Rc<dyn crate::TerminalScalarBacking>>, // Raw-byte resident cells when not backed by an array window or provider representation.
 }
 
 impl BoundaryStorageInputs {

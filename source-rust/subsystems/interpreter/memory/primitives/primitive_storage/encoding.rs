@@ -1,3 +1,5 @@
+// Encodes and decodes scalars as little-endian bit/byte representations, positions reference storage windows, and projects captured byte regions.
+
 use super::{PrimitiveLoan, PrimitiveStorage, PrimitiveStorageEncoding, PrimitiveStorageEndpoint};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
@@ -243,6 +245,8 @@ impl TerminalExecution<'_> {
             loan.referent.structural_type,
             loan.referent.path.len(),
         );
+        // `phase` and the optionals below record the exact failing check so the
+        // outer `map_err` can attach a concrete diagnostic to `ReferenceFormation`.
         let mut phase = "endpoint already has a retained codec";
         let mut available = None;
         let mut span_start = None;
@@ -793,6 +797,7 @@ pub(crate) fn decode(
         ScalarType::Integer(integer) => {
             let value = match integer.sign() {
                 IntegerSign::Unsigned => IntegerValue::Unsigned(bits),
+                // Sign-extend sub-128-bit integers by setting all bits above `bit_count - 1`.
                 IntegerSign::Signed => {
                     let signed = if bit_count == 128 || bits & (1_u128 << (bit_count - 1)) == 0 {
                         bits as i128

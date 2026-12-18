@@ -1,12 +1,5 @@
-/*
-Safe macOS AppKit, Objective-C, CoreGraphics, and CoreFoundation host wrappers
-for `terminal-runtime`'s modeled macOS GUI import adapter.
-
-Libraries are opened lazily through `dlopen` on first GUI call so non-GUI CLI
-invocations link no AppKit framework and pay zero startup overhead. Every byte
-slice or pointer passed across FFI is validated (NUL termination, zero null-only
-pointer parameters, and `isize` bounds) before entering `unsafe`.
-*/
+// Validated macOS AppKit, Objective-C, CoreGraphics, and CoreFoundation host
+// wrappers for `terminal-runtime`'s modeled macOS GUI import adapter.
 
 #[cfg(any(target_os = "macos", test))]
 fn validate_c_string_buffer(bytes: &[u8], context: &'static str) -> Result<(), &'static str> {
@@ -133,6 +126,8 @@ pub mod macos_gui {
         Ok(address)
     }
 
+    // Open system frameworks lazily via `dlopen` on the first GUI call so
+    // non-GUI CLI invocations neither link AppKit nor pay framework init cost.
     fn symbols() -> Result<&'static ResolvedSymbols, &'static str> {
         static SYMBOLS: OnceLock<Result<ResolvedSymbols, &'static str>> = OnceLock::new();
         SYMBOLS

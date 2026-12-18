@@ -1,3 +1,6 @@
+// Unit tests for packed scalar-array lane ops, live-storage metering, resident
+// cell detachment, and wire snapshot serialization.
+
 use super::*;
 use crate::boundary::effects::TerminalEffectRejection;
 use build_model::accounting::BuildEvaluationSponsor;

@@ -1,3 +1,5 @@
+// Decodes a guest structural `ResourceProfile` value (regions, external/atomic transfer rules, and boundary service reach) into `access_vocabulary::ResourceProfile`.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
@@ -165,7 +167,7 @@ fn unsigned(value: TerminalScalarValue) -> Result<u64, TerminalInterpretError> {
 struct ProfileValue<'execution, 'program> {
     execution: &'execution TerminalExecution<'program>,
     value: TerminalStructuralValue,
-    case: Option<StructuralCaseId>,
+    case: Option<StructuralCaseId>, // `Some` when addressing a sum case's payload fields; `None` for records and arrays.
 }
 
 impl<'execution, 'program> ProfileValue<'execution, 'program> {

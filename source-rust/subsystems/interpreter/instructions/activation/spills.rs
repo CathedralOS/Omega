@@ -1,7 +1,6 @@
-//! Spill concrete live SSA scalars to the borrowed stack. Runtime-only
-//! identities (capabilities, executable descriptors and host addresses) keep
-//! their checked interpreter metadata; serializing their numbers could forge
-//! authority when restoring a worker.
+// We spill concrete live SSA scalars into the borrowed activation stack with a
+// digest commitment, keeping runtime-only capabilities in interpreter metadata.
+
 use super::results::RetainedBacking;
 use crate::TerminalScalarValue;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -14,17 +13,17 @@ use terminal_psi::TerminalSuspensionPlace;
 use wire::digest_encoder::DomainDigestEncoder;
 
 struct ScalarHome {
-    frame: usize,
+    frame: usize, // Call-stack arena slot where this SSA value lives.
     value: ValueId,
     ty: ScalarType,
-    width: u8,
+    width: u8, // Encoded byte width (1..=16) written into `RetainedBacking`.
 }
 
 pub(super) struct ScalarSpills {
-    start: usize,
+    start: usize, // Byte offset immediately after the frame control words (`frames.len() * 8`).
     homes: Vec<ScalarHome>,
-    commitment: [u8; 32],
-    lease: Option<build_model::accounting::EvaluationStorageLease>,
+    commitment: [u8; 32], // Domain-separated digest over all spilled bytes; checked on restore to catch tampering.
+    lease: Option<build_model::accounting::EvaluationStorageLease>, // Keeps parked scalar cells charged against the invocation budget.
 }
 
 fn commitment() -> DomainDigestEncoder {
@@ -224,6 +223,7 @@ fn decode(ty: ScalarType, encoded: &[u8]) -> Result<TerminalScalarValue, Termina
     let mut bytes = [0; 16];
     let head = bytes.get_mut(..encoded.len()).ok_or(malformed())?;
     head.copy_from_slice(encoded);
+    // Sign-extend sub-128-bit signed integers from the MSB of their last encoded byte.
     if matches!(ty, ScalarType::Integer(ty) if ty.sign() == IntegerSign::Signed)
         && encoded.last().is_some_and(|byte| byte & 0x80 != 0)
     {

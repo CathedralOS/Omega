@@ -1,20 +1,9 @@
-/*
-We discard a faulted, stopped or waiting guest in the order of
-embedding.md "Closing and failure".
-
-1. The instance refuses every later `invoke`, so the guest cannot resume and
-   cannot originate another host call.
-2. A provider operation the guest was waiting on is asked to cancel under its
-   adapter's contract. A pending component invocation discards its own
-   provider instance the same way.
-3. The rest of the execution is dropped. The waiting call keeps its argument
-   buffers and any provider homes they name, so nothing the provider was
-   given is reused before it settles.
-4. The ledger keeps the waiting call and charges the storage its provider
-   reports retained to the invocation account. Each later `discard` consumes
-   late completions through the adapter's settlement entry, never through
-   resumption, and `close` succeeds only once everything has settled.
-*/
+// Teardown, provider cancellation, and retained-storage custody for discarded `TerminalInstance`s.
+//
+// Follows `embedding.md` "Closing and failure": refuse further `invoke`, ask
+// any waiting provider or nested component to cancel, drop the rest of the
+// execution while keeping the waiting call's buffers and homes, and charge
+// provider-reported retained bytes until subsequent `discard` calls settle.
 
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 
@@ -46,10 +35,10 @@ pub struct TerminalOutstandingCustody {
 }
 
 pub(crate) struct DiscardCustody {
-    abandoned: Option<Box<PendingBoundaryCall>>,
+    abandoned: Option<Box<PendingBoundaryCall>>, // Kept alive so argument buffers and provider homes stay pinned until settlement.
     account: Option<EvaluationInvocationAccount>,
-    retained_bytes: u64,
-    charge: Option<EvaluationStorageLease>,
+    retained_bytes: u64, // Last byte count the provider reported retaining.
+    charge: Option<EvaluationStorageLease>, // Lease covering `retained_bytes` under `account`.
     charge_refusal: Option<String>,
     provider_refusal: Option<String>,
 }

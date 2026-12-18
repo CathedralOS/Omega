@@ -1,3 +1,5 @@
+// Entry-result observation and scalar-entry check capture for root activations.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::TerminalExecution;
@@ -6,15 +8,17 @@ use semantic_vocabulary::{MachineId, ScalarType, ValueId};
 
 #[derive(Clone, Copy)]
 pub struct TerminalEntryResultRequest<'request> {
-    pub machine: MachineId,
-    pub results: &'request [(ValueId, ScalarType)],
+    pub machine: MachineId, // Must match the root activation's entry machine.
+    pub results: &'request [(ValueId, ScalarType)], // Unique root-machine scalar results to capture once.
 }
 
 pub(crate) struct EntryResults {
-    machine: MachineId,
-    rows: RuntimeRows<ValueId, (ScalarType, Option<TerminalScalarValue>)>,
+    machine: MachineId, // Root machine being observed; recursive activations are ignored.
+    rows: RuntimeRows<ValueId, (ScalarType, Option<TerminalScalarValue>)>, // Expected carrier and single captured value per requested ValueId.
 }
 
+// Fast-path boundary checks and a direct offset probe for dense sequential ValueIds
+// before falling back to binary search on the interior slice.
 fn lookup_expected_entry_result(
     expected: &[(ValueId, ScalarType, bool)],
     target: ValueId,
@@ -188,6 +192,9 @@ impl TerminalExecution<'_> {
         Ok(())
     }
 
+    // Only the root activation (empty call stack) may satisfy an entry-result
+    // observation; recursive calls into the same machine must not capture or
+    // collide with the root's single-assignment slot.
     pub(crate) fn observe_completed_entry_result(
         &mut self,
         result: ValueId,

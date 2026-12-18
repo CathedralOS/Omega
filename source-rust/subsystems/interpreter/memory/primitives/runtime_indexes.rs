@@ -1,3 +1,5 @@
+// Resolves runtime array and view index segments into fixed indices and validates case guards across an operation's structural projections.
+
 use terminal_psi::{
     Operation, StructuralAccess, StructuralArgument, StructuralPathSegment, StructuralTypeShape,
 };
@@ -80,6 +82,8 @@ impl TerminalExecution<'_> {
                 .structural_projection_paths_mut();
             (paths.len() == count).then_some(paths)
         });
+        // Defer case-guard errors until every runtime index across all operands
+        // has been bounds-checked so index errors always take precedence.
         let mut cases = Ok(());
         for (operand, projection) in projections.into_iter().enumerate() {
             let mut indexed_root = None;

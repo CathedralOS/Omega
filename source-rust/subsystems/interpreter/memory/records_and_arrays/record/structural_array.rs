@@ -1,3 +1,6 @@
+// Establishes fixed-length structural arrays and immutable stored-length
+// element views from owned element operands.
+
 use super::storage::{ConstructorStorage, ConstructorValue};
 use super::*;
 use crate::engine::execution::operation_kind;

@@ -1,10 +1,29 @@
-/*
-    Placed and origin-backed structural references, aggregate reference views,
-    and entry-return loan verification in the Terminal Psi interpreter.
+// Placed and origin-backed structural references, aggregate reference views, and
+// entry-return loan verification in the Terminal Psi interpreter.
+//
+// A live reference value in the interpreter is a minted `TerminalStructuralValue`
+// whose `StructuralRuntimePlace` indexes `reference_referents` to reach a
+// `ReferenceReferent`. That referent carries the underlying storage view plus
+// whichever backing adapters apply: a placed RAM or provider `AccessReference`,
+// a scalar `PrimitiveLoan`, an array `ElementView`, a byte-sequence owner or
+// shifted byte region, or an `AggregateViewRegion` recast. When a local
+// operation-produced place is discarded, `discard_structural_value` records its
+// last value and referent in `retired_structural_homes` (via
+// `push_retired_structural_home`) so `returns.rs` can still verify
+// invocation-originated returned references after the local binding ends.
 
-    We resolve typed reference projections to their underlying primitive, byte,
-    or aggregate storage homes and check loan ancestry on return.
-*/
+// Scope boundary: static borrow checking, loan-origin admission, and type
+// compatibility rules belong to the source checker and `terminal_semantics`.
+// This module enforces those admitted contracts at runtime over live storage
+// homes and refuses any malformed carrier, mismatched backing, or undeclared
+// returned reference leaf.
+
+// Submodules: `capture` (reference establishment, mutability upgrade, release),
+// `projection` (path resolution across views and reference hops), `returns` and
+// `origin_backings` (call-entry backing capture and return-origin verification),
+// `entry_returns` (host-entry return backings), `aggregate_views` (byte-level
+// recast translation), `placed` (RAM and provider access views), and
+// `package_opening_tests`.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
@@ -31,13 +50,13 @@ use terminal_psi::{Operation, StructuralResultDeclaration};
 
 #[derive(Clone)]
 pub(crate) struct ReferenceReferent {
-    pub(crate) placed: Option<AccessReference>,
-    pub(crate) view: TerminalStructuralValue,
-    pub(crate) primitive_loan: Option<crate::storage::primitive_storage::PrimitiveLoan>,
-    pub(crate) collection_loan: Option<crate::storage::element_views::ElementView>,
-    pub(crate) byte_owner: Option<crate::storage::byte_sequences::binding::ByteSequenceBinding>,
-    pub(crate) byte_region: Option<ReferenceByteRegion>,
-    pub(crate) aggregate_view: Option<AggregateViewRegion>,
+    pub(crate) placed: Option<AccessReference>, // Set when the referent is a placed RAM or provider access view.
+    pub(crate) view: TerminalStructuralValue, // Backing structural value (or placed source allocation).
+    pub(crate) primitive_loan: Option<crate::storage::primitive_storage::PrimitiveLoan>, // Direct scalar storage home when referencing a primitive scalar.
+    pub(crate) collection_loan: Option<crate::storage::element_views::ElementView>, // Live array/slice element view backing collection projections.
+    pub(crate) byte_owner: Option<crate::storage::byte_sequences::binding::ByteSequenceBinding>, // Retained byte-sequence binding for owned/borrowed byte carriers.
+    pub(crate) byte_region: Option<ReferenceByteRegion>, // Shifted byte-window endpoint when viewing an aggregate over raw bytes.
+    pub(crate) aggregate_view: Option<AggregateViewRegion>, // Recast sub-region when presenting backing storage as another aggregate type.
 }
 
 impl ReferenceReferent {
@@ -77,13 +96,13 @@ pub(crate) enum AggregateViewTip {
 
 #[derive(Clone)]
 pub(crate) struct ResolvedStructuralProjection {
-    pub(crate) array_loan: Option<crate::storage::element_views::ElementView>,
-    placed: Option<AccessReference>,
-    pub(crate) value: TerminalStructuralValue,
-    pub(crate) view_tip: Option<AggregateViewTip>,
-    endpoint_field: Option<semantic_vocabulary::StructuralFieldId>,
-    pub(crate) primitive_storage: Option<crate::storage::primitive_storage::PrimitiveStorage>,
-    pub(crate) collection_home: Option<crate::storage::element_views::ElementViewHome>,
+    pub(crate) array_loan: Option<crate::storage::element_views::ElementView>, // Active fixed-array or element-view loan along the resolved path.
+    placed: Option<AccessReference>, // Placed access reference projected to the resolved presentation.
+    pub(crate) value: TerminalStructuralValue, // Resolved structural value at the path tip.
+    pub(crate) view_tip: Option<AggregateViewTip>, // Present when the path crossed an aggregate representation view.
+    endpoint_field: Option<semantic_vocabulary::StructuralFieldId>, // Terminal inline field id when the path ends on a direct field.
+    pub(crate) primitive_storage: Option<crate::storage::primitive_storage::PrimitiveStorage>, // Concrete scalar storage endpoint when the tip is a primitive scalar.
+    pub(crate) collection_home: Option<crate::storage::element_views::ElementViewHome>, // Captured storage home when the tip is a fixed array inside a view.
 }
 
 #[derive(Clone)]
@@ -92,20 +111,20 @@ pub(crate) struct ReferenceBacking {
     package_referent: Option<StructuralTypeId>,
     array_loan: Option<crate::storage::element_views::ElementView>,
     placed: Option<AccessReference>,
-    pub(crate) value: TerminalStructuralValue,
+    pub(crate) value: TerminalStructuralValue, // Captured input backing value at call entry.
     aggregate_view: Option<AggregateViewRegion>,
     primitive_storage: Option<crate::storage::primitive_storage::PrimitiveStorage>,
-    suffix: Vec<terminal_psi::ReferenceOriginProjection>,
-    extent: semantic_vocabulary::ReferenceOriginExtent,
+    suffix: Vec<terminal_psi::ReferenceOriginProjection>, // Remaining origin steps (exact segments or Element wildcards) resolved at return time.
+    extent: semantic_vocabulary::ReferenceOriginExtent, // Whether the returned reference must match the exact projection or any sub-region within it.
     element_view: Option<crate::storage::element_views::ElementView>,
     byte_binding: Option<crate::storage::byte_sequences::binding::ByteSequenceBinding>,
-    access: StructuralAccess,
+    access: StructuralAccess, // Minimum borrow authority captured from the source parameter.
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct ReferenceBackingRows {
-    items: Vec<ReferenceBacking>,
-    spans: Vec<(u32, u32)>,
+    items: Vec<ReferenceBacking>, // Flat backing pool shared across all reference_sources rows.
+    spans: Vec<(u32, u32)>, // (start, len) slice in `items` for each declared reference_sources entry.
 }
 
 impl ReferenceBackingRows {
@@ -167,8 +186,8 @@ pub(crate) use terminal_psi::structural_access_covers as access_covers;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceByteRegion {
-    pub(crate) endpoint: crate::storage::primitive_storage::PrimitiveStorageEndpoint,
-    pub(crate) byte_length: usize,
+    pub(crate) endpoint: crate::storage::primitive_storage::PrimitiveStorageEndpoint, // Base byte endpoint (already shifted by any view offset).
+    pub(crate) byte_length: usize, // Exact byte span admitted for this view.
 }
 
 pub(crate) fn push_retired_structural_home(

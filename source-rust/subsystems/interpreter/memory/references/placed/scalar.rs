@@ -1,3 +1,5 @@
+// Executes scalar `Read`, `Take`, `Write`, and `Swap` accessors on placed RAM and provider-backed `AccessReference`s.
+
 use super::{AccessRamHome, AccessReference, AccessStorage};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
@@ -189,6 +191,8 @@ impl TerminalExecution<'_> {
                     }
                     _ => return Err(malformed()),
                 };
+                // Writing through an unqualified RAM view could invalidate qualifications
+                // tracked on the owning source frame, so refuse qualified writes.
                 if write.is_some()
                     && (!ram.source.qualifications.is_empty()
                         || !ram.source.projected_qualifications.is_empty())

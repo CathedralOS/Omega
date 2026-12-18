@@ -1,3 +1,6 @@
+// Stages and commits linear claim transport, affine frontier splitting, and
+// consumed operand subtree retirement for record and aggregate constructors.
+
 use crate::SortedIdSet;
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active;
@@ -23,12 +26,12 @@ fn frontier_place_start(place: PlaceId) -> StructuralAffineDiscard {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultClaimOrigin {
-    Construction,
-    Transfer,
+    Construction, // Fresh aggregate construction; may mint an intrinsic nominal root claim.
+    Transfer,     // Ownership transfer of an existing value; never mints a new nominal root.
 }
 
 pub(crate) struct PreparedConstructorOperands {
-    homes: Vec<(Option<semantic_vocabulary::PlaceId>, ArrayRetirement)>,
+    homes: Vec<(Option<semantic_vocabulary::PlaceId>, ArrayRetirement)>, // Whole-place binding (if root consumed) plus subtree retirement plan.
     frontier: SortedIdSet<StructuralAffineDiscard>,
     claims: crate::SortedIdMap<semantic_vocabulary::ClaimId, LiveClaim>,
 }
@@ -50,6 +53,8 @@ impl PreparedConstructorOperands {
     }
 }
 
+// Fast path for dense monotonic `ClaimId` slices: probe the direct offset from
+// the first ID before falling back to binary search on the interior slice.
 fn lookup_transported_claim(
     transported: &[(semantic_vocabulary::ClaimId, Vec<StructuralPathSegment>)],
     claim: semantic_vocabulary::ClaimId,

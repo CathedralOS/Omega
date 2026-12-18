@@ -1,3 +1,6 @@
+// Validates and binds host-established access-view entry inputs and inter-machine
+// call access views, enforcing exclusive-borrow non-aliasing and placement identity.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::storage::runtime_rows::RuntimeRows;
@@ -8,7 +11,7 @@ pub use terminal_semantics::entry_values::TerminalAccessViewEstablishment;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessViewOccurrence {
-    pub(crate) ram: Option<crate::storage::reference::AccessReference>,
+    pub(crate) ram: Option<crate::storage::reference::AccessReference>, // Present when backed by private entry RAM rather than an external host referent.
     pub(crate) view: StructuralRuntimePlace,
     pub(crate) referent: StructuralRuntimePlace,
     pub(crate) structural_type: StructuralTypeId,

@@ -1,3 +1,5 @@
+// Operation execution for establishing, reading, writing, measuring, subslicing, and fixed-array borrowing of `ElementView` descriptors.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -63,6 +65,8 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())
     }
 
+    // Drop unrestricted byte/element views while keeping affine or claimed places live,
+    // recording retired structural homes so dangling-reference checks can still identify them.
     pub(crate) fn retire_unrestricted_views(&mut self) {
         let retired = self
             .byte_sequence_values
@@ -901,6 +905,7 @@ impl TerminalExecution<'_> {
         if result.scalar_type != ScalarType::Integer(integer_type) {
             return Err(malformed());
         }
+        // Length is metadata, so a write-only borrow may query it as long as it does not dereference through a `Referent`.
         let metadata_access = if source.access == StructuralAccess::WriteOnlyBorrow {
             if source
                 .path

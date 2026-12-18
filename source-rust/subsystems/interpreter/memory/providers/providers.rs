@@ -1,11 +1,27 @@
-/*
-    Provider-backed storage slots, value-image encoding and decoding, lifecycle
-    transitions, relocation, and profile supply in the Terminal Psi interpreter.
+// Tracks provider-backed byte allocations, resident value/run custody,
+// descriptor windows, and resource-profile results in the Terminal Psi
+// interpreter.
+//
+// `RuntimeProviderStorage` splits state across two generational arenas and two
+// lease-accounted tables: `allocations` holds each `ProviderByteAllocation`
+// paired with its `AdmittedResourceProfile`; `residents` holds the live
+// `StagedOwnedValue` cells (or immutable plain-element sequences) currently
+// occupying an initialized window; `descriptors` maps each live
+// `StructuralRuntimePlace` to a `ProviderStorageBinding` `(allocation, offset,
+// length, resident)`; and `completed_profiles` records verified profile-supply
+// calls so lifecycle primitives can prove a profile came from the selected
+// provider for the exact same binding. A vacant binding uses
+// `arena::Handle::default()` for `resident`. When occupied, the
+// `ResidentStorageSlot` stores a back-pointer `window` equal to the binding
+// with `resident` cleared, so `binding_is_live` and
+// `live_binding_and_allocation` can reject stale handles, out-of-bounds
+// windows, or mismatched residents in O(1).
 
-    We manage host-supplied and interpreter-allocated provider storage slots,
-    validate layout geometry and field access, and preserve image custody across
-    relocation and extraction.
-*/
+// This module enforces interpreter-side custody, layout geometry, and
+// resource-profile admission; it does not allocate OS memory or drive real
+// hardware. Host embeddings supply raw bytes through `TerminalProviderBacking`
+// (entry inputs or `TerminalProviderStorageResolver`), and we validate every
+// read, write, relocation, and extraction against those admitted bounds.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
@@ -57,9 +73,9 @@ pub use supply::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProviderStorageBinding {
     pub(crate) allocation: arena::Handle<ProviderStorageSlot>,
-    pub(crate) offset: u64,
-    pub(crate) length: u64,
-    pub(crate) resident: arena::Handle<ResidentStorageSlot>,
+    pub(crate) offset: u64, // Byte offset from `allocation.extent.base()`.
+    pub(crate) length: u64, // Byte length of this descriptor's owned window.
+    pub(crate) resident: arena::Handle<ResidentStorageSlot>, // `Handle::default()` when the window is vacant.
 }
 
 #[derive(Default)]
@@ -67,14 +83,14 @@ pub(crate) enum ResidentStorageSlot {
     #[default]
     Empty,
     Live {
-        window: ProviderStorageBinding,
+        window: ProviderStorageBinding, // Matches the owning descriptor's binding with `resident = Handle::default()`.
         initialized_by: semantic_vocabulary::BoundaryMachineId,
         cells: Vec<crate::storage::record::owned_value::StagedOwnedValue>,
         compatibility: access_admission::InitializationResourceCompatibility,
-        _lease: Option<EvaluationStorageLease>,
+        _lease: Option<EvaluationStorageLease>, // Held for the lifetime of the resident slot; drop releases its cell.
     },
     PlainElements {
-        window: ProviderStorageBinding,
+        window: ProviderStorageBinding, // Matches the owning descriptor's binding with `resident = Handle::default()`.
         elements: std::sync::Arc<
             crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
         >,

@@ -1,3 +1,5 @@
+// Resolves declared `ReferenceBacking` return origins (exact paths, element wildcards, byte bindings, and within-region subranges) against an actual returned `ReferenceReferent`.
+
 use super::*;
 use terminal_psi::ReferenceOriginProjection;
 use terminal_semantics::reference_storage_region;
@@ -130,6 +132,10 @@ impl TerminalExecution<'_> {
                     _ => None,
                 };
                 let Some(index) = view.captured_structural_index(&actual.view) else {
+                    // When the remaining suffix still crosses a Referent hop, `actual.view`
+                    // belongs to the downstream target rather than this view's element array,
+                    // so we cannot infer the element index directly from `actual.view`'s path
+                    // and must probe each element in the view.
                     if remaining[position + 1..].contains(&ReferenceOriginProjection::Exact(
                         StructuralPathSegment::Referent,
                     )) {

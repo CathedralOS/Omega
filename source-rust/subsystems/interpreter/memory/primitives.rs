@@ -1,12 +1,17 @@
-/*
-    Activation claim ledgers, primitive local storage, scalar backing cells,
-    paid runtime row reservations, runtime indexes, storage addresses, and
-    execution-wide structural identities.
-
-    We manage live cell reservations (`RuntimeRows`), primitive local homes and
-    encodings, activation-scoped claim ledgers, and fresh structural referent
-    identities.
-*/
+// Low-level storage primitives for the Terminal Psi interpreter: activation-scoped storage,
+// component scalar loans, guest memory, overlays, primitive local homes, runtime indexes,
+// lease-accounted row tables (`RuntimeRows`), scalar slots and cells, sorted ID tables,
+// storage addresses, and monotonic structural identities.
+//
+// This anchor defines two crate-internal macros shared across the storage layer:
+// - `frame_fields!` selects one or more fields from either the active `TerminalExecution` or a
+//   historical frame in `call_stack` by frame depth, keeping live-frame access direct without
+//   routing through the stack vector.
+// - `delegate_methods!` forwards boilerplate `&self`/`&mut self` methods on wrapper structs to an
+//   inner table field.
+//
+// Scope boundary: this file wires the `primitives/` submodule tree and shared macros; each
+// submodule owns its own table representation, lease accounting, and invariants.
 
 macro_rules! frame_fields {
     ($exec:expr, $depth:expr => $field:ident $(,)?) => {{

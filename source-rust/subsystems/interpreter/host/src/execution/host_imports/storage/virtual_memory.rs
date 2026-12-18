@@ -1,3 +1,6 @@
+// We adapt Linux/Darwin `mmap`/`munmap` and Windows `VirtualAlloc`/`VirtualFree`
+// imports onto the host's tracked `AllocationValues` ledger.
+
 use std::sync::{Arc, Mutex};
 
 use calling_conventions::{CallSignature, ValueShape};
@@ -28,7 +31,7 @@ enum VirtualMemoryOperation {
 pub(in crate::execution::host_imports) struct VirtualMemoryImport {
     signature: TerminalImportSignature,
     operation: VirtualMemoryOperation,
-    values: Arc<Mutex<AllocationValues>>,
+    values: Arc<Mutex<AllocationValues>>, // Shared with heap/Wasm allocators so page maps count against the same budget.
 }
 
 impl VirtualMemoryImport {
@@ -52,6 +55,7 @@ impl VirtualMemoryImport {
     }
 }
 
+// @Volatile: syscall numbers must stay in sync with Linux x86_64/arm64 ABI tables.
 fn select_operation(
     binding: &NormalizedForeignCallBinding,
 ) -> Result<Option<VirtualMemoryOperation>, TerminalRuntimeError> {
@@ -260,6 +264,9 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                 );
                 let result_type =
                     IntegerType::new(IntegerSign::Signed, 64).map_err(|_| invalid())?;
+                // Only anonymous private RW mappings (`prot = PROT_READ|PROT_WRITE = 3`,
+                // `flags = MAP_PRIVATE|MAP_ANONYMOUS = 34`, `fd = -1`, `addr = 0`,
+                // `offset = 0`) are modeled; anything else returns `-EINVAL` (-22).
                 if addr != 0 || prot != 3 || flags != 34 || fd != -1 || offset != 0 || len == 0 {
                     return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                         scalar_type: result_type,
@@ -267,6 +274,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                     }));
                 }
                 let base = values.allocate(len, 1, call.boundary.get())?;
+                // Return `-ENOMEM` (-12) when the allocation ledger refuses the request.
                 let val = if base == 0 { -12 } else { i128::from(base) };
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                     scalar_type: result_type,
@@ -284,6 +292,8 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                 );
                 let result_type =
                     IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+                // Darwin `PROT_READ|PROT_WRITE` = 3, `MAP_PRIVATE|MAP_ANON` = 0x1002 (4098);
+                // failures return `MAP_FAILED` (`u64::MAX`).
                 if addr != 0 || prot != 3 || flags != 4098 || fd != -1 || offset != 0 || len == 0 {
                     return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                         scalar_type: result_type,
@@ -302,6 +312,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                     (u64_arg(0)?, u64_arg(1)?, u64_arg(2)?, u64_arg(3)?);
                 let result_type =
                     IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?;
+                // Windows `MEM_COMMIT|MEM_RESERVE` = 0x3000, `PAGE_READWRITE` = 0x04.
                 if addr != 0 || alloc_type != 0x3000 || protect != 0x04 || size == 0 {
                     return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                         scalar_type: result_type,
@@ -338,6 +349,7 @@ impl TerminalEffectHandler for VirtualMemoryImport {
                 let (addr, size, free_type) = (u64_arg(0)?, u64_arg(1)?, u64_arg(2)?);
                 let result_type =
                     IntegerType::new(IntegerSign::Signed, 32).map_err(|_| invalid())?;
+                // Windows `VirtualFree(..., 0, MEM_RELEASE = 0x8000)` returns BOOL 1 on success, 0 on failure.
                 if size != 0 || free_type != 0x8000 {
                     return Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
                         scalar_type: result_type,

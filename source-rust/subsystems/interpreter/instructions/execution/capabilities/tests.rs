@@ -1,3 +1,5 @@
+// Unit tests for capability preflight, modeled processor state, component bindings, and reused callable analyses.
+
 use super::*;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::{

@@ -1,3 +1,33 @@
+// Identity-ordered structural storage queries, host provenance tracking, and
+// orphan record reclamation for the Terminal Psi interpreter.
+//
+// Structural runtime tables (`BTreeMap<K, V>` wrapped in `RuntimeRows`) store
+// every field, primitive, case tag, byte array, view, and reference keyed by
+// `(opaque_identity, path, ...)`. Because `StorageKey` orders keys first by
+// `opaque_identity` and then lexicographically by `path`, `cells` and
+// `identity_cells` slice any value or subtree in `O(log N + k)` via `BTreeMap`
+// range bounds (`[subtree_start, identity + 1)`), and `prune_rows` removes a
+// whole identity or sub-path without scanning unrelated values.
+//
+// Host structural payloads (`HostStructuralPayload`) record whether a runtime
+// place still mirrors an unmodified host opaque/materialized identity or was
+// mutated by guest writes (`Modified`), which invalidates completed provider
+// profiles and forces materialized export on return. Periodic orphan
+// reclamation (`reclaim_orphan_scalar_records`) runs `retirement::trace_retained_storage`
+// once identity allocation or row counts cross their watermarks, skipping GC
+// while a boundary effect is suspended.
+//
+// Submodules own the heavier traversals:
+// - `contents` describes active structural leaves and captures boundary
+//   snapshots and pinned mutable scalar endpoints.
+// - `original_allocation` locates the shallowest live owned allocation across
+//   the call stack supplying an opaque identity and path.
+// - `retirement` implements the reachability tracer (`RetainedStorage`) and
+//   retired descriptor/resident/scalar-array collection.
+//
+// Unit tests for range pruning, provenance invalidation, and retirement live in
+// `tests.rs` and `retirement.rs`.
+
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralRuntimePlace, StructuralScalarRuntimeField,
 };
@@ -138,10 +168,10 @@ pub(crate) fn prune_rows<K: StorageKey, V>(
 
 #[derive(Clone, Copy)]
 pub(crate) enum HostStructuralPayload {
-    Activation(u64),
-    Opaque(u64),
-    Materialized(u64),
-    Modified,
+    Activation(u64), // Linear activation owner token; cannot be copied without transferring custody.
+    Opaque(u64), // Unmodified opaque host identity; can be forwarded directly back to host boundaries.
+    Materialized(u64), // Materialized host identity still matching its original guest fields.
+    Modified, // Guest mutated a field under this home; original host identity can no longer be exported as-is.
 }
 
 fn identity_bounds(

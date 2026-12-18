@@ -1,3 +1,5 @@
+// Validates and stages `ReturnStructural` transfers, claim rebinding, affine-frontier settlement, and top-level scalar-case snapshotting before running return cleanups.
+
 use super::*;
 use crate::boundary::errors::malformed;
 use crate::boundary::values::aggregates::result_cases;

@@ -1,3 +1,5 @@
+// Executes structural moves, decompositions, scalar and structural field stores, and subtree transplants while repairing enclosing memberships and custody.
+
 use super::*;
 use crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active;
 

@@ -1,3 +1,26 @@
+// Windowed, access-checked element-view descriptors (`ElementView`) over the interpreter's six
+// collection backings: live structural arrays (`Structural`), projected aggregate views
+// (`SharedAggregate`), immutable element lists (`ImmutableSequence`), provider-backed element
+// sequences (`ProviderElements`), cross-type scalar-leaf reinterpretation (`Typed`), and
+// byte-layout reinterpretation (`Representation`).
+//
+// Each view carries a half-open element `window` into its backing and an `access` authority
+// (`SharedBorrow` or `MutableBorrow`). Sub-slicing narrows `window` relative to `window.start`
+// without copying elements and requires the requested access to be admitted by the parent view.
+// When a view is bound to a live structural descriptor value, `descriptor_home` pins it to that
+// value's `(opaque_identity, path, structural_type)` tuple while ignoring later checked
+// qualification additions; detaching clears `descriptor_home` when a view is wrapped inside
+// another backing (such as a `RepresentationView` over typed elements).
+//
+// Scope boundary: this anchor owns `ElementView` geometry, bounds checking, access checks,
+// descriptor-home matching, and storage retention. Operation execution (`EstablishElementView`,
+// reads, writes, lengths, fixed-array loans, and subslices) lives in `execution.rs`; byte-layout
+// decoding lives in `representation.rs`; cross-element-type leaf reinterpretation lives in
+// `typed.rs`; and lease-accounted immutable sequences live in `immutable_sequence.rs`.
+//
+// Provenance: unit tests for descriptor-home matching and relocation live in `tests.rs`;
+// provider-window and representation-layout geometry tests live in `representation.rs`.
+
 mod execution;
 pub(crate) mod immutable_sequence;
 pub(crate) mod representation;
@@ -33,8 +56,8 @@ use terminal_psi::StructuralTypeShape;
 
 #[derive(Clone)]
 pub(crate) struct ElementViewHome {
-    pub(crate) storage: crate::storage::primitive_storage::PrimitiveStorageHome,
-    pub(crate) path: Vec<StructuralPathSegment>,
+    pub(crate) storage: crate::storage::primitive_storage::PrimitiveStorageHome, // Frame or runtime home owning the underlying scalar slots.
+    pub(crate) path: Vec<StructuralPathSegment>, // Path from `storage`'s root to the collection that `window` indexes into.
 }
 
 pub(crate) struct CollectionStorage {
@@ -61,12 +84,12 @@ impl ElementViewHome {
 
 #[derive(Clone)]
 pub(crate) struct ElementView {
-    diagnostic_source: semantic_vocabulary::PlaceId,
+    diagnostic_source: semantic_vocabulary::PlaceId, // Originating place reported in primitive-storage diagnostics.
     backing: ElementViewBacking,
-    window: Range<usize>,
-    home: Option<Arc<ElementViewHome>>,
-    descriptor_home: Option<TerminalStructuralValue>,
-    access: StructuralAccess,
+    window: Range<usize>, // Half-open element index range within `backing` (never byte offsets).
+    home: Option<Arc<ElementViewHome>>, // Direct primitive-storage shortcut when the backing lives in a frame/runtime scalar array.
+    descriptor_home: Option<TerminalStructuralValue>, // When bound, pins this view to a specific runtime descriptor's identity, path, and type.
+    access: StructuralAccess, // Read/write authority granted by this view; subslices may only narrow it.
 }
 
 #[derive(Clone)]

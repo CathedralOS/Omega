@@ -1,13 +1,5 @@
-/*
-We map the same physical file-object pages into both the host and worker
-processes (`SharedBacking`) rather than copying per-call snapshots.
-
-Each process owns its virtual memory mapping (`Mapping`) independently. Parent
-unmapping or unlinking cannot free physical pages still mapped by a live
-provider process. Backing files are never truncated or recycled; `read` and
-`write` copy raw bytes without forming a Rust slice or reference over shared
-memory that could alias concurrent foreign C accesses.
-*/
+// File-backed shared memory mappings (`SharedBacking`) that expose identical
+// physical pages to both the host interpreter and the isolated provider worker.
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -128,9 +120,9 @@ use unix::Mapping;
 use windows::Mapping;
 
 pub(crate) struct SharedBacking {
-    mapping: Mapping,
-    extent: usize,
-    _file: File,
+    mapping: Mapping, // Process-local virtual mapping; unmapping does not affect peer processes.
+    extent: usize, // Fixed byte size; backing files are never truncated or resized after creation.
+    _file: File,   // Kept open so the underlying file object stays alive with the mapping.
 }
 
 impl SharedBacking {
@@ -209,6 +201,8 @@ impl SharedBacking {
         Ok(address)
     }
 
+    // Raw pointer copies avoid forming `&[u8]`/`&mut [u8]` over shared pages
+    // that foreign C code in the worker may read or write concurrently.
     pub(crate) fn read(&self, offset: usize, output: &mut [u8]) -> io::Result<()> {
         let source = self.pointer(offset, output.len(), 1)?;
         unsafe {

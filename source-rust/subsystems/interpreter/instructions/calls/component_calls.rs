@@ -1,3 +1,6 @@
+// We invoke an admitted component provider binding, propagate yields/waits,
+// and validate and commit the component's returned value and claims.
+
 use semantic_vocabulary::StructuralDomainId;
 use terminal_psi::{BoundaryMachineResult, OperationKind, OperationResult};
 use terminal_work::ExecutionMeter;
@@ -51,6 +54,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                 "component invocation differs from the exact receiving installation".to_owned(),
             ));
         }
+        // Stage inputs and retire caller custody only on first entry to this
+        // site; resumptions after a budget or readiness yield re-enter `invoke`.
         if !binding.pending_at(operation.id) {
             let declarations = self.program.clone();
             let receiver = declarations.verified_boundary_machine(boundary)?;
@@ -266,6 +271,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                         })
                     })
                 };
+                // When the remapped and receiving domain lists differ syntactically,
+                // verify mutual entailment so equivalent closures still pass.
                 let closures_match = if value.qualifications == left.qualifications {
                     entails(&value.qualifications, &left.qualifications)
                 } else {

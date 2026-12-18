@@ -1,29 +1,28 @@
-/*
-We model explicit snapshot or live host time for admitted Darwin, Linux, and
-Windows clock and sleep calls.
+// We model explicit snapshot (`TerminalClockSnapshot`) or live host time
+// (`Host`, `HostWithin`) for admitted Darwin, Linux, and Windows clock and
+// sleep imports.
+//
+// Admission selects an exact foreign locator or target/syscall pair and
+// validates its declaration and ABI; checked calibration, wait splitting, and
+// retries remain in guest code. All admitted clock slots share one
+// `Arc<Mutex<TerminalClockEnvironment>>`. Snapshot reads never advance the
+// clock and finite waits advance both monotonic and Unix nanoseconds; live
+// supply reads the executing OS and sleeps in real time. `HostWithin` deducts
+// each wait before sleeping and refuses any wait past its remaining ceiling so
+// contained guests cannot hold a host thread longer than granted.
+//
+// Signed and unsigned 32-bit clock IDs share native 32-bit word masking
+// (`bits & u32::MAX`) so negative signed IDs retain their bit patterns and
+// Linux descriptor-backed clocks still fail validation. Timespec storage is
+// selected by native placement and authenticated loans rather than record
+// names or host pointers.
 
-Admission selects a complete locator or target/syscall pair and validates the
-retained declaration and evaluated ABI. Checked calibration, wait splitting, and
-retries stay in guest code. All selected slots share one supplied clock;
-snapshot reads do not advance it and finite waits advance its elapsed and Unix
-time, whereas live supply reads the executing OS and finite waits consume real
-time. `HostWithin` also refuses any wait past its granted ceiling. Signed and
-unsigned 32-bit clock IDs share native word interpretation without changing
-either declaration or admitting other widths; negative signed IDs retain their
-bits so Linux descriptor-backed clocks still require their unavailable custody
-model. Native placement and authenticated loans select timespec storage rather
-than record names or host pointers, and read-only requests receive no
-writeback.
-
-CPU accounting, signals, and descriptor readiness remain unsupported because a
-private snapshot cannot establish native latency or interruption equivalence.
-Darwin nanosleep uses this same signal-free timespec wait, and its invalid
-request path rejects rather than borrowing Linux's raw error convention because
-it depends on libc errno state. Windows kernel32 time reads one 64-bit word
-through a scalar loan (performance counter in modeled nanoseconds with its
-matching frequency, or FILETIME 100-nanosecond intervals since 1601), and
-Sleep waits finite milliseconds while rejecting INFINITE.
-*/
+// Scope boundary: CPU-time accounting, signal interruption, descriptor-backed
+// Linux clocks, `Sleep(INFINITE)`, and descriptor-watching `poll` (`count != 0`
+// or negative timeout) are refused because a private snapshot cannot establish
+// native latency, signal, or descriptor-readiness equivalence. Darwin
+// `nanosleep` rejects invalid durations instead of borrowing Linux's `-EINVAL`
+// because Darwin reports errors through libc `errno`.
 
 use std::sync::{Arc, Mutex};
 
@@ -46,8 +45,8 @@ mod windows;
 
 #[derive(Clone, Copy)]
 pub struct TerminalClockSnapshot {
-    pub monotonic_nanoseconds: u64,
-    pub unix_nanoseconds: u64,
+    pub monotonic_nanoseconds: u64, // Advances only on explicit guest waits; never on reads.
+    pub unix_nanoseconds: u64,      // Advances in lockstep with `monotonic_nanoseconds` on waits.
 }
 
 #[derive(Clone, Copy)]

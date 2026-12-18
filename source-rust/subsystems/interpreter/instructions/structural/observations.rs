@@ -1,3 +1,5 @@
+// Executes read-only structural case membership, scalar field observations, and byte-sequence length and read operations.
+
 use super::*;
 
 impl TerminalExecution<'_> {

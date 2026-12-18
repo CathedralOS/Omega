@@ -1,15 +1,22 @@
-/*
-We model conserved authority over concrete address-space ranges (`Extent`),
-where an `Extent` is a linear capability carrier rather than an allocator or a
-raw numeric address. Fresh root extents enter solely through admitted provider
-issuances (`roots`), and borrowing (`loan`, `loan_mut`) conserves authority and
-returns errors without forging capability.
-*/
-
-/*
-`extent` owns the core linear carrier, `loans` owns shared and exclusive borrow
-loans, and `loans_and_claims` owns mutable activation-claim ledgers.
-*/
+// Conserved authority over concrete address-space ranges (`Extent`), scoped borrows
+// (`ExtentLoan`), root grants (`ExtentRootGrant`), and activation-scoped storage claim ledgers
+// (`ActivationClaimLedger`).
+//
+// An `Extent` is a linear capability carrier rather than an allocator or raw numeric address:
+// fresh roots enter only through admitted provider issuances (or test-only program-local roots)
+// via `ExtentRootGrant::mint`, after `ValidatedExtentGeometry::check` verifies non-empty,
+// non-overflowing `[base, base + length)`. Operations that consume authority (`mint`, `split_at`,
+// `partition_owned`, `attenuate`, `merge`) return the unconsumed carrier inside their error types
+// (`conserved_error!`) whenever a precondition fails, so callers can recover without forging
+// capability.
+//
+// Scope boundary: this anchor defines the `loans` and `roots` submodules, the `get_fields!` and
+// `conserved_error!` macros, and the public re-export surface. `extent.rs` owns `Extent` and its
+// binary split-lineage tracking; `loans_and_claims.rs` owns `ActivationClaimLedger` for
+// LIFO-scoped runtime activation storage claims.
+//
+// Provenance: conservation and loan tests live in the inline `tests` module below; activation
+// claim ledger tests live in `loans_and_claims.rs`.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -120,9 +127,9 @@ mod loans {
     }
 
     pub struct ExtentLoan<'a> {
-        backing: LoanBacking<'a>,
+        backing: LoanBacking<'a>, // Rust lifetime `'a` ties the loan to its parent `Extent` and enforces shared vs. exclusive polarity.
         base: u64,
-        length: u64,
+        length: u64, // May be zero (unlike root `Extent`), as long as `[offset, offset + length]` stays within parent bounds.
     }
 
     impl<'a> ExtentLoan<'a> {

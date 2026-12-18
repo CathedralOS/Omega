@@ -1,5 +1,5 @@
-//! A group of scalar fields shares its initialized representation bits. A
-//! copied record builds a fresh group from the values it promises to copy.
+// Binds overlaid scalar fields in a record to a shared bit-vector backing so writes through one field are visible through overlapping sibling fields, while copied records get a fresh backing.
+
 use super::primitive_storage::encoding::{decode, encode};
 use super::scalar_storage::{ScalarCell, ScalarStorageRows};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -11,7 +11,7 @@ use std::{cell::RefCell, rc::Rc};
 #[derive(Debug)]
 struct OverlayScalar {
     field: OverlayField,
-    bits: Rc<RefCell<Vec<bool>>>,
+    bits: Rc<RefCell<Vec<bool>>>, // Shared across every field in one overlay group; indexed by `field.bits`.
 }
 
 impl TerminalScalarBacking for OverlayScalar {
@@ -114,6 +114,8 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
             .max()
             .and_then(|i| i.checked_add(1))
             .ok_or(malformed())?;
+        // Verify every field in the group agrees on all overlapping bits before
+        // promoting any local cell, so contradictory initializers fail closed.
         let mut initialized = vec![false; extent];
         let mut bits = vec![false; extent];
         for (_, field, value) in &coordinates {

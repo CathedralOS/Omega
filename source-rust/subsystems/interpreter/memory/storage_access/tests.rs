@@ -1,3 +1,5 @@
+// Unit tests for initialization resource checks, run relocation, resource-profile normalization, subrange restriction, and extent-identity replay rejection.
+
 use access_admission::test_support::*;
 use access_vocabulary::extent_contracts::{AddressSpaceId, ExtentProvenanceId, ExtentRights};
 

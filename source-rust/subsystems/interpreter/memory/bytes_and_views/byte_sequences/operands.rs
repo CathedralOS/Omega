@@ -1,3 +1,5 @@
+// Resolves `ByteSequenceOperand` whole and field references into length-checked `ByteSequenceView` snapshots.
+
 use super::storage::ByteSequenceStorage;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte;

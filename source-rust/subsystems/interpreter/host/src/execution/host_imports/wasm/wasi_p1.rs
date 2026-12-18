@@ -1,3 +1,6 @@
+// We dispatch `wasi_snapshot_preview1` imports against `WasmHostState` and
+// guest linear memory.
+
 use terminal_interpreter::{
     TerminalEffectRejection, TerminalEffectResult, TerminalGuestMemory, TerminalScalarValue,
 };
@@ -320,6 +323,9 @@ impl WasiP1Op {
             Self::ArgsGet => {
                 let argv_ptr = scalar_u32(args, 0)?;
                 let mut buf_cursor = scalar_u32(args, 1)?;
+                // Temporarily move `guest_arguments` out of `state` so we can
+                // mutably borrow `state` for `write_u32`/`write_guest` while
+                // iterating, then restore it even on error.
                 let guest_arguments = std::mem::take(&mut state.guest_arguments);
                 let write_result: Result<(), TerminalEffectRejection> = (|| {
                     for (argument_index, argument) in std::iter::once(WASI_PROGRAM_NAME)
@@ -367,6 +373,7 @@ impl WasiP1Op {
                     state.write_u32(guest_memory, u64::from(nevents_ptr), 0)?;
                     WASI_ESUCCESS
                 } else {
+                    // @Volatile: WASI Preview 1 `subscription` is 48 bytes and `event` is 32 bytes.
                     for i in 0..nsubs {
                         let sub = state.read_guest(
                             guest_memory,
@@ -610,6 +617,8 @@ fn exec_fd_readdir(
     Ok(WASI_ESUCCESS)
 }
 
+// @Volatile: WASI Preview 1 `filestat` is 64 bytes with 8-byte alignment
+// padding after the 1-byte `filetype` field at offset 16.
 fn write_filestat(
     state: &mut WasmHostState<'_>,
     guest_memory: &mut dyn TerminalGuestMemory,

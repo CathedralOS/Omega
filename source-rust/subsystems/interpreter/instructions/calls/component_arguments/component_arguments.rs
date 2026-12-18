@@ -1,3 +1,18 @@
+// We marshal, validate, and lend structural arguments across a component call
+// boundary between two separate `TerminalProgram`s. Because receiver and
+// provider have distinct type IDs and identity tables,
+// `prepare_component_arguments` checks matching access, multiplicity, linear
+// claims, and nominal identities, remaps domain memberships through
+// `AdmittedComponentProvider`, captures owned values via `component_contents`,
+// lends borrowed byte/scalar/empty/opaque carriers under a shared
+// `ScalarLoanScope`, and rejects overlapping exclusive byte windows. Once the
+// child frame starts, `ComponentInputCustody::establish_lent_inputs` installs
+// those lent views into the child execution.
+
+// Call invocation, yielding, and result reception live in `component_calls`
+// and `component_references`; this module only stages, validates, and
+// establishes component inputs.
+
 use crate::SortedIdSet;
 use crate::engine::custody::validate_boundary_requirements;
 
@@ -17,21 +32,21 @@ use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBind
 
 pub(crate) struct PreparedComponentArguments {
     pub(crate) custody: ComponentInputCustody,
-    pub(crate) remaining_affine: SortedIdSet<StructuralAffineDiscard>,
-    pub(crate) remaining_claims: crate::SortedIdMap<ClaimId, crate::engine::execution::LiveClaim>,
-    pub(crate) retired_sources: Vec<PlaceId>,
-    pub(crate) borrowed_mutations: Vec<StructuralRuntimePlace>,
+    pub(crate) remaining_affine: SortedIdSet<StructuralAffineDiscard>, // Caller's affine frontier after consuming owned component inputs.
+    pub(crate) remaining_claims: crate::SortedIdMap<ClaimId, crate::engine::execution::LiveClaim>, // Caller's claims after applying `completion_receipts`.
+    pub(crate) retired_sources: Vec<PlaceId>, // Owned caller places removed once `binding.prepare` succeeds.
+    pub(crate) borrowed_mutations: Vec<StructuralRuntimePlace>, // Caller homes whose stored provenance must be invalidated for mutable lends.
 }
 
 pub(crate) struct ComponentInputCustody {
-    pub(crate) source: Option<crate::boundary::effects::byte_buffers::BoundaryArguments>,
+    pub(crate) source: Option<crate::boundary::effects::byte_buffers::BoundaryArguments>, // Retained while any input is lent so caller storage stays pinned.
     pub(crate) values: Vec<TerminalStructuralValue>,
     pub(crate) contents: Vec<crate::TerminalStructuralContents>,
     byte_arguments: Vec<(usize, ComponentByteInput)>,
     opaque_arguments: Vec<usize>,
     scalar_arguments: Vec<LentScalarArgument>,
     empty_arguments: Vec<SharedEmptyArgument>,
-    _scalar_scope: Option<crate::storage::scalar_storage::ScalarLoanScope>,
+    _scalar_scope: Option<crate::storage::scalar_storage::ScalarLoanScope>, // Dropped when the call finishes to release lent scalar/byte locks.
 }
 
 enum ComponentByteInput {
@@ -126,7 +141,7 @@ impl ComponentInputCustody {
 pub(crate) struct ComponentCallScope {
     pub(crate) float_evaluation: crate::float_result_policy::FloatEvaluation,
     pub(crate) namespace: Option<u64>,
-    machine: MachineId,
+    machine: MachineId, // Exact caller frame identity checked on every resume of a yielded component call.
     block: BlockId,
     depth: usize,
 }

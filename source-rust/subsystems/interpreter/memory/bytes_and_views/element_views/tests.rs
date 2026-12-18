@@ -1,3 +1,5 @@
+// Unit tests for `ElementView` descriptor-home matching, qualification preservation, and relocation.
+
 use super::ElementView;
 use crate::boundary::values::TerminalStructuralValue;
 use semantic_vocabulary::{PlaceId, StructuralDomainId, StructuralTypeId};

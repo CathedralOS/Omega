@@ -1,6 +1,4 @@
-// A scalar record read out of a byte array takes whatever the bytes hold, so
-// the copy itself must check each field's declared range and refuse a result
-// that claims a domain the bytes cannot establish.
+// Unit tests for byte-carrier record decoding (`byte_record`) and mutable byte-descriptor leaf-copy boundaries (`leaf_copy`).
 use super::*;
 use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
 use crate::engine::calls::frames::tests::empty_program;

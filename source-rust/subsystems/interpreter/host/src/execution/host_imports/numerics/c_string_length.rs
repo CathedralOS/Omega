@@ -1,10 +1,6 @@
-// Interpret exact C `strlen` bindings (`CStringLengthImport`). The length is the
-// number of bytes before the first NUL. A byte-array argument is measured over
-// its own captured bytes. A loan of one byte is a pointer into its enclosing
-// allocation, so C reads the bytes after it: that form asks the interpreter for
-// the original allocation and measures along the loaned byte's sibling indices.
-// A string with no NUL inside its storage, or whose prefix crosses bytes the
-// interpreter cannot read, is refused rather than read past its storage.
+// We interpret exact C `strlen` bindings (`CStringLengthImport`) over captured
+// byte arrays or single-byte loans into an original allocation, refusing strings
+// without an in-bounds NUL terminator.
 
 use super::super::TerminalRuntimeError;
 use super::super::borrowed_storage::{CapturedStorage, StorageTransfer};
@@ -28,11 +24,9 @@ use terminal_psi::{
 
 pub(in crate::execution::host_imports) struct CStringLengthImport {
     signature: TerminalImportSignature,
-    input_layout: Option<NativeBorrowedStorageLayout>,
+    input_layout: Option<NativeBorrowedStorageLayout>, // None for a single-byte loan (measured via original_length); Some for a byte array.
     result_type: IntegerType,
-    /// Length measured over a byte loan's original allocation, consumed by
-    /// the call that prepared it.
-    original_length: Option<u128>,
+    original_length: Option<u128>, // Measured over a byte loan's original allocation and consumed by that call.
 }
 
 impl CStringLengthImport {

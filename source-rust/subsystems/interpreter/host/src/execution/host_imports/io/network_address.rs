@@ -1,16 +1,5 @@
-/*
-We provide typed host implementations of the exact admitted inet_makeaddr and
-inet_lnaof address operations.
-
-A normalized libc locator selects an operation without relying on guest
-requirement names or carrier declaration spellings, and admission checks the
-complete selected opaque application and recursive public C shape. Actual C
-return values live in an invocation-scoped owned occurrence store where slots
-are never recycled so stale consumed tokens cannot name replacements. Moving an
-opaque guest value preserves its token, consuming an affine or linear value
-removes that exact stored value before invoking C, and checked Copy occurrences
-share immutable C bits by value.
-*/
+// Implements admitted `inet_makeaddr` and `inet_lnaof` imports over an
+// invocation-scoped opaque occurrence store that never recycles consumed slots.
 
 use std::sync::{Arc, Mutex};
 
@@ -51,7 +40,7 @@ struct AddressContract {
 
 #[derive(Default)]
 pub(in crate::execution::host_imports) struct AddressValues {
-    values: Vec<Option<OwnedAddress>>,
+    values: Vec<Option<OwnedAddress>>, // Append-only; affine/linear consumption tombstones with `None` so stale tokens never alias.
 }
 
 impl AddressValues {
@@ -321,6 +310,8 @@ impl TerminalEffectHandler for NetworkAddressImport {
                 let network = u32::try_from(*network).map_err(|_| invalid())?;
                 let host = u32::try_from(*host).map_err(|_| invalid())?;
                 let ordinal = u64::try_from(values.values.len()).map_err(|_| invalid())?;
+                // Count identities down from `u64::MAX` so minted opaque tokens
+                // stay disjoint from low interpreter place IDs.
                 let identity = u64::MAX
                     .checked_sub(ordinal)
                     .filter(|value| *value != 0)

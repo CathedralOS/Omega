@@ -1,4 +1,5 @@
-//! Individual bindings for embedders running an explicitly instantiated PSI program.
+// Exposes `HostContext` binding, component preparation, and output capture
+// helpers for embedders driving an explicitly instantiated Psi program.
 use super::{
     BoundaryMachineId, HostContext, TerminalRuntimeError, TerminalRuntimeHostProvisions, bind,
 };

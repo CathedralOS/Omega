@@ -1,11 +1,24 @@
-/*
-    Block terminators, simultaneous edge bindings, nominal cleanup schedules,
-    and structural return transport in the Terminal Psi engine.
+// Block terminator settlement for the Terminal Psi engine: jumps, conditional
+// branches, structural case dispatch, scalar/unit/structural returns, crashes,
+// no-normal invocations, and external completions.
+//
+// Every outgoing edge follows the same staging discipline: we capture outgoing
+// scalar and structural operands and preflight the edge's nominal cleanup
+// schedule before charging the work meter. If preflight or metering fails, the
+// frame's live tables and affine/claim frontiers remain intact. Once charged,
+// we commit projected operand transfers, run any `InvokeOwned` cleanup calls
+// through `CleanupContinuation`, and finally install the successor block's
+// simultaneous bindings or restore the caller frame.
+//
+// Submodules split the settlement pipeline: `block_bindings` owns simultaneous
+// edge-argument capture and cleanup preflight, `cleanup_delta` provides
+// non-mutating preflight overlays, `completion` drives cleanup continuations
+// and caller restoration, and `structural_return` handles `ReturnStructural`.
 
-    We capture outgoing edge operands before running disposal schedules, install
-    successor block parameters simultaneously, and validate return preflight
-    before restoring caller frames.
-*/
+// Scope boundary: this module settles control-flow transfers out of a block.
+// Straight-line operation dispatch lives in `instructions/execution`, call
+// setup lives in `instructions/calls`, and the fast-path VM edge/return
+// shortcuts live in `instructions/vm.rs`.
 
 mod cleanup_delta;
 #[cfg(test)]
@@ -38,11 +51,11 @@ use terminal_psi::{
 use terminal_work::ExecutionMeter;
 
 struct SelectedSuccessor<'edge> {
-    edge: EdgeId,
-    target: BlockId,
-    arguments: &'edge [ValueId],
-    structural_arguments: &'edge [StructuralArgument],
-    cleanup_actions: &'edge [terminal_psi::TerminalAffineCleanupAction],
+    edge: EdgeId, // Outgoing edge identity charged to the meter and used to look up arrival casts.
+    target: BlockId, // Destination block receiving the simultaneous parameter bindings.
+    arguments: &'edge [ValueId], // Scalar operand IDs evaluated in the predecessor frame before rebinding.
+    structural_arguments: &'edge [StructuralArgument], // Structural operands captured before cleanup runs.
+    cleanup_actions: &'edge [terminal_psi::TerminalAffineCleanupAction], // Nominal cleanup schedule to run after capture and before installing `target`.
 }
 
 impl TerminalExecution<'_> {

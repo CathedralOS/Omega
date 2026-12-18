@@ -1,3 +1,20 @@
+// Boundary value carriers and runtime storage-place keys shared across the
+// interpreter's embedding and storage layers.
+//
+// We represent flat aggregate payloads (`TerminalAggregateValue`) as a
+// structural type ID, an optional active sum case, and an ordered list of
+// canonical leaf paths paired with their logical and stored scalar carriers.
+// Inside an active execution, every structural location is addressed by a
+// `StructuralRuntimePlace` (`opaque_identity` plus `StructuralPathSegment`
+// path). Because a sum case's payload fields can reuse field IDs that also
+// appear as record members on the same parent type, field-keyed storage tables
+// split keys by `StructuralFieldNamespace` (`Member` vs. `CasePayload`) rather
+// than flattening them into one namespace.
+//
+// This module defines the value carriers and key types only; aggregate schema
+// validation and leaf planning live in `aggregates.rs`, and the backing tables
+// indexed by these keys live under `crate::storage`.
+
 use semantic_vocabulary::{StructuralCaseId, StructuralFieldId, StructuralTypeId};
 use terminal_psi::StructuralPathSegment;
 
@@ -14,8 +31,8 @@ pub(crate) fn scalar_contents(value: TerminalScalarValue) -> crate::TerminalStor
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct TerminalAggregateValue {
     pub structural_type: StructuralTypeId,
-    pub result_case: Option<StructuralCaseId>,
-    pub fields: Vec<crate::TerminalBoundaryStorageValue>,
+    pub result_case: Option<StructuralCaseId>, // `Some` only for sum results; field paths are relative to this case.
+    pub fields: Vec<crate::TerminalBoundaryStorageValue>, // Complete, ordered leaf payloads matching the declared schema.
 }
 
 impl TerminalAggregateValue {
@@ -101,8 +118,8 @@ pub struct TerminalStructuralPrimitiveValue {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, record_storage::Record)]
 pub(crate) struct StructuralRuntimePlace {
-    pub(crate) opaque_identity: u64,
-    pub(crate) path: Vec<StructuralPathSegment>,
+    pub(crate) opaque_identity: u64, // Unique allocation or minted-value root ID within an execution.
+    pub(crate) path: Vec<StructuralPathSegment>, // Projection path from that root to the addressed sub-place.
 }
 
 impl StructuralRuntimePlace {
@@ -113,6 +130,8 @@ impl StructuralRuntimePlace {
         opaque_identity: u64,
         path: &[StructuralPathSegment],
     ) -> bool {
+        // When the table is smaller than the path depth, scanning keys avoids
+        // cloning `path` and doing repeated BTree lookups.
         if rows.len() <= path.len() {
             return rows
                 .keys()
@@ -133,6 +152,8 @@ impl StructuralRuntimePlace {
     }
 }
 
+// Sum-case payloads share their parent sum's storage home, so strip a trailing
+// `Case` segment when addressing the enclosing storage root.
 pub(crate) fn structural_storage_path(path: &[StructuralPathSegment]) -> &[StructuralPathSegment] {
     match path.split_last() {
         Some((StructuralPathSegment::Case(_), parent)) => parent,

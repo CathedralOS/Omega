@@ -1,5 +1,5 @@
-//! Immutable target facts belong to the opaque arguments minted for one admitted
-//! compiler invocation. A shared loan follows the atom through ordinary calls.
+// Immutable `LayoutTarget` facts bound to opaque receiver arguments for one compiler evaluation.
+
 use crate::{
     TerminalAggregateValue, TerminalBoundaryStorageValue, TerminalEffect, TerminalEffectResult,
     TerminalInterpretError, TerminalScalarValue, TerminalStorageContents, TerminalStructuralValue,
@@ -11,7 +11,7 @@ use terminal_psi::{BoundaryMachineDeclaration, TerminalModule};
 
 pub(crate) struct IssuedLayoutTarget {
     pub(crate) facts: layout_plans::LayoutTargetFacts,
-    pub(crate) arguments: Vec<TerminalStructuralValue>,
+    pub(crate) arguments: Vec<TerminalStructuralValue>, // Opaque receiver atoms issued for this invocation; snapshot rejects any other value.
 }
 
 impl IssuedLayoutTarget {

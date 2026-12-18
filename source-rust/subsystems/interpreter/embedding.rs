@@ -1,6 +1,21 @@
-//! Host embedding surface, boundary values, structural inputs, effects, call
-//! observations, layout target records, and suspension tokens for the Terminal
-//! Psi interpreter.
+// Host embedding surface for the Terminal Psi interpreter.
+//
+// Everything a host needs to load, supply, run, pause, and observe an admitted
+// Terminal Psi program lives under this module:
+// - `program` and `instance` manage admitted code and live execution instances.
+// - `boundary_values` defines the scalar, structural, aggregate, crash, and
+//   error vocabulary that crosses the host/guest boundary.
+// - `boundary_inputs` validates and installs host-supplied entry storage before
+//   execution starts.
+// - `boundary_effects` and `boundary_storage_inputs` stage pre-call loans,
+//   dispatch external effects through `adapters`, check host responses against
+//   declared contracts, and commit authorized writebacks.
+// - `call_observations`, `layout_target`, and `suspension` expose call traces,
+//   target layout records, and suspension/resumption tokens.
+
+// Scope boundary: this module owns only the host-facing contract and boundary
+// staging. Instruction execution and guest-internal custody live in `engine/`,
+// and backing data structures live in `storage/`.
 
 pub(crate) mod adapters;
 #[path = "embedding/boundary_effects/boundary_effects.rs"]

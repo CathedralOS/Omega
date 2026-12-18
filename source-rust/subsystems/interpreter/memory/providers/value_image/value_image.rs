@@ -1,3 +1,25 @@
+// Value-image materialization and reflection for provider-backed residents.
+//
+// When an owned guest value is placed into provider storage (or written into a
+// resident structural field), we walk its live interpreter storage and pack its
+// scalars, arrays, records, and sums into a flat byte buffer according to the
+// target's byte order and layout plan. `decoding` reverses that walk when a
+// resident is read or extracted back into staged `ConstructorStorage`, and
+// `geometry` supplies the target carrier sizes (pointers, descriptors, case tags)
+// shared by both directions.
+//
+// Every byte buffer we allocate goes through `ByteSequenceStorage` under the
+// invocation's storage account so oversized images fail cleanly against the
+// caller's live-storage budget. Carried references occupy zeroed pointer-sized
+// slots in the byte image; their actual runtime referents stay in
+// `StagedOwnedValue.storage.references` and are reattached on extraction.
+
+// Scope boundary: this module only reflects runtime-represented shapes
+// (primitives, literal-length fixed arrays, packed/authored records, sums, and
+// carried reference slots). Erased fields, zero-sized structural fields, and
+// non-reflected shapes are refused upfront unless an authored custody agreement
+// handles them outside the image codec.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
 use crate::storage::byte_sequences::storage::ByteSequenceStorage;
@@ -122,8 +144,8 @@ struct ValueImageReader<'execution, 'program, 'source> {
     execution: &'execution TerminalExecution<'program>,
     source: &'source StructuralArgument,
     byte_order: ByteOrder,
-    path: Vec<StructuralPathSegment>,
-    active: Vec<StructuralTypeId>,
+    path: Vec<StructuralPathSegment>, // Current projection from `source.place`; pushed/popped during recursion.
+    active: Vec<StructuralTypeId>,    // Ancestor stack for cycle and depth-128 detection.
     geometry: ImageGeometry<'execution, 'program>,
 }
 

@@ -1,3 +1,5 @@
+// Executes `ByteSequenceEqual` by comparing the observed byte slices of both operands.
+
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, operation_kind};

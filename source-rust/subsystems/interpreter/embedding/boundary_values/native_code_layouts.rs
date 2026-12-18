@@ -1,25 +1,27 @@
+// Validated linked-image code layout metadata exposed to native-layout inspection.
+
 use crate::boundary::errors::TerminalInterpretError;
 use semantic_vocabulary::MachineId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalNativeCodeRegion {
-    pub base: u64,
-    pub length: u64,
+    pub base: u64,   // Non-zero start address of the emitted code region.
+    pub length: u64, // Non-zero byte length; base + length must not overflow u64.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalNativeCodeLayout {
     pub machine: MachineId,
-    pub entry: u64,
-    pub regions: Vec<TerminalNativeCodeRegion>,
+    pub entry: u64, // Non-zero entry address; must fall inside one of `regions`.
+    pub regions: Vec<TerminalNativeCodeRegion>, // Strictly increasing, non-overlapping regions.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalNativeCodeLayoutEnvironment {
     terminal_psi: terminal_psi::TerminalPsiIdentity,
     target: String,
-    native_artifact: [u8; 32],
-    layouts: Vec<TerminalNativeCodeLayout>,
+    native_artifact: [u8; 32], // Non-zero digest tying these layouts to one linked image.
+    layouts: Vec<TerminalNativeCodeLayout>, // Sorted by `machine` with no duplicate IDs.
 }
 
 impl TerminalNativeCodeLayoutEnvironment {
@@ -84,6 +86,7 @@ impl TerminalNativeCodeLayoutEnvironment {
         &self.layouts
     }
 
+    // Bounds-check endpoints and try a direct 1-based dense index before binary search.
     pub(crate) fn layout(&self, machine: MachineId) -> Option<&TerminalNativeCodeLayout> {
         let first = self.layouts.first()?;
         if machine < first.machine {

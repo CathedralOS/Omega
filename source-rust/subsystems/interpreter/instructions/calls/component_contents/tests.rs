@@ -1,3 +1,5 @@
+// Unit tests for rehoming structural paths and case tags across component type tables.
+
 use super::*;
 use semantic_vocabulary::{ScalarType, StructuralCaseId, StructuralFieldId};
 use terminal_psi::{

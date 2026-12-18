@@ -1,3 +1,6 @@
+// We implement the filesystem operations shared by WASI Preview 1 and
+// Preview 2 over private Linux-emulated, host-directory, and mapped roots.
+
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -20,14 +23,16 @@ const DOT_PATH: &std::ffi::CStr = c".";
 pub(super) struct WasiStat {
     pub dev: u64,
     pub ino: u64,
-    pub filetype: u8,
+    pub filetype: u8, // WASI Preview 1 filetype tag; `wasi_p2` remaps this to Preview 2 values.
     pub nlink: u64,
     pub size: u64,
-    pub atime_ns: u64,
-    pub mtime_ns: u64,
-    pub ctime_ns: u64,
+    pub atime_ns: u64, // Nanoseconds since Unix epoch.
+    pub mtime_ns: u64, // Nanoseconds since Unix epoch.
+    pub ctime_ns: u64, // Nanoseconds since Unix epoch.
 }
 
+// @Volatile: byte offsets match Linux x86_64 `struct stat` produced by
+// `native_provider_runtime`'s private filesystem backend.
 fn linux_stat_to_wasi(buf: &[u8]) -> WasiStat {
     let ino = u64::from_le_bytes(buf[8..16].try_into().unwrap());
     let links = u64::from_le_bytes(buf[16..24].try_into().unwrap());
@@ -211,6 +216,7 @@ pub(super) fn path_open(
 }
 
 pub(super) fn fd_close(state: &mut WasmHostState<'_>, fd: u32) -> Result<(), i32> {
+    // Keep the preopened root descriptor (fd 3) live for the rest of the run.
     if fd == 3 {
         return Ok(());
     }
@@ -462,6 +468,7 @@ pub(super) fn fd_set_times(
     match state.fd_entry(fd) {
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
+            // @Volatile: Linux `UTIME_NOW` and `UTIME_OMIT` sentinels for `utimensat`.
             let utime_now: i64 = (1 << 30) - 1;
             let utime_omit: i64 = (1 << 30) - 2;
             let (asec, ansec) = if fst_flags & 2 != 0 {
@@ -867,6 +874,7 @@ pub(super) fn list_directory(
             }
             let mut pos = 0usize;
             let limit = n as usize;
+            // @Volatile: Linux `linux_dirent64` header is 19 bytes (d_ino: 8, d_off: 8, d_reclen: 2, d_type: 1).
             while pos + 19 <= limit {
                 let reclen =
                     u16::from_le_bytes(buf[pos + 16..pos + 18].try_into().unwrap()) as usize;
@@ -919,6 +927,8 @@ pub(super) fn list_directory(
             };
             out.push((name, wtype));
         }
+        // Sort host directory entries so WASI `fd_readdir` / `read-directory`
+        // order is deterministic across filesystems and OSes.
         if out.len() > 1 && !out.is_sorted_by(|left, right| left.0 <= right.0) {
             out.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }
@@ -957,6 +967,8 @@ pub(super) fn list_directory(
                 )
             })
             .collect();
+        // Sort host directory entries so WASI `fd_readdir` / `read-directory`
+        // order is deterministic across filesystems and OSes.
         if out.len() > 1 && !out.is_sorted_by(|left, right| left.0 <= right.0) {
             out.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }

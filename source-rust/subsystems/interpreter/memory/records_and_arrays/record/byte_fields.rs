@@ -1,3 +1,6 @@
+// Validates and stages byte-sequence record field operands (shared views,
+// bounded owned buffers, and borrowed descriptors) during record construction.
+
 use super::storage::ConstructorValue;
 use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};

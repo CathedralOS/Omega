@@ -1,4 +1,6 @@
-//! Bind a supplier's exported record to the admitted Psi image that will run it.
+// We verify, install, project, replace, and retire standalone `OwnedPsiProvider`
+// images bound to a receiver's closed service schema.
+
 use component_description::{
     AcceptedComponentAssumptions, COMPONENT_DESCRIPTION_SCHEMA, ComponentVerificationRequest,
     verify_component,
@@ -15,13 +17,13 @@ use terminal_psi::{TargetMachineCallable, TerminalIdentityIndex};
 /// An installed provider with no outstanding import, resource or host-effect
 /// obligations. Loading a new one does not change an existing installation.
 pub struct OwnedPsiProvider {
-    receiver: terminal_psi::TerminalPsiIdentity,
+    receiver: terminal_psi::TerminalPsiIdentity, // Exact receiver artifact this installation was admitted against.
     schema_declaration: TerminalIdentityIndex,
     schema_application: TerminalIdentityIndex,
     program: TerminalProgram<'static>,
-    members: Vec<InstalledMember>,
-    exclusions: CanonicalBehaviorExclusionSet,
-    staged_backings: Vec<TerminalProviderBacking>,
+    members: Vec<InstalledMember>, // Sorted by `receiving` boundary ID for direct/binary lookup.
+    exclusions: CanonicalBehaviorExclusionSet, // Inherited by every `replace_from` / `replace_staged` candidate.
+    staged_backings: Vec<TerminalProviderBacking>, // Retired once-only in `retire()`.
 }
 
 /// Receipt returned when an [`OwnedPsiProvider`] is retired after its last
@@ -177,6 +179,8 @@ impl<'owner> PsiProviderRecord<'owner> {
         if last_index <= 1 {
             return None;
         }
+        // Fast path: when boundary IDs are dense (or the target happens to sit
+        // at `requirement - first`), index directly without binary search.
         let first_raw = first.receiving.get();
         let delta = (requirement.get() - first_raw) as usize;
         if last.receiving.get() - first_raw == last_index as u64

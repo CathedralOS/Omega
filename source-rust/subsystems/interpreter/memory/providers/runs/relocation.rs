@@ -1,3 +1,6 @@
+// Relocates an initialized provider run between two non-overlapping backing
+// allocations, transferring resident custody and vacating the source extent.
+
 use super::initialization::InitializationRejection;
 use super::{ProviderStorageBinding, ProviderStorageSlot, ResidentStorageSlot};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -120,6 +123,8 @@ impl TerminalExecution<'_> {
             .offset
             .checked_add(destination_binding.length)
             .ok_or(malformed())?;
+        // Overlapping source and destination ranges within the same allocation
+        // are rejected before any copy so we never alias-corrupt live resident bytes.
         if source_binding.allocation == destination_binding.allocation
             && source_binding.offset < destination_end
             && destination_binding.offset < source_end
@@ -145,6 +150,9 @@ impl TerminalExecution<'_> {
             plan.boundary,
             "relocation destination loan",
         )?;
+        // Validate against both the caller's supplied observation profiles and
+        // the allocation's actual admitted profiles; either side failing turns
+        // into a clean `IncompatibleSupply` transfer rejection rather than an abort.
         let selected = access_admission::validate_run_relocation_resources(
             &plan.placement,
             count,

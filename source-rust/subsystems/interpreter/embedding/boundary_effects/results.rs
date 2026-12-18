@@ -1,3 +1,6 @@
+// Boundary effect result types, host custody preflight checks, boundary crash
+// admission, and result commitment into Terminal Psi execution state.
+
 use crate::boundary::effects::TerminalEffect;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::{TerminalCrash, TerminalCrashSite};
@@ -88,7 +91,7 @@ pub struct TerminalReferenceResult {
     pub references: Vec<(
         Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
         TerminalReferenceResult,
-    )>,
+    )>, // Nested reference fields under `referent`, keyed by canonical path.
 }
 
 impl TerminalExecution<'_> {
@@ -405,6 +408,10 @@ fn inspect_custody_declaration(
     false
 }
 
+// Returns true when a structural type contains references, byte sequences,
+// sums, atomics, bounded/refined scalars, or fixed scalar arrays — meaning a
+// bare opaque `TerminalEffectResult::Structural` cannot represent its custody
+// and the host must supply materialized typed backing instead.
 pub(crate) fn requires_materialized_host_custody(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     root: StructuralTypeId,

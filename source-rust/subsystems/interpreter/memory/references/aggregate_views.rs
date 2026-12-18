@@ -1,3 +1,5 @@
+// Translates logical paths through recast `AggregateViewRegion`s back to backing storage coordinates and bit-level scalar fragments.
+
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
@@ -14,14 +16,14 @@ use terminal_semantics::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AggregateViewRegion {
-    pub(crate) structural_type: StructuralTypeId,
-    pub(crate) byte_offset: u64,
-    pub(crate) byte_length: u64,
+    pub(crate) structural_type: StructuralTypeId, // Logical aggregate type presented by this view.
+    pub(crate) byte_offset: u64, // Offset in bytes from the start of the backing type.
+    pub(crate) byte_length: u64, // Must equal `reference_storage_size(structural_type)`.
 }
 
 #[derive(Clone)]
 pub(crate) struct AggregateBacking {
-    pub(crate) value: TerminalStructuralValue,
+    pub(crate) value: TerminalStructuralValue, // Underlying structural home before any view recast.
     pub(crate) placed: Option<super::AccessReference>,
     pub(crate) region: Option<AggregateViewRegion>,
     pub(crate) byte_region: Option<super::ReferenceByteRegion>,
@@ -133,13 +135,13 @@ pub(crate) fn translate_aggregate_view_path(
 }
 
 pub(crate) struct ScalarStorageFragmentGeometry {
-    pub(crate) path: Vec<StructuralPathSegment>,
+    pub(crate) path: Vec<StructuralPathSegment>, // Backing path that owns this bit slice.
     pub(crate) scalar: terminal_semantics::ReferenceStorageProjection,
-    pub(crate) bit_offset: u64,
-    pub(crate) source_bit_offset: u64,
+    pub(crate) bit_offset: u64, // Absolute bit offset from the root backing type.
+    pub(crate) source_bit_offset: u64, // Bit offset inside the owning scalar's value representation.
     pub(crate) bit_length: u64,
-    pub(crate) addressable_cell: bool,
-    pub(crate) tag_byte: Option<(StructuralTypeId, u8)>,
+    pub(crate) addressable_cell: bool, // True only for whole contiguous scalar cells or tag bytes, not bitfield fragments.
+    pub(crate) tag_byte: Option<(StructuralTypeId, u8)>, // Set when this fragment is byte `n` of a resolved sum's discriminant tag.
 }
 
 pub(crate) fn scalar_storage_fragments(
@@ -168,6 +170,8 @@ pub(crate) fn scalar_storage_fragments(
     if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.bit_offset) {
         fragments.sort_by_key(|fragment| fragment.bit_offset);
     }
+    // Require exact, gap-free coverage of [start, end) so we never synthesize
+    // scalar bytes out of padding or unmapped holes.
     let mut covered = start;
     for fragment in &fragments {
         let first = fragment.bit_offset;
@@ -193,6 +197,7 @@ fn collect_scalar_fragments(
         &[StructuralPathSegment],
     ) -> Option<StructuralCaseId>,
 ) -> Option<()> {
+    // Bound structural recursion depth so malformed cyclic declarations fail closed.
     if path.len() >= 128 {
         return None;
     }
@@ -397,6 +402,7 @@ pub(crate) fn backing_scalar_path(
 ) -> Option<Vec<CanonicalStructuralPathSegment>> {
     if let Some((StructuralPathSegment::Field(_), prefix)) = path.split_last() {
         let field = crate::engine::custody::inline_structural_field(types, backing, path)?;
+        // Atomic fields cannot be aliased through a plain non-atomic scalar projection.
         if matches!(
             field.field_type,
             StructuralFieldType::Atomic(_) | StructuralFieldType::AtomicBoundedInteger(_)

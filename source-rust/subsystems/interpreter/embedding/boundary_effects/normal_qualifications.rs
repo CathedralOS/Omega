@@ -1,3 +1,6 @@
+// Captures declared normal-return structural qualifications before a host call
+// and verifies that mutable storage loans and sum-case switches preserve them.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::execution::TerminalExecution;
@@ -26,11 +29,11 @@ impl CapturedNormalQualification {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum CapturedQualificationSubject {
-    Active(StructuralRuntimePlace),
+    Active(StructuralRuntimePlace), // Path was active on entry and its exact runtime place held the domain.
     Inactive {
-        guard: StructuralRuntimePlace,
+        guard: StructuralRuntimePlace, // Enclosing sum place whose discriminator excluded this case on entry.
         guard_carrier: StructuralTypeId,
-        suffix: Vec<StructuralPathSegment>,
+        suffix: Vec<StructuralPathSegment>, // Path starting at the inactive `Case` segment.
     },
 }
 
@@ -272,6 +275,9 @@ impl TerminalExecution<'_> {
         Ok(true)
     }
 
+    // Reject any sum-case switch that activates a branch whose qualification
+    // was inactive on entry, because the host cannot manufacture an uncaptured
+    // normal membership merely by flipping a discriminator.
     pub(crate) fn validate_normal_case_preservation(
         &self,
         owner: &TerminalStructuralValue,

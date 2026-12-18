@@ -1,3 +1,6 @@
+// Stages borrowed primitive-scalar arguments into `TerminalBoundaryScalarBuffer`s,
+// enforces source field restrictions and owner qualifications, and commits writes.
+
 use std::iter::once;
 use std::sync::Arc;
 
@@ -21,14 +24,14 @@ use crate::storage::primitive_storage::{
 
 #[derive(Debug)]
 pub struct TerminalBoundaryScalarBuffer {
-    pub(crate) original_storage: Option<TerminalOriginalStorageLoan>,
-    identity: Arc<()>,
+    pub(crate) original_storage: Option<TerminalOriginalStorageLoan>, // Set when original-residence mode exports the live cell directly.
+    identity: Arc<()>, // Pointer-compared token pairing this buffer with its `ScalarLoanBinding`.
     argument_index: usize,
     field_path: Vec<CanonicalStructuralPathSegment>,
     access: StructuralAccess,
     value: TerminalScalarValue,
-    restriction: Option<StructuralFieldType>,
-    stored_scalar: Option<ScalarType>,
+    restriction: Option<StructuralFieldType>, // Original field bounds/refinements that replacements must still satisfy.
+    stored_scalar: Option<ScalarType>, // Narrower backing storage carrier when different from `value.scalar_type()`.
     encoding: Option<PrimitiveStorageEncoding>,
 }
 
@@ -88,8 +91,8 @@ pub(crate) struct ScalarLoanBinding {
     pub(crate) access: StructuralAccess,
     pub(crate) source: PlaceId,
     pub(crate) storage: PrimitiveStorage,
-    pub(crate) resident_storage: Option<PrimitiveStorage>,
-    pub(crate) direct_original: bool,
+    pub(crate) resident_storage: Option<PrimitiveStorage>, // Original-residence endpoint used when `direct_original` is true.
+    pub(crate) direct_original: bool, // True when the host mutates the live resident backing directly instead of writing back from `buffer.value`.
     scalar_type: ScalarType,
     shared_view: bool,
     original: TerminalScalarValue,
@@ -268,6 +271,9 @@ impl BoundaryScalarLoans {
                 binding.scalar_type,
                 binding.shared_view,
             )?;
+            // For direct-original loans, the host wrote straight into the live
+            // resident cell so it must match `buffer.value`; otherwise guest
+            // storage must still hold the pre-call `original` value.
             let expected = if binding.direct_original {
                 buffer.value.clone()
             } else {

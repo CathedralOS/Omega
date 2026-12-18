@@ -1,3 +1,31 @@
+// Host-facing execution handle for one guest activation of a `TerminalProgram`.
+//
+// `TerminalInstance` owns the full lifecycle of a single guest invocation:
+// `TerminalProgram::instantiate` creates it with its resolved entry machine,
+// required import closure, and a fresh `SimulatedProcessDomain` `Arc`; the host
+// binds import adapters (`bind_import`), an optional provider storage resolver
+// (`bind_storage_resolver`), component providers (`bind_component`), and
+// external-completion admissions (`bind_external_completion`); `invoke` and
+// `recheck_suspension` step the underlying `TerminalExecution` through
+// `CertifiedStep` and `ImportDispatch` across work quanta and readiness parks;
+// post-return callers inspect results and borrowed storage via
+// `storage_observation`; and `close` or `discard` tears down the instance once
+// every outstanding provider operation has settled.
+//
+// We store per-instance import and component bindings in `BoundarySlots`, a
+// compact sorted `Vec<(BoundaryMachineId, T)>` that avoids per-entry BTree node
+// allocations while keeping deterministic iteration and dense-offset + binary
+// search lookup. Every binding mutation clears `checked_progress` so the next
+// `invoke` re-verifies synchronization progress before running guest code.
+//
+// This module owns instance-level binding, progress gating, suspension
+// matching, and teardown. Instruction execution and structural storage live in
+// `crate::engine::execution::TerminalExecution`; host-side process, filesystem,
+// and native-provider orchestration live in `host/host.rs`.
+//
+// Unit tests live in `exit_admission_tests.rs`, `storage_observation/tests.rs`,
+// and the inline `boundary_slots_tests` module below.
+
 pub(crate) mod component_binding;
 pub(crate) mod component_return;
 
@@ -38,7 +66,7 @@ pub(crate) struct SimulatedProcessDomain;
 
 pub struct TerminalProcessExitAdmission {
     program: terminal_psi::TerminalPsiIdentity,
-    domain: std::sync::Arc<SimulatedProcessDomain>,
+    domain: std::sync::Arc<SimulatedProcessDomain>, // Pointer-compared via `Arc::ptr_eq` so grants cannot cross instances.
     demand: crate::engine::capabilities::TerminalExternalCompletionDemand,
 }
 
@@ -91,18 +119,23 @@ struct TerminalImportBinding<'host> {
 }
 
 pub struct TerminalInstance<'host, 'artifact> {
+    // Program and entry identity
     program: TerminalProgram<'artifact>,
     entry: semantic_vocabulary::MachineId,
-    process_domain: std::sync::Arc<SimulatedProcessDomain>,
-    execution: Option<TerminalExecution<'artifact>>,
-    required_imports: Vec<BoundaryMachineId>,
+    process_domain: std::sync::Arc<SimulatedProcessDomain>, // Unique per instance; authenticates `ProcessExit` grants.
+
+    // Active execution and host bindings
+    execution: Option<TerminalExecution<'artifact>>, // `None` once closed or discarded.
+    required_imports: Vec<BoundaryMachineId>,        // Sorted import slots demanded by `entry`.
     bindings: BoundarySlots<TerminalImportBinding<'host>>,
     storage_resolver: Option<std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>>,
     components: ComponentBindings<'host, 'artifact>,
-    checked_progress: Option<certified::CheckedProgress>,
-    invoked: bool,
+
+    // Lifecycle and progress bookkeeping
+    checked_progress: Option<certified::CheckedProgress>, // Invalidated on every binding or storage-resolver change.
+    invoked: bool, // True after the first `invoke` enters `CertifiedStep`.
     closed: bool,
-    discard: Option<discard::DiscardCustody>,
+    discard: Option<discard::DiscardCustody>, // Present while waiting for abandoned provider calls to settle.
 }
 
 impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
@@ -959,6 +992,7 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
     }
 }
 
+// Bounds-check endpoints and try a dense offset probe before binary search.
 fn contains_sorted_boundary_id(ids: &[BoundaryMachineId], target: BoundaryMachineId) -> bool {
     let Some(&first) = ids.first() else {
         return false;

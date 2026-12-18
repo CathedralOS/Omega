@@ -1,9 +1,6 @@
-// We implement Windows kernel32 time exports (QueryPerformanceCounter,
-// QueryPerformanceFrequency, GetSystemTimePreciseAsFileTime, and Sleep) over
-// the shared clock environment. Counter and frequency write one signed 64-bit
-// word at 10^9 Hz and return a nonzero BOOL; FILETIME writes 100-nanosecond
-// intervals since 1601-01-01 UTC; and Sleep waits finite milliseconds while
-// rejecting INFINITE (0xFFFFFFFF).
+// Implements Windows `kernel32.dll` time exports (`QueryPerformanceCounter`,
+// `QueryPerformanceFrequency`, `GetSystemTimePreciseAsFileTime`, `Sleep`) over
+// the shared clock environment.
 
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +18,9 @@ use super::{ClockImplementation, ClockNamespace, TerminalClockEnvironment, Termi
 pub(super) const MONOTONIC: u128 = 1;
 const REALTIME: u128 = 0;
 
+// QPC is modeled at 10^9 Hz so raw counter ticks equal modeled nanoseconds.
 const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
+// 100-nanosecond intervals between 1601-01-01 UTC (FILETIME epoch) and 1970-01-01 UTC.
 const FILETIME_UNIX_EPOCH_INTERVALS: u64 = 11_644_473_600 * 10_000_000;
 const INFINITE: u128 = 0xFFFF_FFFF;
 

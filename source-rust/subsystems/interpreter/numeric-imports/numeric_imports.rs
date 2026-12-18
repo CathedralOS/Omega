@@ -1,5 +1,27 @@
-//! Interpret selected IEEE operations against the demanded Psi import signature.
-//! The same adapter runs Build scalar applications and installed host imports.
+// Result-aware interpreter adapter for IEEE-754 arithmetic, integer
+// conversions, and float classification over demanded Psi boundary imports.
+//
+// `NumericImport::for_import` validates a demanded `BoundaryMachineDeclaration`
+// against a `NearestIeeeFloatArithmeticRealization`—checking either the scalar
+// signature or, for `Classify`, the 5-case `FloatClass` sum layout—and
+// `bind_numeric_import_slot` installs it onto a `TerminalInstance`. At
+// dispatch time, `handle_effect_result` re-checks operand types and integer
+// ranges, then evaluates through `numerics::float_semantics::FloatSemantics`
+// under the call's `FloatEvaluation` policy (`CompileTime` vs. `Runtime`),
+// returning scalar results, a `TerminalAggregateValue` for `Classify`, or
+// `CrashCause::Trap` for out-of-range trapping integer truncations. The same
+// adapter serves Build scalar applications and installed host imports.
+
+// Scope boundary: only pure, normal-return, scalar-input IEEE-754 operations
+// and classification are accepted. Structural parameters, non-normal
+// completions, and mismatched signatures are rejected at binding time.
+
+// Why `Negate` splits on `FloatEvaluation`: at runtime we flip the IEEE sign
+// bit directly (`bits ^ (1 << 31)` / `bits ^ (1 << 63)`) so concrete NaN
+// payloads match native sign-bit hardware behavior, whereas at compile time we
+// route through `FloatSemantics::negate` so NaNs remain `UndeterminedNaN`
+// instead of committing to a target-specific payload bit pattern.
+
 #![forbid(unsafe_code)]
 
 use bignum::BigInt;
@@ -40,15 +62,15 @@ pub fn bind_numeric_import_slot(
 
 /// A result-aware interpreter adapter checked against a scalar or classification signature.
 pub struct NumericImport {
-    signature: TerminalImportSignature,
-    realization: NearestIeeeFloatArithmeticRealization,
-    classification: Option<ClassificationResult>,
+    signature: TerminalImportSignature, // Validated boundary signature enforced on every dispatch.
+    realization: NearestIeeeFloatArithmeticRealization, // Selected IEEE format and operation to execute.
+    classification: Option<ClassificationResult>, // Populated only for `IeeeFloatArithmeticOperation::Classify`.
 }
 
 struct ClassificationResult {
-    structural_type: semantic_vocabulary::StructuralTypeId,
-    cases: [semantic_vocabulary::StructuralCaseId; 5],
-    fields: [semantic_vocabulary::StructuralFieldId; 4],
+    structural_type: semantic_vocabulary::StructuralTypeId, // Sum type matching `conventional_float_class_layout`.
+    cases: [semantic_vocabulary::StructuralCaseId; 5], // Ordered [NaN, Infinity, Normal, Subnormal, Zero].
+    fields: [semantic_vocabulary::StructuralFieldId; 4], // Sign-bool field for cases 1..=4, indexed by `ordinal - 1`.
 }
 
 impl NumericImport {

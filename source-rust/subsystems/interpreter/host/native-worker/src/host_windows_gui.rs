@@ -1,11 +1,5 @@
-/*
-Safe Win32 user32/gdi32 host wrappers for `terminal-runtime`'s modeled Windows
-GUI import adapter.
-
-Every pointer passed into Win32 is backed by a Rust slice whose required length
-or NUL termination has been validated before entering `unsafe`. No raw guest
-pointers or unvalidated extents cross this boundary.
-*/
+// Validated Win32 `user32`/`gdi32` host wrappers for `terminal-runtime`'s
+// modeled Windows GUI import adapter.
 
 #[cfg(any(windows, test))]
 fn validate_create_window_ex_a_inputs(
@@ -22,6 +16,8 @@ fn validate_create_window_ex_a_inputs(
     Ok(())
 }
 
+// Guest byte arrays have alignment 1; copy into 8-byte-aligned words before
+// handing a Win64 `MSG` pointer to `user32`.
 #[cfg(any(windows, test))]
 #[inline]
 fn pack_win64_message(message_bytes: &[u8; 48]) -> [u64; 6] {
@@ -40,6 +36,7 @@ fn unpack_win64_message(aligned: &[u64; 6], message_bytes: &mut [u8; 48]) {
     }
 }
 
+// Copy guest bytes into 4-byte-aligned `i32`s before passing a Win32 `RECT` pointer.
 #[cfg(any(windows, test))]
 #[inline]
 fn pack_win32_rect(rect_bytes: &[u8; 16]) -> [i32; 4] {

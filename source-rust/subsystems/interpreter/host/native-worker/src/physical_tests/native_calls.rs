@@ -1,10 +1,6 @@
-/*
-We test real foreign C registrations across the persistent worker's
-independently mapped original homes, verifying that updating an original home
-after completion is observed on subsequent registrations, that a stale-token
-trap faults only that incarnation without replay, and that POSIX guest `errno`
-survives worker IPC and dynamic-library constructor housekeeping.
-*/
+// Physical tests for compiled C foreign calls in `physical_tests`, covering
+// retained shared homes, incarnation-local trap containment, and guest `errno`
+// preservation across worker IPC and loader housekeeping.
 
 use super::*;
 use crate::NativeArgument;

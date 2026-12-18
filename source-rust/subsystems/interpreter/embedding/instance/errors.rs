@@ -1,4 +1,4 @@
-//! Refusals reported to the host when binding, invoking or closing a Psi instance.
+// Host-facing rejection and error types for binding, invoking, and closing a `TerminalInstance`.
 
 use semantic_vocabulary::BoundaryMachineId;
 
@@ -58,6 +58,8 @@ impl TerminalInstanceError {
         let Self::Execution(error) = self else {
             return None;
         };
+        // Peel `ExecutionSite` and `StructuralReplacement` wrappers to reach
+        // the underlying host `EffectRejected`, if any.
         let mut current = error;
         loop {
             match current {

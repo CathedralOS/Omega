@@ -1,3 +1,6 @@
+// We partition and prepare structural call arguments into owned scalar arrays
+// and descriptor-backed carriers, rewriting opened package types on dispatch.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::custody::StructuralArgumentSources;
@@ -9,19 +12,21 @@ use semantic_vocabulary::{MachineId, PlaceId};
 use terminal_psi::{StructuralAccess, StructuralArgument, StructuralParameterDeclaration};
 
 pub(crate) struct StructuralCallArguments {
-    pub(crate) local_identity_cursor: Option<u64>,
-    pub(crate) descriptor_parameters: Vec<StructuralParameterDeclaration>,
+    pub(crate) local_identity_cursor: Option<u64>, // Snapshot cursor committed only once the call actually enters.
+    pub(crate) descriptor_parameters: Vec<StructuralParameterDeclaration>, // Subset of formals bound in `values` (excludes owned `scalar_arrays`).
     pub(crate) values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) aggregate_backings:
         RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
     pub(crate) byte_sequences: RuntimeRows<PlaceId, ByteSequenceBinding>,
     pub(crate) primitive_loans:
         RuntimeRows<PlaceId, crate::storage::primitive_storage::PrimitiveLoan>,
-    pub(crate) scalar_arrays: ScalarArrayBindings,
+    pub(crate) scalar_arrays: ScalarArrayBindings, // Owned scalar-array formals bypass descriptor staging.
     pub(crate) element_views: RuntimeRows<PlaceId, crate::storage::element_views::ElementView>,
 }
 
 impl StructuralCallArguments {
+    // Verify that `values` and `scalar_arrays` form an exact disjoint partition
+    // of `parameters` and that `descriptor_parameters` preserves their order.
     pub(crate) fn validate_carrier_partition(
         &self,
         parameters: &[StructuralParameterDeclaration],

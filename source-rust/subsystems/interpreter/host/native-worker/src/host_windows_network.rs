@@ -1,12 +1,8 @@
-/*
-Safe Win32 Winsock2 (`ws2_32.dll`) host wrappers for `terminal-runtime`'s
-modeled Windows network import adapter.
+// Validated Winsock2 (`ws2_32.dll`) host wrappers for `terminal-runtime`'s
+// modeled Windows network import adapter.
 
-Every pointer passed into `ws2_32.dll` is backed by a Rust slice or local
-scalar whose required byte length has been validated before entering `unsafe`.
-No raw guest pointers or unvalidated extents cross this boundary.
-*/
-
+// Winsock takes signed `i32` buffer lengths; reject negative or over-capacity
+// values before passing Rust slice pointers across FFI.
 #[cfg(any(windows, test))]
 fn validate_winsock_length(
     length: i32,

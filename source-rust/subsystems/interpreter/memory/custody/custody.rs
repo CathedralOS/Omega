@@ -1,10 +1,26 @@
-/*
-    Structural ownership, affine claim frontiers, argument binding, field-store
-    custody, and borrowed window tracking in the Terminal Psi engine.
-
-    We enforce single-move affine custody, split and merge claim frontiers across
-    projections, and verify loan provenance at call and block boundaries.
-*/
+// Structural ownership, linear claim ledgers, affine cleanup frontiers, argument binding,
+// field-store restoration, and borrowed-window custody for the Terminal Psi engine.
+//
+// Custody splits into two ledgers maintained alongside live structural values:
+// - `live_claims` (`SortedIdMap<ClaimId, LiveClaim>`) tracks linear obligations at exact
+//   `(place, path)` projections. At call boundaries `transfer_claims` matches caller claims to
+//   callee `EntryClaim`s by projected path (skipping inactive sum cases), `rebind_structural_result_claims`
+//   maps returned callee claims back onto the caller's result place, and `complete_claims` drains
+//   claims covered by completion receipts.
+// - `live_affine_frontier` (`SortedIdSet<StructuralAffineDiscard>`) tracks owned affine regions
+//   that still require cleanup. Splitting a projection replaces the containing entry with its
+//   non-erased siblings; `decompose_owned_subject` trades an intact record wrapper's custody entry
+//   (and optional intrinsic linear claim) for its field entries without moving payload storage.
+//
+// Scope boundary: this anchor owns linear claim binding/transfer/rebind/completion, cleanup-action
+// commits, owned-subject decomposition, structural path-type resolution, and the `windows`
+// submodule for loan completions and window move/store staging. Affine frontier splitting lives in
+// `affine_frontier.rs`, call/entry argument binding and aliasing checks live in
+// `argument_binding.rs`, complete-value linear-claim validation lives in `complete_values.rs`, and
+// upward sibling coalescing after field stores lives in `field_stores.rs`.
+//
+// Provenance: unit tests for frontier range edits, sibling coalescing, moves, claim transfers,
+// decomposition, and retained-lender aliasing live in `tests.rs`.
 
 mod affine_frontier;
 mod argument_binding;
@@ -1004,6 +1020,7 @@ pub(crate) fn transfer_claims(
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
     if transfers.len() > 1 {
+        // Avoid allocating a `SortedIdSet` for the common small-arity call case.
         if transfers.len() <= 16 {
             for (index, transfer) in transfers.iter().enumerate() {
                 if transfers[..index]
@@ -1028,6 +1045,8 @@ pub(crate) fn transfer_claims(
     let mut callee_claims = crate::SortedIdMap::new();
 
     if !callee_entry_claims.is_empty() || !transfers.is_empty() {
+        // Group active callee entry claims per parameter via an intrusive linked list in a single
+        // flat `Vec` (`expected_nodes`), avoiding per-parameter `Vec` allocations while preserving order.
         const EMPTY_EXPECTED_NODE: u32 = u32::MAX;
         let param_count = callee_parameters.len();
         let mut expected_counts = vec![0u32; param_count];

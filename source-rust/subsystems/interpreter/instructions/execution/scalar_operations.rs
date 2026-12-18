@@ -1,3 +1,24 @@
+// Scalar operation evaluation for Terminal Psi: integers, trapping integer
+// arithmetic, booleans, IEEE-754 floats, and float result policies.
+//
+// Each submodule handles one scalar domain against `TerminalScalarValue` in
+// `TerminalExecution::values`. `integer.rs` evaluates compact (`<= 128`-bit)
+// and arbitrary-precision `BigInt` integer arithmetic, shifts, casts, bitwise
+// ops, and comparisons while isolating `HostAddress` provenance from integer
+// values. `trapping.rs` maps unrepresentable exact integer results to
+// `TerminalCrash` while rejecting malformed operands. `boolean_float.rs` and
+// `float_result_policy.rs` route IEEE-754 operations through `numerics::FloatSemantics`
+// and preserve `UndeterminedNaN` under `FloatEvaluation::CompileTime` so
+// compile-time evaluation never leaks host-specific NaN payloads.
+
+// Scope boundary: packed SIMD integer/float operations and structural scalar
+// storage reads/writes live outside this module; we only evaluate pure scalar
+// values and scalar representation views.
+
+// Provenance: NaN observation tests live in `scalar_operations/tests.rs`;
+// integer width/provenance and trapping tests live alongside their helpers in
+// `integer.rs` and `trapping.rs`.
+
 pub(crate) mod boolean_float;
 pub mod float_result_policy;
 pub(crate) mod integer;

@@ -1,3 +1,5 @@
+// Unit tests and shared minimal program fixtures for call frame suspension, retired homes, and storage-budget refusal.
+
 use super::*;
 use crate::boundary::results::{TerminalExecutionResult, TerminalStructuralResult};
 use crate::embedding::program::AdmittedTerminalProgram;

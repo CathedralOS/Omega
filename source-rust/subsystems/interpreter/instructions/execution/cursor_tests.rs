@@ -1,3 +1,5 @@
+// Unit tests for return-cursor restoration, pre-metering stale-cursor rejection, and `DispatchBlock` frame-mismatch checks.
+
 use super::*;
 use crate::TerminalEffectRejection;
 use crate::engine::calls::frames::tests::{empty_program, publish_fixture};

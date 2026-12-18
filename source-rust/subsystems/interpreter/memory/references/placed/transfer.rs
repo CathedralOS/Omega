@@ -1,3 +1,5 @@
+// Executes structural `Read`, `Take`, `Write`, and `Swap` ownership transfers on frame-backed placed RAM fields.
+
 use super::{AccessRamHome, AccessReference, AccessStorage};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;

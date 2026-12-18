@@ -1,14 +1,20 @@
-/*
-We join semantic loans to native byte placement (`CapturedStorage`,
-`PointerOutputPlan`) without inventing backing bytes.
+// We join semantic boundary loans to native byte placement (`CapturedStorage`,
+// `PointerOutputPlan`) without inventing backing bytes.
+//
+// `StorageTransfer::Observe` encodes captured values into a byte image and
+// verifies that the requested prefix is fully covered by coalesced `[start, end)`
+// intervals (no padding, overlap, or unmodeled holes). `StorageTransfer::ReplacePrefix`
+// stages writes into private zeroed memory and `stage` decodes each active cell
+// only when every byte in its span was either written by the operation or validly
+// retained from entry contents, allowing complete case replacement (including
+// initially inactive payloads) without publishing unread padding. Homogeneous
+// fixed scalar arrays bypass full `NativeCell` expansion through
+// `CompactScalarArray`.
 
-Output (`StorageTransfer::Observe`) observes only covered prefixes. Input
-(`StorageTransfer::ReplacePrefix`) uses private staging memory whose zeroed
-holes are not semantic values: completion (`stage`) decodes a cell only when
-every byte was supplied by the read or retained from valid entry contents. This
-permits complete case replacement, including initially inactive payloads,
-without publishing unread padding or manufactured data.
-*/
+// `PointerOutputPlan` is scoped to root-aligned native pointer outputs (either a
+// single pointer word or a `(address, codec)` scalar-reference descriptor at
+// byte offset 0) and refuses any call where writing that root pointer would
+// overlap another active field in the output buffer.
 
 pub(in crate::execution::host_imports) mod geometry;
 
@@ -149,17 +155,17 @@ impl FlatCoordSpans {
 
 pub(in crate::execution::host_imports) struct CapturedStorage<'layout> {
     pub bytes: Vec<u8>,
-    covered: Vec<(usize, usize)>,
+    covered: Vec<(usize, usize)>, // Sorted, coalesced [start, end) byte intervals populated at capture time.
     cells: Vec<NativeCell<'layout>>,
     layout: Option<&'layout NativeBorrowedStorageLayout>,
-    compact_array: Option<CompactScalarArray>,
-    captured_paths: FlatCoordSpans,
+    compact_array: Option<CompactScalarArray>, // Fast-path descriptor for homogeneous scalar arrays; skips NativeCell expansion.
+    captured_paths: FlatCoordSpans, // Sorted CSR path spans present at capture, checked by byte_path_at.
     primitive_byte_root: bool,
 }
 
 pub(in crate::execution::host_imports) struct PointerOutputPlan {
-    selected: Vec<Path>,
-    overlaps: FlatCoordSpans,
+    selected: Vec<Path>, // Canonical path of the offset-0 reference field that must be active on call.
+    overlaps: FlatCoordSpans, // Fields/opaque regions intersecting [0, pointer_bytes) that must stay inactive.
 }
 
 impl PointerOutputPlan {

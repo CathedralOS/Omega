@@ -1,12 +1,5 @@
-/*
-We execute Linux process-identity syscalls (`getpid`, `getpgid`) on a Linux
-host and translate thread-local `errno` back into Linux's negative-status
-convention.
-
-The receiving runtime admits the target profile, syscall number, and ABI plan
-before calling here. Non-Linux hosts return `ErrorKind::Unsupported` instead of
-substituting another OS's process query.
-*/
+// Host process-identity and topology bridges (`getpid`, `getpgid`, and Windows
+// `GetLogicalProcessorInformation`) for `native-provider-runtime`.
 
 use std::io;
 
@@ -55,6 +48,7 @@ where
         status
     } else {
         match raw_errno {
+            // Linux reserves `-1..=-4095` (`MAX_ERRNO`) for negated syscall error codes.
             Some(errno @ 1..=4095) => -i64::from(errno),
             _ => {
                 return Err(io::Error::other(

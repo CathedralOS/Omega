@@ -1,3 +1,5 @@
+// Establishes borrowed external provider views (`AccessStorage::External`) by checking provider compatibility and staging the ready or rejected sum case.
+
 use super::{AccessReference, AccessStorage};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;

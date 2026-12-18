@@ -1,7 +1,5 @@
-// Invocation-owned `stdout` and `stderr` buffers (`BufferedStreams`,
-// `BufferedOutput`) shared by all installed output adapters. Appending at
-// dispatch prevents builtin and foreign slots from reordering output;
-// `OutputKind::Byte` writes the low 8 bits of its signed 32-bit operand.
+// Shared invocation-owned `stdout`/`stderr` capture and optional host-stdio
+// streaming buffers (`BufferedStreams`, `BufferedOutput`) for output adapters.
 
 use semantic_vocabulary::IntegerValue;
 use std::io::Write as _;
@@ -15,9 +13,9 @@ use super::super::{OutputKind, TerminalRuntimeError};
 
 #[derive(Clone)]
 pub(crate) struct BufferedStreams {
-    bytes: Arc<Mutex<StreamBytes>>,
-    pub(in crate::execution::host_imports) limits: Option<crate::TerminalOutputLimits>,
-    stream_to_host_stdio: bool,
+    bytes: Arc<Mutex<StreamBytes>>, // Shared across root and child components so output stays in dispatch order.
+    pub(in crate::execution::host_imports) limits: Option<crate::TerminalOutputLimits>, // Required for contained execution; also disables direct host stdio streaming.
+    stream_to_host_stdio: bool, // Writes directly to process stdout/stderr only when `limits` is `None`.
 }
 
 #[derive(Default)]

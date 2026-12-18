@@ -1,3 +1,6 @@
+// Validates host-reported boundary crash outcomes against the declaration's
+// sorted crash-route buckets and concrete scalar arguments.
+
 use super::boundary_predicates::closed_guard;
 use closed_predicates::{ClosedIntegerEvaluationError, ClosedIntegerEvaluator};
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm};
@@ -14,6 +17,8 @@ pub enum BoundaryCrashOutcomeError {
     GuardEvaluationLimitExceeded,
 }
 
+// Relies on `validate_boundary_crash_routes` enforcing strictly ascending
+// `cause` order across `buckets`.
 fn lookup_crash_route_bucket(
     buckets: &[terminal_psi::CrashRouteBucket],
     cause: CrashCause,
@@ -110,6 +115,9 @@ pub fn validate_boundary_crash_outcome(
             Err(ClosedIntegerEvaluationError::ResourceLimitExceeded) => exhausted = true,
         }
     }
+    // Precedence: if any alternative hit the evaluation limit or could not be
+    // closed, we cannot claim all guards were false because that alternative
+    // might have held.
     Err(if exhausted {
         BoundaryCrashOutcomeError::GuardEvaluationLimitExceeded
     } else if unsupported {

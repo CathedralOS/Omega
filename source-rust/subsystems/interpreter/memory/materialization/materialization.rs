@@ -1,6 +1,23 @@
-//! Interpret admitted layout records to read, stage and write storage bytes.
-//! This service never chooses a layout, activates source or generates executable
-//! code.
+// Byte-level staging and decoding of admitted `LayoutPlanReport` records for aggregate and scalar
+// storage.
+//
+// `stage_aggregate_layout` validates field identities and schema coverage up front, zeroes the
+// `[..byte_len]` prefix for deterministic padding, and then runs two passes: whole and repeated
+// `At` placements write directly while marking byte occupancy (`occupied`), and any `Bits` scalar
+// placements are deferred to a second pass that checks both `occupied` and a per-byte bitmask
+// (`fragment_bits`) in physical byte order so neither whole extents nor bit fragments can overlap
+// across container widths or endiannesses. Scalar decoding (`decode_single_scalar_entries`,
+// `decode_scalar_layout`) accumulates a `covered` bitmask and requires `covered == low_mask(width_bits)`
+// so partial or overlapping fragment sets fail closed.
+//
+// Scope boundary: this module only interprets admitted layout records to read, stage, and write
+// storage bytes; it never chooses a layout, activates source, or generates executable code.
+// Single-field scalar staging and aggregate field decoding live in `field_codec.rs`, and
+// endian-aware container read-modify-write helpers live in `fragment_writes.rs`.
+//
+// Provenance: contract and replay-fingerprint tests live in `contract_tests.rs`; single-field
+// codec tests live in `field_codec.rs`.
+
 #![forbid(unsafe_code)]
 
 pub(crate) use field_codec::{decode_aggregate_field_into, stage_scalar_field};
@@ -293,6 +310,8 @@ pub fn stage_aggregate_layout<Bytes: AsRef<[u8]>>(
             occupied[start..end].fill(true);
         }
     }
+    // Defer `Bits` placements until after all whole `At` extents are marked in `occupied` so
+    // fragment overlap checks catch collisions with every whole-extent byte in one pass.
     if !deferred_fragments.is_empty() {
         let mut fragment_bits = vec![0_u8; byte_len];
         for (entry, scalar_index) in deferred_fragments {

@@ -1,13 +1,6 @@
-/*
-We admit and execute Windows Winsock2 (`ws2_32.dll`) boundary imports on
-matching Windows hosts.
-
-Admission matches the exact PE import locator (`ws2_32.dll` and export name)
-for `windows_x86_64` or `windows_arm64`, validates the retained declaration
-signature and structural storage layouts, and refuses non-Windows hosts before
-guest effects. Execution delegates through `native-provider-runtime`'s
-validated Win32 wrappers so `terminal-runtime` remains `#![forbid(unsafe_code)]`.
-*/
+// We admit and execute Windows Winsock2 (`ws2_32.dll`) boundary imports on
+// matching Windows hosts, delegating through `native-provider-runtime` so
+// `terminal-runtime` stays `#![forbid(unsafe_code)]`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
 #[cfg(windows)]
@@ -89,8 +82,8 @@ pub(super) struct WindowsNetworkImport {
     #[cfg_attr(not(windows), allow(dead_code))]
     op: WindowsNetworkOp,
     #[cfg_attr(not(windows), allow(dead_code))]
-    layouts: Vec<NativeBorrowedStorageLayout>,
-    aggregate_arguments: &'static [usize],
+    layouts: Vec<NativeBorrowedStorageLayout>, // Structural arg layouts validated at admission; @Volatile Win32 sizes (WSADATA=512, sockaddr=28, socklen=4).
+    aggregate_arguments: &'static [usize], // Prefix of `STORAGE_ARGUMENT_INDICES` matching `layouts.len()`.
 }
 
 fn int_type(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {

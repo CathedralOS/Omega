@@ -1,6 +1,6 @@
-// Interpret macOS CoreGraphics `_CGAffineTransformMake` (`AffineTransformImport`)
-// as a shared six-double C word-record admission returning a materialized
-// `TerminalAggregateValue`.
+// We interpret macOS CoreGraphics `_CGAffineTransformMake`
+// (`AffineTransformImport`) over the shared six-double C word-record admission,
+// returning a materialized `TerminalAggregateValue`.
 
 use super::super::super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;

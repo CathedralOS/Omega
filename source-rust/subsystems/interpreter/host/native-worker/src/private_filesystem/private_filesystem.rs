@@ -1,22 +1,24 @@
-/*
-A test invocation's private in-memory filesystem, presented to the guest as the
-Linux kernel's filesystem calls (wiki/spec/build/testing.md#group-configuration-and-authority).
-
-A runner can delegate a fresh namespace to the selected Linux provider for one
-invocation. Its kernel calls read and write this table. Absolute paths start
-at the private root and callees see the same files as their caller.
-
-The native private-root adapter supplies an empty tmpfs with umask 022 and
-a 64 MiB limit. These
-semantics follow that kernel: owner permission bits are enforced, directory
-sizes and block counts take tmpfs's values, `dup` shares one open file
-description, and a removed file lives until its last description closes.
-Results are negated `errno` values, the kernel's own convention, so the
-interpreter's adapter passes them through exactly as it does a host status.
-
-Storage is dense: nodes and open file descriptions are indexed by their
-numbers, and each directory keeps its entries sorted by name.
-*/
+// We provide a test invocation's private in-memory filesystem, presented to
+// the guest as Linux (and optionally Darwin LP64) kernel filesystem calls
+// (`wiki/spec/build/testing.md#group-configuration-and-authority`).
+//
+// A runner delegates a fresh namespace to the selected provider for one
+// invocation. Absolute paths start at the private root (`ROOT = 0`) and callees
+// see the same files as their caller. Storage is dense: nodes and open file
+// descriptions live in slab vectors with free-lists (`nodes`/`free_nodes`,
+// `descriptions`/`free_descriptions`), and each directory keeps its entries
+// sorted by name.
+//
+// Semantics follow the native private-root tmpfs adapter (umask `022`, 64 MiB
+// capacity): owner permission bits are enforced, directory sizes and block
+// counts match tmpfs, `dup` shares one open file description, and an unlinked
+// file survives until its last description closes. Results use negated Linux
+// `errno` values so the interpreter adapter passes them through identically to
+// host syscall results.
+//
+// This module models only a single-threaded, host-independent in-memory
+// namespace; it never touches host paths, and blocking `flock` conflicts fail
+// with `EDEADLK` instead of hanging the single-threaded guest.
 
 mod fixture;
 mod metadata;
@@ -139,13 +141,13 @@ enum PrivatePosixAbi {
 }
 
 pub struct PrivateLinuxFilesystem {
-    abi: PrivatePosixAbi,
-    nodes: Vec<Option<Node>>,
-    free_nodes: Vec<NodeId>,
-    descriptions: Vec<Option<Description>>,
+    abi: PrivatePosixAbi, // Selects `struct stat`, `dirent`, and open-flag layouts without changing namespace semantics.
+    nodes: Vec<Option<Node>>, // Dense node table; index `ROOT` (0) is always the root directory.
+    free_nodes: Vec<NodeId>, // Recycled node indices; inode numbers are `node_id + 1`.
+    descriptions: Vec<Option<Description>>, // Open file descriptions shared across `dup`'d guest fds.
     free_descriptions: Vec<usize>,
-    guests: Vec<Guest>,
-    stored: usize,
+    guests: Vec<Guest>, // Guest descriptor table; 0..=2 start as `Guest::ModeledStandard`.
+    stored: usize,      // Total regular-file payload bytes currently stored; capped at `CAPACITY`.
 }
 
 /// What path resolution found.
@@ -207,6 +209,8 @@ impl PrivateLinuxFilesystem {
         self.abi = PrivatePosixAbi::DarwinArm64;
     }
 
+    // @Volatile: Darwin errno, `AT_*`, and `O_*` constants below must stay in
+    // sync with Darwin LP64 headers (`sys/errno.h`, `sys/fcntl.h`).
     /// Translate a positive Linux `errno` produced by this filesystem into its
     /// Darwin `errno` value.
     pub const fn darwin_errno(errno: i64) -> i32 {

@@ -1,6 +1,5 @@
-//! Each open of the modeled /proc/self/cmdline has an independent offset.
-//! Only cursor metadata lives under this leaf lock. No caller receives a
-//! guard or supplies code to run while it is held.
+// We track independent per-open byte cursors for modeled Linux
+// `/proc/self/cmdline` descriptors under a leaf mutex.
 
 use std::ops::Range;
 use std::sync::{Mutex, MutexGuard};
@@ -11,7 +10,9 @@ const CLOSED_CURSOR: u64 = u64::MAX;
 
 #[derive(Default)]
 pub(super) struct LinuxArgumentFiles {
-    // Byte offset per slot; `CLOSED_CURSOR` marks closed/free slots.
+    // Byte offset per slot; `CLOSED_CURSOR` marks closed/free slots. Only
+    // cursor metadata lives under this leaf lock — no caller receives a guard
+    // or supplies code to run while it is held.
     offsets: Mutex<Vec<u64>>,
 }
 
@@ -35,7 +36,7 @@ impl LinuxArgumentFiles {
                 .ok()
                 .and_then(|index| FIRST_LINUX_CMDLINE_FD.checked_add(index))
             else {
-                return Ok(-24);
+                return Ok(-24); // -EMFILE: descriptor table exhausted the i32 fd range.
             };
             if slot < offsets.len() {
                 offsets[slot] = 0;
@@ -94,7 +95,7 @@ impl LinuxArgumentFiles {
         let was_open = Self::index(descriptor)
             .and_then(|slot| offsets.get_mut(slot))
             .is_some_and(|offset| std::mem::replace(offset, CLOSED_CURSOR) != CLOSED_CURSOR);
-        Ok(if was_open { 0 } else { -9 })
+        Ok(if was_open { 0 } else { -9 }) // -EBADF when closing an unknown or already-closed fd.
     }
 }
 

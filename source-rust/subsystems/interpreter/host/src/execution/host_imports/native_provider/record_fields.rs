@@ -1,7 +1,6 @@
 // We derive the complete semantic scalar and reference leaf roster of finite
-// record and array storage. Schema validation is declaration-sized (including
-// children beneath zero dimensions), while instance enumeration visits only
-// branches with actual leaves and preserves every containing field identity.
+// record and array storage, validating declarations beneath zero-length arrays
+// while enumerating only live leaves.
 
 use super::original_homes::rejection;
 use semantic_vocabulary::{
@@ -76,9 +75,9 @@ impl Node {
 }
 
 struct Schema {
-    nodes: Vec<Node>,
+    nodes: Vec<Node>, // Validated type DAG; index 0 is always the root declaration.
     root: usize,
-    leaves: usize,
+    leaves: usize, // Exact total of scalar + reference leaves expected from instance enumeration.
 }
 
 enum SchemaVisit<'declaration> {

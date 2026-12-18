@@ -1,3 +1,5 @@
+// Affine frontier restoration after field stores, coalescing complete sibling sets back into their enclosing parent entry.
+
 use crate::SortedIdSet;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
@@ -67,6 +69,8 @@ impl TerminalExecution<'_> {
             return Err(TerminalInterpretError::AffineFrontierMismatch);
         }
         let types = self.structural_types();
+        // Insert the newly populated leaf, then walk upward toward the root coalescing any
+        // enclosing record, sum, or fixed array whose full sibling set is now present.
         let mut probe = StructuralAffineDiscard {
             place: destination,
             path: selected_path,

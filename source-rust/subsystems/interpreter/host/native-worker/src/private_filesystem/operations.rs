@@ -1,3 +1,5 @@
+// File, directory, link, permission, timestamp, and `flock` syscall
+// implementations for `private_filesystem`.
 use super::*;
 
 impl PrivateLinuxFilesystem {
@@ -98,6 +100,9 @@ impl PrivateLinuxFilesystem {
         flags: i64,
         mode: i64,
     ) -> Result<i64, i64> {
+        // @Volatile: `O_DIRECTORY` and `O_NOFOLLOW` bit positions differ
+        // between Linux arm64 and Linux x86-64 (Darwin flags are translated to
+        // Linux x86-64 bits by `darwin_open_flags`).
         let (directory_flag, nofollow_flag) = match self.abi {
             PrivatePosixAbi::LinuxArm64 => (0o40000, 0o100000),
             PrivatePosixAbi::LinuxX64 | PrivatePosixAbi::DarwinArm64 => (0o200000, 0o400000),
@@ -487,12 +492,10 @@ impl PrivateLinuxFilesystem {
         Ok(())
     }
 
-    /*
-        BSD locks belong to the open file description. A conflicting request
-        from another description fails with `EWOULDBLOCK` when nonblocking; a
-        blocking one could never be released in this single-threaded guest, so
-        it reports `EDEADLK` rather than hang the runner.
-    */
+    // BSD locks belong to the open file description. A conflicting request from
+    // another description fails with `EAGAIN` when nonblocking; a blocking one
+    // could never be released in this single-threaded guest, so we report
+    // `EDEADLK` instead of hanging the runner.
     pub(super) fn flock(&mut self, guest: i32, operation: i64) -> Result<(), i64> {
         let description = self.description_of(guest)?;
         let node = self.descriptions[description].as_ref().ok_or(EBADF)?.node;

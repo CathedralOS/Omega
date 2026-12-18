@@ -1,3 +1,5 @@
+// Whole-sequence replacement (`ByteSequenceStore`) into bounded owned byte sequences and mutable byte fields.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{TerminalExecution, operation_kind};
@@ -62,6 +64,7 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
         };
+        // Snapshot the source before mutating the destination so reads cannot observe a partial overwrite.
         let length = self.byte_store_length(*length, capacity)?;
         let bytes = self.byte_sequence_values.require(source)?.snapshot(self)?;
         if bytes.len() != length {

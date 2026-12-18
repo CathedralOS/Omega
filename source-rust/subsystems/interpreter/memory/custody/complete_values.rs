@@ -1,3 +1,5 @@
+// Validation that an owned structural value or decomposed component still holds all required linear claims.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::{LiveClaim, TerminalExecution};
 use semantic_vocabulary::{PlaceId, StructuralTypeId};

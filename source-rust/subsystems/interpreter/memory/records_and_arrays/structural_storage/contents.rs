@@ -1,3 +1,6 @@
+// Describes active structural storage leaves and captures boundary snapshots
+// and pinned mutable scalar endpoints across records, sums, arrays, and views.
+
 use crate::boundary::effects::scalar_loans::{
     captured_scalar_restoration_owner, satisfies_source_restriction,
 };
@@ -195,12 +198,12 @@ pub(crate) enum StorageLeafKind {
 }
 
 pub(crate) struct PinnedScalar {
-    pub path: Vec<Path>,
+    pub path: Vec<Path>, // Canonical path from the described root.
     pub storage: PrimitiveStorage,
     pub scalar: ScalarType,
     pub shared: bool,
-    pub original: TerminalScalarValue,
-    pub restriction: Option<StructuralFieldType>,
+    pub original: TerminalScalarValue, // Value observed at capture time, used to detect mutations or restore on rejection.
+    pub restriction: Option<StructuralFieldType>, // Source field/type restriction enforced when writing back.
     pub restoration_owner: StructuralRuntimePlace,
 }
 

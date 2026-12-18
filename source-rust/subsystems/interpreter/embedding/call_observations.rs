@@ -1,5 +1,23 @@
-//! Compiler evaluations can request the value passed to one argument of a
-//! particular direct call. Runtime and component execution install no observer.
+// Direct-call argument observation for compiler evaluations.
+//
+// During compile-time evaluation, the compiler can register a set of
+// `TerminalCallObservation` selectors naming exact `(caller, site, callee, argument)`
+// coordinates. Before execution begins, `select_call_observations` validates each
+// selector against the callee's parameter order, computes its carrier index
+// (scalar vs. structural), and sorts the selectors by call coordinate. Whenever
+// `observe_direct_call` executes a matching direct call, we binary-search the
+// sorted selector range and append the observed integer or active sum-case
+// payload to `records` in execution order, holding an `EvaluationStorageLease`
+// per capture until `finish` transfers the total into result custody on normal
+// completion.
+//
+// Runtime and component executions install no observer. Only direct calls with
+// integer scalar arguments or owned, plain, local scalar-case structural
+// arguments are accepted; resident storage, borrowed views, and opaque carriers
+// are refused, and failed or crashed invocations drop all captured observations
+// along with their leases.
+//
+// Unit tests live in `call_observations/tests.rs`.
 
 use crate::TerminalBoundaryStorageValue;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -27,14 +45,14 @@ pub struct ObservedTerminalCall {
 }
 
 pub(crate) struct CallObservations {
-    selectors: Vec<SelectedArgument>,
-    pub(crate) records: Vec<ObservedTerminalCall>,
+    selectors: Vec<SelectedArgument>, // Sorted by `call` so one call site maps to a contiguous range.
+    pub(crate) records: Vec<ObservedTerminalCall>, // Appended in actual execution order, not selector order.
     // Each recorded value owns storage until it becomes part of a successful
     // result. A failed invocation drops the observations with their leases.
     leases: Vec<EvaluationStorageLease>,
-    cells: u64,
-    bytes: u64,
-    pub(crate) complete: bool,
+    cells: u64,                // Total cells accumulated across `records` for `finish`.
+    bytes: u64,                // Total bytes accumulated across `records` for `finish`.
+    pub(crate) complete: bool, // True only after `finish` charges result custody on normal return.
     _selector_storage: EvaluationStorageLease,
 }
 
@@ -42,7 +60,7 @@ pub(crate) struct CallObservations {
 struct SelectedArgument {
     call: TerminalCallObservation,
     kind: BoundaryParameterKind,
-    carrier_index: usize,
+    carrier_index: usize, // Position within the callee's scalar-only or structural-only argument list.
 }
 
 fn unsupported() -> TerminalInterpretError {

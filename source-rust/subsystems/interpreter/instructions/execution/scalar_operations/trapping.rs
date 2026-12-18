@@ -1,3 +1,5 @@
+// Evaluates trapping integer conversions and binary ops, turning unrepresentable exact results into `TerminalCrash` while rejecting malformed operands.
+
 use super::integer::{integer_scalar_type, try_integer_cast, wide_operand};
 use super::terminal_scalar_belongs_to_type;
 use crate::boundary::errors::{TerminalInterpretError, host_address_mixed, malformed};

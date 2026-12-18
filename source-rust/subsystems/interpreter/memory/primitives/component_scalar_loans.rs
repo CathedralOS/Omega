@@ -1,4 +1,4 @@
-//! Lend a component the caller’s scalar backing until its invocation ends.
+// Lends a caller's scalar storage cells to a component invocation with weak-reference lifetime revocation and atomic-bounds enforcement.
 
 use crate::boundary::effects::TerminalEffectRejection;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -28,6 +28,7 @@ impl ScalarLoanAccess {
     }
 }
 
+// Dropping this token invalidates every `Weak<()>` held by child `ComponentScalarView`s.
 pub(crate) struct ScalarLoanScope(Rc<()>);
 
 impl ScalarLoanScope {
@@ -49,6 +50,8 @@ impl ScalarLoanScope {
         {
             return Err(malformed());
         }
+        // Promote a local cell to a shared `GuestScalarHome` in place so the
+        // caller's cell and every lent view read and write the same storage.
         if let ScalarCell::Local(value) = original {
             let scalar_type = value.scalar_type();
             let backing = Rc::new(GuestScalarHome {
@@ -129,7 +132,7 @@ impl TerminalScalarBacking for GuestScalarHome {
 #[derive(Debug)]
 struct ComponentScalarView {
     original: Rc<dyn TerminalScalarBacking>,
-    lifetime: Weak<()>,
+    lifetime: Weak<()>, // Fails closed once the lending `ScalarLoanScope` drops.
     access: ScalarLoanAccess,
     scalar_type: ScalarType,
 }

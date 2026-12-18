@@ -1,3 +1,5 @@
+// Executes modeled processor-state operations (system registers, MSRs, port reads, interrupt control, GDT, segment reloads, and task register activation).
+
 use super::*;
 
 impl<'artifact> TerminalExecution<'artifact> {
@@ -491,6 +493,8 @@ impl<'artifact> TerminalExecution<'artifact> {
         let gdt_base = self.encoded_storage_address(gdt)?;
         let byte_count = u32::from(entries) * 8;
         let mut accepted = false;
+        // Require CPL 0 (`CS & 3 == 0`), interrupts masked, and CR4.CET (bit 23)
+        // clear on code reloads before checking GDTR bounds and descriptor access/flag bits.
         if tables.code_segment & 3 == 0
             && !flags.interrupts_enabled()
             && cr4.is_none_or(|value| value & (1 << 23) == 0)
@@ -585,6 +589,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let mut desc = [0u8; 16];
                 desc[0..8].copy_from_slice(&lo.to_le_bytes());
                 desc[8..16].copy_from_slice(&hi.to_le_bytes());
+                // Validate the 16-byte 64-bit available TSS descriptor (limit 103,
+                // type 0x9 / present, zero upper reserved dword, base == tss_base),
+                // then set the busy bit (bit 41, `0x02 << 40`) in the GDT entry as hardware `ltr` does.
                 let limit_ok = u16::from_le_bytes([desc[0], desc[1]]) == 103;
                 let access_ok = desc[5] & 0x9f == 0x89;
                 let flags_ok = desc[6] & 0xef == 0;

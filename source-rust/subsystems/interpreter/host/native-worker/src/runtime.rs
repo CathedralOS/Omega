@@ -1,5 +1,8 @@
-//! Native shared-library loading, quarantined worker sessions, pointer links,
-//! and provider reference handles for `native-provider-runtime`.
+// We own the host-side runtime machinery for isolated native providers:
+// fixed-frame shared-library loading (`native_code`), quarantined worker
+// sessions (`native_provider_runtime`), cross-process pointer links
+// (`pointer_links`), and bounded provider reference handles
+// (`provider_references`).
 
 pub(crate) mod native_code;
 #[path = "runtime/native_provider_runtime/native_provider_runtime.rs"]

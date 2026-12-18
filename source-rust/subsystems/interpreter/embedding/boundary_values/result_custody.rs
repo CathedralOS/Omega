@@ -1,3 +1,5 @@
+// Measures and charges retained cell and byte custody for a completed invocation result.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::results::TerminalExecutionResult;
 use crate::boundary::values::StructuralRuntimePlace;
@@ -13,11 +15,11 @@ use build_model::contracts::{EvaluationAccountingError, EvaluationResource};
 use std::marker::PhantomData;
 
 pub(crate) struct ResultCustody<'storage> {
-    cells: u64,
-    payload_bytes: u64,
-    byte_backing_identities: crate::SortedIdSet<usize>,
-    allocations: HandleSet<ProviderStorageSlot>,
-    residents: HandleSet<ResidentStorageSlot>,
+    cells: u64,         // Starts at 1 for the returned root value itself.
+    payload_bytes: u64, // Deduplicated retained byte payload across all reachable views.
+    byte_backing_identities: crate::SortedIdSet<usize>, // Prevents double-charging aliased byte backings.
+    allocations: HandleSet<ProviderStorageSlot>, // Deduplicates reachable provider allocations.
+    residents: HandleSet<ResidentStorageSlot>,   // Deduplicates reachable resident storage slots.
     _storage_lifetime: PhantomData<&'storage ByteSequenceView>,
 }
 
@@ -206,6 +208,9 @@ impl TerminalExecution<'_> {
                 custody.add_cells(result.value.elements().len())?
             }
             TerminalExecutionResult::Structural(result) => {
+                // Returned byte-sequence and element-view descriptors carry their retained
+                // backing directly on `completed`, so only general structural values walk
+                // the interpreter's structural storage tables.
                 if completed.byte_sequence.is_none() && completed.element_view.is_none() {
                     self.measure_result_storage(
                         &StructuralRuntimePlace::from(&result.value),

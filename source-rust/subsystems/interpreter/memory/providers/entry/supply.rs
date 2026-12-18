@@ -1,3 +1,5 @@
+// Defines the dynamic provider-storage resolver interface and binds host-supplied extents on demand while rejecting overlapping allocations or live owners.
+
 use super::backing::ProviderBytes;
 use super::{
     ProviderByteAllocation, ProviderStorageBinding, ProviderStorageSlot, TerminalProviderBacking,
@@ -82,6 +84,9 @@ impl TerminalExecution<'_> {
             .restrict_to_loan(&loan)
             .map_err(|error| TerminalInterpretError::AccessReference(error.to_string()))?;
 
+        // Reuse the existing allocation handle if the host returns the same
+        // `TerminalProviderBacking` with unchanged extent and profile; reject
+        // any distinct allocation whose address range overlaps in the same era.
         let mut existing_handle = None;
         for (handle, row) in self.provider_storage.allocations.iter() {
             let ProviderStorageSlot::Live {

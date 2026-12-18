@@ -1,5 +1,9 @@
-//! Execution stepping, call frames, activation parking, structural operations,
-//! and block terminators for the Terminal Psi interpreter.
+// We house the operational instruction semantics of the Terminal Psi
+// interpreter across seven modules: `vm` and `execution` drive step dispatch
+// and scalar/arithmetic ops, `calls` handles direct/indirect/boundary/component
+// calls, `activation` owns caller-stepped park/resume/lease frames, `frame_store`
+// holds the active and parked call-frame arena, `structural` executes record/sum/
+// array/reference/byte operations, and `terminators` finishes blocks and returns.
 
 #[path = "instructions/activation/activation.rs"]
 pub(crate) mod activation;

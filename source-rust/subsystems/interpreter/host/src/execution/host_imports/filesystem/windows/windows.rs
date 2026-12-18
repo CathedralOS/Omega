@@ -1,7 +1,20 @@
-// We manage synchronous Windows file operations in the explicit host namespace.
-// Opaque HANDLEs belong to the private native worker and are translated through
-// a per-invocation guest handle table, while process pseudo-handles,
-// asynchronous requests, and pointer-valued optional parameters are rejected.
+// We manage synchronous Windows file operations in the explicit host namespace
+// (`Call`) and translate opaque native worker `HANDLE`s through a
+// per-invocation guest handle table (`Handles`).
+//
+// Guest handles start at 3 (`slot_index = guest - 3`) while `0` passes through
+// as a null handle; `Handles::acquire` records real native handles (passing
+// through `0` and `-1` failure sentinels) and a failed `CloseHandle` tombstones
+// the slot as `State::Uncertain` so OS handle reuse cannot revive a stale guest
+// handle. `validate_scalar_arguments` checks exact synchronous, null-pointer,
+// and current-process (`-1`) constants per Win32/NT symbol before dispatch, and
+// `translate_attributes` rewrites the root directory handle inside `NtOpenFile`
+// `OBJECT_ATTRIBUTES` records.
+
+// Scope boundary: asynchronous I/O (`FILE_FLAG_OVERLAPPED`), cross-process
+// `DuplicateHandle`, and non-null optional pointers (`lpSecurityAttributes`,
+// `lpOverlapped`) are refused. Confined `DirectoryMappings` executions do not
+// use this native-worker route; they run in-host through `mapped::WindowsFilesystemImport`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::IntegerValue;
@@ -16,8 +29,8 @@ pub(super) mod mapped;
 
 #[derive(Default)]
 pub(super) struct Handles {
-    entries: Vec<Option<State>>,
-    first_free_slot: usize,
+    entries: Vec<Option<State>>, // Indexed by `guest_handle - 3`; `Uncertain` stays tombstoned.
+    first_free_slot: usize,      // Lower bound for the lowest reusable slot index.
 }
 
 enum State {

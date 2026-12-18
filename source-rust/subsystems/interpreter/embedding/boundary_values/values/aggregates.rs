@@ -1,3 +1,5 @@
+// Aggregate schema planning, leaf-path enumeration, and stored-carrier validation for `TerminalAggregateValue`.
+
 use super::TerminalAggregateValue;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, StructuralTypeId};
@@ -13,10 +15,13 @@ fn structural_type_id_hash(type_id: StructuralTypeId) -> u64 {
     std::hash::BuildHasher::hash_one(&arena::BuildIndexHasher, type_id)
 }
 
+// Maps `StructuralTypeId` to its `AggregatePlan::nodes` index. Scans linearly
+// while small (<= 16 types) and switches to a power-of-two open-addressed slot
+// table once a schema grows past `IDENTITY_NODE_INLINE_LIMIT`.
 #[derive(Default)]
 struct IdentityNodeTable {
     entries: Vec<(StructuralTypeId, usize)>,
-    slots: Option<Box<[u32]>>,
+    slots: Option<Box<[u32]>>, // `EMPTY_SLOT` marks vacant buckets; length is always a power of two.
 }
 
 impl IdentityNodeTable {
@@ -105,12 +110,12 @@ enum Shape<'declaration> {
 
 struct Node<'declaration> {
     shape: Shape<'declaration>,
-    count: Option<u64>,
+    count: Option<u64>, // `None` if leaf count overflowed u64; an outer zero-length array still collapses this to `Some(0)`.
     requires_erased_establishment: bool,
 }
 
 pub(crate) struct AggregatePlan<'declaration> {
-    nodes: Vec<Node<'declaration>>,
+    nodes: Vec<Node<'declaration>>, // Post-order DAG of validated type declarations; `root` is the last node.
     root: usize,
 }
 
@@ -190,6 +195,8 @@ impl<'declaration> AggregatePlan<'declaration> {
             }
             _ => {}
         }
+        // Iterative post-order build: `active` tracks the current DFS stack so
+        // cyclic type graphs are rejected even when hidden behind a zero-length array.
         let mut nodes: Vec<Node<'declaration>> = Vec::new();
         let mut node_index_by_identity = IdentityNodeTable::default();
         let mut active = Vec::new();
@@ -408,6 +415,8 @@ impl<'declaration> AggregatePlan<'declaration> {
             match visit {
                 Visit::Node(index) => {
                     let node = &self.nodes[index];
+                    // Skip zero-leaf subtrees (empty records or zero-length arrays) so
+                    // declarations like `[Empty; u64::MAX]` never iterate over absent storage.
                     if node.count == Some(0) {
                         continue;
                     }

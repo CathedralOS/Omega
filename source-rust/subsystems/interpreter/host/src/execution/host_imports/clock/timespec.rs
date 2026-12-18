@@ -1,8 +1,5 @@
-// We read and write Darwin and Linux timespecs using their 16-byte native
-// geometry (two signed 64-bit words) over authenticated, aligned contiguous
-// backing. Captured codecs and restrictions govern commit validity while larger
-// loans retain their suffix, and invalid Darwin nanosleep requests reject
-// rather than borrowing Linux's -EINVAL without a hosted errno model.
+// Reads and writes 16-byte Darwin/Linux `timespec` values over authenticated,
+// 8-byte-aligned borrowed storage for `clock_gettime` and `nanosleep`.
 
 use std::sync::{Arc, Mutex};
 
@@ -161,6 +158,8 @@ pub(super) fn sleep(
                 "Darwin nanosleep error requires a hosted errno model",
             ));
         }
+        // Linux returns raw -EINVAL (-22) directly from the syscall; Darwin
+        // reports errors via libc errno, which has no hosted model here.
         return super::status_result(signature, -22);
     }
     let duration = u64::try_from(seconds)

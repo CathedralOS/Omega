@@ -1,4 +1,6 @@
-//! Rebuild an activation outcome from the checked case and the actual values in custody.
+// We capture retained activation backings, consume activation inputs, and
+// construct sum-case outcomes and transferred replies with preserved custody.
+
 use super::{ParkShape, ReplyClaims, TransferredReply};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
@@ -33,10 +35,10 @@ pub(crate) enum RetainedDescriptor {
 /// The complete original loan, including the storage owner and slice bounds.
 pub(crate) struct RetainedBacking {
     value: TerminalStructuralValue,
-    retained_carrier: StructuralTypeId,
-    descriptor: RetainedDescriptor,
-    length: u64,
-    claims: FlatSegmentSpans,
+    retained_carrier: StructuralTypeId, // Checked structural carrier expected when returning the backing.
+    descriptor: RetainedDescriptor,     // Mutable byte-sequence or element-view backing.
+    length: u64,                        // Usable byte length checked against `funding::supports`.
+    claims: FlatSegmentSpans, // Projected ownership claim paths carried by the original loan.
 }
 
 impl RetainedBacking {
@@ -206,12 +208,12 @@ impl TerminalExecution<'_> {
 }
 
 struct ActivationCase {
-    frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>,
+    frontier: crate::SortedIdSet<terminal_psi::StructuralAffineDiscard>, // Working copy of caller's affine frontier until `publish`.
     consumed: Vec<StructuralArgument>,
     value: TerminalStructuralValue,
     storage: ConstructorStorage,
     case: StructuralCaseId,
-    claim_paths: FlatSegmentSpans,
+    claim_paths: FlatSegmentSpans, // Must match the active claims declared on `op.result` before publishing.
 }
 
 impl ActivationCase {

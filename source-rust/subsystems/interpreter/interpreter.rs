@@ -1,33 +1,26 @@
-/*
-    Work-bounded reference interpreter and host embedding surface for admitted
-    Terminal Psi (`PSITERM\0`) artifacts.
+// Work-bounded reference interpreter and host embedding surface for admitted
+// Terminal Psi (`PSITERM\0`) artifacts.
+//
+// We decode external semantic bytes once (or borrow retained compiler artifacts)
+// into an immutable `TerminalProgram`, instantiate isolated `TerminalInstance`
+// or `TerminalExecution` state machines, bind checked host import adapters and
+// structural inputs, and step through blocks, operations, and terminators under
+// explicit work and storage-cell accounting.
 
-    We decode external semantic bytes once or borrow retained compiler artifacts
-    into an immutable `TerminalProgram`, instantiate isolated `TerminalInstance`
-    or `TerminalExecution` state machines, bind checked host import adapters and
-    structural inputs, and step through blocks, operations, and terminators
-    under explicit work and storage-cell accounting.
-*/
+// Scope boundary: this crate executes portable Psi using target-neutral
+// semantics only. It depends on verified Terminal Psi representations and
+// `terminal_semantics` rules, never on Omega native backend ABIs or source-tree
+// evaluators. Keeping code ownership, affine claim custody, paid runtime-row
+// reservations, and host-boundary validation here guarantees that build-time
+// evaluation and differential testing execute the exact portable IR contract.
 
-/*
-    This engine executes portable Psi using target-neutral semantics. It
-    depends only on verified Terminal Psi representations and semantic rules,
-    never on Omega backend ABIs or source-tree evaluators. Keeping code
-    ownership, affine claim custody, paid runtime-row reservations, and host
-    boundary validation in this crate ensures both build-time evaluation and
-    differential testing execute the exact portable IR contract.
-*/
-
-/*
-    Start at `embedding` (`TerminalProgram`, `TerminalInstance`, and
-    `TerminalImportAdapter`) for the host embedding lifecycle, or
-    `CertifiedPsi::start_artifact` for raw resumable execution.
-    The interpreter resumes at `instructions/execution/execution.rs`, which
-    dispatches each operation and terminator. The execution state lives in
-    `instructions/execution/state.rs`. Calls and returns use the frame and
-    argument code in `instructions/calls/`; the backing storage lives in
-    `memory/`.
-*/
+// Navigation: start at `embedding` (`TerminalProgram`, `TerminalInstance`, and
+// `TerminalImportAdapter`) for the host embedding lifecycle, or
+// `CertifiedPsi::start_artifact` for raw resumable execution. Stepping resumes
+// in `instructions/execution/execution.rs`, with frame state in
+// `instructions/execution/state.rs`, call/return marshaling in
+// `instructions/calls/`, terminator settlement in `instructions/terminators/`,
+// and runtime storage tables in `memory/`.
 
 mod embedding;
 mod instructions;

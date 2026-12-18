@@ -1,7 +1,5 @@
-// Boundary test verifying that `terminal-runtime` borrows produced Terminal
-// storage directly without re-decoding via `TerminalProgram::load`.
-// Cargo dependency boundaries between `compiler`, `omega`, `terminal-runtime`,
-// and `terminal-interpreter` are enforced by `mbx xtask check-boundary`.
+// We verify that `terminal-runtime` borrows produced Terminal storage directly
+// without re-decoding via `TerminalProgram::load`.
 
 use crate::embedding::HostedTerminalProgram;
 use crate::{

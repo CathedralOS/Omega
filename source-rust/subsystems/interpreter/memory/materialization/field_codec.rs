@@ -1,3 +1,5 @@
+// Single-field scalar staging (`stage_scalar_field`) and aggregate field decoding (`decode_aggregate_field_into`) against admitted layout plans.
+
 use super::{MaterializationDiagnostic, decode_single_scalar_entries, fixed_layout_byte_len};
 use layout_plans::field_identities::materialization_field_key;
 use layout_plans::field_values::{AggregateFieldSchema, AggregateFieldShape};
@@ -98,6 +100,8 @@ impl DecodedAggregateField<'_> {
     }
 }
 
+// Classify the field's placements (single contiguous `At`, bit-fragmented scalar, or constant-stride
+// repeated `At` array) and validate all bounds before copying any bytes into the caller's buffer.
 fn prepare_aggregate_field<'source>(
     layout: &LayoutPlanReport,
     field: &AggregateFieldSchema,

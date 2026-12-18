@@ -1,9 +1,4 @@
-/*
-We implement the linear `Extent` carrier, its diagnostic vocabulary
-(`ExtentDiagnostic`), and its authority-conserving `split`, `partition`,
-`attenuate`, `loan`, and `merge` operations that return the unconsumed carrier
-whenever a precondition fails.
-*/
+// Linear `Extent` capability carrier, binary split-lineage tracking, and authority-conserving split, partition, attenuate, merge, and loan operations.
 
 pub(crate) mod diagnostic {
     pub(crate) fn validate_range(base: u64, length: u64) -> Result<(), ExtentDiagnostic> {
@@ -46,9 +41,9 @@ pub(crate) enum SplitBranch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SplitPath {
-    bits: u64,
-    depth: u8,
-    overflow: Vec<SplitBranch>,
+    bits: u64, // Inline bit-packed binary split history (LSB = most recent branch) for depths 0..=64.
+    depth: u8, // Number of bits stored in `bits`; reaches 64 before spilling to `overflow`.
+    overflow: Vec<SplitBranch>, // Heap spill for splits deeper than 64 levels.
 }
 
 impl SplitPath {
@@ -180,14 +175,14 @@ pub enum ExtentSharingMode {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Extent {
     pub(crate) base: u64,
-    pub(crate) length: u64,
+    pub(crate) length: u64, // Always nonzero for minted roots and valid splits; `base + length` never overflows `u64`.
     pub(crate) address_space: AddressSpaceId,
-    pub(crate) rights: ExtentRights,
+    pub(crate) rights: ExtentRights, // Monotonically attenuable; never widened.
     pub(crate) provenance: ExtentProvenanceId,
     pub(crate) era: MappingEraId,
     pub(crate) origin: ExtentRootOrigin,
-    pub(crate) lineage: Lineage,
-    pub(crate) sharing: ExtentSharingMode,
+    pub(crate) lineage: Lineage, // Root lineage plus binary split path; only exact split siblings may merge.
+    pub(crate) sharing: ExtentSharingMode, // `PeerShared` forbids minting exclusive (`loan_mut`) borrows.
 }
 
 impl Extent {

@@ -1,13 +1,6 @@
-/*
-We admit and execute macOS AppKit, Objective-C, CoreGraphics, and
-CoreFoundation GUI/image boundary imports on matching macOS hosts.
-
-Admission matches exact Mach-O dylib/framework locators for `macos_arm64` or
-`macos_x86_64`, validates the retained declaration signature, parameter order,
-and structural/byte-view storage contracts, and refuses non-macOS hosts before
-guest effects. Execution delegates through `native-provider-runtime`'s
-validated Darwin wrappers so `terminal-runtime` remains `#![forbid(unsafe_code)]`.
-*/
+// We admit and dispatch macOS AppKit, Objective-C, CoreGraphics, and
+// CoreFoundation GUI/image boundary imports through `native-provider-runtime`'s
+// validated Darwin wrappers so `terminal-runtime` stays `#![forbid(unsafe_code)]`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
@@ -136,8 +129,8 @@ pub(super) struct MacosGuiImport {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     operation: MacosGuiOperation,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    layouts: Vec<NativeBorrowedStorageLayout>,
-    aggregate_arguments: &'static [usize],
+    layouts: Vec<NativeBorrowedStorageLayout>, // Retained layouts for C-string and NSRect aggregate formals.
+    aggregate_arguments: &'static [usize], // Structural argument indices requiring capture before dispatch.
 }
 
 fn integer_scalar(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {

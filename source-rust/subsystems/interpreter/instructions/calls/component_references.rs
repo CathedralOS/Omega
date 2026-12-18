@@ -1,6 +1,5 @@
-//! A guest may return a reference into storage lent to its invocation. Resolve the
-//! field against the guest's actual descriptor, then establish the same borrow
-//! from the caller's argument before releasing the guest's loan scope.
+// Re-establishes references returned by a component guest against the caller's lent arguments before the guest loan scope closes.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralRuntimePlace, TerminalStructuralValue};
 use crate::engine::custody::project_structural_value;
@@ -11,9 +10,9 @@ use semantic_vocabulary::PlaceId;
 use terminal_psi::{StructuralArgument, StructuralOperationResult, StructuralTypeShape};
 
 pub(super) struct ComponentReferenceReturn {
-    values: RuntimeRows<PlaceId, TerminalStructuralValue>,
-    fields: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
-    cursor: Option<u64>,
+    values: RuntimeRows<PlaceId, TerminalStructuralValue>, // Staged caller result carrier, uncommitted until validation passes.
+    fields: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>, // Staged referent rows for each reference field inside the carrier.
+    cursor: Option<u64>, // Staged identity allocator cursor committed only after both tables append.
 }
 
 impl TerminalExecution<'_> {
@@ -31,6 +30,8 @@ impl TerminalExecution<'_> {
         if signature.reference_sources.is_empty() {
             return Ok(None);
         }
+        // We can only rebuild a pure reference carrier (or a record whose non-reference
+        // leaves are empty) from caller arguments; mixed storage transfer is not supported here.
         let child_types = child.structural_types();
         if !result.claims.is_empty()
             || !result.projected_qualifications.is_empty()

@@ -1,3 +1,5 @@
+// Unit tests for block-entry claim binding, owned-source retirement, cleanup preflight accounting, arrival casts, and loop-header borrow retirement.
+
 use super::*;
 use crate::engine::calls::frames::tests::empty_program;
 use crate::storage::byte_sequences::{

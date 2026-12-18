@@ -1,4 +1,4 @@
-//! Copy a record from a byte array only after its decoded contents satisfy the declaration.
+// Decodes a scalar record from a byte array during `StructuralLeafCopy` only after footprint, field ranges, and record requirements all pass.
 
 use super::{
     OperationFlow, RuntimeRows, StructuralPathSegment, StructuralRuntimePlace,
@@ -93,6 +93,8 @@ impl TerminalExecution<'_> {
                 TerminalInterpretError::UnsupportedSemanticVariant(reason)
             }
         })?;
+        // Stage the new identity and scalar cells before mutating execution tables so
+        // any allocation or storage-budget failure leaves the destination untouched.
         let mut cursor = self.local_structural_identities.cursor();
         let copied = TerminalStructuralValue::minted(
             self.local_structural_identities

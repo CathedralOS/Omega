@@ -1,3 +1,6 @@
+// Detached staging buffer (`ConstructorStorage`) and operand resolver
+// (`ConstructorValue`) that relocate and publish composite subtrees atomically.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralByteSequenceRuntimeField, StructuralRuntimePlace, StructuralScalarRuntimeField,
@@ -13,10 +16,10 @@ use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
 
 pub(crate) enum ConstructorValue<'execution> {
-    Access(TerminalStructuralValue),
+    Access(TerminalStructuralValue), // Value backed by `structural_values` and the per-identity storage tables.
     PackedScalars {
         structural_type: StructuralTypeId,
-        elements: &'execution [crate::storage::scalar_storage::ScalarCell],
+        elements: &'execution [crate::storage::scalar_storage::ScalarCell], // Flat slice projected from a `ScalarArrayBindings` entry.
         qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
         projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
     },
@@ -207,6 +210,8 @@ impl<'execution> ConstructorValue<'execution> {
     }
 }
 
+// Mirror of all identity-keyed tables in `TerminalExecution`, used to stage
+// and pre-validate row reservations before appending into live execution state.
 pub(crate) struct ConstructorStorage {
     original_roots: RuntimeRows<
         StructuralRuntimePlace,
@@ -257,6 +262,8 @@ pub(crate) struct ConstructorStorage {
     >,
 }
 
+// Proof-carrying wrapper guaranteeing `owner_writes` is empty so `install`
+// only appends fresh cells and cannot mutate an existing byte owner in place.
 pub(crate) struct DetachedConstructorStorage(ConstructorStorage);
 
 struct ConstructorResidentWrites {
@@ -354,6 +361,9 @@ fn insert_unique<K: Ord, V>(
     Ok(())
 }
 
+// Single source of truth pairing every `ConstructorStorage` staging table with
+// its live `TerminalExecution` counterpart so replace, measure, validate, and
+// append cannot silently drift out of sync.
 macro_rules! for_constructor_tables {
     (@fields $mode:tt $($arg:tt)*) => {
         for_constructor_tables!($mode $($arg)*;

@@ -1,3 +1,21 @@
+// Accounted byte-sequence views and operations (`ByteSequenceView` plus binding,
+// concatenation, equality, predicate, read/write, subslice, and field-store
+// submodules).
+//
+// A `ByteSequenceView` is a cheap, reference-counted slice (`window`) into an
+// immutable `ByteSequenceBacking` whose payload bytes are charged to an
+// `EvaluationInvocationAccount`. Mutating a byte via `replace_byte` updates
+// the buffer in place when `Arc::get_mut` succeeds and otherwise copies the
+// visible window into a fresh accounted allocation (copy-on-write). Views
+// optionally remember their `descriptor_home` (to authenticate descriptor
+// reborrows) and `original_array` (either a local fixed-array window for
+// `upgrade_mutability`, or a cross-instance `Component` anchor carrying the
+// first-element address for address observations).
+//
+// Scope boundary: `ByteSequenceView` represents an immutable or COW byte
+// buffer window. Live mutable loans into arrays, fields, or frame owners are
+// modeled one layer up in `binding::ByteSequenceBinding`.
+
 pub(crate) mod binding;
 pub(crate) mod concatenation;
 pub(crate) mod equality;
@@ -16,10 +34,10 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(crate) struct ByteSequenceView {
-    backing: Arc<ByteSequenceBacking>,
-    window: Range<usize>,
-    descriptor_home: Option<crate::boundary::values::TerminalStructuralValue>,
-    original_array: Option<ArrayOrigin>,
+    backing: Arc<ByteSequenceBacking>, // Shared accounted byte buffer and its exposure namespace.
+    window: Range<usize>, // Valid subslice within `backing.storage.bytes()`; always in bounds.
+    descriptor_home: Option<crate::boundary::values::TerminalStructuralValue>, // Frame/storage descriptor home that owns this view when bound.
+    original_array: Option<ArrayOrigin>, // Source fixed-byte-array window if this view was projected from one; cleared on mutation/snapshot.
 }
 
 #[derive(Clone)]
@@ -36,15 +54,15 @@ enum ArrayOrigin {
 
 #[derive(Clone)]
 pub(crate) struct OriginalByteArrayWindow {
-    pub(crate) array: crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage,
-    pub(crate) array_type: semantic_vocabulary::StructuralTypeId,
-    pub(crate) offset: usize,
-    pub(crate) length: usize,
+    pub(crate) array: crate::boundary::structural_inputs::byte_arrays::storage::ArrayStorage, // Backing byte-array storage coordinate.
+    pub(crate) array_type: semantic_vocabulary::StructuralTypeId, // Declared fixed-array type of `array`.
+    pub(crate) offset: usize, // Byte offset of this window's start within `array`.
+    pub(crate) length: usize, // Byte length of this window; must match `ByteSequenceView::len()` when lent.
 }
 
 struct ByteSequenceBacking {
-    storage: storage::ByteSequenceStorage,
-    exposure_namespace: Option<u64>,
+    storage: storage::ByteSequenceStorage, // Accounted byte buffer; releases live payload bytes on drop.
+    exposure_namespace: Option<u64>, // Unique address-exposure namespace for non-array byte allocations; `None` if exhausted.
 }
 
 impl PartialEq for ByteSequenceView {

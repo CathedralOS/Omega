@@ -1,11 +1,6 @@
-//! Checked Linux x86-64 static ELF initial-stack argument view for embedded and
-//! hosted Psi execution.
-//!
-//! Per the System V AMD64 ABI, the Linux kernel enters a static ELF executable
-//! with `rsp` pointing at `[argc][argv[0]]...[argv[argc - 1]][NULL][envp...]`.
-//! This adapter validates that stack image, retains `argc` and the `argv` table
-//! privately, and serves `ProcessArguments::count` and
-//! `ProcessArguments::argument` only for the exact admitted `Arguments` view.
+// We validate a System V AMD64 static ELF initial-stack image and serve
+// `ProcessArguments::{count, argument}` only for the exact admitted `Arguments` view.
+
 use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue};
 use terminal_interpreter::{
     TerminalByteSequenceValue, TerminalEffect, TerminalEffectHandler, TerminalEffectRejection,
@@ -25,8 +20,8 @@ pub struct LinuxStaticElfArguments {
 #[derive(Debug)]
 struct LinuxStaticElfArgumentsInner {
     argc: u64,
-    stack_bytes: Box<[u8]>,
-    arg_ranges: Box<[(usize, usize)]>,
+    stack_bytes: Box<[u8]>, // Immutable validated snapshot of the initial stack image.
+    arg_ranges: Box<[(usize, usize)]>, // Pre-scanned NUL-excluded byte ranges into `stack_bytes`, length == `argc`.
 }
 
 impl LinuxStaticElfArguments {
@@ -283,7 +278,7 @@ impl LinuxStaticElfArguments {
 
 struct LinuxArgumentsImportAdapter {
     args: LinuxStaticElfArguments,
-    expected_root: TerminalStructuralValue,
+    expected_root: TerminalStructuralValue, // Every call must present this exact admitted `Arguments` root.
     count_boundary: BoundaryMachineId,
     argument_boundary: BoundaryMachineId,
     signature: TerminalImportSignature,

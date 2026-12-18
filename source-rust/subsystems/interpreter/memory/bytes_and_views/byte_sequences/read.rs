@@ -1,13 +1,15 @@
+// Read-only byte views over contiguous buffers, implicit zero spans, scalar cells, or representation element views.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::storage::scalar_storage::ScalarCell;
 
 #[derive(Clone, Copy)]
 enum ByteStorage<'storage> {
     Contiguous(&'storage [u8]),
-    Zeroed(usize),
+    Zeroed(usize), // Materializes zeros on demand without allocating a backing buffer.
     Cells(&'storage [ScalarCell]),
     Representation {
-        reader: &'storage dyn RepresentationByteReader,
+        reader: &'storage dyn RepresentationByteReader, // Decouples read views from `TerminalExecution` so callers outside the engine can inspect bytes.
         view: &'storage crate::storage::element_views::ElementView,
     },
 }
@@ -58,6 +60,7 @@ impl std::fmt::Debug for TerminalByteRead<'_> {
 
 impl PartialEq for TerminalByteRead<'_> {
     fn eq(&self, other: &Self) -> bool {
+        // Fast-path identical storage shapes before falling back to byte-by-byte comparison across mixed representations.
         match (self.storage, other.storage) {
             (ByteStorage::Contiguous(left), ByteStorage::Contiguous(right)) => {
                 return left == right;
@@ -105,6 +108,7 @@ impl<'storage> TerminalByteRead<'storage> {
     }
 
     pub(crate) fn cells(values: &'storage [ScalarCell]) -> Result<Self, TerminalInterpretError> {
+        // Validate every cell up front so callers never observe a malformed scalar partway through reading or copying.
         for cell in values {
             crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte(&cell.read()?)?;
         }

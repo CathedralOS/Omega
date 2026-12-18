@@ -1,3 +1,5 @@
+// Unit tests for subtree selection and pruning across both field namespaces and u64 identity extremes.
+
 use super::*;
 use crate::boundary::values::StructuralFieldNamespace;
 use terminal_psi::StructuralPathSegment;

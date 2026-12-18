@@ -1,3 +1,6 @@
+// Tracks implicit initialization state for zero-leaf empty scalar arrays and
+// bulk-zeroed element subtrees without materializing per-element rows.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
 use crate::boundary::structural_inputs::byte_arrays::storage::StructuralByteArrayStorage;
@@ -18,7 +21,7 @@ enum InitialValue {
 #[derive(Clone, Copy)]
 pub(crate) struct ArrayInitializationState {
     pub(crate) structural_type: StructuralTypeId,
-    initialized: bool,
+    initialized: bool, // False marks a retired sub-range (hole) punched inside an initialized ancestor.
     value: InitialValue,
 }
 
@@ -86,7 +89,7 @@ impl CaseSelections for ArrayCases<'_> {
 
 pub(crate) struct ArrayRetirement {
     root: StructuralRuntimePlace,
-    vacancy: RuntimeRows<StructuralRuntimePlace, ArrayInitializationState>,
+    vacancy: RuntimeRows<StructuralRuntimePlace, ArrayInitializationState>, // Pre-funded hole row to insert when retiring a child of an initialized ancestor.
 }
 
 impl ArrayRetirement {
@@ -374,6 +377,8 @@ impl ArrayInitialization {
             let child_cells = crate::storage::structural_storage::cells(&self.rows, &home)
                 .map(|(key, _)| key)
                 .chain(crate::storage::structural_storage::cells(bytes, &home).map(|(key, _)| key));
+            // Use a 64-bit bitmask when length <= 64 to avoid allocating and
+            // sorting a `Vec<u64>` of child indices on small fixed arrays.
             if length <= 64 {
                 let mut seen_mask = 0u64;
                 for child in child_cells {

@@ -1,17 +1,8 @@
-/*
-    Flat sorted-slice tables for sparse dense-ID collections (`ClaimId`,
-    `BoundaryMachineId`, `PlaceId`) in interpreter frames and boundary supplies.
-
-    Most frames carry zero or a handful of live claims, boundary supplies, or
-    block-binding places. Keeping rows in a sorted contiguous `Vec` avoids heap
-    allocations for empty frames, keeps deterministic ascending key order, and
-    avoids per-node `BTreeMap` / `BTreeSet` allocation overhead during frame
-    clones and calls.
-*/
+// Flat sorted-slice map and set (`SortedIdMap`, `SortedIdSet`) for small dense-ID collections in interpreter frames and boundary supplies, avoiding heap allocation on empty frames and per-node tree overhead on frame clones.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SortedIdMap<K, V> {
-    rows: Vec<(K, V)>,
+    rows: Vec<(K, V)>, // Strictly ascending by key with no duplicates.
 }
 
 impl<K, V> Default for SortedIdMap<K, V> {
@@ -257,7 +248,7 @@ impl<K: Ord, V, const N: usize> From<[(K, V); N]> for SortedIdMap<K, V> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SortedIdSet<K> {
-    rows: Vec<K>,
+    rows: Vec<K>, // Strictly ascending with no duplicates.
 }
 
 impl<K> Default for SortedIdSet<K> {

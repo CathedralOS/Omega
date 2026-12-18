@@ -1,3 +1,5 @@
+// Unit tests verifying that `ProcessExit` admission rechecks program, domain, and demand before executing work.
+
 use super::*;
 use crate::engine::calls::frames::tests::{empty_program, publish_fixture};
 use semantic_vocabulary::{

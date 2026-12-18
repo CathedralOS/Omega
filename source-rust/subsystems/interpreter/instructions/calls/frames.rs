@@ -1,3 +1,5 @@
+// Suspends caller frames, transfers claims and affine frontiers, and enters internal, cleanup, external, and structural-result calls.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
 use crate::engine::calls::arguments::StructuralCallArguments;
@@ -76,6 +78,7 @@ fn retire_transferred_call_sources(
     if arguments.is_empty() {
         return Ok(());
     }
+    // Fast path for the common 0- or 1-source call avoids allocating and sorting a `Vec`.
     let mut single_source: Option<PlaceId> = None;
     let mut multiple_sources = false;
     for (argument, parameter) in arguments.iter().zip(parameters) {
@@ -174,6 +177,9 @@ impl TerminalExecution<'_> {
         loan_completions: Vec<terminal_psi::LoanCompletion>,
         callee_values: crate::storage::scalar_slots::ScalarSlots,
     ) -> Result<SuspendedCall, TerminalInterpretError> {
+        // If the sponsor's storage budget rejects the new frame, stash `result`
+        // on the execution so an outgoing cleanup continuation's owned backing
+        // and claims remain alive and accounted for until drop.
         let frame_storage = match self
             .account
             .as_ref()
@@ -516,6 +522,9 @@ impl TerminalExecution<'_> {
         } else {
             Vec::new()
         };
+        // Every fallible preparation step above must finish before we suspend
+        // the caller frame; once `suspend_with_values` succeeds, we commit the
+        // callee's state and cursor in place.
         let caller = self.suspend_with_values(result, loan_completions, values)?;
         retire_transferred_call_sources(
             structural_arguments,

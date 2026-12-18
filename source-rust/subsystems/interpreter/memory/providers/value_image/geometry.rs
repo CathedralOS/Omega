@@ -1,3 +1,6 @@
+// Binds target pointer and case-tag carrier facts onto `ReferenceStorageGeometry`
+// queries for value-image encoding, decoding, and view compatibility checks.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
 use semantic_vocabulary::{ScalarApplicationId, StructuralTypeId, TargetCarrierLayout};
@@ -7,7 +10,7 @@ use terminal_semantics::{ReferenceStorageGeometry, ReferenceStorageRegion, Stora
 #[derive(Clone, Copy)]
 pub(crate) struct ImageGeometry<'execution, 'program> {
     execution: &'execution TerminalExecution<'program>,
-    carriers: Result<Option<TargetCarrierLayout>, StorageGeometryError>,
+    carriers: Result<Option<TargetCarrierLayout>, StorageGeometryError>, // Deferred carrier error so target-independent queries still succeed.
 }
 
 impl<'execution, 'program> ImageGeometry<'execution, 'program> {

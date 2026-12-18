@@ -1,20 +1,8 @@
-/*
-We establish a private duplex control channel between the host interpreter and
-the isolated native provider worker, independent of C standard streams.
+// Authenticated private duplex control channel between the host interpreter and
+// its isolated native provider worker, independent of C standard streams.
 
-On Unix, closed standard streams can cause `socketpair` to allocate file
-descriptors `0`, `1`, or `2`, so `prepare` and `receive` duplicate both owned
-endpoints above descriptor `3` with `F_DUPFD_CLOEXEC` and verify `SOCK_STREAM`
-before `Command` configures standard streams.
-
-On Windows, we create a local overlapped named pipe without enabling additional
-inheritable handles so the bounded child keeps its standard-stream setup and
-suspended-launch / Job Object lifecycle. The pipe name supplies uniqueness
-rather than authentication; both peers verify the OS-reported process identity
-(`GetNamedPipeClientProcessId` / `GetNamedPipeServerProcessId`) before admitting
-any adapter or request.
-*/
-
+// Closed standard streams can cause `socketpair` to allocate fd 0, 1, or 2,
+// which child stdio setup would overwrite; duplicate both ends to >= 3.
 #[cfg(any(unix, test))]
 const MINIMUM_PRIVATE_FD: i32 = 3;
 
@@ -29,6 +17,7 @@ fn validate_private_descriptor(raw_fd: i32) -> std::io::Result<()> {
     Ok(())
 }
 
+// Clamp below `u32::MAX` because `WaitForSingleObject` treats `u32::MAX` as `INFINITE`.
 #[cfg(any(windows, test))]
 fn clamp_pipe_timeout_millis(timeout: std::time::Duration) -> u32 {
     timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32
@@ -148,11 +137,11 @@ mod windows {
     };
 
     pub struct PreparedChannel {
-        pub name: String,
+        pub name: String, // Unique local pipe name passed to the child; PID check supplies auth.
         pipe: Channel,
     }
     pub struct Channel {
-        handle: OwnedHandle,
+        handle: OwnedHandle, // Overlapped named-pipe handle; never inherited across `spawn`.
         timeout: Duration,
     }
 

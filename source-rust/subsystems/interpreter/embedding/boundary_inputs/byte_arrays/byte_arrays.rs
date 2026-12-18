@@ -1,3 +1,19 @@
+// Fixed byte-array entry binding and byte-view loan resolution.
+//
+// We treat fixed-length arrays of non-address unsigned 8-bit integers (and
+// `BoundedView` byte-sequence carriers) as byte-array storage:
+// - `bind_byte_arrays` installs host-supplied entry byte arrays into
+//   `structural_byte_storage` (and, for top-level `BoundedView` borrows, into
+//   `byte_sequence_values`) atomically after validating all rows.
+// - `establish_byte_array_binding` and `prepare_array_view_argument_staged`
+//   resolve array storage across stack frames (`ArrayStorageHome::Frame`),
+//   runtime storage (`ArrayStorageHome::Runtime`), and component loans,
+//   producing either an immutable snapshot carrying its `OriginalByteArrayWindow`
+//   or a `ByteSequenceBinding::MutableArray` window.
+//
+// Backing storage mechanics (local contiguous bytes vs. resident-promoted
+// `ScalarCell` arrays) live in `storage`.
+
 pub(crate) mod storage;
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
@@ -23,10 +39,12 @@ use terminal_psi::StructuralTypeShape;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalStructuralByteArrayValue {
     pub argument_index: u32,
-    pub path: Vec<StructuralPathSegment>,
-    pub bytes: Vec<u8>,
+    pub path: Vec<StructuralPathSegment>, // Only `Field` and `FixedIndex` segments are accepted at entry.
+    pub bytes: Vec<u8>,                   // Must match the exact declared byte-array length.
 }
 
+// Only `BoundedView` carriers and fixed arrays of non-address unsigned 8-bit
+// integers qualify as byte arrays; signed or address-width elements are excluded.
 pub(crate) fn byte_array_length(
     types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
     array: StructuralTypeId,

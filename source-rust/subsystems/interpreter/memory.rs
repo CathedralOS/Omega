@@ -1,6 +1,13 @@
-//! Runtime storage, custody, byte sequences, element views, extents,
-//! materialization, providers, records/arrays, references, and live storage
-//! access checks for the Terminal Psi interpreter.
+// Runtime memory and custody subsystem for the Terminal Psi interpreter.
+//
+// We group all live runtime storage under this module: accounted byte sequences
+// and element views (`bytes_and_views`), cross-component byte loans
+// (`component_byte_loans`), affine/linear custody tracking (`custody`), extent
+// bookkeeping (`extents`), host/zeroed storage materialization (`materialization`),
+// arena backing (`mem_arena`), low-level scalar/row primitives (`primitives`),
+// provider-backed storage (`providers`), record and scalar-array tables
+// (`records_and_arrays`), reference referents (`references`), and live storage
+// access checks (`storage_access`).
 
 pub(crate) mod bytes_and_views;
 pub(crate) mod component_byte_loans;

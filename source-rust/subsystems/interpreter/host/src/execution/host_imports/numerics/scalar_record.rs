@@ -17,7 +17,7 @@ use terminal_psi::{
 pub(in crate::execution::host_imports) struct ScalarRecordAdmission<const FIELD_COUNT: usize> {
     pub signature: TerminalImportSignature,
     pub structural_type: StructuralTypeId,
-    pub fields: [StructuralFieldId; FIELD_COUNT],
+    pub fields: [StructuralFieldId; FIELD_COUNT], // Field IDs in declaration order at consecutive 8-byte offsets.
 }
 
 pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT: usize>(

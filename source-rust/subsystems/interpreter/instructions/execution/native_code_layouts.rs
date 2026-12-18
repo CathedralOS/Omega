@@ -1,3 +1,5 @@
+// Materializes a native code layout record (entry address plus an immutable view of `(base, length)` region records) from `TerminalNativeCodeLayoutEnvironment`.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
@@ -88,6 +90,8 @@ impl TerminalExecution<'_> {
         };
         let base_field = base.id;
         let length_field = length.id;
+        // Stage every scalar field into `ConstructorStorage` before publishing so
+        // an identity or storage-budget failure leaves no partial layout record.
         let value = TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
             result.structural_type,

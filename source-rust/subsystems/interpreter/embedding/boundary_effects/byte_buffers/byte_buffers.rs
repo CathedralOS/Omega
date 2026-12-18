@@ -1,3 +1,25 @@
+// Boundary argument staging and mutable byte-buffer loan management.
+//
+// Before dispatching a boundary call or an internal/component machine call, we
+// resolve every structural argument into `BoundaryArguments`:
+// - Borrowed primitive scalars are captured as scalar loans (or routed into
+//   `BoundaryStorageInputs` for host boundary calls).
+// - Fixed arrays and byte sequences are resolved into `ElementView` or
+//   `ByteSequenceBinding` companions (checking qualifications, capacities, and
+//   active claims).
+// - For host boundary calls (`resolve_boundary_arguments`), mutable byte
+//   sequences are copied into `TerminalBoundaryByteBuffer`s via `writeback`,
+//   and requested storage arguments are captured into `storage_inputs`.
+//
+// On completion, `validate_writeback` verifies every staged byte buffer and
+// storage loan before `commit` and `commit_identity_cursor` publish mutations
+// into execution state. For internal calls, `into_call_arguments` converts the
+// staged companions into `StructuralCallArguments`.
+
+// Scope boundary: this module owns argument-level staging and byte-sequence
+// loan resolution. Per-buffer byte writeback lives in `writeback`, and
+// structural/original-residence loan staging lives in `boundary_storage_inputs`.
+
 pub(crate) mod writeback;
 
 use crate::boundary::effects::storage_inputs::BoundaryStorageInputs;
@@ -28,16 +50,16 @@ pub use writeback::TerminalBoundaryByteBuffer;
 use writeback::{BoundaryByteBufferBinding, BoundaryByteWriteScope};
 
 pub(crate) struct BoundaryArguments {
-    local_identity_cursor: Option<u64>,
-    pub(crate) values: Vec<TerminalStructuralValue>,
-    aggregate_backings: Vec<Option<crate::storage::reference::AggregateBacking>>,
-    pub(crate) bytes: Vec<Option<Vec<u8>>>,
-    pub(crate) buffers: Vec<TerminalBoundaryByteBuffer>,
+    local_identity_cursor: Option<u64>, // Staged local-identity allocator cursor; committed only when the call succeeds.
+    pub(crate) values: Vec<TerminalStructuralValue>, // One entry per structural parameter, in declaration order.
+    aggregate_backings: Vec<Option<crate::storage::reference::AggregateBacking>>, // Parallel to `values`.
+    pub(crate) bytes: Vec<Option<Vec<u8>>>, // Pre-call byte snapshots passed in `TerminalEffect::BoundaryCall`.
+    pub(crate) buffers: Vec<TerminalBoundaryByteBuffer>, // Mutable byte buffers handed to the host; paired 1:1 with `bindings`.
     pub(crate) storage_inputs: BoundaryStorageInputs,
-    bindings: Vec<BoundaryByteBufferBinding>,
-    byte_sequences: Vec<Option<ByteSequenceBinding>>,
-    primitive_loans: Vec<Option<crate::storage::primitive_storage::PrimitiveLoan>>,
-    element_views: Vec<Option<crate::storage::element_views::ElementView>>,
+    bindings: Vec<BoundaryByteBufferBinding>, // Writeback targets parallel to `buffers`.
+    byte_sequences: Vec<Option<ByteSequenceBinding>>, // Parallel to `values`.
+    primitive_loans: Vec<Option<crate::storage::primitive_storage::PrimitiveLoan>>, // Parallel to `values`.
+    element_views: Vec<Option<crate::storage::element_views::ElementView>>, // Parallel to `values`.
 }
 
 impl BoundaryArguments {
@@ -402,6 +424,8 @@ impl TerminalExecution<'_> {
             resolved.primitive_loans.insert(argument_index, None);
             resolved.element_views.insert(argument_index, None);
         }
+        // Deduplicate `storage_arguments` in a stack `u64` bitmask for the
+        // common <= 64-parameter case to avoid allocating a flag vector.
         let mut requested_mask: u64 = 0;
         let mut requested_flags: Vec<bool> = if parameters.len() > 64 {
             vec![false; parameters.len()]

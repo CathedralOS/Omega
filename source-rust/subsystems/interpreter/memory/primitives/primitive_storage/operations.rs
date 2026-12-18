@@ -1,3 +1,5 @@
+// Executes primitive local establishment, scalar reads, restriction- and UTF-8-checked stores, and frame/block local retirement.
+
 use super::*;
 
 impl TerminalExecution<'_> {
@@ -700,6 +702,9 @@ impl TerminalExecution<'_> {
         }
     }
 
+    // On block entry, retire every structural place defined in `target` itself
+    // or in blocks that do not dominate `target`, caching the place list per
+    // `(machine, target)` so loop iterations skip recomputing dominators.
     pub(crate) fn retire_reentered_results(
         &mut self,
         target: semantic_vocabulary::BlockId,

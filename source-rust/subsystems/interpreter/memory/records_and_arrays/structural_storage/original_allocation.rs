@@ -1,3 +1,6 @@
+// Resolves the shallowest live owned allocation across the call stack that
+// supplies a given opaque structural identity and path.
+
 use crate::{
     boundary::errors::{TerminalInterpretError, malformed},
     boundary::values::TerminalStructuralValue,
@@ -7,7 +10,7 @@ use semantic_vocabulary::{MachineId, PlaceId};
 use terminal_psi::StructuralAccess;
 
 pub(crate) struct OriginalAllocation {
-    pub(crate) depth: usize,
+    pub(crate) depth: usize, // Call-stack depth of the frame owning `place`.
     pub(crate) machine: MachineId,
     pub(crate) place: PlaceId,
     pub(crate) value: TerminalStructuralValue,
@@ -81,6 +84,9 @@ impl TerminalExecution<'_> {
                 if !owned {
                     continue;
                 }
+                // Prefer the shallowest path (fewest segments) so we find the
+                // outermost owning root; two distinct owners at the same depth
+                // mean ambiguous provenance and fail closed below.
                 if let Some(previous) = &selected {
                     match allocation.path.len().cmp(&previous.value.path.len()) {
                         std::cmp::Ordering::Greater => continue,

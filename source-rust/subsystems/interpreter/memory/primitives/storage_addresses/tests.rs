@@ -1,3 +1,5 @@
+// Unit tests for storage-address identity stability across views, subslices, component loans, and UTF-8 primitive store planning.
+
 use super::*;
 
 use crate::boundary::structural_inputs::byte_arrays::storage::{

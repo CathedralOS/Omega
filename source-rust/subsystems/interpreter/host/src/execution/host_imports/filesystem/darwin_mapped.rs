@@ -1,12 +1,5 @@
-//! Confined in-host Darwin filesystem adapter (`DarwinFilesystemImport`).
-//!
-//! When a macOS host runs a Darwin-targeted program under
-//! `TerminalFilesystemDelegation::Mapped`, this adapter executes admitted
-//! `/usr/lib/libSystem.B.dylib` filesystem calls and `___error` directly
-//! against the instance's confined `DarwinFilesystem` (`DirectoryMappings`),
-//! enforcing read-only mounts, symlink/escape confinement, and private
-//! descriptor tables without starting a native worker or touching the raw host
-//! namespace.
+// Confined macOS in-host filesystem adapter executing admitted `libSystem`
+// filesystem calls and `___error` directly against `DarwinFilesystem` mappings.
 
 #[cfg(target_os = "macos")]
 use std::{cell::Cell, ffi::CString, rc::Rc};
@@ -101,9 +94,9 @@ pub(in super::super) struct DarwinFilesystemImport {
     signature: TerminalImportSignature,
     boundary: semantic_vocabulary::BoundaryMachineId,
     op: DarwinOp,
-    errno_referent: Option<semantic_vocabulary::StructuralTypeId>,
-    captured: Vec<(usize, Option<NativeBorrowedStorageLayout>)>,
-    captured_arguments: Vec<usize>,
+    errno_referent: Option<semantic_vocabulary::StructuralTypeId>, // Present only for `DarwinOp::Errno` (`___error`).
+    captured: Vec<(usize, Option<NativeBorrowedStorageLayout>)>, // `(structural_index, layout)` for captured arrays/scalars (`None` for scalar refs).
+    captured_arguments: Vec<usize>, // Structural argument indices requested from the interpreter.
     context: FilesystemContext,
     authority: Result<(), &'static str>,
 }

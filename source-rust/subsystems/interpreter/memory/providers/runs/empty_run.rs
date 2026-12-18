@@ -1,3 +1,6 @@
+// Executes run-level provider operations: empty-run release, split/merge
+// partitioning, borrowed run slicing, and zeroed/byte run initialization and retirement.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
@@ -338,6 +341,8 @@ impl TerminalExecution<'_> {
             let right_len = length.1.checked_sub(left_len).ok_or(malformed())?;
             (left_len, right_len)
         };
+        // A zero-length right half keeps `base.1` instead of advancing past the
+        // end so an empty trailing slice stays anchored inside the original extent.
         let left_base = base.1;
         let right_base = if right_len == 0 {
             base.1
@@ -1355,6 +1360,8 @@ impl TerminalExecution<'_> {
             ));
         }
 
+        // Non-u8 zeroed runs materialize a `PlainElements` resident sequence so
+        // subsequent element views can project structured values without re-decoding bytes.
         let mut element_storage = None;
         let mut final_binding = resolved_binding;
         if fits

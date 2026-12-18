@@ -1,11 +1,13 @@
+// Lease-accounted heap backing for byte sequence values, reserving sponsor payload budget before allocation.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 
 #[derive(Debug)]
 pub(crate) struct ByteSequenceStorage {
     bytes: Vec<u8>,
-    lease: Option<EvaluationStorageLease>,
-    account: Option<EvaluationInvocationAccount>,
+    lease: Option<EvaluationStorageLease>, // Tracks `bytes.len()` payload bytes against the sponsor budget; dropping refunds automatically.
+    account: Option<EvaluationInvocationAccount>, // Retained so copy-on-write forks charge the same invocation account.
 }
 
 impl AsRef<[u8]> for ByteSequenceStorage {
@@ -19,6 +21,8 @@ impl ByteSequenceStorage {
         length: usize,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<Self, TerminalInterpretError> {
+        // Reserve the sponsor lease before touching the allocator so over-budget requests fail cleanly;
+        // if `try_reserve_exact` fails, the local `lease` drops and refunds the reservation automatically.
         let payload_bytes = u64::try_from(length).map_err(|_| malformed())?;
         let lease = account
             .map(|account| account.reserve_storage(0, payload_bytes))
@@ -80,6 +84,8 @@ impl ByteSequenceStorage {
 
     pub(crate) fn replace(&mut self, bytes: &[u8]) -> Result<(), TerminalInterpretError> {
         let previous = self.bytes.len();
+        // Grow the lease before reserving memory and roll it back on allocation failure so the
+        // previous buffer contents remain intact and the sponsor byte count stays exact.
         if bytes.len() > previous {
             let added = bytes.len() - previous;
             let added_bytes = u64::try_from(added).map_err(|_| malformed())?;

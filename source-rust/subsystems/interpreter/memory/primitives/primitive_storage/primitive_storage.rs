@@ -1,3 +1,29 @@
+// Mediates every scalar read, write, primitive loan, and bit-sliced aggregate
+// projection in the Terminal Psi interpreter.
+//
+// A caller starts from a frame `PlaceId` and a structural path. We resolve
+// that coordinate (through references, element views, byte sequences, scalar
+// arrays, aggregate re-views, and sum cases) into a `PrimitiveStorage`: a
+// concrete `PrimitiveStorageEndpoint` paired with an optional
+// `PrimitiveStorageEncoding` codec when the observed scalar type differs from
+// the stored carrier. Reads decode through that endpoint; writes stage every
+// affected cell into `PrimitiveStorageWrites` first so carrier checks,
+// residency rules, and guest-mutation guards all pass before `commit` mutates
+// any storage. Static store checks that depend only on program declarations
+// (root type, domain scalar restrictions, UTF-8 byte predicates) are
+// precomputed once per operation into `PrimitiveStorePlan`.
+//
+// Submodules split the work by responsibility: `access` resolves homes and
+// paths to endpoints, `homes` captures loans and validates home contracts,
+// `operations` executes reads/stores and local retirement, `encoding` handles
+// bit/byte codecs and reference positioning, and `aggregate_projection`
+// gathers and scatters bit-sliced multi-fragment scalar windows.
+
+// This module does not own host provider allocations, byte-sequence slice
+// lifetimes, or structural record construction. Provider extents live in
+// `providers` and byte buffers live in `byte_sequences`; we only resolve
+// scalar endpoints into them and enforce scalar carrier invariants on access.
+
 mod access;
 pub(crate) mod aggregate_projection;
 pub(crate) mod encoding;
@@ -136,7 +162,7 @@ enum ScalarStorageObservation {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PrimitiveStorageHome {
-    depth: usize,
+    depth: usize, // Call-stack frame depth; validated against `machine` on every access.
     machine: MachineId,
     place: PlaceId,
     structural_type: StructuralTypeId,
@@ -208,10 +234,10 @@ pub(crate) struct PrimitiveStorageFragment {
     pub(crate) storage: PrimitiveStorage,
     logical: ScalarType,
     stored: ScalarType,
-    pub(crate) source_bit_offset: u8,
-    destination_bit_offset: u8,
-    bit_length: u8,
-    addressable_cell: bool,
+    pub(crate) source_bit_offset: u8, // Bit offset inside this fragment's stored scalar.
+    destination_bit_offset: u8,       // Bit offset inside the reassembled projection value.
+    bit_length: u8,                   // Non-zero width in bits contributed by this fragment.
+    addressable_cell: bool, // True only when this fragment maps to a single addressable storage cell.
 }
 
 impl PrimitiveStorageFragment {
@@ -316,7 +342,7 @@ struct PreparedPrimitiveWrite {
 
 #[derive(Default)]
 pub(crate) struct PrimitiveStorageWrites {
-    first_write: Option<PreparedPrimitiveWrite>,
+    first_write: Option<PreparedPrimitiveWrite>, // Inline slot avoids allocating `remaining_writes` for single-cell stores.
     remaining_writes: Vec<PreparedPrimitiveWrite>,
 }
 

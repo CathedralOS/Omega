@@ -1,3 +1,7 @@
+// Exports original guest storage allocations to a host handler via
+// `prepare_original_storage`, installs validated `TerminalScalarBacking` residents,
+// and switches scalar and structural loans into `direct_original` mode.
+
 use super::{BoundaryStorageInputs, TerminalBoundaryStorageBuffer};
 use crate::boundary::structural_inputs::byte_arrays::byte_array_length;
 use crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte;
@@ -14,9 +18,9 @@ use semantic_vocabulary::{BoundaryMachineId, CanonicalStructuralPathSegment as P
 use terminal_psi::{StructuralAccess, StructuralPathSegment};
 
 struct CapturedOriginal {
-    owner: Option<StructuralRuntimePlace>,
+    owner: Option<StructuralRuntimePlace>, // None for raw immutable byte allocations that have no structural owner place.
     request: TerminalOriginalStorageRequest,
-    endpoints: Vec<PrimitiveStorageEndpoint>,
+    endpoints: Vec<PrimitiveStorageEndpoint>, // Empty for raw byte allocations; otherwise 1:1 with `request.values`.
 }
 
 fn capture_byte_view(
@@ -412,6 +416,8 @@ impl BoundaryStorageInputs {
             }
             original_roots.insert(owner, allocation)?;
         }
+        // Validate all storage-accounting appends before mutating any table so
+        // an out-of-budget failure leaves execution state untouched.
         execution
             .structural_primitive_storage
             .validate_append(&primitive_cells)?;
@@ -931,6 +937,8 @@ fn capture_graph(
 ) -> Result<TerminalOriginalStorageLoan, TerminalInterpretError> {
     use crate::storage::structural_storage::contents::{self, StorageLeafKind};
     use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
+    // Guard against cyclic reference declarations so recursive graph export
+    // always terminates with an explicit error instead of overflowing the stack.
     if active.contains(&referent.structural_type) {
         return Err(TerminalInterpretError::UnsupportedSemanticVariant(
             "native original reference graph must have a finite acyclic declaration",

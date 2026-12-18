@@ -1,3 +1,5 @@
+// Prepares, lends, and binds borrowed scalar leaves across component calls with inline-small lookup tables.
+
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
     StructuralFieldNamespace, StructuralRuntimePlace, TerminalStructuralValue,
@@ -12,6 +14,9 @@ use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarType, Structural
 use std::hash::BuildHasher;
 use terminal_psi::{StructuralAccess, StructuralFieldType};
 
+// :SmallOpenTable Below 16 entries we scan `entries` linearly to skip the heap
+// allocation for `slots`; once we cross `INLINE_LOOKUP_LIMIT` we allocate a
+// power-of-two open-addressed index table at <= 50% load factor.
 const INLINE_LOOKUP_LIMIT: usize = 16;
 const EMPTY_SLOT: u32 = u32::MAX;
 
@@ -43,10 +48,11 @@ fn hash_canonical_segments(segments: &[CanonicalStructuralPathSegment]) -> u64 {
     arena::BuildIndexHasher.hash_one(segments)
 }
 
+// :SmallOpenTable
 #[derive(Default)]
 pub(crate) struct LentScalarViewTable {
-    entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<(u64, ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>, // Cached hash + key + prior loan access + lent cell.
+    slots: Option<Box<[u32]>>, // Allocated once `entries.len() > INLINE_LOOKUP_LIMIT`.
 }
 
 impl LentScalarViewTable {
@@ -126,14 +132,15 @@ impl LentScalarViewTable {
     }
 }
 
+// :SmallOpenTable
 struct DestinationLeafTable {
     entries: Vec<(
         u64,
         Vec<CanonicalStructuralPathSegment>,
-        Option<StorageLeafKind>,
+        Option<StorageLeafKind>, // Taken as each prepared cell matches; `None` catches duplicate claims.
     )>,
     slots: Option<Box<[u32]>>,
-    remaining: usize,
+    remaining: usize, // Must reach zero after matching every prepared cell so no guest leaf is left unbound.
 }
 
 impl DestinationLeafTable {
@@ -195,6 +202,8 @@ impl DestinationLeafTable {
         Ok(())
     }
 
+    // Source and destination descriptions walk the same structural layout in order,
+    // so checking `hint_index` first avoids hashing on the common aligned case.
     fn take_with_hint(
         &mut self,
         hint_index: usize,
@@ -246,6 +255,7 @@ impl DestinationLeafTable {
     }
 }
 
+// :SmallOpenTable
 struct ScalarAddressTable {
     entries: Vec<(u64, ScalarStorageAddressKey, ScalarStorageAddress)>,
     slots: Option<Box<[u32]>>,
@@ -339,20 +349,20 @@ impl ScalarAddressTable {
 }
 
 pub(crate) struct PreparedScalarArgument {
-    index: usize,
-    root: StructuralRuntimePlace,
+    index: usize,                 // Position in the callee's `structural_parameters`.
+    root: StructuralRuntimePlace, // Caller argument root reported if any lent leaf is writable.
     access: StructuralAccess,
     cells: Vec<PreparedScalarCell>,
 }
 
 struct PreparedScalarCell {
     source: ScalarStorageAddressKey,
-    path: Vec<CanonicalStructuralPathSegment>,
+    path: Vec<CanonicalStructuralPathSegment>, // Leaf path already rehomed into the guest's type IDs.
     scalar: ScalarType,
     stored_scalar: ScalarType,
     restriction: Option<StructuralFieldType>,
     address: ScalarStorageAddress,
-    parent_addresses: Vec<ScalarStorageAddress>,
+    parent_addresses: Vec<ScalarStorageAddress>, // One address per prefix from `root` to `parent(&source)` so intermediate `StorageAddress` queries agree with the caller.
 }
 
 impl PreparedScalarCell {
@@ -622,6 +632,8 @@ impl LentScalarArgument {
         if destinations.remaining != 0 {
             return Err(malformed());
         }
+        // Validate every staged address against existing guest borrowings before
+        // inserting any cell or address so a conflict leaves the child untouched.
         for (_, key, address) in &addresses.entries {
             if let Some(existing) = child.component_borrowed_addresses.get(key)
                 && (self.access != StructuralAccess::SharedBorrow || existing != address)

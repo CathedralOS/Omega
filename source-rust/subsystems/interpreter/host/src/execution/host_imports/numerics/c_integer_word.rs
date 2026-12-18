@@ -1,9 +1,6 @@
-// Interpret exact C library bindings of the form `int f(int)` (`CIntegerWordImport`)
-// over their admitted signed 32-bit integer word: `abs` and `toupper` share one
-// ABI and differ only in the value they compute. A public one-scalar record acts
-// as a by-value ABI envelope whose captured payload is read through the normal
-// boundary storage interface, and a `Unit` result explicitly discards the C
-// return register.
+// We interpret exact `int f(int)` C library bindings (`abs`, `toupper`) over a
+// signed 32-bit integer or single-scalar owned record envelope, allowing `Unit`
+// results to discard the C return register.
 
 use calling_conventions::{
     BoundaryCallingApplication, BoundaryValueGraph, CallSignature, ValueShape,
@@ -71,7 +68,7 @@ pub(in crate::execution::host_imports) struct CIntegerWordImport {
     function: CIntegerWordFunction,
     signature: TerminalImportSignature,
     word: IntegerType,
-    payload: Option<Vec<CanonicalStructuralPathSegment>>,
+    payload: Option<Vec<CanonicalStructuralPathSegment>>, // Inner i32 path for single-field record arguments; None for bare scalars.
 }
 
 impl CIntegerWordImport {

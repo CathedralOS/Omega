@@ -1,7 +1,5 @@
-//! Live provider referents are captured by a normal call inside the worker.
-//! The sponsor receives an occurrence handle, never an address it can read.
-//! These physical handles do not establish semantic permission, lifetime or
-//! disjointness; the host joins them to the exact admitted boundary result.
+// Tracks opaque occurrence handles for live provider-owned referents returned
+// by worker calls; semantic permission and disjointness remain with the host.
 
 use crate::{
     NativeAdapterId, NativeArgument, NativeProviderError, NativeProviderProcess,
@@ -18,9 +16,9 @@ pub enum NativeResultStorage {
 /// Distinct occurrences may denote the same external storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeProviderReference {
-    pub(crate) era: u64,
-    pub(crate) adapter: u64,
-    pub(crate) occurrence: u64,
+    pub(crate) era: u64,        // Must match the active worker incarnation.
+    pub(crate) adapter: u64,    // 0-based adapter ordinal that produced this referent.
+    pub(crate) occurrence: u64, // 1-based monotonic slot; tombstoned on release, never reused.
 }
 
 pub(crate) struct ProviderReferenceResult {
@@ -28,6 +26,7 @@ pub(crate) struct ProviderReferenceResult {
     pub(crate) storage: NativeResultStorage,
 }
 
+// Converts a 1-based wire occurrence ordinal into a 0-based table index.
 pub(crate) fn occurrence_index(occurrence: u64) -> std::io::Result<usize> {
     occurrence
         .checked_sub(1)
@@ -116,6 +115,8 @@ impl NativeProviderProcess {
                 invalid("provider reference release returned an unexpected payload").into(),
             );
         }
+        // Tombstone in place so later occurrence ordinals never shift or alias
+        // a previously released handle.
         self.provider_references[occurrence_index(reference.occurrence)?] = None;
         Ok(())
     }

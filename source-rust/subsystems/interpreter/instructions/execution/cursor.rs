@@ -1,3 +1,5 @@
+// Validates the active `(machine, block, next_operation)` cursor against the resolved block's operation count before metering or dispatch.
+
 // The terminator occupies exactly one position after the last operation.
 // A stale position must fail before metering or dispatch.
 pub(super) enum Position {
