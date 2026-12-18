@@ -7,6 +7,51 @@ public machine targets_layout_recipe_integer(
     |bv|::recipe_integer(byte_size)
 }
 
+public machine targets_layout_value_type_slice(
+    header: @mutable |bv|::BoundaryValueLayoutHeader,
+    shapes: @mutable [|bv|::BoundaryValueShape],
+    fields: @mutable [|bv|::BoundaryValueField],
+    opaque_occurrences: @mutable [|bv|::BoundaryOpaqueOccurrence],
+    field_scratch: @mutable [|bv|::BoundaryValueField],
+    recipes: @[|bv|::BoundaryValueRecipe],
+    recipe_fields: @[|bv|::BoundaryFieldRecipe],
+    recipe_index: u16,
+    initial_depth: u8
+) -> |bv|::ValueTypeResult
+    requires initial_depth <= 32u8
+{
+    |bv|::layout_value_type_slice(header, shapes, fields, opaque_occurrences, field_scratch, recipes, recipe_fields, recipe_index, initial_depth)
+}
+
+public machine targets_layout_matches_value_with_opaques_slice(
+    expected_shapes: @[|bv|::BoundaryValueShape],
+    expected_fields: @[|bv|::BoundaryValueField],
+    expected_opaques: @[|bv|::BoundaryOpaqueOccurrence],
+    expected_root: u16,
+    actual_shapes: @[|bv|::BoundaryValueShape],
+    actual_fields: @[|bv|::BoundaryValueField],
+    actual_root: u16,
+    work: @mutable [|bv|::MatchPair],
+    matched_out: @mutable [|bv|::BoundaryOpaqueOccurrence],
+    initial_len: u64
+) -> |bv|::MatchResult
+    requires initial_len <= matched_out.length
+    ensures result.next_opaque_len <= matched_out.length
+{
+    |bv|::matches_value_with_opaque_occurrences_slice(
+        expected_shapes,
+        expected_fields,
+        expected_opaques,
+        expected_root,
+        actual_shapes,
+        actual_fields,
+        actual_root,
+        work,
+        matched_out,
+        initial_len
+    )
+}
+
 public machine targets_layout_type_layout(
     size: u64,
     alignment: u64
