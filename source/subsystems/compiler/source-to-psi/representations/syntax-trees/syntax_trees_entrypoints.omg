@@ -1,10 +1,17 @@
-// Canonical package entrypoints wiring the root modules of
+// Canonical package entrypoints wiring all modules of
 // `source/subsystems/compiler/source-to-psi/representations/syntax-trees`.
 
 use declarations.omg;
+use expressions/values.omg;
+use expressions/values/display.omg;
 use mathematics.omg as math;
-use syntax_trees.omg as trees;
+use names/identifiers.omg as ids;
+use storage/cold_spans.omg as cold;
 use storage/relocation.omg as rel;
+use storage/side_table.omg as side;
+use syntax_trees.omg as trees;
+use types/type_preparation.omg as prep;
+use types/type_preparation_index.omg as prep_idx;
 
 public machine clear_tables(
     tables: @mutable |trees|::SyntaxTreeTables
@@ -51,4 +58,66 @@ public machine math_ordinary_type(
     reference: |rel|::PageHandle
 ) -> |math|::TypeNode {
     |math|::TypeNode::Ordinary { reference: reference }
+}
+
+public machine display_identifier(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    arena: @mutable |ids|::IdentifierTextArena
+) -> |ids|::Identifier {
+    |display|::display_identifier(source, table, handle, arena)
+}
+
+public machine cold_span_from_offsets(
+    start_offset: u64,
+    end_offset: u64
+) -> |cold|::ColdByteSpan {
+    |cold|::cold_span_from_offsets(start_offset, end_offset)
+}
+
+public machine cold_span_end_byte(
+    span: |cold|::ColdByteSpan
+) -> u64 {
+    |cold|::cold_span_end_byte(span)
+}
+
+public machine dense_handle_index_empty(
+) -> |side|::DenseHandleIndexHeader {
+    |side|::dense_handle_index_empty()
+}
+
+public machine dense_handle_index_is_empty(
+    header: |side|::DenseHandleIndexHeader
+) -> bool {
+    |side|::dense_handle_index_is_empty(header)
+}
+
+public machine tp_init(
+    tp: @mutable |prep|::TypePreparation
+) {
+    |prep|::tp_init(tp);
+}
+
+public machine tp_is_alias_header_ref(
+    tp: @|prep|::TypePreparation,
+    reference: u32
+) -> bool {
+    |prep|::tp_is_alias_header_ref(tp, reference)
+}
+
+public machine empty_target_count_entry(
+) -> |prep_idx|::TargetCountEntry {
+    |prep_idx|::empty_target_count_entry()
+}
+
+public machine flat_set_contains(
+    entries: @[u32],
+    buckets: @[u32],
+    entry_count: u64,
+    target_handle: u32
+) -> bool
+    requires entry_count <= entries.length
+{
+    |prep_idx|::flat_set_contains(entries, buckets, entry_count, target_handle)
 }
