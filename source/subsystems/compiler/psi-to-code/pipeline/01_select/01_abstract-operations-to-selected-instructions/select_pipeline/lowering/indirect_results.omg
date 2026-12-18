@@ -2,7 +2,7 @@
 // returning function writes the caller's slot via its retained address.
 // Keep each field as one exact-width transfer through allocation.
 // The target encoder handles packed bytes without accessing padding.
-use record_results.omg as record;
+use lowering/record_results.omg as record;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
