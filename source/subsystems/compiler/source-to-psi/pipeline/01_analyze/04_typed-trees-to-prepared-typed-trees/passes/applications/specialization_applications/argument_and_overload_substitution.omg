@@ -360,17 +360,19 @@ public machine static_arguments_need_replacement(
     static_arguments_need_replacement_loop(arguments, parameters, 0)
 }
 
+public const MAX_PROJECTION_NODES: u64 = 4294967294u64;
+
 machine collect_projection_candidates_loop(
     nodes: @[ProjectionNodeSpec],
     cursor: u64,
     worklist: @mutable [u32],
     count: u64
 ) -> u64
-    requires nodes.length <= 4096u64
-    requires worklist.length <= 1048576u64
+    requires nodes.length <= MAX_PROJECTION_NODES
     requires nodes.length <= worklist.length
     requires cursor <= nodes.length
     requires count <= cursor
+    ensures result <= nodes.length
     terminates by nodes.length - cursor
 {
     transition cursor < nodes.length {
@@ -396,12 +398,10 @@ machine run_projection_round_loop(
     cursor: u64,
     write_cursor: u64
 ) -> u64
-    requires nodes.length <= 4096u64
-    requires worklist.length <= 1048576u64
     requires len <= worklist.length
-    requires len <= 4096u64
     requires cursor <= len
     requires write_cursor <= cursor
+    ensures result <= len
     terminates by len - cursor
 {
     transition cursor < len {
@@ -432,13 +432,12 @@ machine fold_projections_driver(
     initial_count: u64,
     folded_total: u64
 ) -> ProjectionFoldSummary
-    requires nodes.length <= 4096u64
-    requires worklist.length <= 1048576u64
+    requires nodes.length <= MAX_PROJECTION_NODES
+    requires initial_count <= nodes.length
     requires active_len <= worklist.length
-    requires active_len <= 4096u64
-    requires initial_count <= 4096u64
-    requires folded_total <= 4096u64
-    requires max_rounds <= 4096u64
+    requires active_len <= initial_count
+    requires folded_total <= initial_count - active_len
+    requires max_rounds == initial_count
     requires round <= max_rounds
     terminates by max_rounds - round
 {
@@ -451,38 +450,18 @@ machine fold_projections_driver(
             },
         false -> {
             let next_len: u64 = run_projection_round_loop(nodes, (round + 1u64) as u32, worklist, active_len, 0u64, 0u64);
-            transition next_len == active_len {
-                true ->
+            transition next_len < active_len {
+                false ->
                     ProjectionFoldSummary {
                         initial_candidates: initial_count,
                         folded_total: folded_total,
                         rounds_run: round + 1u64,
                         remaining_candidates: active_len
                     },
-                false -> {
-                    transition next_len < active_len {
-                        false ->
-                            ProjectionFoldSummary {
-                                initial_candidates: initial_count,
-                                folded_total: folded_total,
-                                rounds_run: round + 1u64,
-                                remaining_candidates: active_len
-                            },
-                        true -> {
-                            let folded_here: u64 = active_len - next_len;
-                            let next_folded: u64 = folded_total + folded_here;
-                            transition next_folded <= 4096u64 {
-                                false ->
-                                    ProjectionFoldSummary {
-                                        initial_candidates: initial_count,
-                                        folded_total: folded_total,
-                                        rounds_run: round + 1u64,
-                                        remaining_candidates: next_len
-                                    },
-                                true -> fold_projections_driver(nodes, worklist, next_len, round + 1u64, max_rounds, initial_count, next_folded)
-                            }
-                        }
-                    }
+                true -> {
+                    let folded_here: u64 = active_len - next_len;
+                    let next_folded: u64 = folded_total + folded_here;
+                    fold_projections_driver(nodes, worklist, next_len, round + 1u64, max_rounds, initial_count, next_folded)
                 }
             }
         }
@@ -496,8 +475,7 @@ public machine plan_value_projection_fold_rounds(
     nodes: @[ProjectionNodeSpec],
     worklist_scratch: @mutable [u32]
 ) -> ProjectionFoldSummary
-    requires nodes.length <= 4096u64
-    requires worklist_scratch.length <= 1048576u64
+    requires nodes.length <= MAX_PROJECTION_NODES
     requires nodes.length <= worklist_scratch.length
 {
     let initial: u64 = collect_projection_candidates_loop(nodes, 0u64, worklist_scratch, 0u64);
@@ -508,16 +486,6 @@ public machine plan_value_projection_fold_rounds(
                 rounds_run: 0u64,
                 remaining_candidates: 0u64
             },
-        false -> {
-            transition initial <= 4096u64 && initial <= worklist_scratch.length {
-                false -> ProjectionFoldSummary {
-                        initial_candidates: 0u64,
-                        folded_total: 0u64,
-                        rounds_run: 0u64,
-                        remaining_candidates: 0u64
-                    },
-                true -> fold_projections_driver(nodes, worklist_scratch, initial, 0u64, initial, initial, 0u64)
-            }
-        }
+        false -> fold_projections_driver(nodes, worklist_scratch, initial, 0u64, initial, initial, 0u64)
     }
 }
