@@ -442,6 +442,70 @@ machine finish(
     installed
 }
 
+// Stage an executable test image inside the leased target directory for
+// native/Psi comparison. Removes any previous temporary test image first.
+public machine stage_test_executable(
+    row: @Directory,
+    target: u8,
+    image: @[u8],
+    destination: @mutable [u8]
+) -> |names|::WriteNameResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let failed: |names|::WriteNameResult = |names|::WriteNameResult { ok: false, len: 0 };
+    transition row.destination {
+        Destination::Native { file as _, directory_end, marker_end as _ } -> {
+            transition directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
+                false -> failed,
+                true -> {
+                    let host: u8 = |hosted|::HostTarget::profile();
+                    let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+                    let leaf: @[u8] = match target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 {
+                        true -> ".omega-compare-test.exe",
+                        false -> ".omega-compare-test"
+                    };
+                    let written: |names|::WriteNameResult = |output|::build_directory_path("", @row.storage[..directory_end], leaf, windows, destination);
+                    transition written.ok && written.len > 0 && written.len <= destination.length {
+                        false -> failed,
+                        true -> {
+                            let staged_path: @[u8] = @destination[..written.len];
+                            transition |bytes|::no_nul(staged_path) {
+                                false -> failed,
+                                true -> {
+                                    _ = blocks? |fs|::Filesystem::remove(staged_path as + |paths|::Path);
+                                    let ok: bool = blocks? stage(staged_path, !windows, image);
+                                    match ok {
+                                        true -> written,
+                                        false -> failed
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> failed
+    }
+}
+
+public machine remove_test_executable(
+    staged_path: @[u8]
+)
+    reaches |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    match |bytes|::no_nul(staged_path) {
+        true -> {
+            _ = blocks? |fs|::Filesystem::remove(staged_path as + |paths|::Path);
+        },
+        false -> {}
+    };
+}
+
 machine stage(
     pending: @[u8],
     executable: bool,
