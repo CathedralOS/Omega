@@ -133,40 +133,34 @@ machine heapsort_subjects_slice(
     machine sift_down_subject(
         heap_buf: @mutable [PolicySubjectEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_buf.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match subject_less(heap_buf[left_child], heap_buf[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && subject_less(heap_buf[root_index], heap_buf[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match subject_less(heap_buf[left_child], heap_buf[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match subject_less(heap_buf[root_index], heap_buf[largest_child]) {
-                            true -> {
-                                let saved: PolicySubjectEntry = heap_buf[root_index];
-                                heap_buf[root_index] = heap_buf[largest_child];
-                                heap_buf[largest_child] = saved;
-                                sift_down_subject(heap_buf, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: PolicySubjectEntry = heap_buf[root_index];
+                        heap_buf[root_index] = heap_buf[largest_child];
+                        heap_buf[largest_child] = saved;
+                        sift_down_subject(heap_buf, heap_size, largest_child)
                     }
                 }
             }
@@ -185,7 +179,7 @@ machine heapsort_subjects_slice(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_subject(heap_buf, heap_size, start_index, 64u64);
+                sift_down_subject(heap_buf, heap_size, start_index);
                 build_max_heap(heap_buf, heap_size, start_index)
             }
         }
@@ -205,7 +199,7 @@ machine heapsort_subjects_slice(
                 let saved: PolicySubjectEntry = heap_buf[0u64];
                 heap_buf[0u64] = heap_buf[last_index];
                 heap_buf[last_index] = saved;
-                sift_down_subject(heap_buf, last_index, 0u64, 64u64);
+                sift_down_subject(heap_buf, last_index, 0u64);
                 extract_max_heap(heap_buf, last_index)
             }
         }
@@ -335,40 +329,34 @@ machine heapsort_decisions_slice(
     machine sift_down_decision(
         heap_buf: @mutable [PolicyDecisionEntry],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap_buf.length && root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth > 0u64 {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                match root_index < remaining_after_root {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match decision_less(heap_buf[left_child], heap_buf[right_child]) {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition heap_size - largest_child < heap_size - root_index && decision_less(heap_buf[root_index], heap_buf[largest_child]) {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match decision_less(heap_buf[left_child], heap_buf[right_child]) {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        match decision_less(heap_buf[root_index], heap_buf[largest_child]) {
-                            true -> {
-                                let saved: PolicyDecisionEntry = heap_buf[root_index];
-                                heap_buf[root_index] = heap_buf[largest_child];
-                                heap_buf[largest_child] = saved;
-                                sift_down_decision(heap_buf, heap_size, largest_child, remaining_depth - 1u64)
-                            },
-                            false -> {}
-                        }
+                        let saved: PolicyDecisionEntry = heap_buf[root_index];
+                        heap_buf[root_index] = heap_buf[largest_child];
+                        heap_buf[largest_child] = saved;
+                        sift_down_decision(heap_buf, heap_size, largest_child)
                     }
                 }
             }
@@ -387,7 +375,7 @@ machine heapsort_decisions_slice(
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
-                sift_down_decision(heap_buf, heap_size, start_index, 64u64);
+                sift_down_decision(heap_buf, heap_size, start_index);
                 build_max_heap(heap_buf, heap_size, start_index)
             }
         }
@@ -407,7 +395,7 @@ machine heapsort_decisions_slice(
                 let saved: PolicyDecisionEntry = heap_buf[0u64];
                 heap_buf[0u64] = heap_buf[last_index];
                 heap_buf[last_index] = saved;
-                sift_down_decision(heap_buf, last_index, 0u64, 64u64);
+                sift_down_decision(heap_buf, last_index, 0u64);
                 extract_max_heap(heap_buf, last_index)
             }
         }
