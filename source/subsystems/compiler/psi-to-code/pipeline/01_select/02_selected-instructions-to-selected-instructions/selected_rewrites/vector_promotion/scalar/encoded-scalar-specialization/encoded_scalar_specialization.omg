@@ -25,6 +25,7 @@ public const QWORD_SOURCE_LOCAL_SLOT: u8 = 5u8;
 
 public const MAX_INTERPROCEDURAL_ROUNDS: u32 = 8u32;
 public const DEFAULT_RESOLVE_DEPTH: u32 = 4u32;
+public const MAX_SPECIALIZATION_FUNCTIONS: u64 = 1048576u64;
 
 public data ConstLattice [copy] {
     state: u8;
@@ -2104,7 +2105,7 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
     mutated_view_masks: @mutable [u64],
     worklist: @mutable [ViewWorkItem]
 )
-    requires mutated_view_masks.length <= 256u64
+    requires mutated_view_masks.length <= MAX_SPECIALIZATION_FUNCTIONS
     requires worklist.length >= mutated_view_masks.length
 {
     let is_sorted: bool = match sorted_forward_edges.length > 1u64 {
@@ -2198,7 +2199,7 @@ public machine propagate_view_mutated_at_8_sorted_worklist(
         fn_index: u64,
         len: u64
     ) -> ViewWorkStep
-        requires fn_index <= masks.length && masks.length <= 256u64 && len <= wl.length
+        requires fn_index <= masks.length && masks.length <= MAX_SPECIALIZATION_FUNCTIONS && len <= wl.length
         ensures result.len <= wl.length
         terminates by masks.length - fn_index
     {
@@ -2366,7 +2367,7 @@ public machine propagate_direct_call_const_worklist(
     pop_counts: @mutable [u32],
     has_internal_call: @mutable [bool]
 ) -> u32
-    requires function_count <= 256u64
+    requires function_count <= MAX_SPECIALIZATION_FUNCTIONS
     requires externally_callable.length >= function_count
     requires callee_lattices.length >= function_count
     requires caller_offsets.length >= function_count + 1u64
@@ -2463,7 +2464,7 @@ public machine propagate_direct_call_const_worklist(
         internal_flags: @mutable [bool],
         edge_index: u64
     )
-        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && ext_flags.length >= fn_count && lattices.length >= fn_count
         requires offsets.length >= fn_count + 1u64 && internal_flags.length >= fn_count
         requires edge_index <= call_edges.length
         terminates by call_edges.length - edge_index
@@ -2510,7 +2511,7 @@ public machine propagate_direct_call_const_worklist(
         fn_index: u64,
         running_sum: u64
     )
-        requires fn_count <= 256u64 && offsets.length >= fn_count + 1u64 && fn_index <= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && offsets.length >= fn_count + 1u64 && fn_index <= fn_count
         terminates by fn_count - fn_index
     {
         transition fn_index < fn_count {
@@ -2537,7 +2538,7 @@ public machine propagate_direct_call_const_worklist(
         csr_indices: @mutable [u64],
         edge_index: u64
     )
-        requires fn_count <= 256u64 && ext_flags.length >= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && ext_flags.length >= fn_count
         requires write_cursors.length >= fn_count + 1u64 && csr_indices.length >= call_edges.length
         requires edge_index <= call_edges.length
         terminates by call_edges.length - edge_index
@@ -2575,7 +2576,7 @@ public machine propagate_direct_call_const_worklist(
         offsets: @mutable [u64],
         fn_count: u64
     )
-        requires fn_count <= 256u64 && offsets.length >= fn_count + 1u64
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && offsets.length >= fn_count + 1u64
     {
         shift_back(offsets, fn_count)
 
@@ -2606,7 +2607,7 @@ public machine propagate_direct_call_const_worklist(
         fn_index: u64,
         tail_index: u64
     ) -> u64
-        requires fn_count <= 256u64 && internal_flags.length >= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && internal_flags.length >= fn_count
         requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
         requires fn_index <= fn_count && tail_index <= fn_index
         ensures result <= fn_count
@@ -2647,7 +2648,7 @@ public machine propagate_direct_call_const_worklist(
         lattices: @mutable [ConstLattice],
         fn_index: u64
     )
-        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && ext_flags.length >= fn_count && lattices.length >= fn_count
         requires fn_index <= fn_count
         terminates by fn_count - fn_index
     {
@@ -2681,7 +2682,7 @@ public machine propagate_direct_call_const_worklist(
         ring_head: u64,
         ring_tail: u64
     ) -> RelaxWorklistStep
-        requires fn_count <= 256u64 && caller_idx < fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && caller_idx < fn_count
         requires ext_flags.length >= fn_count && lattices.length >= fn_count
         requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
         requires pops.length >= fn_count && internal_flags.length >= fn_count
@@ -2785,7 +2786,7 @@ public machine propagate_direct_call_const_worklist(
         total_pops: u32,
         budget: u64
     ) -> u32
-        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires fn_count <= MAX_SPECIALIZATION_FUNCTIONS && ext_flags.length >= fn_count && lattices.length >= fn_count
         requires offsets.length >= fn_count + 1u64 && wl.length >= fn_count + 1u64
         requires in_wl.length >= fn_count && pops.length >= fn_count && internal_flags.length >= fn_count
         requires ring_head < wl.length && ring_tail < wl.length
