@@ -315,7 +315,7 @@ impl Window<'_> {
                 {
                     return None;
                 }
-            } else if !super::auto_vectorize::proves_stage03_disjointness(
+            } else if !selected_instruction_analyses::auto_vectorize::proves_stage03_disjointness(
                 self.function.structural.as_ref(),
                 self.store.place,
                 &[a.place],

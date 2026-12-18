@@ -31,7 +31,7 @@ the ordinary result when a better legal plan cannot be established.
 | `RematerializationAlternatives` | Research frontier | Prioritize cheap frame addresses in an alternative recovery. |
 | `SimultaneousObstructionCoverage` | Proposed extension of the single-shortage search | Try one victim list covering multiple distinct shortages over the same candidate views. |
 | `LoopFusion` | Always-on in abstract lowering (Stage 00) | Fuse adjacent counted loops and tail-chained loop machines during abstract lowering. |
-| `AutoVectorize` | Always-on in instruction selection (Stage 05) | Vectorize eligible scalar loops during instruction selection. |
+| `AutoVectorize` | Opt-in during instruction selection (Stage 05) | Vectorize eligible scalar loops. `SelectedPackedVectorPromotion` also checks newly exposed signed conversions when selection permits vectorization. |
 | `PgoBlockLayout` | Always-on in framed fragment emission (Stage 09) | Reorder function basic blocks using profile or static loop/cold branch weights. |
 | `PostAllocPeephole` | Always-on in framed fragment emission (Stage 09) | Run post-allocation fragment peepholes (redundant move/store/copy cleanup and x86-64 carry/borrow folding). |
 | `SelectedScalarCleanup` | Always-on in Stage 06 (`normalize_baseline_addressing`) | Fold frame/indexed addressing modes, x86 scalar memory ALU operands, if-conversion diamonds, and scalar strength reductions before allocation. |

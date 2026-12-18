@@ -1347,15 +1347,26 @@ pub(crate) fn select_function(
             catalog,
         )?;
     }
-    if input.allow_auto_vectorize {
-        crate::instruction_selection::selection::auto_vectorize::vectorize_scalar_loops(
+    if input.allow_auto_vectorize && input.allow_opportunistic_vector_registers {
+        use selected_instruction_analyses::auto_vectorize::{
+            LoopPass, VectorizationError, vectorize_scalar_loops,
+        };
+        vectorize_scalar_loops(
             &mut selected,
-            source,
-            input,
-            has_neon,
+            source.structural.as_ref(),
+            LoopPass::Selection {
+                allow_vector128_copy: input.allow_vector128_copy,
+                has_neon,
+            },
             constraints,
             catalog,
-        )?;
+        )
+        .map_err(|error| match error {
+            VectorizationError::MissingConstraint(key) => {
+                SelectedInstructionError::MissingConstraint(key)
+            }
+            VectorizationError::MalformedLoop => SelectedInstructionError::custody(),
+        })?;
     }
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(

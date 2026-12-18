@@ -225,6 +225,15 @@ fn default_contracts_share_empty_roster_and_match_new_identity() {
     let without_vectors = first.clone().with_opportunistic_vector_registers(false);
     assert!(!without_vectors.allows_opportunistic_vector_registers());
     assert_ne!(first.identity_bytes(), without_vectors.identity_bytes());
+    assert!(!first.allows_auto_vectorization());
+    let enabled = first.clone().with_auto_vectorization(true);
+    assert!(enabled.allows_auto_vectorization());
+    assert_ne!(first.identity_bytes(), enabled.identity_bytes());
+    assert!(
+        !without_vectors
+            .with_auto_vectorization(true)
+            .allows_auto_vectorization()
+    );
 }
 
 #[test]

@@ -9,8 +9,8 @@
 //! Every transformation is strictly fail-closed on four Stage-03 proof
 //! guarantees:
 //! 1. **Disjointness / non-aliasing:** The single written slice (`dst`) is a
-//!    distinct, Stage-03 exclusively borrowed or owned `PlaceId` from every read
-//!    slice, with a distinct loop-invariant base pointer.
+//!    Stage-03 exclusive parameter. Loads use distinct places, or indexed
+//!    array fields proved disjoint over the full fixed trip range.
 //! 2. **Proved bounds:** Every load and store in the loop body is a unit-stride
 //!    `slice[i]` access with zero inner-loop bounds traps, guarded by the
 //!    overflow-free vector condition `i < n && (n - i) >= VL`.
@@ -19,14 +19,11 @@
 //!    `i16`/`u16` add/sub/mul/and/or/xor, `i32`/`u32` add/sub/mul/and/or/xor,
 //!    `f32` nearest-even add/sub/mul). On NEON, wrapping and bitwise operations
 //!    may also consume an integer broadcast once before the vector body.
+//!    Simplified signed subword conversions use two shifts per i32 vector.
 //! 4. **No side effects / calls / traps:** The loop body contains zero calls,
 //!    traps, atomics, barriers, work settlements, or loop-carried values other
 //!    than the unit-stride induction variable.
 
-use crate::input::BoundExecutionPlan;
-use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::constraints::row;
-use legalized_operations::LegalizedScalarFunction;
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
     FrameStorageSlotId, IeeeFloatArithmeticOperation, LocalStorageSlotId, SelectedBlock,
@@ -372,6 +369,11 @@ enum BasePointerSource {
     Descriptor { desc_vreg: VirtualRegisterId },
     /// Base pointer is already in a loop-invariant GPR.
     Direct { ptr_vreg: VirtualRegisterId },
+    /// Fold the scalar store displacement into its invariant base once.
+    Field {
+        root: VirtualRegisterId,
+        byte_offset: u32,
+    },
 }
 
 impl BasePointerSource {
@@ -379,6 +381,7 @@ impl BasePointerSource {
         match self {
             Self::Descriptor { desc_vreg } => desc_vreg,
             Self::Direct { ptr_vreg } => ptr_vreg,
+            Self::Field { root, .. } => root,
         }
     }
 }
@@ -395,6 +398,11 @@ enum VecDagNode {
     Load {
         base: BasePointerSource,
         place: PlaceId,
+        instruction: SelectedInstructionId,
+    },
+    SignExtend {
+        input: usize,
+        shift: u8,
     },
     Binary {
         op: VectorBinaryOp,
@@ -429,28 +437,35 @@ struct VectorizableLoop {
     domain: ElementDomain,
     dst_base: BasePointerSource,
     dst_place: PlaceId,
+    store_instruction: SelectedInstructionId,
     dag: Vec<VecDagNode>,
     store_root: usize,
 }
 
-/// Analyze and auto-vectorize canonical counted scalar loops in `function`.
-pub(crate) fn vectorize_scalar_loops(
-    function: &mut SelectedFunction,
-    source: &LegalizedScalarFunction,
-    legalized: &BoundExecutionPlan<'_>,
-    has_neon: bool,
-    constraints: &SelectedSelectionConstraints,
+/// Selection handles ordinary maps. Inlining and packed promotion can expose
+/// signed conversions that were still calls at selection time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LoopPass {
+    Selection {
+        allow_vector128_copy: bool,
+        has_neon: bool,
+    },
+    PromotedConversions,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum VectorizationError {
+    MissingConstraint(RegisterConstraintKey),
+    MalformedLoop,
+}
+
+fn row(
     catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    vectorize_scalar_loops_with_policy(
-        function,
-        source.structural.as_ref(),
-        legalized.allow_opportunistic_vector_registers,
-        legalized.allow_vector128_copy,
-        has_neon,
-        constraints,
-        catalog,
-    )
+    key: RegisterConstraintKey,
+) -> Result<&register_model::RegisterInstructionConstraint, VectorizationError> {
+    catalog
+        .constraint(key)
+        .ok_or(VectorizationError::MissingConstraint(key))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,7 +527,9 @@ impl LoopCfgIndex {
 }
 
 struct MemoryPlaceIndex {
-    place_by_inst: Vec<Option<PlaceId>>,
+    // Memory rows are appended during emission, so their dense indices
+    // remain stable while the function's access table grows.
+    access_by_inst: Vec<u32>,
     copy_or_load0_def_by_vreg: Vec<Option<(SelectedInstructionId, VirtualRegisterId)>>,
 }
 
@@ -524,11 +541,11 @@ impl MemoryPlaceIndex {
             .map(|a| a.instruction.0 as usize + 1)
             .max()
             .unwrap_or(0);
-        let mut place_by_inst = vec![None; max_inst_id];
-        for access in &function.memory_accesses {
-            let slot = &mut place_by_inst[access.instruction.0 as usize];
-            if slot.is_none() {
-                *slot = Some(access.place);
+        let mut access_by_inst = vec![u32::MAX; max_inst_id];
+        for (index, access) in function.memory_accesses.iter().enumerate() {
+            let slot = &mut access_by_inst[access.instruction.0 as usize];
+            if *slot == u32::MAX {
+                *slot = u32::try_from(index).unwrap_or(u32::MAX);
             }
         }
         let vreg_len = function.virtual_registers.len();
@@ -551,16 +568,21 @@ impl MemoryPlaceIndex {
             }
         }
         Self {
-            place_by_inst,
+            access_by_inst,
             copy_or_load0_def_by_vreg,
         }
     }
 
-    fn place_of_inst(&self, inst_id: SelectedInstructionId) -> Option<PlaceId> {
-        self.place_by_inst
-            .get(inst_id.0 as usize)
-            .copied()
-            .flatten()
+    fn access<'a>(
+        &self,
+        function: &'a SelectedFunction,
+        instruction: SelectedInstructionId,
+    ) -> Option<&'a SelectedMemoryAccess> {
+        let index = *self.access_by_inst.get(instruction.0 as usize)?;
+        if index == u32::MAX {
+            return None;
+        }
+        function.memory_accesses.get(index as usize)
     }
 }
 
@@ -571,19 +593,46 @@ struct VectorMemory {
     indexed: bool,
 }
 
+#[cfg(test)]
 fn vectorize_scalar_loops_with_policy(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
-    allow_opportunistic_vector_registers: bool,
-    allow_vector128_copy: bool,
+    allowed: bool,
+    allow_copies: bool,
     has_neon: bool,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
-) -> Result<(), SelectedInstructionError> {
-    if !allow_opportunistic_vector_registers
-        || !has_exclusive_structural_parameter(structural)
-        || function.blocks.len() < 2
-    {
+) -> Result<(), VectorizationError> {
+    if !allowed {
+        return Ok(());
+    }
+    vectorize_scalar_loops(
+        function,
+        structural,
+        LoopPass::Selection {
+            allow_vector128_copy: allow_copies,
+            has_neon,
+        },
+        constraints,
+        catalog,
+    )
+}
+
+pub fn vectorize_scalar_loops(
+    function: &mut SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    pass: LoopPass,
+    constraints: &SelectedSelectionConstraints,
+    catalog: &PreparedRegisterConstraintCatalog,
+) -> Result<(), VectorizationError> {
+    let (allow_vector128_copy, has_neon) = match pass {
+        LoopPass::Selection {
+            allow_vector128_copy,
+            has_neon,
+        } => (allow_vector128_copy, has_neon),
+        LoopPass::PromotedConversions => (true, true),
+    };
+    if !has_exclusive_structural_parameter(structural) || function.blocks.len() < 2 {
         return Ok(());
     }
     let Some(load128_key) = constraints.keys.packed_load_128 else {
@@ -619,6 +668,14 @@ fn vectorize_scalar_loops_with_policy(
             indexed: false,
         },
     };
+    if pass == LoopPass::PromotedConversions
+        && (!memory.indexed
+            || !function
+                .instructions()
+                .any(|instruction| signed_lane_width(instruction.kind).is_some()))
+    {
+        return Ok(());
+    }
     let initial_block_count = function.blocks.len();
     let mut cfg_index: Option<LoopCfgIndex> = None;
     let mut place_index: Option<MemoryPlaceIndex> = None;
@@ -632,6 +689,7 @@ fn vectorize_scalar_loops_with_policy(
             &mut cfg_index,
             &mut place_index,
             broadcast_class,
+            pass,
         ) && (allow_vector128_copy
             || !matches!(candidate.dag.as_slice(), [VecDagNode::Load { .. }]))
         {
@@ -649,10 +707,14 @@ fn vectorize_scalar_loops_with_policy(
         .unwrap_or(0)
         .saturating_add(1);
 
+    let place_index = place_index
+        .as_ref()
+        .ok_or(VectorizationError::MalformedLoop)?;
     for candidate in candidates {
         transform_loop(
             function,
             &candidate,
+            place_index,
             constraints,
             catalog,
             memory,
@@ -761,7 +823,7 @@ fn has_exclusive_structural_parameter(
 }
 
 /// Verify Stage-03 non-aliasing / disjointness between `dst_place` and all `src_places`.
-pub(super) fn proves_stage03_disjointness(
+pub fn proves_stage03_disjointness(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     dst_place: PlaceId,
     src_places: &[PlaceId],
@@ -816,8 +878,8 @@ fn resolve_memory_place(
     inst_id: SelectedInstructionId,
     base: BasePointerSource,
 ) -> Option<PlaceId> {
-    if let Some(place) = place_index.place_of_inst(inst_id) {
-        return Some(place);
+    if let Some(access) = place_index.access(function, inst_id) {
+        return Some(access.place);
     }
     let mut cur = base.root_vreg();
     for _ in 0..8 {
@@ -837,8 +899,8 @@ fn resolve_memory_place(
         else {
             break;
         };
-        if let Some(place) = place_index.place_of_inst(def_inst_id) {
-            return Some(place);
+        if let Some(access) = place_index.access(function, def_inst_id) {
+            return Some(access.place);
         }
         if next != cur {
             cur = next;
@@ -849,6 +911,117 @@ fn resolve_memory_place(
     None
 }
 
+fn signed_lane_width(kind: SelectedInstructionKind) -> Option<u8> {
+    match kind {
+        SelectedInstructionKind::SignExtendI8 => Some(8),
+        SelectedInstructionKind::SignExtendI16 => Some(16),
+        SelectedInstructionKind::ExtendIntegerWord(extension)
+            if extension.is_signed() && (1..32).contains(&extension.bits()) =>
+        {
+            Some(extension.bits())
+        }
+        _ => None,
+    }
+}
+
+/// For an indexed array field the scalar instruction can already use a
+/// projected pointer, or carry the displacement on the final store. Only
+/// accept a projection defined on the sole incoming path, with the root
+/// unchanged between that definition and the loop.
+fn field_root(
+    base: BasePointerSource,
+    byte_offset: u32,
+    entry: &SelectedBlock,
+) -> Option<VirtualRegisterId> {
+    match base {
+        BasePointerSource::Direct { ptr_vreg } if byte_offset == 0 => Some(ptr_vreg),
+        BasePointerSource::Field {
+            root,
+            byte_offset: displacement,
+        } if displacement == byte_offset => Some(root),
+        BasePointerSource::Direct { ptr_vreg } => {
+            let definition = entry
+                .instructions
+                .iter()
+                .rposition(|inst| inst.vreg_defs().any(|id| id == ptr_vreg))?;
+            let address = &entry.instructions[definition];
+            if address.kind != (SelectedInstructionKind::AddressOffset { byte_offset }) {
+                return None;
+            }
+            let [source, result] = address.operands.as_slice() else {
+                return None;
+            };
+            let root = source.virtual_register;
+            if result.virtual_register != ptr_vreg
+                || root == ptr_vreg
+                || entry.instructions[definition + 1..]
+                    .iter()
+                    .chain(std::iter::once(terminator_instruction(&entry.terminator)))
+                    .any(|inst| inst.vreg_defs().any(|id| id == root || id == ptr_vreg))
+            {
+                return None;
+            }
+            Some(root)
+        }
+        _ => None,
+    }
+}
+
+/// Distinct fields can share the same exclusive parameter. Require both
+/// indexed access contracts to cover the entire fixed trip range, even
+/// when the incoming index happens to skip a prefix.
+fn disjoint_array_fields(
+    entry: &SelectedBlock,
+    limit: LoopLimit,
+    width: u8,
+    read: (&SelectedMemoryAccess, BasePointerSource),
+    write: (&SelectedMemoryAccess, BasePointerSource),
+) -> bool {
+    let LoopLimit::Constant(end) = limit else {
+        return false;
+    };
+    let (load, source) = read;
+    let (store, destination) = write;
+    let SelectedMemoryAccessRole::ReadIndexedPrimitive {
+        index,
+        stride,
+        extent: Some(source_len),
+        ..
+    } = load.role
+    else {
+        return false;
+    };
+    let SelectedMemoryAccessRole::WriteIndexedPrimitive {
+        index: target_index,
+        stride: target_stride,
+        extent: Some(destination_len),
+        ..
+    } = store.role
+    else {
+        return false;
+    };
+    let Some(root) = field_root(source, load.byte_offset, entry) else {
+        return false;
+    };
+    if load.place != store.place
+        || field_root(destination, store.byte_offset, entry) != Some(root)
+        || index != target_index
+        || stride != u32::from(width)
+        || target_stride != stride
+        || load.byte_count != stride
+        || store.byte_count != stride
+        || end > source_len.min(destination_len)
+    {
+        return false;
+    }
+    let Some(bytes) = end.checked_mul(u64::from(width)) else {
+        return false;
+    };
+    let low = u64::from(load.byte_offset.min(store.byte_offset));
+    let high = u64::from(load.byte_offset.max(store.byte_offset));
+    high.checked_add(bytes).is_some() && high - low >= bytes
+}
+
 fn analyze_loop_at_header(
     function: &SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
@@ -857,10 +1030,15 @@ fn analyze_loop_at_header(
     cfg_index_opt: &mut Option<LoopCfgIndex>,
     place_index_opt: &mut Option<MemoryPlaceIndex>,
     broadcast_class: Option<RegisterClassId>,
+    pass: LoopPass,
 ) -> Result<VectorizableLoop, &'static str> {
     let header = &function.blocks[header_idx];
-    let SelectedBlockOrigin::Source(header_src_block) = header.origin else {
-        return Err("header_not_source");
+    let header_src_block = match header.origin {
+        SelectedBlockOrigin::Source(source) => source,
+        SelectedBlockOrigin::Operation { source, .. } if pass == LoopPass::PromotedConversions => {
+            source
+        }
+        _ => return Err("header_not_source"),
     };
     let (iv, limit, body_edge) = match_header_branch(header).ok_or("no_header_branch")?;
     if limit == LoopLimit::Register(iv) {
@@ -919,6 +1097,8 @@ fn analyze_loop_at_header(
     // Zero-allocation pre-scan across the linear loop body chain: require at
     // least one unit-stride 1/2/4-byte store and load before allocating vreg
     // tables, and detect which optional auxiliary tracking tables are needed.
+    let promoted = pass == LoopPass::PromotedConversions;
+    let mut has_conversion = false;
     let mut has_unit_stride_store = false;
     let mut has_unit_stride_load = false;
     let mut has_local_slot_op = false;
@@ -928,11 +1108,12 @@ fn analyze_loop_at_header(
     for &bid in loop_blocks {
         let block = cfg_index.block(function, bid).ok_or("missing_body_blk")?;
         for inst in &block.instructions {
+            has_conversion |= promoted && signed_lane_width(inst.kind).is_some();
             match inst.kind {
                 SelectedInstructionKind::Store {
-                    byte_offset: 0,
+                    byte_offset,
                     byte_size: 1 | 2 | 4,
-                } => has_unit_stride_store = true,
+                } if byte_offset == 0 || promoted => has_unit_stride_store = true,
                 SelectedInstructionKind::StoreIndexed {
                     byte_offset: 0,
                     byte_size,
@@ -980,6 +1161,9 @@ fn analyze_loop_at_header(
             }
         }
     }
+    if promoted && !has_conversion {
+        return Err("no_new_conversion");
+    }
     if !has_unit_stride_store {
         return Err("no_store");
     }
@@ -998,6 +1182,7 @@ fn analyze_loop_at_header(
     // those facts stale. The induction backedge is checked separately below.
     let rebinds = |edge: &SelectedSuccessor| {
         edge.structural_case.is_some()
+            || (promoted && !edge.structural_bindings.is_empty())
             || (edge.block != header.id && edge.bindings.iter().any(|binding| {
                 matches!(
                     binding.transport,
@@ -1006,7 +1191,7 @@ fn analyze_loop_at_header(
                 )
             }))
     };
-    let mut broadcast_class = broadcast_class.filter(|_| !rebinds(body_edge));
+    let mut stable_inputs = !rebinds(body_edge);
     for &bid in loop_blocks {
         let blk = cfg_index.block(function, bid).ok_or("missing_loop_block")?;
         for inst in &blk.instructions {
@@ -1014,17 +1199,17 @@ fn analyze_loop_at_header(
                 if limit == LoopLimit::Register(def) {
                     return Err("limit_modified");
                 }
-                if broadcast_class.is_some() && loop_defs.contains(&def) {
-                    broadcast_class = None;
+                if loop_defs.contains(&def) {
+                    stable_inputs = false;
                 }
                 loop_defs.insert(def);
             }
         }
-        if broadcast_class.is_some()
+        if stable_inputs
             && let SelectedTerminator::Jump { successor, .. } = &blk.terminator
             && rebinds(successor)
         {
-            broadcast_class = None;
+            stable_inputs = false;
         }
         let term = terminator_instruction(&blk.terminator);
         if term.vreg_defs().next().is_some() {
@@ -1032,12 +1217,27 @@ fn analyze_loop_at_header(
         }
     }
 
+    let broadcast_class = broadcast_class.filter(|_| stable_inputs);
+
     // Single pass over non-loop blocks: verify no loop-defined register escapes
     // and record local stack slots referenced outside the loop (when needed).
+    let mut entry = None;
     let mut slots_used_outside_loop: Vec<LocalStorageSlotId> = Vec::new();
     for block in function.blocks.iter() {
         if loop_blocks.contains(&block.id) {
             continue;
+        }
+        if promoted {
+            for edge in terminator_successors(&block.terminator) {
+                if edge.block == header.id
+                    && (entry.replace(block).is_some()
+                        || !edge.bindings.is_empty()
+                        || !edge.structural_bindings.is_empty()
+                        || edge.structural_case.is_some())
+                {
+                    return Err("ambiguous_conversion_entry");
+                }
+            }
         }
         for inst in &block.instructions {
             for used in inst.vreg_uses() {
@@ -1072,6 +1272,9 @@ fn analyze_loop_at_header(
         slots_used_outside_loop.dedup();
     }
 
+    if promoted && (entry.is_none() || !stable_inputs || function.entry_block == header.id) {
+        return Err("unstable_conversion_input");
+    }
     let backedge_bindings = match &cfg_index
         .block(function, *loop_blocks.last().ok_or("empty_chain")?)
         .ok_or("missing_backedge_blk")?
@@ -1437,7 +1640,11 @@ fn analyze_loop_at_header(
                             resolve_memory_place(function, place_index, inst.id, base)
                         })?;
                         let node_idx = dag.len();
-                        dag.push(VecDagNode::Load { base, place });
+                        dag.push(VecDagNode::Load {
+                            base,
+                            place,
+                            instruction: inst.id,
+                        });
                         dag_of.insert(dst, node_idx);
                     }
                     SelectedInstructionKind::LoadIndexed {
@@ -1463,7 +1670,11 @@ fn analyze_loop_at_header(
                             resolve_memory_place(function, place_index, inst.id, base)
                         })?;
                         let node_idx = dag.len();
-                        dag.push(VecDagNode::Load { base, place });
+                        dag.push(VecDagNode::Load {
+                            base,
+                            place,
+                            instruction: inst.id,
+                        });
                         dag_of.insert(dst, node_idx);
                     }
                     SelectedInstructionKind::Load8 { byte_offset: 0 }
@@ -1491,7 +1702,11 @@ fn analyze_loop_at_header(
                             resolve_memory_place(function, place_index, inst.id, base)
                         })?;
                         let node_idx = dag.len();
-                        dag.push(VecDagNode::Load { base, place });
+                        dag.push(VecDagNode::Load {
+                            base,
+                            place,
+                            instruction: inst.id,
+                        });
                         dag_of.insert(dst, node_idx);
                     }
 
@@ -1522,13 +1737,22 @@ fn analyze_loop_at_header(
                             }
                             _ => 32,
                         };
-                        if inst.operands.len() != 2 || preserved < inferred_elem_size? * 8 {
+                        let [input, output] = inst.operands.as_slice() else {
                             return None;
+                        };
+                        let mut node = *dag_of.get(&input.virtual_register)?;
+                        if preserved < inferred_elem_size? * 8 {
+                            if !promoted || inferred_elem_size != Some(4) {
+                                return None;
+                            }
+                            let shift = 32 - signed_lane_width(inst.kind)?;
+                            constraints.keys.packed_shift_left_u32x4_reg?;
+                            constraints.keys.packed_shift_right_i32x4_reg?;
+                            dag.push(VecDagNode::SignExtend { input: node, shift });
+                            node = dag.len() - 1;
+                            saw_int_op = true;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let node = *dag_of.get(&src)?;
-                        dag_of.insert(dst, node);
+                        dag_of.insert(output.virtual_register, node);
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2
@@ -1705,9 +1929,9 @@ fn analyze_loop_at_header(
                         store_info = Some((base, place, val_node, byte_size, inst.id));
                     }
                     SelectedInstructionKind::Store {
-                        byte_offset: 0,
+                        byte_offset,
                         byte_size,
-                    } if matches!(byte_size, 1 | 2 | 4) => {
+                    } if matches!(byte_size, 1 | 2 | 4) && (byte_offset == 0 || promoted) => {
                         if store_info.is_some() || inst.operands.len() != 2 {
                             return None;
                         }
@@ -1717,6 +1941,18 @@ fn analyze_loop_at_header(
                         let addr = inst.operands[0].virtual_register;
                         let val_reg = inst.operands[1].virtual_register;
                         let (base, addr_place, shift) = *indexed_addr.get(&addr)?;
+                        let base = if byte_offset != 0 {
+                            constraints.keys.address_offset?;
+                            let BasePointerSource::Direct { ptr_vreg } = base else {
+                                return None;
+                            };
+                            BasePointerSource::Field {
+                                root: ptr_vreg,
+                                byte_offset,
+                            }
+                        } else {
+                            base
+                        };
                         if Some(shift) != shift_for_size(byte_size) {
                             return None;
                         }
@@ -1762,7 +1998,7 @@ fn analyze_loop_at_header(
     if !iv_updated_in_place {
         return Err("iv_not_updated_in_place");
     }
-    let (dst_base, dst_place, store_root, elem_size, _store_inst_id) =
+    let (dst_base, dst_place, store_root, elem_size, store_instruction) =
         store_info.ok_or("no_store")?;
     if saw_float_op && saw_int_op {
         return Err("mixed_float_int");
@@ -1784,14 +2020,38 @@ fn analyze_loop_at_header(
     // requires the separate vector-copy policy at candidate selection.
     let mut src_places = Vec::new();
     let mut has_binary_op = false;
+    let mut has_signed_map = false;
     for node in &dag {
         match node {
-            VecDagNode::Load { base, place } => {
-                if base.root_vreg() == dst_base.root_vreg() {
-                    return Err("same_base_vreg");
+            VecDagNode::Load {
+                base,
+                place,
+                instruction,
+            } => {
+                if promoted && *place == dst_place {
+                    let load = place_index
+                        .access(function, *instruction)
+                        .ok_or("missing_read")?;
+                    let store = place_index
+                        .access(function, store_instruction)
+                        .ok_or("missing_write")?;
+                    if !disjoint_array_fields(
+                        entry.ok_or("missing_entry")?,
+                        limit,
+                        elem_size,
+                        (load, *base),
+                        (store, dst_base),
+                    ) {
+                        return Err("overlapping_or_unknown_fields");
+                    }
+                } else {
+                    if base.root_vreg() == dst_base.root_vreg() {
+                        return Err("same_base_vreg");
+                    }
+                    src_places.push(*place);
                 }
-                src_places.push(*place);
             }
+            VecDagNode::SignExtend { .. } => has_signed_map = true,
             VecDagNode::Broadcast(_) => {}
             VecDagNode::Binary { op, .. } => {
                 op.kind_and_key(constraints).ok_or("missing_simd_key")?;
@@ -1799,12 +2059,29 @@ fn analyze_loop_at_header(
             }
         }
     }
-    if !has_binary_op && !matches!(dag.as_slice(), [VecDagNode::Load { .. }]) {
+    if promoted && !has_signed_map {
+        return Err("no_signed_map");
+    }
+    if !has_binary_op && !has_signed_map && !matches!(dag.as_slice(), [VecDagNode::Load { .. }]) {
         return Err("not_an_identity_copy");
     }
 
     // Guarantee 1: Stage-03 non-aliasing / disjointness proof.
-    if !proves_stage03_disjointness(structural, dst_place, &src_places) {
+    if src_places.is_empty() {
+        if !promoted
+            || !dag
+                .iter()
+                .any(|node| matches!(node, VecDagNode::Load { .. }))
+            || !structural.is_some_and(|contract| {
+                contract.parameters.iter().any(|parameter| {
+                    parameter.semantic.place == dst_place
+                        && parameter_is_exclusive(contract, parameter)
+                })
+            })
+        {
+            return Err("nonexclusive_field_base");
+        }
+    } else if !proves_stage03_disjointness(structural, dst_place, &src_places) {
         return Err("disjointness_unproven");
     }
 
@@ -1831,6 +2108,7 @@ fn analyze_loop_at_header(
         domain,
         dst_base,
         dst_place,
+        store_instruction,
         dag,
         store_root,
     })
@@ -1867,13 +2145,14 @@ fn match_base_plus_index(
 fn transform_loop(
     function: &mut SelectedFunction,
     lp: &VectorizableLoop,
+    place_index: &MemoryPlaceIndex,
     constraints: &SelectedSelectionConstraints,
     catalog: &PreparedRegisterConstraintCatalog,
     memory: VectorMemory,
     gpr_class: RegisterClassId,
     vec128_class: RegisterClassId,
     next_inst_id: &mut u32,
-) -> Result<(), SelectedInstructionError> {
+) -> Result<(), VectorizationError> {
     let vl = lp.domain.vector_lanes();
     let shift = lp.domain.index_shift();
     let op_prov = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
@@ -1886,11 +2165,11 @@ fn transform_loop(
 
     let u64_ty = ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 64)
-            .map_err(|_| SelectedInstructionError::custody())?,
+            .map_err(|_| VectorizationError::MalformedLoop)?,
     );
     let vec128_ty = ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, 128)
-            .map_err(|_| SelectedInstructionError::custody())?,
+            .map_err(|_| VectorizationError::MalformedLoop)?,
     );
 
     let alloc_inst = |next_id: &mut u32| -> SelectedInstructionId {
@@ -1903,13 +2182,13 @@ fn transform_loop(
                      scalar_type: ScalarType,
                      instruction: SelectedInstructionId,
                      operand: u16|
-     -> Result<VirtualRegisterId, SelectedInstructionError> {
+     -> Result<VirtualRegisterId, VectorizationError> {
         let id = VirtualRegisterId(
             function
                 .virtual_registers
                 .len()
                 .try_into()
-                .map_err(|_| SelectedInstructionError::custody())?,
+                .map_err(|_| VectorizationError::MalformedLoop)?,
         );
         function.virtual_registers.push(VirtualRegister {
             id,
@@ -1957,7 +2236,7 @@ fn transform_loop(
             .blocks
             .len()
             .try_into()
-            .map_err(|_| SelectedInstructionError::custody())?,
+            .map_err(|_| VectorizationError::MalformedLoop)?,
     );
     let vec_guard_id = SelectedBlockId(scalar_header_id.0 + 1);
     let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
@@ -1976,7 +2255,7 @@ fn transform_loop(
                           instructions: &mut Vec<SelectedInstruction>,
                           value: u64,
                           next_inst_id: &mut u32|
-     -> Result<LoopLimit, SelectedInstructionError> {
+     -> Result<LoopLimit, VectorizationError> {
         if value <= 4095 {
             return Ok(LoopLimit::Constant(value));
         }
@@ -1996,7 +2275,7 @@ fn transform_loop(
     };
     let element_cutoff = |end: u64| {
         end.checked_sub(vl - 1)
-            .ok_or_else(SelectedInstructionError::custody)
+            .ok_or(VectorizationError::MalformedLoop)
     };
     let cutoff = match lp.limit {
         LoopLimit::Register(_) => lp.limit,
@@ -2044,7 +2323,7 @@ fn transform_loop(
 
     let header_mut = function
         .block_mut(lp.header_block)
-        .ok_or_else(SelectedInstructionError::custody)?;
+        .ok_or(VectorizationError::MalformedLoop)?;
     let orig_header_insts = std::mem::replace(&mut header_mut.instructions, header_instructions);
     let orig_header_term = std::mem::replace(&mut header_mut.terminator, new_header_term);
     let op_origin = SelectedBlockOrigin::Operation {
@@ -2063,7 +2342,7 @@ fn transform_loop(
                              instructions: &mut Vec<SelectedInstruction>,
                              limit: VirtualRegisterId,
                              next_inst_id: &mut u32|
-     -> Result<(), SelectedInstructionError> {
+     -> Result<(), VectorizationError> {
         let subtract = alloc_inst(next_inst_id);
         let remaining = push_vreg(function, gpr_class, u64_ty, subtract, 2)?;
         instructions.push(build_inst(
@@ -2147,7 +2426,7 @@ fn transform_loop(
                     instructions: &mut Vec<SelectedInstruction>,
                     index,
                     next_inst_id: &mut u32|
-     -> Result<VirtualRegisterId, SelectedInstructionError> {
+     -> Result<VirtualRegisterId, VectorizationError> {
         let instruction = alloc_inst(next_inst_id);
         let offset = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
         instructions.push(build_inst(
@@ -2230,11 +2509,27 @@ fn transform_loop(
             BasePointerSource::Direct { ptr_vreg } => {
                 base_ptr_map.insert(base, ptr_vreg);
             }
+            BasePointerSource::Field { root, byte_offset } => {
+                let instruction = alloc_inst(next_inst_id);
+                let projected = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
+                preheader_insts.push(build_inst(
+                    instruction,
+                    SelectedInstructionKind::AddressOffset { byte_offset },
+                    constraints
+                        .keys
+                        .address_offset
+                        .ok_or(VectorizationError::MalformedLoop)?,
+                    &[root, projected],
+                    catalog,
+                    op_prov.clone(),
+                )?);
+                base_ptr_map.insert(base, projected);
+            }
             BasePointerSource::Descriptor { desc_vreg } => {
                 let load64_key = constraints
                     .keys
                     .load64
-                    .ok_or_else(SelectedInstructionError::custody)?;
+                    .ok_or(VectorizationError::MalformedLoop)?;
                 let ld_id = alloc_inst(next_inst_id);
                 let ptr_vreg = push_vreg(function, gpr_class, u64_ty, ld_id, 1)?;
                 let ld_inst = build_inst(
@@ -2284,12 +2579,13 @@ fn transform_loop(
                        instructions: &mut Vec<SelectedInstruction>,
                        base: BasePointerSource,
                        place: PlaceId,
+                       original: SelectedInstructionId,
                        store_value: Option<VirtualRegisterId>,
                        next_inst_id: &mut u32|
-     -> Result<VirtualRegisterId, SelectedInstructionError> {
+     -> Result<VirtualRegisterId, VectorizationError> {
         let base_register = *base_ptr_map
             .get(&base)
-            .ok_or_else(SelectedInstructionError::custody)?;
+            .ok_or(VectorizationError::MalformedLoop)?;
         let address = if memory.indexed {
             base_register
         } else {
@@ -2352,11 +2648,14 @@ fn transform_loop(
             catalog,
             op_prov.clone(),
         )?);
+        let byte_offset = place_index
+            .access(function, original)
+            .map_or(0, |access| access.byte_offset);
         function.memory_accesses.push(SelectedMemoryAccess {
             instruction,
             origin: SelectedMemoryAccessOrigin::Operation(lp.owner_op),
             place,
-            byte_offset: 0,
+            byte_offset,
             byte_count: 16,
             role,
         });
@@ -2365,12 +2664,47 @@ fn transform_loop(
     let mut dag_vregs: Vec<VirtualRegisterId> = Vec::with_capacity(lp.dag.len());
     for node in &lp.dag {
         match node {
-            VecDagNode::Load { base, place } => {
+            VecDagNode::SignExtend { input, shift } => {
+                // Shift the retained sign bit to bit 31, then replicate it
+                // back down each lane. Wrapping preserves the low bits.
+                let mut source = dag_vregs[*input];
+                for (kind, key) in [
+                    (
+                        SelectedInstructionKind::PackedShiftLeftU32x4Reg { count: *shift },
+                        constraints.keys.packed_shift_left_u32x4_reg,
+                    ),
+                    (
+                        SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg {
+                            count: *shift,
+                        },
+                        constraints.keys.packed_shift_right_i32x4_reg,
+                    ),
+                ] {
+                    let instruction = alloc_inst(next_inst_id);
+                    let result = push_vreg(function, vec128_class, vec128_ty, instruction, 1)?;
+                    body_insts.push(build_inst(
+                        instruction,
+                        kind,
+                        key.ok_or(VectorizationError::MalformedLoop)?,
+                        &[source, result],
+                        catalog,
+                        op_prov.clone(),
+                    )?);
+                    source = result;
+                }
+                dag_vregs.push(source);
+            }
+            VecDagNode::Load {
+                base,
+                place,
+                instruction,
+            } => {
                 dag_vregs.push(emit_access(
                     function,
                     &mut body_insts,
                     *base,
                     *place,
+                    *instruction,
                     None,
                     next_inst_id,
                 )?);
@@ -2405,7 +2739,7 @@ fn transform_loop(
                     constraints
                         .keys
                         .packed_broadcast_gpr
-                        .ok_or_else(SelectedInstructionError::custody)?,
+                        .ok_or(VectorizationError::MalformedLoop)?,
                     &[scalar, vector],
                     catalog,
                     op_prov.clone(),
@@ -2415,7 +2749,7 @@ fn transform_loop(
             VecDagNode::Binary { op, lhs, rhs } => {
                 let (kind, key) = op
                     .kind_and_key(constraints)
-                    .ok_or_else(SelectedInstructionError::custody)?;
+                    .ok_or(VectorizationError::MalformedLoop)?;
                 let vlhs = dag_vregs[*lhs];
                 let vrhs = dag_vregs[*rhs];
                 let op_id = alloc_inst(next_inst_id);
@@ -2439,6 +2773,7 @@ fn transform_loop(
         &mut body_insts,
         lp.dst_base,
         lp.dst_place,
+        lp.store_instruction,
         Some(dag_vregs[lp.store_root]),
         next_inst_id,
     )?;
@@ -2566,10 +2901,10 @@ fn build_inst(
     vregs: &[VirtualRegisterId],
     catalog: &PreparedRegisterConstraintCatalog,
     provenance: SelectedInstructionProvenance,
-) -> Result<SelectedInstruction, SelectedInstructionError> {
+) -> Result<SelectedInstruction, VectorizationError> {
     let constraint_row = row(catalog, key)?;
     if constraint_row.operands.len() != vregs.len() {
-        return Err(SelectedInstructionError::custody());
+        return Err(VectorizationError::MalformedLoop);
     }
     let operands = constraint_row
         .operands
@@ -4049,6 +4384,157 @@ mod tests {
         )
         .unwrap();
         assert_eq!(function, before);
+    }
+
+    #[test]
+    fn signed_field_maps_need_two_disjoint_bounded_ranges_and_neon_shifts() {
+        use SelectedInstructionKind as Kind;
+        let (mut original, structural, constraints, catalog) =
+            build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::TruncatedCopy);
+        let projected = VirtualRegisterId(1);
+        let root = VirtualRegisterId(0);
+        let place = PlaceId::new(1).unwrap();
+        let index = ValueId::new(2).unwrap();
+        let obligation = semantic_vocabulary::ObligationId::new(1).unwrap();
+        let accepted_fact = optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]);
+        let source_offset = 12;
+        let end = 19;
+        let adjacent = source_offset + 4 * end;
+
+        // The simplifier puts the read field's projection before the loop
+        // and keeps the write displacement on the scalar store.
+        let mut entry = original.blocks[1].clone();
+        entry.id = SelectedBlockId(3);
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &mut entry.terminator
+        else {
+            unreachable!()
+        };
+        successor.bindings.clear();
+        instruction.id = SelectedInstructionId(101);
+        let address = SelectedInstructionId(100);
+        entry.instructions = vec![
+            build_inst(
+                address,
+                Kind::AddressOffset {
+                    byte_offset: source_offset,
+                },
+                constraints.keys.address_offset.unwrap(),
+                &[root, projected],
+                &catalog,
+                instruction.provenance.clone(),
+            )
+            .unwrap(),
+        ];
+        original.virtual_registers[1].origin = VirtualRegisterOrigin::AbiTransport {
+            instruction: address,
+            place,
+            byte_offset: source_offset,
+        };
+        original.entry_block = entry.id;
+        original.blocks.push(entry);
+        let compare = &mut original.blocks[0].instructions[0];
+        *compare = build_inst(
+            compare.id,
+            Kind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(u128::from(end)),
+            },
+            constraints.keys.compare_i64_immediate,
+            &[VirtualRegisterId(4)],
+            &catalog,
+            compare.provenance.clone(),
+        )
+        .unwrap();
+        original.blocks[0].origin = SelectedBlockOrigin::Operation {
+            source: BlockId::new(1).unwrap(),
+            operation: OperationId::new(1).unwrap(),
+        };
+        let read = &mut original.memory_accesses[0];
+        read.byte_offset = source_offset;
+        read.place = place;
+        read.role = SelectedMemoryAccessRole::ReadIndexedPrimitive {
+            index,
+            stride: 4,
+            extent: Some(u64::from(end)),
+            obligation,
+            accepted_fact,
+        };
+        for (conversion, displacement, capacity, shift_available, expected) in [
+            (Kind::SignExtendI16, adjacent, end, true, Some(16)),
+            (Kind::SignExtendI8, adjacent + 8, end, true, Some(24)),
+            (Kind::SignExtendI16, adjacent - 1, end, true, None),
+            (Kind::SignExtendI16, adjacent, end - 1, true, None),
+            (Kind::SignExtendI16, adjacent, end, false, None),
+            (Kind::ZeroExtendU8, adjacent, end, true, None),
+        ] {
+            let mut function = original.clone();
+            let mut available = constraints.clone();
+            if !shift_available {
+                available.keys.packed_shift_right_i32x4_reg = None;
+            }
+            for instruction in &mut function.blocks[1].instructions {
+                match &mut instruction.kind {
+                    Kind::ZeroExtendU8 => instruction.kind = conversion,
+                    Kind::Store { byte_offset, .. } => *byte_offset = displacement,
+                    _ => {}
+                }
+            }
+            let write = &mut function.memory_accesses[1];
+            write.byte_offset = displacement;
+            write.role = SelectedMemoryAccessRole::WriteIndexedPrimitive {
+                index,
+                value: ValueId::new(3).unwrap(),
+                stride: 4,
+                extent: Some(u64::from(capacity)),
+                obligation,
+                accepted_fact,
+            };
+            let before = function.clone();
+            vectorize_scalar_loops(
+                &mut function,
+                Some(&structural),
+                LoopPass::PromotedConversions,
+                &available,
+                &catalog,
+            )
+            .unwrap();
+            if let Some(count) = expected {
+                verify_selected_function_invariants_with_scratch(
+                    &function,
+                    &mut SelectedInvariantScratch::new(),
+                )
+                .unwrap();
+                assert_byte_induction(&function, 2);
+                let body = packed_body(&function);
+                assert_eq!(
+                    body.instructions[1].kind,
+                    Kind::PackedShiftLeftU32x4Reg { count }
+                );
+                assert_eq!(
+                    body.instructions[2].kind,
+                    Kind::PackedShiftRightArithmeticI32x4Reg { count }
+                );
+                assert_eq!(
+                    function
+                        .memory_access(body.instructions[0].id)
+                        .unwrap()
+                        .byte_offset,
+                    source_offset
+                );
+                assert_eq!(
+                    function
+                        .memory_access(body.instructions[3].id)
+                        .unwrap()
+                        .byte_offset,
+                    displacement
+                );
+                assert!(has_instruction(&function, |kind| kind == conversion));
+            } else {
+                assert_eq!(function, before);
+            }
+        }
     }
 
     #[test]
