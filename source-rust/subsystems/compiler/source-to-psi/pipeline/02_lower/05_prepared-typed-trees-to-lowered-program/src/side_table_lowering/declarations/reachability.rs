@@ -839,112 +839,64 @@ pub(super) fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType>
 pub(super) fn preregister_builtin_atomic_in_type_ref(
     context: &mut SideTableContext<'_>,
     type_ref: syntax_trees::types::TypeReferenceHandle,
-    data_items: &[(u32, ItemHandle)],
 ) {
     if !type_ref.is_valid() {
         return;
     }
-    match context.syntax.type_references.type_reference(type_ref) {
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            let name = ident.as_str(context.syntax);
-            let Some(cell) = builtin_atomic_cell_for_name(name) else {
-                return;
-            };
-            let Some(type_id) = context.type_reference_type(type_ref) else {
-                return;
-            };
-            let Some(row) = context.typed.type_pool.row(type_id) else {
-                return;
-            };
-            if row.kind != typed_trees::side_table::TypeKind::Data {
-                return;
-            }
-            let symbol_id = row.data_first;
-            if context.record_for_symbol(symbol_id).is_some()
-                || data_items.iter().any(|&(sym, _)| sym == symbol_id)
-            {
-                return;
-            }
-            let record_id = context.records.push(RecordType {
-                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-                cleanup: None,
-                identity: name.to_owned(),
-                shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
-                requires: Vec::new(),
-                authored_layout: None,
-                has_erased_lifetimes: false,
-                erased: Vec::new(),
-            });
-            context.bind_symbol_record(symbol_id, record_id);
-            context.record_metadata.push(LoweredRecordMetadata {
-                owner: None,
-                field_names: Vec::new(),
-                case_names: Vec::new(),
-                case_field_names: Default::default(),
-            });
-        }
-        syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
-            let inner = *referee;
-            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
-        }
-        syntax_trees::types::TypeReferenceNode::Slice { element_type, .. }
-        | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
-            let inner = *element_type;
-            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
-        }
-        _ => {}
+    let syntax_trees::types::TypeReferenceNode::Named(ident) =
+        context.syntax.type_references.type_reference(type_ref)
+    else {
+        return;
+    };
+    let name = ident.as_str(context.syntax);
+    let Some(cell) = builtin_atomic_cell_for_name(name) else {
+        return;
+    };
+    let Some(type_id) = context.type_reference_type(type_ref) else {
+        return;
+    };
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return;
+    };
+    if row.kind != typed_trees::side_table::TypeKind::Data {
+        return;
     }
+    let symbol_id = row.data_first;
+    if symbol_id == 0
+        || context.record_for_symbol(symbol_id).is_some()
+        || context.item_for_symbol(symbol_id).is_some()
+    {
+        return;
+    }
+    let record_id = context.records.push(RecordType {
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        cleanup: None,
+        identity: name.to_owned(),
+        shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+        requires: Vec::new(),
+        authored_layout: None,
+        has_erased_lifetimes: false,
+        erased: Vec::new(),
+    });
+    context.bind_symbol_record(symbol_id, record_id);
+    context.record_metadata.push(LoweredRecordMetadata {
+        owner: None,
+        field_names: Vec::new(),
+        case_names: Vec::new(),
+        case_field_names: Default::default(),
+    });
 }
 
-pub(super) fn preregister_builtin_atomic_records(
-    context: &mut SideTableContext<'_>,
-    data_items: &[(u32, ItemHandle)],
-    machine_sources: &[(u32, MachineSource)],
-) {
-    let mut type_refs: Vec<syntax_trees::types::TypeReferenceHandle> = Vec::new();
-    for &(_, item_handle) in data_items {
-        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        for member in context.syntax.items.data_members(definition.members) {
-            match member {
-                syntax_trees::item::DataMember::Field(field) => {
-                    type_refs.push(field.type_reference);
-                }
-                syntax_trees::item::DataMember::Variant(variant) => {
-                    for field in context.syntax.items.data_payload_fields(variant.payload) {
-                        type_refs.push(field.type_reference);
-                    }
-                }
-                _ => {}
-            }
-        }
+pub(super) fn preregister_builtin_atomic_records(context: &mut SideTableContext<'_>) {
+    // Visit every typed reference in the frozen syntax arena so builtin atomic
+    // shorthands lower uniformly across locals, fields, variant payloads,
+    // signatures, aliases, arrays, slices, references, and generic arguments.
+    let dense_index = context.dense_index;
+    for (_, type_ref) in dense_index.type_references.handles() {
+        preregister_builtin_atomic_in_type_ref(context, type_ref);
     }
-    for &(_, source) in machine_sources {
-        let Some(decl) = context.machine_decl(source) else {
-            continue;
-        };
-        for &state_handle in context.syntax.items.state_handles(decl.states) {
-            let state = context.syntax.items.state(state_handle);
-            for &param_handle in context.syntax.items.state_parameters(state.parameters) {
-                type_refs.push(
-                    context
-                        .syntax
-                        .items
-                        .state_parameter(param_handle)
-                        .type_reference,
-                );
-            }
-            if state.return_type.is_valid() {
-                type_refs.push(state.return_type);
-            }
-        }
-    }
-    for type_ref in type_refs {
-        preregister_builtin_atomic_in_type_ref(context, type_ref, data_items);
-    }
-    // Also scan generic type references to record builtin generic owner symbols
-    // (`Atomic<T>`, `u<N>`, `i<N>`) that have no user `Item::Data` declaration.
+    // Also record builtin generic owner symbols (`Atomic<T>`, `u<N>`, `i<N>`)
+    // that have no user `Item::Data` declaration.
     use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
     for &(owner, kind) in &context.resolved.intrinsics {
         match kind {

@@ -1023,3 +1023,303 @@ fn closed_call_edges_csr_preserves_sparse_fanout_and_inactive_marks() {
     let empty = ClosedCallEdges::from_edges(0, std::iter::empty(), &mut empty_inactive);
     assert_eq!(empty.targets_for(0), &[]);
 }
+
+#[test]
+fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    use syntax_trees::statement::TableLocalData;
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // Only local variables mention `AtomicU32` and `[AtomicBool; 2]`; no data
+    // declaration or machine signature mentions any atomic cell type.
+    let atomic_u32_ref = syntax.type_references.insert_named(test_ident("AtomicU32"));
+    let atomic_bool_ref = syntax
+        .type_references
+        .insert_named(test_ident("AtomicBool"));
+    let atomic_bool_array_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::FixedArray {
+            element_type: atomic_bool_ref,
+            length: FixedArrayLength::Literal(2),
+        });
+
+    let cell_stmt = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: test_ident("cell"),
+            type_reference: atomic_u32_ref,
+            is_mutable: true,
+            ..Default::default()
+        }));
+    let flags_stmt = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: test_ident("flags"),
+            type_reference: atomic_bool_array_ref,
+            is_mutable: true,
+            ..Default::default()
+        }));
+    let first_stmt = syntax.items.append_statement_handle(cell_stmt);
+    let _second_stmt = syntax.items.append_statement_handle(flags_stmt);
+
+    let entry_state = syntax.items.insert_state(&State {
+        name: test_ident("entry"),
+        statements: HandleSpan::from_parts(first_stmt, 2),
+        ..Default::default()
+    });
+    let entry_state_ref = syntax.items.append_state_handle(entry_state);
+    let entry_item = syntax.push_root_item(Item::Machine(Machine {
+        name: test_ident("entry"),
+        states: HandleSpan::from_parts(entry_state_ref, 1),
+        ..Default::default()
+    }));
+
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let sym_entry = SymbolId::from_zero_based(1);
+    let sym_atomic_u32 = SymbolId::from_zero_based(2);
+    let sym_atomic_bool = SymbolId::from_zero_based(3);
+    resolved.bind_item_symbol(&dense, entry_item, sym_entry);
+
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+        item_count: dense.items.len(),
+        expression_count: dense.expressions.len(),
+        statement_count: dense.statements.len(),
+        type_reference_count: dense.type_references.len(),
+        symbol_count: 6,
+    });
+    let atomic_u32_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
+    let atomic_bool_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_atomic_bool.raw(), 0, 0);
+    let atomic_bool_array_ty = typed
+        .type_pool
+        .intern_array(
+            atomic_bool_ty,
+            typed_trees::side_table::FixedArrayExtent::Literal(2),
+        )
+        .unwrap();
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(atomic_u32_ref).unwrap(),
+        atomic_u32_ty,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(atomic_bool_ref).unwrap(),
+        atomic_bool_ty,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(atomic_bool_array_ref).unwrap(),
+        atomic_bool_array_ty,
+    );
+
+    let prepared = PreparedSideTable::new();
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("local-only builtin atomic cells must lower cleanly");
+
+    let expected_u32 =
+        AtomicCellType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    assert!(
+        elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|row| row.shape == terminal_psi::StructuralTypeShape::AtomicCell(expected_u32)),
+        "local-only AtomicU32 must materialize an AtomicCell(u32) structural type"
+    );
+    assert!(
+        elaboration.module.types.structural_types.iter().any(|row| {
+            row.shape == terminal_psi::StructuralTypeShape::AtomicCell(AtomicCellType::Boolean)
+        }),
+        "local-only [AtomicBool; 2] must materialize an AtomicCell(bool) structural type"
+    );
+}
+
+#[test]
+fn user_declarations_named_like_builtin_atomics_stay_distinct() {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    use syntax_trees::item::TypeAliasDefinition;
+    use syntax_trees::statement::TableLocalData;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // User `data AtomicU32 { value: u32 }` and `type AtomicI64 = u64`.
+    let u32_field_ref = syntax.type_references.insert_named(test_ident("u32"));
+    let user_field = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            name: test_ident("value"),
+            type_reference: u32_field_ref,
+            ..Default::default()
+        }));
+    let user_data_item = syntax.push_root_item(data_item(
+        test_ident("AtomicU32"),
+        HandleSpan::from_parts(user_field, 1),
+    ));
+
+    let u64_expansion_ref = syntax.type_references.insert_named(test_ident("u64"));
+    let user_alias_item = syntax.push_root_item(Item::TypeAlias(TypeAliasDefinition {
+        name: test_ident("AtomicI64"),
+        is_public: true,
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        conformance_bounds: Vec::new(),
+        authored_expansion: u64_expansion_ref,
+        expansion: u64_expansion_ref,
+        asserted_multiplicity: None,
+    }));
+
+    // Locals referencing the user data `AtomicU32`, the user alias `AtomicI64`,
+    // and the genuine builtin `AtomicU32` (no user item).
+    let user_data_ref = syntax.type_references.insert_named(test_ident("AtomicU32"));
+    let user_alias_ref = syntax.type_references.insert_named(test_ident("AtomicI64"));
+    let builtin_atomic_ref = syntax.type_references.insert_named(test_ident("AtomicU32"));
+
+    let stmt_user_data = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: test_ident("user_record"),
+            type_reference: user_data_ref,
+            is_mutable: true,
+            ..Default::default()
+        }));
+    let stmt_user_alias = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: test_ident("user_alias"),
+            type_reference: user_alias_ref,
+            is_mutable: true,
+            ..Default::default()
+        }));
+    let stmt_builtin = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: test_ident("builtin_cell"),
+            type_reference: builtin_atomic_ref,
+            is_mutable: true,
+            ..Default::default()
+        }));
+    let first_stmt = syntax.items.append_statement_handle(stmt_user_data);
+    let _second_stmt = syntax.items.append_statement_handle(stmt_user_alias);
+    let _third_stmt = syntax.items.append_statement_handle(stmt_builtin);
+
+    let entry_state = syntax.items.insert_state(&State {
+        name: test_ident("entry"),
+        statements: HandleSpan::from_parts(first_stmt, 3),
+        ..Default::default()
+    });
+    let entry_state_ref = syntax.items.append_state_handle(entry_state);
+    let entry_item = syntax.push_root_item(Item::Machine(Machine {
+        name: test_ident("entry"),
+        states: HandleSpan::from_parts(entry_state_ref, 1),
+        ..Default::default()
+    }));
+
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let sym_user_data = SymbolId::from_zero_based(1);
+    let sym_user_alias = SymbolId::from_zero_based(2);
+    let sym_builtin_atomic = SymbolId::from_zero_based(3);
+    let sym_entry = SymbolId::from_zero_based(4);
+    resolved.bind_item_symbol(&dense, user_data_item, sym_user_data);
+    resolved.bind_item_symbol(&dense, user_alias_item, sym_user_alias);
+    resolved.bind_item_symbol(&dense, entry_item, sym_entry);
+
+    let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+        item_count: dense.items.len(),
+        expression_count: dense.expressions.len(),
+        statement_count: dense.statements.len(),
+        type_reference_count: dense.type_references.len(),
+        symbol_count: 8,
+    });
+    let user_data_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_user_data.raw(), 0, 0);
+    let user_alias_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_user_alias.raw(), 0, 0);
+    let builtin_atomic_ty = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_builtin_atomic.raw(), 0, 0);
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(u32_field_ref).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(u64_expansion_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(user_data_ref).unwrap(),
+        user_data_ty,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(user_alias_ref).unwrap(),
+        user_alias_ty,
+    );
+    typed.bind_type_reference_type(
+        dense.type_reference_slot(builtin_atomic_ref).unwrap(),
+        builtin_atomic_ty,
+    );
+
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let _ = lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
+        .expect("user declarations and builtin atomic cells must coexist");
+
+    let expected_u32 =
+        AtomicCellType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let builtin_record_id = context
+        .record_for_symbol(sym_builtin_atomic.raw())
+        .expect("builtin AtomicU32 must be preregistered");
+    assert_eq!(
+        context.records.get(builtin_record_id).unwrap().shape,
+        StorageShape::AtomicCell(expected_u32, crate::body::Qualification::NONE),
+        "builtin AtomicU32 must lower to StorageShape::AtomicCell"
+    );
+
+    let user_record_id = context
+        .record_for_symbol(sym_user_data.raw())
+        .expect("user data AtomicU32 must lower as a user record");
+    assert_ne!(
+        user_record_id, builtin_record_id,
+        "user data AtomicU32 and builtin AtomicU32 must remain distinct records"
+    );
+    assert!(
+        matches!(
+            context.records.get(user_record_id).unwrap().shape,
+            StorageShape::Record(_)
+        ),
+        "user data AtomicU32 must keep its Record shape, not be hijacked as AtomicCell"
+    );
+
+    assert!(
+        context.record_for_symbol(sym_user_alias.raw()).is_none(),
+        "user type alias AtomicI64 must not be preregistered as a builtin AtomicCell"
+    );
+    let entry_machine = context.machine_for_symbol(sym_entry.raw()).unwrap();
+    let lowered_alias = context
+        .lower_type(entry_machine, user_alias_ty, &[])
+        .expect("user type alias AtomicI64 must lower to its expansion");
+    assert_eq!(
+        lowered_alias,
+        Some(crate::body::ValueType::Scalar(
+            semantic_vocabulary::ScalarType::Integer(
+                IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
+            ),
+            crate::body::Qualification::NONE,
+        )),
+        "user type alias AtomicI64 must expand to u64"
+    );
+}
