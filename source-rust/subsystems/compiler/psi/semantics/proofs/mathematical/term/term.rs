@@ -974,10 +974,18 @@ const fn binary_slot_result(slot: [u32; 3]) -> u32 {
     slot[2] & BINARY_RESULT_MASK
 }
 
+const BINARY_KIND_HASH: [u64; 6] = [
+    0,
+    0x9e37_79b9_7f4a_7c15,
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(2),
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(3),
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(4),
+    0x9e37_79b9_7f4a_7c15u64.wrapping_mul(5),
+];
+
 #[inline]
 const fn hash_binary_key(kind: u32, first: u32, second: u32) -> usize {
-    let mut h = ((first as u64) | ((second as u64) << 32))
-        ^ (kind as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut h = ((first as u64) | ((second as u64) << 32)) ^ BINARY_KIND_HASH[kind as usize];
     h ^= h >> 30;
     h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     h ^= h >> 27;
@@ -1038,13 +1046,14 @@ impl BinaryInternTable {
         first: u32,
         second: u32,
     ) -> Option<TermHandle> {
-        if self.slots.is_empty() {
+        let slots = self.slots.as_slice();
+        if slots.is_empty() {
             return None;
         }
-        let mask = self.slots.len() - 1;
+        let mask = slots.len() - 1;
         let mut pos = hash & mask;
         loop {
-            let slot = self.slots[pos];
+            let slot = slots[pos];
             if slot[0] == 0 {
                 return None;
             }
@@ -1063,15 +1072,16 @@ impl BinaryInternTable {
         first: u32,
         second: u32,
     ) -> Result<TermHandle, Option<usize>> {
-        if self.slots.is_empty() {
+        let slots = self.slots.as_slice();
+        if slots.is_empty() {
             return Err(None);
         }
-        let mask = self.slots.len() - 1;
+        let mask = slots.len() - 1;
         let mut pos = hash & mask;
         loop {
-            let slot = self.slots[pos];
+            let slot = slots[pos];
             if slot[0] == 0 {
-                let fits = (self.len + 1) * 2 <= self.slots.len();
+                let fits = (self.len + 1) * 2 <= slots.len();
                 return Err(fits.then_some(pos));
             }
             if slot[0] == first && slot[1] == second && binary_slot_kind(slot) == kind {

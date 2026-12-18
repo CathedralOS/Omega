@@ -7,6 +7,29 @@ pub(super) enum StepOutcome<'a> {
     Next(Operation<'a>),
 }
 
+fn try_infer_known(
+    arena: &mut TermArena,
+    context: &Context,
+    inferred_types: &mut InferredTypes,
+    term: TermHandle,
+) -> Option<TermHandle> {
+    if let Some(ty) = try_infer_trivial_leaf(arena, context, term) {
+        return Some(ty);
+    }
+    let scope = inferred_types.scope_for_term(arena, context, term);
+    inferred_types.get(scope, term)
+}
+
+fn try_known_sort(
+    arena: &mut TermArena,
+    context: &Context,
+    inferred_types: &mut InferredTypes,
+    term: TermHandle,
+) -> Option<TermHandle> {
+    let ty = try_infer_known(arena, context, inferred_types, term)?;
+    matches!(arena.node(ty), Term::Sort(_)).then_some(ty)
+}
+
 pub(super) fn step_operation<'a>(
     arena: &mut TermArena,
     context: &mut Context,
@@ -60,6 +83,13 @@ pub(super) fn step_operation<'a>(
             }
         }
         Operation::Check { term, expected } => {
+            if let Some(sort) = try_known_sort(arena, context, inferred_types, expected) {
+                return Ok(StepOutcome::Next(Operation::CheckFormed {
+                    term,
+                    expected,
+                    sort: Some(sort),
+                }));
+            }
             pending.push(Pending::CheckExpected { term, expected });
             return Ok(StepOutcome::Next(Operation::Infer(expected)));
         }
@@ -121,6 +151,9 @@ pub(super) fn step_operation<'a>(
                 None if context.has_checked_environment() => None,
                 None => return Ok(StepOutcome::Next(Operation::Check { term, expected })),
             };
+            if try_infer_known(arena, context, inferred_types, term) == Some(expected) {
+                return Ok(StepOutcome::Value(JudgmentValue::Checked));
+            }
             pending.push(Pending::CheckActual {
                 expected,
                 expected_sort,
@@ -129,6 +162,17 @@ pub(super) fn step_operation<'a>(
         }
         Operation::Infer(term) => JudgmentValue::Inferred(match *arena.node(term) {
             Term::Pi { domain, codomain } => {
+                if let Some(domain_sort) = try_known_sort(arena, context, inferred_types, domain) {
+                    let prefix = context.bindings.len();
+                    context.bindings.push(domain);
+                    pending.push(Pending::FormationCodomain {
+                        formation: Formation::Pi,
+                        codomain,
+                        domain_sort,
+                        prefix,
+                    });
+                    return Ok(StepOutcome::Next(Operation::Infer(codomain)));
+                }
                 pending.push(Pending::FormationDomain {
                     formation: Formation::Pi,
                     domain,
@@ -137,6 +181,17 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(domain)));
             }
             Term::Sigma { domain, codomain } => {
+                if let Some(domain_sort) = try_known_sort(arena, context, inferred_types, domain) {
+                    let prefix = context.bindings.len();
+                    context.bindings.push(domain);
+                    pending.push(Pending::FormationCodomain {
+                        formation: Formation::Sigma,
+                        codomain,
+                        domain_sort,
+                        prefix,
+                    });
+                    return Ok(StepOutcome::Next(Operation::Infer(codomain)));
+                }
                 pending.push(Pending::FormationDomain {
                     formation: Formation::Sigma,
                     domain,
@@ -159,6 +214,12 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(ty)));
             }
             Term::Lambda { domain, body } => {
+                if try_known_sort(arena, context, inferred_types, domain).is_some() {
+                    let prefix = context.bindings.len();
+                    context.bindings.push(domain);
+                    pending.push(Pending::LambdaBody { domain, prefix });
+                    return Ok(StepOutcome::Next(Operation::Infer(body)));
+                }
                 pending.push(Pending::LambdaDomain { domain, body });
                 return Ok(StepOutcome::Next(Operation::Infer(domain)));
             }
@@ -176,7 +237,9 @@ pub(super) fn step_operation<'a>(
                     let base_scope = inferred_types.is_base_scope(context);
                     let mut non_base_scope: Option<InferenceScope> = None;
                     loop {
-                        let head_scope = if base_scope || arena.required_bindings(head) == Some(0) {
+                        let head_scope = if base_scope {
+                            inferred_types.base_scope()
+                        } else if arena.required_bindings(head) == Some(0) {
                             InferenceScope(0)
                         } else {
                             *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
@@ -223,7 +286,7 @@ pub(super) fn step_operation<'a>(
                     pending.push(Pending::ApplySpineHead { state });
                     return Ok(StepOutcome::Next(Operation::Infer(head)));
                 }
-                if let Some(fn_ty) = try_infer_trivial_leaf(arena, context, function)
+                if let Some(fn_ty) = try_infer_known(arena, context, inferred_types, function)
                     && let Term::Pi { domain, codomain } = *arena.node(fn_ty)
                 {
                     if matches!(arena.node(argument), Term::Pair { .. }) {
@@ -297,6 +360,32 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(pair)));
             }
             Term::Id { ty, left, right } => {
+                if let Some(sort) = try_known_sort(arena, context, inferred_types, ty)
+                    && matches!(arena.node(sort), Term::Sort(Sort::Type(_)))
+                {
+                    let left_ok =
+                        !matches!(arena.node(left), Term::Pair { .. } | Term::Lambda { .. })
+                            && try_infer_known(arena, context, inferred_types, left) == Some(ty);
+                    if left_ok {
+                        if !matches!(arena.node(right), Term::Pair { .. } | Term::Lambda { .. })
+                            && try_infer_known(arena, context, inferred_types, right) == Some(ty)
+                        {
+                            return Ok(StepOutcome::Value(JudgmentValue::Inferred(sort)));
+                        }
+                        pending.push(Pending::IdentityRight { sort });
+                        return Ok(StepOutcome::Next(Operation::CheckFormed {
+                            term: right,
+                            expected: ty,
+                            sort: Some(sort),
+                        }));
+                    }
+                    pending.push(Pending::IdentityLeft { ty, right, sort });
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
+                        term: left,
+                        expected: ty,
+                        sort: Some(sort),
+                    }));
+                }
                 pending.push(Pending::IdentityDomain {
                     ty,
                     use_kind: IdentityUse::Formation { left, right },
@@ -304,6 +393,27 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(ty)));
             }
             Term::Refl { ty, value } => {
+                if let Some(sort) = try_known_sort(arena, context, inferred_types, ty)
+                    && matches!(arena.node(sort), Term::Sort(Sort::Type(_)))
+                {
+                    if !matches!(arena.node(value), Term::Pair { .. } | Term::Lambda { .. })
+                        && try_infer_known(arena, context, inferred_types, value) == Some(ty)
+                    {
+                        return Ok(StepOutcome::Value(JudgmentValue::Inferred(arena.insert(
+                            Term::Id {
+                                ty,
+                                left: value,
+                                right: value,
+                            },
+                        ))));
+                    }
+                    pending.push(Pending::ReflexivityValue { ty, value });
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
+                        term: value,
+                        expected: ty,
+                        sort: Some(sort),
+                    }));
+                }
                 pending.push(Pending::IdentityDomain {
                     ty,
                     use_kind: IdentityUse::Reflexivity { value },
