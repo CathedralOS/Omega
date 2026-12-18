@@ -5,6 +5,9 @@ use {psi_declaration_encoding}/tags.omg;
 use codecs/layout/place_set.omg as sets;
 
 public data Input [copy] {
+    // Nonempty scalar arrays have an extent and no flattened record
+    // fields. Their storage declaration fixes the element type.
+    array_extent: u64;
     place: u64;
     storage: u64;
     count: u64;
@@ -177,7 +180,7 @@ public machine matches(
         transition {
             remaining == 0 -> true,
             a >= table.count || b >= table.count || a >= table.rows.length || b >= table.rows.length -> false,
-            table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
+            table.rows[a].array_extent != table.rows[b].array_extent || table.rows[a].storage != table.rows[b].storage || table.rows[a].access != table.rows[b].access || table.rows[a].count != table.rows[b].count ->
                 false,
             _ -> check(table, a + 1, b + 1, remaining - 1)
         }

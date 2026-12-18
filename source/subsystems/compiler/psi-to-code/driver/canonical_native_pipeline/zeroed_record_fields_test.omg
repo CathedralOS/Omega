@@ -1214,6 +1214,77 @@ public machine test_empty_array_has_no_readable_index(
     require_ok(!admit(bufs));
 }
 
+public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    mutable locals: |places|::LocalFields;
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    locals.layout.array_elements[0] = word;
+    locals.next_register = 3;
+    let row: |inputs|::Input = |inputs|::Input {
+        place: 1,
+        storage: 2,
+        array_extent: 256,
+        access: |selectors|::ACCESS_OWNED,
+        ..
+    };
+    mutable actual: |inputs|::Span;
+    bufs.publish_input.blocks.records.count = 0;
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable locals.layout.parameters.span, row));
+    require_ok(|inputs|::append(@mutable bufs.publish_input.blocks.records, @mutable actual, row));
+    require_ok(|inputs|::matches(@bufs.publish_input.blocks.records, actual, locals.layout.parameters.span));
+    mutable blocks: [|inputs|::BlockInputs; 1];
+    require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..0]));
+    mutable values: [u64; 1];
+    mutable at: u64 = 0;
+    require_ok(|places|::call_arguments(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        1,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+    require_ok(at == 0 && values[0] == 1);
+    let read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        left: 1,
+        constant: 142,
+        kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+        result: |scalar_body|::ScalarValue { id: 2, scalar_type: word },
+        ..
+    };
+    let step: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @values[..0],
+        @mutable locals,
+        read,
+        |abstract_ir|::SCALAR_TYPE_U64,
+        false,
+        at,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(step.ok && step.next_dest == 1);
+    let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[0];
+    require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.left_value_id == 1 && load.storage_byte_offset == 1136);
+    bufs.publish_input.blocks.records.rows[1].array_extent = 255;
+    require_ok(!|inputs|::matches(@bufs.publish_input.blocks.records, actual, locals.layout.parameters.span));
+    require_ok(!|places|::call_arguments(
+        @mutable locals,
+        @bufs.publish_input.blocks.records,
+        1,
+        1,
+        false,
+        @mutable bufs.bridge_workspace.input_program.operations[..],
+        @mutable at,
+        @mutable values[..]
+    ));
+}
+
 public machine test_runtime_array_read_binds_the_declared_index_and_extent(
     bufs: @mutable RecordFieldTestBufs
 )
