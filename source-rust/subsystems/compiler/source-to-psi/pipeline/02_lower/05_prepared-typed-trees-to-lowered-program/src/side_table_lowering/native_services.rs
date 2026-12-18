@@ -433,7 +433,9 @@ pub fn attach_native_services(
         if boundary.kind != BoundaryRequirementKind::Trait
             || boundary.role != BoundaryDeclarationRole::Callable
             || boundary.numeric_intrinsic.is_some()
-            || boundary.owning_service.is_some()
+            || boundary
+                .owning_service
+                .is_some_and(|existing| existing != binding.service)
             || declaration.execution != CheckedBoundaryExecution::Provider
             || !declaration.method_arguments.is_empty()
             || declaration.source.specialization.is_some()

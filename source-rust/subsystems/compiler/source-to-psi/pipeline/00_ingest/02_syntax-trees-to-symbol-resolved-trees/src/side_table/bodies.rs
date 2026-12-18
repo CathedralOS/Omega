@@ -1024,72 +1024,7 @@ fn resolve_machine_body(
 
     let contract_scope = entry_state_scope.unwrap_or(machine_scope);
     for &invoke in ast.type_references.type_reference_handles(machine.invokes) {
-        if invoke.is_valid()
-            && let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(invoke)
-        {
-            let text = identifier.as_str(ast);
-            with_str_path_segments(text, |segments| {
-                match symbols.resolve_qualified_path(
-                    sink.side_table,
-                    contract_scope,
-                    source_id,
-                    segments,
-                    NS_VALUE | NS_TYPE,
-                ) {
-                    QualifiedNameLookup::Resolved { symbol, .. } => {
-                        sink.bind_type_symbol(invoke, symbol);
-                    }
-                    QualifiedNameLookup::UnknownMember { parent } => {
-                        SideTableSymbolIndex::record_refusal(
-                            sink.side_table,
-                            ResolveRefusalKind::UndeclaredIdentifier,
-                            identifier.source_span(),
-                            None,
-                            Some(parent),
-                        );
-                    }
-                    QualifiedNameLookup::NotFound => {
-                        // `invokes |alias|::LeafBoundary` may name a package-private `boundary trait`
-                        // declared in an imported module to declare the synchronous invocation ceiling;
-                        // private non-trait declarations remain strictly refused.
-                        let private_boundary_trait = (segments.len() == 2)
-                            .then(|| {
-                                let alias_name =
-                                    semantic_vocabulary::SourceLocator::alias_component(
-                                        segments[0],
-                                    )?;
-                                let alias_entry = symbols.lookup_file_alias(
-                                    sink.side_table,
-                                    source_id,
-                                    alias_name,
-                                )?;
-                                let member_name_id = symbols.names.lookup(segments[1])?;
-                                let child = symbols.find_direct_child_in_namespace(
-                                    alias_entry.target_scope,
-                                    member_name_id,
-                                    NS_TYPE,
-                                )?;
-                                (symbols.record(child)?.kind == SideTableSymbolKind::Trait)
-                                    .then_some(child)
-                            })
-                            .flatten();
-                        if let Some(trait_symbol) = private_boundary_trait {
-                            sink.bind_type_symbol(invoke, trait_symbol);
-                        } else {
-                            SideTableSymbolIndex::record_refusal(
-                                sink.side_table,
-                                ResolveRefusalKind::UndeclaredIdentifier,
-                                identifier.source_span(),
-                                None,
-                                None,
-                            );
-                        }
-                    }
-                }
-            });
-        } else {
-            resolve_type_reference(ast, sink, symbols, contract_scope, source_id, invoke);
-        }
+        resolve_invocation_reference(ast, sink, symbols, contract_scope, source_id, invoke);
     }
     resolve_contracts(
         ast,
@@ -1195,6 +1130,12 @@ fn resolve_state_signature(
         .type_reference_handles(signature.service_reaches)
     {
         resolve_service_reach_reference(ast, sink, symbols, sig_scope, source_id, reach);
+    }
+    for &invoke in ast
+        .type_references
+        .type_reference_handles(signature.invokes)
+    {
+        resolve_invocation_reference(ast, sink, symbols, sig_scope, source_id, invoke);
     }
     if signature.return_type.is_valid() {
         resolve_type_reference(
@@ -1620,6 +1561,80 @@ fn resolve_service_reach_reference(
         handle,
         TypePosition::Reach,
     )
+}
+
+fn resolve_invocation_reference(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    invoke: TypeReferenceHandle,
+) {
+    if invoke.is_valid()
+        && let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(invoke)
+    {
+        let text = identifier.as_str(ast);
+        with_str_path_segments(text, |segments| {
+            match symbols.resolve_qualified_path(
+                sink.side_table,
+                scope,
+                source_id,
+                segments,
+                NS_VALUE | NS_TYPE,
+            ) {
+                QualifiedNameLookup::Resolved { symbol, .. } => {
+                    sink.bind_type_symbol(invoke, symbol);
+                }
+                QualifiedNameLookup::UnknownMember { parent } => {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::UndeclaredIdentifier,
+                        identifier.source_span(),
+                        None,
+                        Some(parent),
+                    );
+                }
+                QualifiedNameLookup::NotFound => {
+                    // `invokes |alias|::LeafBoundary` may name a package-private `boundary trait`
+                    // declared in an imported module to declare the synchronous invocation ceiling;
+                    // private non-trait declarations remain strictly refused.
+                    let private_boundary_trait = (segments.len() == 2)
+                        .then(|| {
+                            let alias_name =
+                                semantic_vocabulary::SourceLocator::alias_component(segments[0])?;
+                            let alias_entry = symbols.lookup_file_alias(
+                                sink.side_table,
+                                source_id,
+                                alias_name,
+                            )?;
+                            let member_name_id = symbols.names.lookup(segments[1])?;
+                            let child = symbols.find_direct_child_in_namespace(
+                                alias_entry.target_scope,
+                                member_name_id,
+                                NS_TYPE,
+                            )?;
+                            (symbols.record(child)?.kind == SideTableSymbolKind::Trait)
+                                .then_some(child)
+                        })
+                        .flatten();
+                    if let Some(trait_symbol) = private_boundary_trait {
+                        sink.bind_type_symbol(invoke, trait_symbol);
+                    } else {
+                        SideTableSymbolIndex::record_refusal(
+                            sink.side_table,
+                            ResolveRefusalKind::UndeclaredIdentifier,
+                            identifier.source_span(),
+                            None,
+                            None,
+                        );
+                    }
+                }
+            }
+        });
+    } else {
+        resolve_type_reference(ast, sink, symbols, scope, source_id, invoke);
+    }
 }
 
 pub(crate) fn resolve_type_reference(

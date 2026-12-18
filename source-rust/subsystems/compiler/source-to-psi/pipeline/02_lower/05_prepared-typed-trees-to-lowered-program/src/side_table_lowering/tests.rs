@@ -7194,3 +7194,202 @@ fn invokes_uninterned_non_generic_boundary_trait_interns_service_and_refuses_unk
         terminal_check_tables::RefusalReason::Unsupported
     );
 }
+
+#[test]
+fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_surface() {
+    use syntax_trees::item::{StateSignature, TraitDefinition};
+
+    let build_case = |declare_invokes: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        let leaf_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
+            is_boundary: true,
+            is_public: true,
+            name: make_ident("SelectedBodyCheck", 1),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: HandleSpan::empty(),
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+
+        let reach_ref = make_named_type(&mut syntax, "SelectedBodyCheck");
+        let reach_slot = syntax
+            .type_references
+            .append_type_reference_handle(reach_ref);
+        let invoke_ref = make_named_type(&mut syntax, "SelectedBodyCheck");
+        let invoke_slot = syntax
+            .type_references
+            .append_type_reference_handle(invoke_ref);
+        let invokes_span = if declare_invokes {
+            HandleSpan::from_parts(invoke_slot, 1)
+        } else {
+            HandleSpan::empty()
+        };
+        let observe_sig = syntax.items.insert_state_signature(&StateSignature {
+            name: make_ident("observe_target", 10),
+            service_reaches: HandleSpan::from_parts(reach_slot, 1),
+            invokes: invokes_span,
+            ..Default::default()
+        });
+        let observe_sig_slot = syntax.items.append_state_signature_handle(observe_sig);
+        let outer_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
+            is_boundary: true,
+            is_public: true,
+            name: make_ident("SelectedObserveTarget", 20),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: HandleSpan::from_parts(observe_sig_slot, 1),
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+
+        let empty_stmts = push_statements(&mut syntax, &[]);
+        let entry_state = syntax.items.insert_state(&State {
+            name: make_ident("main", 30),
+            statements: empty_stmts,
+            ..Default::default()
+        });
+        let entry_states = push_states(&mut syntax, &[entry_state]);
+        let entry_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("main", 30),
+            is_public: true,
+            states: entry_states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, typed, mut prepared) = build_side_tables(&syntax, 16);
+        let leaf_sym = SymbolId::new(1).unwrap();
+        let outer_sym = SymbolId::new(2).unwrap();
+        let entry_sym = SymbolId::new(3).unwrap();
+        resolved.bind_item_symbol(&dense_index, leaf_trait, leaf_sym);
+        resolved.bind_item_symbol(&dense_index, outer_trait, outer_sym);
+        resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
+        resolved.bind_type_symbol(&dense_index, reach_ref, leaf_sym);
+        resolved.bind_type_symbol(&dense_index, invoke_ref, leaf_sym);
+        prepared.register_monomorphic_specialization(
+            entry_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("boundary trait lowering must succeed");
+
+        let boundary_id = elaboration
+            .module
+            .interfaces
+            .boundary_machines
+            .iter()
+            .find(|row| {
+                elaboration.module.identities.text(row.identity)
+                    == Some("SelectedObserveTarget::observe_target")
+            })
+            .expect("SelectedObserveTarget::observe_target boundary must exist")
+            .id;
+        let candidate_machine = elaboration.module.machines[0].id;
+        super::attach_side_table_provider_selections(
+            &mut elaboration,
+            &[super::SideTableProviderSelectionInput {
+                target_name: "windows_x86_64",
+                schema_name: "SelectedObserveTarget",
+                trait_symbol_id: outer_sym.raw(),
+                provider_name: "X86ObserveTarget",
+                conformance_symbol_id: 10,
+                package: None,
+                custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+                methods: &[super::SideTableProviderMethodInput {
+                    method_name: "observe_target",
+                    requirement_name: "SelectedObserveTarget::observe_target",
+                    candidate_machine,
+                    boundary_id: Some(boundary_id),
+                    parameter_types: &[],
+                    result_type: None,
+                }],
+            }],
+        )
+        .expect("attaching side-table provider selection must succeed");
+        (elaboration, boundary_id)
+    };
+
+    // Positive: authored `invokes SelectedBodyCheck` flows to boundary_machines,
+    // boundary_envelopes, StaticCallableEnvelope, and ServiceMethod.
+    let (positive, boundary_id) = build_case(true);
+    let boundary = positive
+        .module
+        .boundary_machine(boundary_id)
+        .expect("boundary must remain present");
+    assert_eq!(boundary.published_synchronous_entries.len(), 1);
+    let invoked_service = boundary.published_synchronous_entries[0];
+    assert!(boundary.owning_service.is_some());
+    let service_decl = positive
+        .module
+        .service(invoked_service)
+        .expect("invoked service must be registered in module.interfaces.services");
+    assert_eq!(
+        positive.module.identities.text(service_decl.identity),
+        Some("SelectedBodyCheck")
+    );
+    let conformance = positive
+        .static_conformances
+        .first()
+        .expect("static conformance question must be queued");
+    assert_eq!(
+        conformance.envelope.invocations,
+        vec![terminal_psi::TerminalCallableInvocation::Service(
+            invoked_service
+        )]
+    );
+    let schema = positive
+        .module
+        .interfaces
+        .service_schemas
+        .first()
+        .expect("service schema must be published");
+    assert_eq!(
+        schema.surface.methods[0].synchronous_invocations,
+        vec![service_surface::ServiceSynchronousInvocation::Service(
+            "SelectedBodyCheck".to_owned()
+        )]
+    );
+
+    // Negative twin: omitted `invokes` leaves synchronous invocation ceilings empty.
+    let (negative, neg_boundary_id) = build_case(false);
+    let neg_boundary = negative
+        .module
+        .boundary_machine(neg_boundary_id)
+        .expect("boundary must remain present");
+    assert!(neg_boundary.published_synchronous_entries.is_empty());
+    assert!(
+        negative.static_conformances[0]
+            .envelope
+            .invocations
+            .is_empty()
+    );
+    assert!(
+        negative.module.interfaces.service_schemas[0]
+            .surface
+            .methods[0]
+            .synchronous_invocations
+            .is_empty()
+    );
+}
