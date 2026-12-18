@@ -9253,3 +9253,189 @@ fn filesystem_marker_requires_the_admitted_core_declaration() {
         );
     }
 }
+
+#[test]
+fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
+    use syntax_trees::item::{StateSignature, TraitDefinition};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // Declare ZetaService before AlphaService so ServiceId(ZetaService) < ServiceId(AlphaService)
+    // while lexicographical order is AlphaService < ZetaService.
+    let zeta_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: make_ident("ZetaService", 1),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::empty(),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+    let alpha_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: make_ident("AlphaService", 2),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::empty(),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+
+    let reach_zeta = make_named_type(&mut syntax, "ZetaService");
+    let reach_alpha = make_named_type(&mut syntax, "AlphaService");
+    let reach_slot = syntax
+        .type_references
+        .append_type_reference_handle(reach_zeta);
+    syntax
+        .type_references
+        .append_type_reference_handle(reach_alpha);
+
+    let invoke_zeta = make_named_type(&mut syntax, "ZetaService");
+    let invoke_alpha = make_named_type(&mut syntax, "AlphaService");
+    let invoke_slot = syntax
+        .type_references
+        .append_type_reference_handle(invoke_zeta);
+    syntax
+        .type_references
+        .append_type_reference_handle(invoke_alpha);
+
+    let step_sig = syntax.items.insert_state_signature(&StateSignature {
+        name: make_ident("step", 10),
+        service_reaches: HandleSpan::from_parts(reach_slot, 2),
+        invokes: HandleSpan::from_parts(invoke_slot, 2),
+        ..Default::default()
+    });
+    let step_sig_slot = syntax.items.append_state_signature_handle(step_sig);
+    let outer_trait = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: make_ident("WindowSurface", 20),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: HandleSpan::from_parts(step_sig_slot, 1),
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+
+    let empty_stmts = push_statements(&mut syntax, &[]);
+    let entry_state = syntax.items.insert_state(&State {
+        name: make_ident("main", 30),
+        statements: empty_stmts,
+        ..Default::default()
+    });
+    let entry_states = push_states(&mut syntax, &[entry_state]);
+    let entry_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 30),
+        is_public: true,
+        states: entry_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, typed, mut prepared) = build_side_tables(&syntax, 16);
+    let zeta_sym = SymbolId::new(1).unwrap();
+    let alpha_sym = SymbolId::new(2).unwrap();
+    let outer_sym = SymbolId::new(3).unwrap();
+    let entry_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, zeta_trait, zeta_sym);
+    resolved.bind_item_symbol(&dense_index, alpha_trait, alpha_sym);
+    resolved.bind_item_symbol(&dense_index, outer_trait, outer_sym);
+    resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
+    resolved.bind_type_symbol(&dense_index, reach_zeta, zeta_sym);
+    resolved.bind_type_symbol(&dense_index, reach_alpha, alpha_sym);
+    resolved.bind_type_symbol(&dense_index, invoke_zeta, zeta_sym);
+    resolved.bind_type_symbol(&dense_index, invoke_alpha, alpha_sym);
+    prepared.register_monomorphic_specialization(
+        entry_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let mut elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("boundary trait lowering must succeed");
+
+    let boundary_id = elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|row| elaboration.module.identities.text(row.identity) == Some("WindowSurface::step"))
+        .expect("WindowSurface::step boundary must exist")
+        .id;
+    let candidate_machine = elaboration.module.machines[0].id;
+    super::attach_side_table_provider_selections(
+        &mut elaboration,
+        &[super::SideTableProviderSelectionInput {
+            target_name: "macos_x86_64",
+            schema_name: "WindowSurface",
+            trait_symbol_id: outer_sym.raw(),
+            provider_name: "MacOsWindowSurface",
+            conformance_symbol_id: 10,
+            package: None,
+            custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+            calling_policy: None,
+            selected: true,
+            methods: &[super::SideTableProviderMethodInput {
+                method_name: "step",
+                requirement_owner: "WindowSurface",
+                requirement_name: "WindowSurface::step",
+                candidate_machine,
+                boundary_id: Some(boundary_id),
+                parameter_types: &[],
+                result_type: None,
+            }],
+        }],
+    )
+    .expect("attaching side-table provider selection must succeed");
+
+    let schema = elaboration
+        .module
+        .interfaces
+        .service_schemas
+        .first()
+        .expect("service schema must be published");
+    let published = &schema.surface.methods[0].synchronous_invocations;
+    assert_eq!(
+        published,
+        &[
+            service_surface::ServiceSynchronousInvocation::Service("AlphaService".to_owned()),
+            service_surface::ServiceSynchronousInvocation::Service("ZetaService".to_owned()),
+        ]
+    );
+    assert!(service_surface::ServiceSynchronousInvocation::validate_entries(published, 0).is_ok());
+
+    // Negative twin: unsorted service names are rejected by ServiceSynchronousInvocation::validate_entries.
+    let unsorted = [
+        service_surface::ServiceSynchronousInvocation::Service("ZetaService".to_owned()),
+        service_surface::ServiceSynchronousInvocation::Service("AlphaService".to_owned()),
+    ];
+    assert_eq!(
+        service_surface::ServiceSynchronousInvocation::validate_entries(&unsorted, 0),
+        Err("synchronous invocations are unordered or repeated")
+    );
+}

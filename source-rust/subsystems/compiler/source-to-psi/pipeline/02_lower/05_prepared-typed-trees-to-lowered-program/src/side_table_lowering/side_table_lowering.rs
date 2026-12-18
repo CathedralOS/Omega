@@ -1149,7 +1149,7 @@ fn attach_provider_contracts(
                         })
                         .collect::<Result<_, _>>()?;
                     reach.sort_unstable();
-                    let invokes = elaboration
+                    let mut invokes = elaboration
                         .module
                         .execution
                         .callables
@@ -1164,6 +1164,10 @@ fn attach_provider_contracts(
                             })
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    // Boundary envelopes are ordered by ServiceId, which need not match
+                    // lexicographical service-identity order required by ServiceSurface.
+                    invokes.sort_unstable();
+                    invokes.dedup();
                     let suspends = boundary
                         .declaration
                         .as_ref()
