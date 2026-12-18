@@ -11,7 +11,7 @@ use selected_instructions::SelectedBlockId;
 #[derive(Clone, Copy)]
 enum Destination {
     Forward(usize),
-    Visiting,
+    Visiting(usize),
     Cycle,
     End(SelectedBlockId, u64),
 }
@@ -64,7 +64,6 @@ fn destinations(
     function: &ResolvedSelectedFunctionLayout,
     block_index: BlockIndex<'_>,
     result: &mut Vec<Destination>,
-    path: &mut Vec<usize>,
 ) -> Result<(), Error> {
     result.clear();
     result.reserve(function.blocks.len());
@@ -89,24 +88,28 @@ fn destinations(
     if !any_forward {
         return Ok(());
     }
-    // Resolve the exit of every forwarding chain. A chain entering a loop keeps
-    // its original branches, including the branch entering the loop.
-    path.clear();
+    // Resolve the exit of every forwarding chain in place without an auxiliary
+    // path buffer: `Visiting(next)` preserves the chain links so the second pass
+    // overwrites only visited nodes (including cycles and self-loops) in O(n) total.
     for start in 0..result.len() {
+        if !matches!(result[start], Destination::Forward(_)) {
+            continue;
+        }
         let mut cursor = start;
         let exit = loop {
             match result[cursor] {
                 Destination::Forward(next) => {
-                    path.push(cursor);
-                    result[cursor] = Destination::Visiting;
+                    result[cursor] = Destination::Visiting(next);
                     cursor = next;
                 }
-                Destination::Visiting => break Destination::Cycle,
+                Destination::Visiting(_) => break Destination::Cycle,
                 known => break known,
             }
         };
-        for position in path.drain(..) {
-            result[position] = exit;
+        let mut back = start;
+        while let Destination::Visiting(next) = result[back] {
+            result[back] = exit;
+            back = next;
         }
     }
     Ok(())
@@ -150,7 +153,6 @@ pub(super) fn thread(
     };
     let mut indices = Vec::new();
     let mut exits = Vec::new();
-    let mut path = Vec::new();
     for (function, forms) in functions.iter_mut().zip(controls) {
         let blocks_sorted = function.blocks.is_sorted_by_key(|block| block.block);
         if !blocks_sorted {
@@ -186,7 +188,7 @@ pub(super) fn thread(
         } else {
             BlockIndex::Sorted(&indices)
         };
-        destinations(function, block_index, &mut exits, &mut path)?;
+        destinations(function, block_index, &mut exits)?;
         for block_idx in 0..function.blocks.len() {
             for row_idx in 0..function.blocks[block_idx].instructions.len() {
                 let target_id = {

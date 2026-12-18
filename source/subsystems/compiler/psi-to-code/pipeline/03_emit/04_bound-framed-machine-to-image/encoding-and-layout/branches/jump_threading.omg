@@ -58,6 +58,8 @@ public data ThreadOutcome [copy] {
     usage: |br|::RelaxWorkUsage;
 }
 
+const HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
+
 public machine build_block_index_table(
     blocks: @[ThreadBlock],
     block_count: u64,
@@ -95,7 +97,9 @@ public machine build_block_index_table(
                         copy_strictly_increasing(blocks, indices, i + 1u64, n, cur_id)
                     },
                     _ -> {
-                        copy_and_sort(blocks, indices, i, n);
+                        copy_remaining(blocks, indices, i, n);
+                        heapify_indices(indices, n, n / 2u64);
+                        extract_indices(indices, n);
                         has_no_duplicates(indices, 1u64, n)
                     }
                 }
@@ -104,7 +108,7 @@ public machine build_block_index_table(
         }
     }
 
-    machine copy_and_sort(
+    machine copy_remaining(
         blocks: @[ThreadBlock],
         indices: @mutable [BlockIndexEntry],
         i: u64,
@@ -116,38 +120,89 @@ public machine build_block_index_table(
     {
         transition i < n {
             true -> {
-                let entry: BlockIndexEntry = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
-                insert_sorted(indices, i, entry);
-                copy_and_sort(blocks, indices, i + 1u64, n)
+                indices[i] = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
+                copy_remaining(blocks, indices, i + 1u64, n)
             },
             _ -> {}
         }
     }
 
-    machine insert_sorted(
+    machine sift_down_indices(
         indices: @mutable [BlockIndexEntry],
-        pos: u64,
-        entry: BlockIndexEntry
+        root: u64,
+        heap_len: u64,
+        fuel: u64
     )
-        requires pos < indices.length
-        terminates by pos
+        requires heap_len <= indices.length && root < heap_len
+        terminates by fuel
     {
-        transition pos > 0u64 {
+        transition fuel > 0u64 && root <= HEAPSORT_MAX_ROOT {
             true -> {
-                let prev: BlockIndexEntry = indices[pos - 1u64];
-                match prev.block_id > entry.block_id {
+                let doubled: u64 = root + root;
+                let left: u64 = doubled + 1u64;
+                transition left < heap_len {
                     true -> {
-                        indices[pos] = prev;
-                        insert_sorted(indices, pos - 1u64, entry)
+                        let right: u64 = left + 1u64;
+                        let largest: u64 = match right < heap_len {
+                            true ->
+                                match indices[right].block_id > indices[left].block_id {
+                                    true -> right,
+                                    false -> left
+                                },
+                            false -> left
+                        };
+                        transition indices[largest].block_id > indices[root].block_id {
+                            true -> {
+                                let tmp: BlockIndexEntry = indices[root];
+                                indices[root] = indices[largest];
+                                indices[largest] = tmp;
+                                sift_down_indices(indices, largest, heap_len, fuel - 1u64)
+                            },
+                            false -> {}
+                        }
                     },
-                    _ -> {
-                        indices[pos] = entry;
-                    }
+                    false -> {}
                 }
             },
-            _ -> {
-                indices[0u64] = entry;
-            }
+            false -> {}
+        }
+    }
+
+    machine heapify_indices(
+        indices: @mutable [BlockIndexEntry],
+        n: u64,
+        remaining: u64
+    )
+        requires n <= indices.length && remaining <= n
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let idx: u64 = remaining - 1u64;
+                sift_down_indices(indices, idx, n, 64u64);
+                heapify_indices(indices, n, idx)
+            },
+            false -> {}
+        }
+    }
+
+    machine extract_indices(
+        indices: @mutable [BlockIndexEntry],
+        end: u64
+    )
+        requires end <= indices.length
+        terminates by end
+    {
+        transition end > 1u64 {
+            true -> {
+                let last: u64 = end - 1u64;
+                let max_entry: BlockIndexEntry = indices[0u64];
+                indices[0u64] = indices[last];
+                indices[last] = max_entry;
+                sift_down_indices(indices, 0u64, last, 64u64);
+                extract_indices(indices, last)
+            },
+            false -> {}
         }
     }
 
@@ -177,7 +232,16 @@ public machine lookup_block_index(
 ) -> |cb|::OptU64
     requires count <= indices.length
 {
-    bsearch(indices, 0u64, count, block_id)
+    transition block_id < count {
+        true -> {
+            let direct: BlockIndexEntry = indices[block_id];
+            transition direct.block_id == block_id {
+                true -> |cb|::OptU64 { some: true, value: direct.index },
+                false -> bsearch(indices, 0u64, count, block_id)
+            }
+        },
+        false -> bsearch(indices, 0u64, count, block_id)
+    }
 
     machine bsearch(
         indices: @[BlockIndexEntry],
@@ -387,7 +451,7 @@ public machine thread_function_jumps_with_scratch(
                                 let nxt: u64 = st.forward_idx;
                                 exits[cur] = DestinationEntry {
                                     state: DEST_VISITING,
-                                    forward_idx: IDX_NONE,
+                                    forward_idx: nxt,
                                     end_block_id: 0u64,
                                     end_offset: 0u64
                                 };
@@ -421,24 +485,30 @@ public machine thread_function_jumps_with_scratch(
         }
     }
 
-    machine replace_visiting(
+    machine compress_chain(
         exits: @mutable [DestinationEntry],
-        i: u64,
+        cur: u64,
         n: u64,
-        exit_val: DestinationEntry
+        exit_val: DestinationEntry,
+        rem: u64
     )
-        requires n <= exits.length && i <= n
-        terminates by n - i
+        requires n <= exits.length && cur < n
+        terminates by rem
     {
-        transition i < n {
+        transition rem > 0u64 {
             true -> {
-                match exits[i].state == DEST_VISITING {
+                let st: DestinationEntry = exits[cur];
+                match st.state == DEST_VISITING {
                     true -> {
-                        exits[i] = exit_val;
+                        let nxt: u64 = st.forward_idx;
+                        exits[cur] = exit_val;
+                        match nxt < n {
+                            true -> compress_chain(exits, nxt, n, exit_val, rem - 1u64),
+                            false -> {}
+                        }
                     },
                     _ -> {}
-                };
-                replace_visiting(exits, i + 1u64, n, exit_val)
+                }
             },
             _ -> {}
         }
@@ -457,7 +527,7 @@ public machine thread_function_jumps_with_scratch(
                 match exits[start].state == DEST_FORWARD {
                     true -> {
                         let resolved: DestinationEntry = walk_chain(exits, start, n, n);
-                        replace_visiting(exits, 0u64, n, resolved);
+                        compress_chain(exits, start, n, resolved, n);
                     },
                     _ -> {}
                 };
