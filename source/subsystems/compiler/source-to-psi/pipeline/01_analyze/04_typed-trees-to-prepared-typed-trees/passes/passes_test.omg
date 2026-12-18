@@ -2822,3 +2822,115 @@ public machine test_floyd_cycle_safe_deep_enclosing_default_walks()
     let cyc_owner: |qp|::DefaultOwnerResult = |qp|::resolve_default_owner(@parents[..], @owners[..], 77u32, 0u64, false);
     require_true(cyc_owner.status == |qp|::SPEC_OK && !cyc_owner.found);
 }
+
+machine fill_300_static_arg_chain(
+    nodes: @mutable [|irq|::StaticArgNode],
+    arg_children: @mutable [u32],
+    visited: @mutable [bool],
+    i: u64
+)
+    requires nodes.length == 300u64 && arg_children.length == 300u64 && visited.length == 300u64 && i <= 300u64
+    terminates by 300u64 - i
+{
+    transition i < 300u64 {
+        false -> {},
+        true -> {
+            // Node i -> child i+1 (and node 299 cycles back to node 0 to prove cycle termination!).
+            let next_child: u32 = match i + 1u64 < 300u64 {
+                true -> (i + 1u64) as u32,
+                false -> 0u32
+            };
+            arg_children[i] = next_child;
+            nodes[i] = |irq|::StaticArgNode {
+                has_authored_selection: true,
+                authored_occurrence: (1000u64 + i) as u32,
+                symbol: (2000u64 + i) as u32,
+                arg_start: i as u32,
+                arg_len: 1u32,
+                has_member: false,
+                member_node: 0u32
+            };
+            // Pre-dirty every visited slot to verify scratch clearing on entry.
+            visited[i] = true;
+            fill_300_static_arg_chain(nodes, arg_children, visited, i + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_late_static_selections_and_domain_self_schema_words()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    // 1. 300-node cyclic chain (exceeds old 256-node cap) with pre-dirtied visited scratch.
+    mutable nodes: [|irq|::StaticArgNode; 300];
+    mutable arg_children: [u32; 300];
+    mutable visited: [bool; 300];
+    fill_300_static_arg_chain(@mutable nodes[..], @mutable arg_children[..], @mutable visited[..], 0u64);
+    mutable work_stack: [u32; 8];
+    mutable out_pairs: [|irq|::LateSelectionPair; 301];
+
+    let ok_res: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+        @nodes[..],
+        @arg_children[..],
+        true,
+        99u32,
+        88u32,
+        0u32,
+        150u32,
+        @mutable work_stack[..],
+        @mutable visited[..],
+        @mutable out_pairs[..]
+    );
+    require_true(ok_res.status == |irq|::IRQ_STATUS_OK && ok_res.count == 301u64);
+    require_true(out_pairs[0u64].occurrence == 99u32 && out_pairs[0u64].symbol == 88u32);
+    require_true(out_pairs[1u64].occurrence == 1000u32 && out_pairs[1u64].symbol == 2000u32);
+    require_true(out_pairs[300u64].occurrence == 1299u32 && out_pairs[300u64].symbol == 2299u32);
+
+    // Negative twin A: undersized visited scratch (< nodes.length) fails closed with IRQ_ERR_CAPACITY.
+    mutable small_visited: [bool; 64];
+    let bad_vis: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+        @nodes[..],
+        @arg_children[..],
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        @mutable work_stack[..],
+        @mutable small_visited[..],
+        @mutable out_pairs[..]
+    );
+    require_true(bad_vis.status == |irq|::IRQ_ERR_CAPACITY && bad_vis.count == 0u64);
+
+    // Negative twin B: undersized work_stack (< 2) fails closed with IRQ_ERR_CAPACITY.
+    mutable tiny_stack: [u32; 1];
+    let bad_stack: |irq|::LateSelectionCollectResult = |entrypoints|::pass_collect_late_static_selections_with_scratch(
+        @nodes[..],
+        @arg_children[..],
+        false,
+        0u32,
+        0u32,
+        0u32,
+        0u32,
+        @mutable tiny_stack[..],
+        @mutable visited[..],
+        @mutable out_pairs[..]
+    );
+    require_true(bad_stack.status == |irq|::IRQ_ERR_CAPACITY && bad_stack.count == 0u64);
+
+    // 2. Multi-word domain self-schema bitset handles symbol >= 64 (195 = word 3, bit 3).
+    let high_decl: |dom|::DomainDecl = |dom|::DomainDecl {
+        symbol: 195u32,
+        param_len: 1u32,
+        has_predicate_or_facts: true,
+        has_direct_index_telescope: true,
+        ..
+    };
+    let words_hit: [u64; 4] = [0u64, 0u64, 0u64, 1u64 << 3u64];
+    let words_miss: [u64; 4] = [0u64, 0u64, 0u64, 1u64 << 4u64];
+    let words_short: [u64; 2] = [0u64, 0u64];
+    require_true(|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_hit[..], true));
+    require_true(!|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_miss[..], true));
+    require_true(!|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], true));
+    require_true(|entrypoints|::pass_domain_needs_self_schema_words(high_decl, @words_short[..], false));
+}

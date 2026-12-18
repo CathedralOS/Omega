@@ -78,6 +78,27 @@ public machine applied_domain_row_empty(
     AppliedDomainRow { .. }
 }
 
+// Checks whether a domain declaration requires self-schema retention using an
+// unbounded multi-word bitset `demanded_words`, lifting the 64-symbol cap of
+// `domain_needs_self_schema`.
+public machine domain_needs_self_schema_words(
+    declaration: DomainDecl,
+    demanded_words: @[u64],
+    has_demand_filter: bool
+) -> bool {
+    let sym: u64 = declaration.symbol as u64;
+    let word_index: u64 = sym / 64u64;
+    let is_demanded: bool = match has_demand_filter {
+        false -> true,
+        _ ->
+            match word_index < demanded_words.length {
+                true -> ((demanded_words[word_index] >>(sym % 64u64)) & 1u64) != 0u64,
+                _ -> false
+            }
+    };
+    is_demanded && declaration.param_len > 0u32 && declaration.has_predicate_or_facts && declaration.has_direct_index_telescope
+}
+
 // Checks whether a domain declaration requires self-schema retention
 // (demanded, has type parameters, has predicate/facts/projections, and
 // owns a direct index telescope). Mirrors `domain_applications.rs::prepare`.
@@ -86,15 +107,8 @@ public machine domain_needs_self_schema(
     demanded_mask: u64,
     has_demand_filter: bool
 ) -> bool {
-    let is_demanded: bool = match has_demand_filter {
-        false -> true,
-        _ ->
-            match (declaration.symbol as u64) < 64u64 {
-                true -> ((demanded_mask >>(declaration.symbol as u64)) & 1u64) != 0u64,
-                _ -> false
-            }
-    };
-    is_demanded && declaration.param_len > 0u32 && declaration.has_predicate_or_facts && declaration.has_direct_index_telescope
+    let words: [u64; 1] = [demanded_mask];
+    domain_needs_self_schema_words(declaration, @words[..], has_demand_filter)
 }
 
 // Checks whether every argument `args[arg_start + offset]` is `TY_NAMED` pointing to
