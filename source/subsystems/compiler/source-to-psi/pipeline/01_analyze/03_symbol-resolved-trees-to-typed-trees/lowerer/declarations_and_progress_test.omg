@@ -525,3 +525,98 @@ public machine test_wired_all_lowerer_entrypoints()
     let fin: |tpe|::ProviderFinalizeResult = |s03le|::s03l_finalize_provider_selections_in_place(@empty_occ[..], @mutable empty_sel[..]);
     require_true(fin.status == 0u8 && fin.finalized_count == 0u64);
 }
+
+machine init_const_symbols_4200(
+    symbols: @mutable [u32],
+    idx: u64
+)
+    requires symbols.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            symbols[idx] = (idx + 100u64) as u32;
+            init_const_symbols_4200(symbols, idx + 1u64)
+        }
+    }
+}
+
+machine init_proof_calls_4200(
+    rows: @mutable [|cdcl|::ProofOutputCallRow],
+    idx: u64
+)
+    requires rows.length == 4200u64 && idx <= 4200u64
+    terminates by 4200u64 - idx
+{
+    transition idx < 4200u64 {
+        false -> {},
+        true -> {
+            rows[idx] = |cdcl|::ProofOutputCallRow {
+                machine_symbol: 7u32,
+                state_symbol: match (idx % 2u64) == 0u64 {
+                    true -> 3u32,
+                    false -> 9u32
+                },
+                source_statement_index: idx / 2u64
+            };
+            init_proof_calls_4200(rows, idx + 1u64)
+        }
+    }
+}
+
+public machine test_cohort_dispatch_and_const_lookup_above_4096()
+    satisfies Stage03DeclarationsAndProgressTests::run
+    crashes? Trap
+{
+    // 1. `lookup_typed_const_by_ordinal` beyond old 4,096 cap (ordinal hit, fallback hit, absent negative twin).
+    mutable symbols: [u32; 4200];
+    init_const_symbols_4200(@mutable symbols[..], 0u64);
+
+    let fast_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 4199u64, 4299u32);
+    require_true(fast_hit.found && fast_hit.used_ordinal_fast_path && fast_hit.handle_index == 4199u64);
+
+    let scan_hit: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 0u64, 4299u32);
+    require_true(scan_hit.found && !scan_hit.used_ordinal_fast_path && scan_hit.handle_index == 4199u64);
+
+    let absent: |cdcl|::ConstLookupOutcome = |s03le|::s03l_lookup_typed_const_by_ordinal(@symbols[..], 4199u64, 99999u32);
+    require_true(!absent.found && !absent.used_ordinal_fast_path && absent.handle_index == 0u64);
+
+    // 2. `compute_evidence_forwarding_index` beyond old 4,096 cap (exact subtraction + saturating zero twin).
+    mutable proof_calls: [|cdcl|::ProofOutputCallRow; 4200];
+    init_proof_calls_4200(@mutable proof_calls[..], 0u64);
+
+    // 2,100 matching rows in (7, 3) have source_statement_index in [0..2099].
+    let adjusted: u64 = |s03le|::s03l_compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 5000u64);
+    require_true(adjusted == 2900u64);
+
+    // Negative twin (saturating floor): 1,000 matching rows with index < 1000 saturate to 0.
+    let saturated: u64 = |s03le|::s03l_compute_evidence_forwarding_index(@proof_calls[..], 7u32, 3u32, 1000u64);
+    require_true(saturated == 0u64);
+
+    // 3. Verify newly wired facade helpers.
+    let disp: |cdcl|::CohortMachineDispatchPlan = |s03le|::s03l_plan_cohort_machine_dispatch(5000u64, 4200u64, 0u64);
+    require_true(disp.skipped_retained_scan && disp.retained_to_complete == 0u64 && disp.new_machines_to_lower == 800u64);
+
+    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(false, true, false) == |cdcl|::SHADOW_ERR_MISSING_DECL);
+    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(true, true, false) == |cdcl|::SHADOW_ERR_CONFLICT);
+    require_true(|s03le|::s03l_check_static_value_shadowing_overlap(true, true, true) == |cdcl|::SHADOW_ALLOW);
+
+    require_true(|s03le|::s03l_classify_const_call_target_probe(true, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_MACHINE);
+    require_true(|s03le|::s03l_classify_const_call_target_probe(false, |cdcl|::SYM_KIND_MACHINE) == |cdcl|::CONST_CALL_PROBE_NONE);
+
+    let join_entries: [|cdcl|::TypeJoinEntry; 2] = [
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 11u32,
+            normalized_identity: 900u64
+        },
+        |cdcl|::TypeJoinEntry {
+            present: true,
+            type_handle: 11u32,
+            normalized_identity: 900u64
+        }
+    ];
+    let join_ok: |cdcl|::TypeJoinOutcome = |s03le|::s03l_join_constant_expression_types(@join_entries[..], true);
+    require_true(join_ok.agreed && join_ok.chosen_type_handle == 11u32 && join_ok.identity_queries == 0u64);
+}

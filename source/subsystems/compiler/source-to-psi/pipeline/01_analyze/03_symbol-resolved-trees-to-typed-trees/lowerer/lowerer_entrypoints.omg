@@ -12,10 +12,49 @@ public machine s03l_lookup_typed_const_by_ordinal(
     typed_const_symbols: @[u32],
     ordinal: u64,
     target_symbol: u32
-) -> |cdcl|::ConstLookupOutcome
-    requires typed_const_symbols.length <= 4096u64
-{
+) -> |cdcl|::ConstLookupOutcome {
     |cdcl|::lookup_typed_const_by_ordinal(typed_const_symbols, ordinal, target_symbol)
+}
+
+public machine s03l_plan_cohort_machine_dispatch(
+    total_machines: u64,
+    machine_frontier: u64,
+    completed_count: u64
+) -> |cdcl|::CohortMachineDispatchPlan
+    requires machine_frontier <= total_machines
+{
+    |cdcl|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count)
+}
+
+public machine s03l_compute_evidence_forwarding_index(
+    proof_calls: @[|cdcl|::ProofOutputCallRow],
+    machine_symbol: u32,
+    state_symbol: u32,
+    statement_index: u64
+) -> u64 {
+    |cdcl|::compute_evidence_forwarding_index(proof_calls, machine_symbol, state_symbol, statement_index)
+}
+
+public machine s03l_check_static_value_shadowing_overlap(
+    has_parameter_decl: bool,
+    is_const_or_value_param: bool,
+    bound_is_universe_sort: bool
+) -> u8 {
+    |cdcl|::check_static_value_shadowing_overlap(has_parameter_decl, is_const_or_value_param, bound_is_universe_sort)
+}
+
+public machine s03l_classify_const_call_target_probe(
+    target_is_valid: bool,
+    symbol_kind: u8
+) -> u8 {
+    |cdcl|::classify_const_call_target_probe(target_is_valid, symbol_kind)
+}
+
+public machine s03l_join_constant_expression_types(
+    entries: @[|cdcl|::TypeJoinEntry],
+    require_all_present: bool
+) -> |cdcl|::TypeJoinOutcome {
+    |cdcl|::join_constant_expression_types(entries, require_all_present)
 }
 
 // 2. progress_and_ranking.omg

@@ -33,7 +33,6 @@ machine linear_const_scan(
     target_symbol: u32,
     cursor: u64
 ) -> ConstLookupOutcome
-    requires typed_const_symbols.length <= 4096u64
     requires cursor <= typed_const_symbols.length
     terminates by typed_const_symbols.length - cursor
 {
@@ -62,9 +61,7 @@ public machine lookup_typed_const_by_ordinal(
     typed_const_symbols: @[u32],
     ordinal: u64,
     target_symbol: u32
-) -> ConstLookupOutcome
-    requires typed_const_symbols.length <= 4096u64
-{
+) -> ConstLookupOutcome {
     transition ordinal < typed_const_symbols.length && typed_const_symbols[ordinal] == target_symbol {
         true -> ConstLookupOutcome {
                 found: true,
@@ -108,14 +105,13 @@ machine count_erased_before_loop(
     cursor: u64,
     acc: u64
 ) -> u64
-    requires proof_calls.length <= 4096u64
     requires cursor <= proof_calls.length
     requires acc <= cursor
     terminates by proof_calls.length - cursor
 {
-    transition cursor == proof_calls.length {
-        true -> acc,
-        false -> {
+    transition cursor < proof_calls.length {
+        false -> acc,
+        true -> {
             let row: ProofOutputCallRow = proof_calls[cursor];
             let erased: bool = row.machine_symbol == machine_symbol && row.state_symbol == state_symbol && row.source_statement_index < statement_index;
             let next_acc: u64 = match erased {
@@ -134,9 +130,7 @@ public machine compute_evidence_forwarding_index(
     machine_symbol: u32,
     state_symbol: u32,
     statement_index: u64
-) -> u64
-    requires proof_calls.length <= 4096u64
-{
+) -> u64 {
     let erased: u64 = count_erased_before_loop(proof_calls, machine_symbol, state_symbol, statement_index, 0u64, 0u64);
     transition erased >= statement_index {
         true -> 0u64,
