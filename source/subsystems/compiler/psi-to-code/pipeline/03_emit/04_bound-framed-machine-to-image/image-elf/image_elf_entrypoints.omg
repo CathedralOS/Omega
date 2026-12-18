@@ -84,6 +84,50 @@ public machine elf_sysv_hash(
     |dt|::elf_hash(bytes)
 }
 
+public machine elf_build_sysv_hash_slices(
+    pool: @[u8],
+    names: @[|dt|::NameSpan],
+    buckets: @mutable [u32],
+    chains: @mutable [u32],
+    tails: @mutable [u32]
+) -> |dt|::ElfSysvHashHeader {
+    |dt|::build_sysv_hash_slices(pool, names, buckets, chains, tails)
+}
+
+public machine elf_build_gnu_hash_slices(
+    pool: @[u8],
+    names: @[|dt|::NameSpan],
+    chains: @mutable [u32]
+) -> |dt|::ElfGnuHashHeader {
+    |dt|::build_gnu_hash_slices(pool, names, chains)
+}
+
+public machine elf_encode_sysv_hash_slices(
+    out: @mutable [u8],
+    pos: u64,
+    header: |dt|::ElfSysvHashHeader,
+    buckets: @[u32],
+    chains: @[u32]
+) -> |cb|::WriteResult {
+    |dt|::encode_sysv_hash_slices(out, pos, header, buckets, chains)
+}
+
+public machine elf_encode_gnu_hash_slices(
+    out: @mutable [u8],
+    pos: u64,
+    header: |dt|::ElfGnuHashHeader,
+    chains: @[u32]
+) -> |cb|::WriteResult {
+    |dt|::encode_gnu_hash_slices(out, pos, header, chains)
+}
+
+public machine elf_require_disjoint_fragments_with_scratch(
+    frags: @[|dt|::FileFragment],
+    sorted: @mutable [|dt|::FileFragment]
+) -> bool {
+    |dt|::require_disjoint_fragments_with_scratch(frags, sorted)
+}
+
 // 5. imports.omg
 public machine elf_format_origin_component_path(
     filename: @[u8],
