@@ -94,6 +94,54 @@ public machine fa_color_uniform_intervals_csr(
     |ll|::color_uniform_intervals_csr(starts, ends, eligible, slot_count, candidates, heap_last_use, heap_home_slot, backing)
 }
 
+public machine fa_build_predecessor_csr(
+    block_count: u64,
+    edge_sources: @[u64],
+    edge_targets: @[u64],
+    edge_count: u64,
+    pred_offsets: @mutable [u64],
+    write_cursors: @mutable [u64],
+    pred_blocks: @mutable [u64]
+) -> |ll|::PredecessorCsrResult
+    requires block_count < pred_offsets.length && block_count <= write_cursors.length
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
+{
+    |ll|::build_predecessor_csr(block_count, edge_sources, edge_targets, edge_count, pred_offsets, write_cursors, pred_blocks)
+}
+
+public machine fa_ranges_disjoint_slices(
+    left: @[|ll|::OccupiedRange],
+    left_count: u64,
+    right: @[|ll|::OccupiedRange],
+    right_count: u64
+) -> bool
+    requires left_count <= 1000000u64 && right_count <= 1000000u64
+    requires left_count <= left.length && right_count <= right.length
+{
+    |ll|::ranges_disjoint_slices(left, left_count, right, right_count)
+}
+
+public machine fa_color_local_storage_overlays_csr(
+    slots: @[|ll|::OverlaySlotGeometry],
+    pinned: @[bool],
+    occ_offsets: @[u64],
+    occ_ranges: @[|ll|::OccupiedRange],
+    slot_count: u64,
+    candidates: @mutable [u64],
+    group_homes: @mutable [u64],
+    group_tails: @mutable [u64],
+    group_next_slot: @mutable [u64],
+    backing: @mutable [u64]
+) -> |ll|::IntervalColoringCsrResult
+    requires slot_count <= 1000000u64
+    requires slot_count <= slots.length && slot_count <= pinned.length
+    requires slot_count + 1u64 <= occ_offsets.length
+    requires slot_count <= candidates.length && slot_count <= group_homes.length
+    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length
+{
+    |ll|::color_local_storage_overlays_csr(slots, pinned, occ_offsets, occ_ranges, slot_count, candidates, group_homes, group_tails, group_next_slot, backing)
+}
+
 // 5. local_lifetimes_address_uses.omg
 public machine fa_empty_address_operand(
 ) -> |llau|::AddressOperandFootprint {
@@ -115,4 +163,28 @@ public machine fa_analyze_confined_address_reads_csr(
     ensures result.read_count <= out_reads.length
 {
     |llau|::analyze_confined_address_reads_csr(blocks, insts, operands, edges, origin_block, origin_point, step_budget, out_reads, visited, pending)
+}
+
+public machine fa_analyze_confined_address_reads_with_scratch(
+    blocks: @[|llau|::AddressBlockSummary],
+    block_count: u64,
+    origin_block: u64,
+    origin_point: u64,
+    step_budget: u64,
+    pending_blocks: @mutable [u64],
+    pending_starts: @mutable [u64],
+    visited: @mutable [bool],
+    out_result: @mutable |llau|::ConfinedReadsResult
+) {
+    |llau|::analyze_confined_address_reads_with_scratch(
+        blocks,
+        block_count,
+        origin_block,
+        origin_point,
+        step_budget,
+        pending_blocks,
+        pending_starts,
+        visited,
+        out_result
+    );
 }
