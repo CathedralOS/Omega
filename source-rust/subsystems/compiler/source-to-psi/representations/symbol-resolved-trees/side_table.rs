@@ -276,6 +276,7 @@ pub enum ResolveRefusalKind {
     InvalidComputedMeasure = 18,
     InvalidCompilerMachineDeclaration = 19,
     InvalidImportedInterface = 20,
+    PrivateInterface = 21,
 }
 
 /// Strongly-typed public declaration kind projected from a verified Section 6
@@ -360,6 +361,7 @@ pub enum TypeLookup {
         reference: TypeReferenceHandle,
         declaration: ItemHandle,
     },
+    PrivateInterface(ItemHandle),
     ConformanceTrait(ItemHandle),
     ImplementationOperation(ExpressionHandle),
     DataMember(ExpressionHandle),
@@ -1378,14 +1380,50 @@ impl ResolvedSyntaxProgram {
     pub fn resolution_diagnostic(&self, refusal: &ResolveRefusal) -> diagnostics::Diagnostic {
         let message = refusal
             .type_lookup
-            .and_then(|lookup| self.missing_type_message(lookup))
+            .and_then(|lookup| self.type_lookup_message(lookup))
+            .or_else(|| self.duplicate_case_message(refusal))
             .unwrap_or_else(|| format!("side-table resolution refused ({:?})", refusal.kind));
         diagnostics::Diagnostic::error(message).with_source_span(refusal.span)
     }
 
     #[cold]
     #[inline(never)]
-    fn missing_type_message(&self, lookup: TypeLookup) -> Option<String> {
+    fn duplicate_case_message(&self, refusal: &ResolveRefusal) -> Option<String> {
+        use syntax_trees::item::{DataMember, Item};
+        if refusal.kind != ResolveRefusalKind::DuplicateMember {
+            return None;
+        }
+        let (owner, ordinal) = self.side_table.variant_owner(refusal.existing_symbol?)?;
+        let declaration =
+            self.ast.root_item_handles().iter().copied().find(|&item| {
+                self.side_table.item_symbol(&self.dense_index, item) == Some(owner)
+            })?;
+        let Item::Data(data) = self.ast.root_item(declaration) else {
+            return None;
+        };
+        let name = self
+            .ast
+            .items
+            .data_members(data.members)
+            .iter()
+            .filter_map(|member| {
+                if let DataMember::Variant(variant) = member {
+                    Some(&variant.name)
+                } else {
+                    None
+                }
+            })
+            .nth(ordinal as usize)?;
+        Some(format!(
+            "`{}::{}` is declared twice",
+            data.name.as_str(&self.ast),
+            name.as_str(&self.ast)
+        ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn type_lookup_message(&self, lookup: TypeLookup) -> Option<String> {
         use syntax_trees::item::Item;
         use syntax_trees::types::TypeReferenceNode;
 
@@ -1419,6 +1457,18 @@ impl ResolvedSyntaxProgram {
                     "named implementation `{}` has no operation `{}`",
                     owner.as_str(&self.ast),
                     operation.as_str(&self.ast)
+                ));
+            }
+            TypeLookup::PrivateInterface(handle) => {
+                let name = match self.ast.root_item(handle) {
+                    Item::Data(data) => &data.name,
+                    Item::TypeAlias(alias) => &alias.name,
+                    Item::Trait(definition) => &definition.name,
+                    _ => return None,
+                };
+                return Some(format!(
+                    "public machine exposes private declaration `{}` in its interface",
+                    name.as_str(&self.ast)
                 ));
             }
             TypeLookup::ConformanceTrait(handle) => {

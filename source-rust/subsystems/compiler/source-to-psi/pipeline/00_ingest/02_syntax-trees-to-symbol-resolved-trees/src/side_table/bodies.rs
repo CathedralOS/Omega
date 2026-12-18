@@ -597,7 +597,7 @@ pub(super) fn resolve_item_body(
                 domain.type_parameters,
             );
             if domain.target_type.is_valid() {
-                resolve_type_reference(
+                let carrier = resolve_type_reference(
                     ast,
                     sink,
                     symbols,
@@ -605,6 +605,22 @@ pub(super) fn resolve_item_body(
                     source_id,
                     domain.target_type,
                 );
+                if let (Some(owner), Some(member)) = (carrier, domain.qualified_member.as_deref())
+                    && let Some(name) = symbols.names.lookup(member.as_str(ast))
+                    && let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+                        owner,
+                        name,
+                        SideTableSymbolKind::Variant,
+                    )
+                {
+                    SideTableSymbolIndex::record_refusal(
+                        sink.side_table,
+                        ResolveRefusalKind::DuplicateMember,
+                        member.source_span(),
+                        Some(existing),
+                        Some(owner),
+                    );
+                }
             }
             if let Some(application) = domain
                 .access_policy
@@ -918,6 +934,34 @@ pub(super) fn resolve_item_body(
     }
 }
 
+fn check_interface_type(
+    ast: &SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &SideTableSymbolIndex,
+    resolved: Option<SymbolId>,
+    span: SourceSpan,
+) {
+    let Some(symbol) = resolved else { return };
+    let Some(record) = symbols.record(symbol) else {
+        return;
+    };
+    if !record.is_public
+        && let Some(handle) = record.item_handle
+        && matches!(
+            ast.root_item(handle),
+            Item::Data(_) | Item::TypeAlias(_) | Item::Trait(_)
+        )
+    {
+        sink.side_table.record_refusal(ResolveRefusal {
+            kind: ResolveRefusalKind::PrivateInterface,
+            span,
+            existing_symbol: Some(symbol),
+            related_symbol: None,
+            type_lookup: Some(TypeLookup::PrivateInterface(handle)),
+        });
+    }
+}
+
 fn resolve_machine_body(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -996,7 +1040,7 @@ fn resolve_machine_body(
         for &param_handle in ast.items.state_parameters(state.parameters) {
             let param = ast.items.state_parameter(param_handle);
             if param.type_reference.is_valid() {
-                resolve_type_reference(
+                let resolved = resolve_type_reference(
                     ast,
                     sink,
                     symbols,
@@ -1004,6 +1048,9 @@ fn resolve_machine_body(
                     source_id,
                     param.type_reference,
                 );
+                if state_ordinal == 0 && machine.is_public {
+                    check_interface_type(ast, sink, symbols, resolved, param.name.source_span());
+                }
             }
             let param_name_id = symbols.intern_identifier(ast, &param.name);
             if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
@@ -1031,7 +1078,7 @@ fn resolve_machine_body(
         }
 
         if state.return_type.is_valid() {
-            resolve_type_reference(
+            let resolved = resolve_type_reference(
                 ast,
                 sink,
                 symbols,
@@ -1039,6 +1086,9 @@ fn resolve_machine_body(
                 source_id,
                 state.return_type,
             );
+            if state_ordinal == 0 && machine.is_public {
+                check_interface_type(ast, sink, symbols, resolved, machine.name.source_span());
+            }
         }
 
         resolve_contracts(ast, sink, symbols, state_scope, source_id, state.contracts);

@@ -2,10 +2,8 @@
 
 use super::project;
 
-// A `terminal_check_tables::Refusal` used to reach the CLI with no source span,
-// leaving refusals inside dependencies like `system` without a file path. When
-// the unsupported construct itself carries no span, we must still anchor the
-// diagnostic at the enclosing machine's name inside the dependency package.
+// Exercise all five cast obligations. Only the last predicate fails, so the
+// diagnostic must locate that addition in the dependency, not the caller.
 #[test]
 fn a_refusal_inside_a_dependency_names_its_machine_and_file_position() {
     let (success, stderr) = project::check(
@@ -13,52 +11,53 @@ fn a_refusal_inside_a_dependency_names_its_machine_and_file_position() {
         &[
             (
                 "main.omg",
-                "use {kit}/main.omg as kit;\n\nmachine entry() -> i32 {\n    |kit|::value()\n}\n",
+                "use {kit}/main.omg as kit;\n\nmachine main() {\n    let result_value: i32 = |kit|::value();\n}\n",
             ),
             (
                 "build.omg",
-                "use {omega}/build/dependency.omg;
+                "use main.omg as app;
+use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"consumer\" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     mutable description: DependencyDescription = |dependency|::from_source(Source::Path { location: \"dep\" });
     |dependency|::with_alias(@mutable description, \"kit\");
     let registered: DependencyRegistration = Build::dependency(builder, description);
 }
 ",
             ),
-            // A cast targeting more than four declared domains is not
-            // supported yet. The refusal has no span of its own, so the
-            // refusal is placed at `value`'s name, line 3 column 16.
             (
                 "dep/main.omg",
-                "// A dependency machine the checker cannot read yet.\n\n\
-                 public machine value() -> i32 {\n\
-                     1i32 as + D1 + D2 + D3 + D4 + D5\n\
-                 }\n\
-                 domain i32::D1 requires self >= 0i32;\n\
-                 domain i32::D2 requires self >= 0i32;\n\
-                 domain i32::D3 requires self >= 0i32;\n\
-                 domain i32::D4 requires self >= 0i32;\n\
-                 domain i32::D5 requires self >= 0i32;\n",
+                "// Only the fifth predicate requires a value above one.
+
+public machine value() -> i32 {
+    1i32 as + D1 + D2 + D3 + D4 + D5
+}
+domain i32::D1 requires self >= 0i32;
+domain i32::D2 requires self >= 0i32;
+domain i32::D3 requires self >= 0i32;
+domain i32::D4 requires self >= 0i32;
+domain i32::D5 requires self >= 2i32;
+",
             ),
             (
                 "dep/build.omg",
                 "machine build(builder: @mutable BuildPlan) {\n    builder.product = BuildProduct::Package { name: \"kernel\" };\n}\n",
             ),
         ],
-        &["--check", "main.omg"],
+        &["--check", "--target", "linux_x86_64", "main.omg"],
     );
     assert!(!success, "{stderr}");
     let refusal = stderr
         .lines()
         .position(|line| {
-            line.contains("not supported yet:")
-                && line.contains("while reading the body of `value`")
+            line.contains("cannot prove the value of this cast is in the domain it adds")
+                && line.contains("domain `i32::D5` requires `self >= 2`")
         })
         .unwrap_or_else(|| panic!("the checker refuses the dependency's machine: {stderr}"));
     let lines: Vec<&str> = stderr.lines().collect();
     assert!(
-        lines[refusal].contains("while reading the body of `value`"),
+        lines[refusal].contains("in machine `value`"),
         "the refusal names its machine: {stderr}"
     );
     let location = lines
@@ -69,8 +68,8 @@ machine build(builder: @mutable BuildPlan) {
     // directory's canonical spelling; compare its tail.
     let path = location
         .strip_prefix("in package `kernel`, ")
-        .and_then(|rest| rest.strip_suffix(":3:16"))
-        .unwrap_or_else(|| panic!("the refusal is placed at kernel's 3:16: {stderr}"));
+        .and_then(|rest| rest.strip_suffix(":4:33"))
+        .unwrap_or_else(|| panic!("the refusal is placed at kernel's 4:33: {stderr}"));
     assert!(
         std::path::Path::new(path).ends_with(std::path::Path::new("dep").join("main.omg")),
         "the refusal is placed in the dependency's file: {stderr}"
