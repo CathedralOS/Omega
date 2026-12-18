@@ -363,6 +363,41 @@ machine eval_steps_fixed(
     }
 }
 
+/// Caller-owned unbounded slice variant of `evaluate_expressions` lifting the 16-step cap.
+/// Fails closed (`failed: true, fail_cause: RES_ERR_UNPROVED`) if `step_len > steps.length`
+/// or `step_len > results.length`.
+public machine evaluate_expressions_slice(
+    steps: @[ExprStep],
+    step_len: u64,
+    cells: @[CellReading],
+    params: @[CellReading],
+    results: @mutable [CellReading]
+) -> EvalOutcome {
+    transition (step_len == 0u64) {
+        true -> {
+            EvalOutcome {
+                failed: false,
+                fail_cause: RES_OK,
+                last_status: RES_OK,
+                last_value: 0u64
+            }
+        },
+        false -> {
+            transition (step_len > steps.length || step_len > results.length) {
+                true -> {
+                    EvalOutcome {
+                        failed: true,
+                        fail_cause: RES_ERR_UNPROVED,
+                        last_status: RES_ERR_UNPROVED,
+                        last_value: 0u64
+                    }
+                },
+                false -> eval_steps_fixed(steps, step_len, cells, params, results, 0u64)
+            }
+        }
+    }
+}
+
 public machine evaluate_expressions(
     steps: @[ExprStep],
     step_len: u64,
@@ -392,7 +427,7 @@ public machine evaluate_expressions(
                 false -> {
                     let r0: CellReading = CellReading { status: RES_ERR_UNPROVED, value: 0u64 };
                     mutable results: [CellReading; 16] = [r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0, r0];
-                    eval_steps_fixed(steps, step_len, cells, params, @mutable results[..], 0u64)
+                    evaluate_expressions_slice(steps, step_len, cells, params, @mutable results[..])
                 }
             }
         }
@@ -733,6 +768,219 @@ public machine inline_scalar_helper(
                                 steps_emitted: 1u64
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const MAX_HELPER_NODES: u64 = 1000000000u64;
+
+machine clear_bool_prefix_loop(
+    buf: @mutable [bool],
+    idx: u64,
+    len: u64
+)
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> {},
+        false -> {
+            buf[idx] = false;
+            clear_bool_prefix_loop(buf, idx + 1u64, len)
+        }
+    }
+}
+
+machine inline_walk_slice(
+    machines: @[HelperMachineSpec],
+    blocks: @[HelperBlockSpec],
+    callee: u64,
+    cur_block: u64,
+    arg_count: u64,
+    entered_machines: @mutable [bool],
+    visited_blocks: @mutable [bool],
+    arg_reads_cell: bool,
+    accum_delta: u64,
+    steps_emitted: u64,
+    rem_machines: u64,
+    rem_blocks: u64
+) -> HelperInlineResult
+    requires machines.length <= MAX_HELPER_NODES &&
+    blocks.length <= MAX_HELPER_NODES
+    requires machines.length <= entered_machines.length &&
+    blocks.length <= visited_blocks.length
+    requires rem_machines <= machines.length && rem_blocks <=
+    blocks.length
+    terminates by 1000000001u64 * rem_machines + rem_blocks
+{
+    let fail_res: HelperInlineResult = HelperInlineResult {
+        inlined: false,
+        result_reads_cell: arg_reads_cell,
+        accum_delta: 0u64,
+        steps_emitted: 0u64
+    };
+    transition (callee < machines.length) {
+        false -> fail_res,
+        true -> {
+            let m: HelperMachineSpec = machines[callee];
+            let base: u64 = m.block_base;
+            transition (m.present && base <= blocks.length && cur_block < blocks.length - base) {
+                false -> fail_res,
+                true -> {
+                    let bidx: u64 = base + cur_block;
+                    let b: HelperBlockSpec = blocks[bidx];
+                    let delta: u64 = b.op_delta;
+                    transition (b.present && b.ops_valid && b.cleanup_empty && delta <= 18446744073709551615u64 - accum_delta && steps_emitted < 18446744073709551615u64) {
+                        false -> fail_res,
+                        true -> {
+                            let next_delta: u64 = accum_delta + delta;
+                            let next_steps: u64 = match b.applies_expr {
+                                true -> steps_emitted + 1u64,
+                                false -> steps_emitted
+                            };
+                            transition (b.terminator_kind == TERM_RETURN) {
+                                true -> {
+                                    HelperInlineResult {
+                                        inlined: true,
+                                        result_reads_cell: arg_reads_cell,
+                                        accum_delta: next_delta,
+                                        steps_emitted: next_steps
+                                    }
+                                },
+                                false -> {
+                                    let jt: u64 = b.jump_target_block;
+                                    transition (b.terminator_kind == TERM_JUMP && b.jump_structural_empty && jt < blocks.length - base) {
+                                        true -> {
+                                            let tbidx: u64 = base + jt;
+                                            let block_cycle: bool = jt == cur_block || visited_blocks[tbidx];
+                                            transition (block_cycle || rem_blocks == 0u64) {
+                                                true -> fail_res,
+                                                false -> {
+                                                    let tb: HelperBlockSpec = blocks[tbidx];
+                                                    transition (!tb.present || tb.structural_param_count != 0u64 || tb.param_count != arg_count) {
+                                                        true -> fail_res,
+                                                        false -> {
+                                                            visited_blocks[bidx] = true;
+                                                            inline_walk_slice(
+                                                                machines,
+                                                                blocks,
+                                                                callee,
+                                                                jt,
+                                                                arg_count,
+                                                                entered_machines,
+                                                                visited_blocks,
+                                                                arg_reads_cell,
+                                                                next_delta,
+                                                                next_steps,
+                                                                rem_machines,
+                                                                rem_blocks - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let tm: u64 = b.tail_machine;
+                                            transition (b.terminator_kind == TERM_TAIL_CALL && b.tail_is_local && b.tail_direct_clean && tm < machines.length) {
+                                                false -> fail_res,
+                                                true -> {
+                                                    let call_cycle: bool = tm == callee || entered_machines[tm];
+                                                    transition (call_cycle || rem_machines == 0u64) {
+                                                        true -> fail_res,
+                                                        false -> {
+                                                            let nm: HelperMachineSpec = machines[tm];
+                                                            transition (!nm.present || nm.structural_param_count != 0u64 || nm.param_count != arg_count) {
+                                                                true -> fail_res,
+                                                                false -> {
+                                                                    entered_machines[callee] = true;
+                                                                    clear_bool_prefix_loop(visited_blocks, 0u64, blocks.length);
+                                                                    let next_rem_m: u64 = rem_machines - 1u64;
+                                                                    transition (1000000001u64 * next_rem_m + blocks.length < 1000000001u64 * rem_machines + rem_blocks) {
+                                                                        false -> fail_res,
+                                                                        true ->
+                                                                            inline_walk_slice(
+                                                                                machines,
+                                                                                blocks,
+                                                                                tm,
+                                                                                nm.entry_block,
+                                                                                arg_count,
+                                                                                entered_machines,
+                                                                                visited_blocks,
+                                                                                arg_reads_cell,
+                                                                                next_delta,
+                                                                                next_steps,
+                                                                                next_rem_m,
+                                                                                blocks.length
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Caller-owned unbounded slice variant of `inline_scalar_helper`, lifting the 8-machine,
+/// 4-block-per-machine, 28-block-base, 1M-delta, and 32-step caps.
+/// Clears `entered_machines` and `visited_blocks` on entry; fails closed to unresolved fallback
+/// (`inlined: false, steps_emitted: 1`) on undersized scratch slices or cycles.
+public machine inline_scalar_helper_slice(
+    machines: @[HelperMachineSpec],
+    blocks: @[HelperBlockSpec],
+    gate: HelperCallGate,
+    arg_count: u64,
+    any_arg_reads_cell: bool,
+    entered_machines: @mutable [bool],
+    visited_blocks: @mutable [bool]
+) -> HelperInlineResult {
+    let fallback: HelperInlineResult = HelperInlineResult {
+        inlined: false,
+        result_reads_cell: any_arg_reads_cell,
+        accum_delta: 0u64,
+        steps_emitted: 1u64
+    };
+    transition (!is_direct_helper_call(gate) || gate.target_machine >= machines.length || machines.length > MAX_HELPER_NODES || blocks.length > MAX_HELPER_NODES
+            || entered_machines.length < machines.length || visited_blocks.length < blocks.length) {
+        true -> fallback,
+        false -> {
+            let m: HelperMachineSpec = machines[gate.target_machine];
+            transition (!m.present || m.structural_param_count != 0u64 || m.param_count != arg_count) {
+                true -> fallback,
+                false -> {
+                    clear_bool_prefix_loop(entered_machines, 0u64, machines.length);
+                    clear_bool_prefix_loop(visited_blocks, 0u64, blocks.length);
+                    let res: HelperInlineResult = inline_walk_slice(
+                        machines,
+                        blocks,
+                        gate.target_machine,
+                        m.entry_block,
+                        arg_count,
+                        entered_machines,
+                        visited_blocks,
+                        any_arg_reads_cell,
+                        0u64,
+                        0u64,
+                        machines.length,
+                        blocks.length
+                    );
+                    transition (res.inlined) {
+                        true -> res,
+                        false -> fallback
                     }
                 }
             }

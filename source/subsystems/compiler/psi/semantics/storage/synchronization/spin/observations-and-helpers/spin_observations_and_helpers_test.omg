@@ -883,3 +883,232 @@ public machine test_wired_spin_observations_and_helpers_entrypoints()
     assert_true(|ep|::spin_observations_is_direct_helper_call(ok_gate));
     assert_true(!|ep|::spin_observations_is_direct_helper_call(bad_gate));
 }
+
+public machine test_scalar_expressions_and_helpers_unbounded_slices()
+    satisfies SpinObservationsAndHelpersTests::run
+    crashes? Trap
+{
+    // 1. evaluate_expressions_slice over 32 steps (> 16 legacy cap): 10 + 31 * 2 = 72.
+    let cells: [|seh|::CellReading; 1] = [|seh|::CellReading { status: |seh|::RES_OK, value: 10u64 }];
+    let params: [|seh|::CellReading; 0] = [];
+    mutable steps: [|seh|::ExprStep; 32] = zero_value::<[|seh|::ExprStep; 32]>();
+    steps[0u64] = |seh|::ExprStep {
+        kind: |seh|::STEP_LOAD,
+        cell_slot: 0u64,
+        op: |seh|::APPLY_ADD,
+        can_trap: false,
+        lhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+        rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 0u64 },
+        reads_cell: true
+    };
+    init_add2_steps(@mutable steps[..], 1u64, 32u64);
+
+    mutable results: [|seh|::CellReading; 32] = zero_value::<[|seh|::CellReading; 32]>();
+    let out32: |seh|::EvalOutcome = |seh|::evaluate_expressions_slice(@steps[..], 32u64, @cells[..], @params[..], @mutable results[..]);
+    assert_true(!out32.failed && out32.last_status == |seh|::RES_OK && out32.last_value == 72u64);
+
+    // Undersized results slice fails closed.
+    let out_short: |seh|::EvalOutcome = |seh|::evaluate_expressions_slice(@steps[..], 32u64, @cells[..], @params[..], @mutable results[..31u64]);
+    assert_true(out_short.failed && out_short.fail_cause == |seh|::RES_ERR_UNPROVED);
+
+    // 2. inline_scalar_helper_slice over 12 machines x 4 blocks = 48 blocks
+    //    (> 8-machine, > 28-block-base, > 32-step, > 1M-delta legacy caps).
+    mutable machines: [|seh|::HelperMachineSpec; 12] = zero_value::<[|seh|::HelperMachineSpec; 12]>();
+    mutable blocks: [|seh|::HelperBlockSpec; 48] = zero_value::<[|seh|::HelperBlockSpec; 48]>();
+    init_helper_chain(@mutable machines[..], @mutable blocks[..], 0u64, 12u64);
+
+    mutable entered: [bool; 12] = zero_value::<[bool; 12]>();
+    mutable visited: [bool; 48] = zero_value::<[bool; 48]>();
+    fill_bools_true(@mutable entered[..], 0u64);
+    fill_bools_true(@mutable visited[..], 0u64);
+
+    let gate: |seh|::HelperCallGate = |seh|::HelperCallGate {
+        is_local_machine: true,
+        target_machine: 0u64,
+        structural_arg_count: 0u64,
+        claim_transfer_count: 0u64,
+        completion_receipt_count: 0u64
+    };
+    let inlined: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+        @machines[..],
+        @blocks[..],
+        gate,
+        1u64,
+        true,
+        @mutable entered[..],
+        @mutable visited[..]
+    );
+    assert_true(inlined.inlined && inlined.result_reads_cell && inlined.steps_emitted == 48u64 && inlined.accum_delta == 4800000u64);
+
+    // Fail-closed on undersized scratch slices.
+    let bad_ent: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+        @machines[..],
+        @blocks[..],
+        gate,
+        1u64,
+        true,
+        @mutable entered[..11u64],
+        @mutable visited[..]
+    );
+    assert_true(!bad_ent.inlined && bad_ent.steps_emitted == 1u64);
+    let bad_vis: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+        @machines[..],
+        @blocks[..],
+        gate,
+        1u64,
+        true,
+        @mutable entered[..],
+        @mutable visited[..47u64]
+    );
+    assert_true(!bad_vis.inlined && bad_vis.steps_emitted == 1u64);
+
+    // Fail-closed on inter-machine tail-call cycle (machine 11 block 3 -> machine 0).
+    blocks[47u64].terminator_kind = |seh|::TERM_TAIL_CALL;
+    blocks[47u64].tail_is_local = true;
+    blocks[47u64].tail_direct_clean = true;
+    blocks[47u64].tail_machine = 0u64;
+    let cyclic: |seh|::HelperInlineResult = |seh|::inline_scalar_helper_slice(
+        @machines[..],
+        @blocks[..],
+        gate,
+        1u64,
+        true,
+        @mutable entered[..],
+        @mutable visited[..]
+    );
+    assert_true(!cyclic.inlined && cyclic.steps_emitted == 1u64);
+
+    machine init_add2_steps(
+        steps: @mutable [|seh|::ExprStep],
+        idx: u64,
+        limit: u64
+    )
+        requires idx >= 1u64 && idx <= limit && limit <= steps.length
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> {},
+            false -> {
+                steps[idx] = |seh|::ExprStep {
+                    kind: |seh|::STEP_APPLY,
+                    cell_slot: 0u64,
+                    op: |seh|::APPLY_ADD,
+                    can_trap: false,
+                    lhs: |seh|::ExprInput { kind: |seh|::INPUT_PREVIOUS, val: idx - 1u64 },
+                    rhs: |seh|::ExprInput { kind: |seh|::INPUT_SUPPLIED_LITERAL, val: 2u64 },
+                    reads_cell: true
+                };
+                init_add2_steps(steps, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine init_helper_chain(
+        machines: @mutable [|seh|::HelperMachineSpec],
+        blocks: @mutable [|seh|::HelperBlockSpec],
+        m_idx: u64,
+        m_total: u64
+    )
+        requires m_total <= 12u64 && m_total <= machines.length && m_idx <= m_total &&
+        blocks.length == 48u64
+        terminates by m_total - m_idx
+    {
+        match m_idx >= m_total {
+            true -> {},
+            false -> {
+                let base: u64 = m_idx * 4u64;
+                machines[m_idx] = |seh|::HelperMachineSpec {
+                    present: true,
+                    entry_block: 0u64,
+                    param_count: 1u64,
+                    structural_param_count: 0u64,
+                    block_base: base
+                };
+                blocks[base] = |seh|::HelperBlockSpec {
+                    present: true,
+                    param_count: 1u64,
+                    structural_param_count: 0u64,
+                    ops_valid: true,
+                    cleanup_empty: true,
+                    op_delta: 100000u64,
+                    applies_expr: true,
+                    terminator_kind: |seh|::TERM_JUMP,
+                    jump_target_block: 1u64,
+                    jump_structural_empty: true,
+                    tail_machine: 0u64,
+                    tail_is_local: false,
+                    tail_direct_clean: false
+                };
+                blocks[base + 1u64] = |seh|::HelperBlockSpec {
+                    present: true,
+                    param_count: 1u64,
+                    structural_param_count: 0u64,
+                    ops_valid: true,
+                    cleanup_empty: true,
+                    op_delta: 100000u64,
+                    applies_expr: true,
+                    terminator_kind: |seh|::TERM_JUMP,
+                    jump_target_block: 2u64,
+                    jump_structural_empty: true,
+                    tail_machine: 0u64,
+                    tail_is_local: false,
+                    tail_direct_clean: false
+                };
+                blocks[base + 2u64] = |seh|::HelperBlockSpec {
+                    present: true,
+                    param_count: 1u64,
+                    structural_param_count: 0u64,
+                    ops_valid: true,
+                    cleanup_empty: true,
+                    op_delta: 100000u64,
+                    applies_expr: true,
+                    terminator_kind: |seh|::TERM_JUMP,
+                    jump_target_block: 3u64,
+                    jump_structural_empty: true,
+                    tail_machine: 0u64,
+                    tail_is_local: false,
+                    tail_direct_clean: false
+                };
+                let is_last: bool = m_idx + 1u64 == m_total;
+                blocks[base + 3u64] = |seh|::HelperBlockSpec {
+                    present: true,
+                    param_count: 1u64,
+                    structural_param_count: 0u64,
+                    ops_valid: true,
+                    cleanup_empty: true,
+                    op_delta: 100000u64,
+                    applies_expr: true,
+                    terminator_kind: match is_last {
+                        true -> |seh|::TERM_RETURN,
+                        false -> |seh|::TERM_TAIL_CALL
+                    },
+                    jump_target_block: 0u64,
+                    jump_structural_empty: false,
+                    tail_machine: match is_last {
+                        true -> 0u64,
+                        false -> m_idx + 1u64
+                    },
+                    tail_is_local: !is_last,
+                    tail_direct_clean: !is_last
+                };
+                init_helper_chain(machines, blocks, m_idx + 1u64, m_total)
+            }
+        }
+    }
+
+    machine fill_bools_true(
+        buf: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx >= buf.length {
+            true -> {},
+            false -> {
+                buf[idx] = true;
+                fill_bools_true(buf, idx + 1u64)
+            }
+        }
+    }
+}
