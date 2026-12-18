@@ -79,8 +79,7 @@ machine clear_cache_buckets_loop(
             buckets[bucket_index] = EMPTY_CACHE_BUCKET;
             clear_cache_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -98,16 +97,12 @@ machine probe_scoped_lookup_loop(
     scoped_entries: @[ScopedTermEntry],
     scoped_entry_count: u64,
     scoped_buckets: @[u32],
-    bucket_mask: u64,
     scope_id: u64,
     node_identity: u64,
     bucket_index: u64,
     remaining_probes: u64
 ) -> CachedTermLookup
-    requires scoped_entry_count <= scoped_entries.length
-        && scoped_buckets.length > 0u64
-        && bucket_mask == scoped_buckets.length - 1u64
-        && bucket_index < scoped_buckets.length
+    requires scoped_entry_count <= scoped_entries.length && scoped_buckets.length > 0u64 && bucket_index < scoped_buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -135,12 +130,14 @@ machine probe_scoped_lookup_loop(
                                         shift_amount: 0u32
                                     },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < scoped_buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_scoped_lookup_loop(
                                         scoped_entries,
                                         scoped_entry_count,
                                         scoped_buckets,
-                                        bucket_mask,
                                         scope_id,
                                         node_identity,
                                         next_bucket_index,
@@ -172,16 +169,12 @@ machine probe_ambient_lookup_loop(
     ambient_entries: @[AmbientTermEntry],
     ambient_entry_count: u64,
     ambient_buckets: @[u32],
-    bucket_mask: u64,
     node_identity: u64,
     current_depth: u32,
     bucket_index: u64,
     remaining_probes: u64
 ) -> CachedTermLookup
-    requires ambient_entry_count <= ambient_entries.length
-        && ambient_buckets.length > 0u64
-        && bucket_mask == ambient_buckets.length - 1u64
-        && bucket_index < ambient_buckets.length
+    requires ambient_entry_count <= ambient_entries.length && ambient_buckets.length > 0u64 && bucket_index < ambient_buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -219,12 +212,14 @@ machine probe_ambient_lookup_loop(
                                     }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < ambient_buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_ambient_lookup_loop(
                                         ambient_entries,
                                         ambient_entry_count,
                                         ambient_buckets,
-                                        bucket_mask,
                                         node_identity,
                                         current_depth,
                                         next_bucket_index,
@@ -254,7 +249,7 @@ machine probe_ambient_lookup_loop(
 
 // Look up a proof node in the current scope first, falling back to the ambient
 // cache when `current_depth >= cached.binder_depth` (1:1 port of
-// `ElaborationTermCache::lookup`).
+// `ElaborationTermCache::lookup`). Accepts any non-empty bucket slice length.
 public machine elaboration_term_cache_lookup(
     scoped_entries: @[ScopedTermEntry],
     scoped_entry_count: u64,
@@ -270,7 +265,7 @@ public machine elaboration_term_cache_lookup(
     reaches none
 {
     let scoped_capacity: u64 = scoped_buckets.length;
-    let scoped_hit: CachedTermLookup = match scoped_entry_count == 0u64 || scoped_capacity == 0u64 || (scoped_capacity & (scoped_capacity - 1u64)) != 0u64 {
+    let scoped_hit: CachedTermLookup = match scoped_entry_count == 0u64 || scoped_capacity == 0u64 {
         true -> CachedTermLookup {
                 outcome: CACHE_LOOKUP_MISS,
                 term_handle: 0u32,
@@ -278,25 +273,15 @@ public machine elaboration_term_cache_lookup(
                 shift_amount: 0u32
             },
         _ -> {
-            let bucket_mask: u64 = scoped_capacity - 1u64;
-            let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) & bucket_mask;
-            probe_scoped_lookup_loop(
-                scoped_entries,
-                scoped_entry_count,
-                scoped_buckets,
-                bucket_mask,
-                scope_id,
-                node_identity,
-                start_bucket_index,
-                scoped_capacity
-            )
+            let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) % scoped_capacity;
+            probe_scoped_lookup_loop(scoped_entries, scoped_entry_count, scoped_buckets, scope_id, node_identity, start_bucket_index, scoped_capacity)
         }
     };
     match scoped_hit.outcome == CACHE_LOOKUP_EXACT {
         true -> scoped_hit,
         _ -> {
             let ambient_capacity: u64 = ambient_buckets.length;
-            match ambient_entry_count == 0u64 || ambient_capacity == 0u64 || (ambient_capacity & (ambient_capacity - 1u64)) != 0u64 {
+            match ambient_entry_count == 0u64 || ambient_capacity == 0u64 {
                 true -> CachedTermLookup {
                         outcome: CACHE_LOOKUP_MISS,
                         term_handle: 0u32,
@@ -304,13 +289,11 @@ public machine elaboration_term_cache_lookup(
                         shift_amount: 0u32
                     },
                 _ -> {
-                    let bucket_mask: u64 = ambient_capacity - 1u64;
-                    let start_bucket_index: u64 = hash_node_identity(node_identity) & bucket_mask;
+                    let start_bucket_index: u64 = hash_node_identity(node_identity) % ambient_capacity;
                     probe_ambient_lookup_loop(
                         ambient_entries,
                         ambient_entry_count,
                         ambient_buckets,
-                        bucket_mask,
                         node_identity,
                         current_depth,
                         start_bucket_index,
@@ -326,7 +309,6 @@ machine probe_scoped_insert_loop(
     scoped_entries: @mutable [ScopedTermEntry],
     scoped_entry_count: u64,
     scoped_buckets: @mutable [u32],
-    bucket_mask: u64,
     scope_id: u64,
     node_identity: u64,
     term_handle: u32,
@@ -334,10 +316,7 @@ machine probe_scoped_insert_loop(
     bucket_index: u64,
     remaining_probes: u64
 ) -> CacheCountOutcome
-    requires scoped_entry_count <= scoped_entries.length
-        && scoped_buckets.length > 0u64
-        && bucket_mask == scoped_buckets.length - 1u64
-        && bucket_index < scoped_buckets.length
+    requires scoped_entry_count <= scoped_entries.length && scoped_buckets.length > 0u64 && bucket_index < scoped_buckets.length
     ensures result.entry_count <= scoped_entries.length
     reaches none
     terminates by remaining_probes
@@ -373,12 +352,14 @@ machine probe_scoped_insert_loop(
                                     CacheCountOutcome { inserted: true, entry_count: scoped_entry_count }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < scoped_buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_scoped_insert_loop(
                                         scoped_entries,
                                         scoped_entry_count,
                                         scoped_buckets,
-                                        bucket_mask,
                                         scope_id,
                                         node_identity,
                                         term_handle,
@@ -402,17 +383,13 @@ machine probe_ambient_record_loop(
     ambient_entries: @mutable [AmbientTermEntry],
     ambient_entry_count: u64,
     ambient_buckets: @mutable [u32],
-    bucket_mask: u64,
     node_identity: u64,
     binder_depth: u32,
     term_handle: u32,
     bucket_index: u64,
     remaining_probes: u64
 ) -> CacheCountOutcome
-    requires ambient_entry_count <= ambient_entries.length
-        && ambient_buckets.length > 0u64
-        && bucket_mask == ambient_buckets.length - 1u64
-        && bucket_index < ambient_buckets.length
+    requires ambient_entry_count <= ambient_entries.length && ambient_buckets.length > 0u64 && bucket_index < ambient_buckets.length
     ensures result.entry_count <= ambient_entries.length
     reaches none
     terminates by remaining_probes
@@ -452,12 +429,14 @@ machine probe_ambient_record_loop(
                                     }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < ambient_buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_ambient_record_loop(
                                         ambient_entries,
                                         ambient_entry_count,
                                         ambient_buckets,
-                                        bucket_mask,
                                         node_identity,
                                         binder_depth,
                                         term_handle,
@@ -490,16 +469,14 @@ public machine elaboration_term_cache_insert_scoped(
     reaches none
 {
     let bucket_capacity: u64 = scoped_buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) & bucket_mask;
+            let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) % bucket_capacity;
             probe_scoped_insert_loop(
                 scoped_entries,
                 scoped_entry_count,
                 scoped_buckets,
-                bucket_mask,
                 scope_id,
                 node_identity,
                 term_handle,
@@ -513,7 +490,7 @@ public machine elaboration_term_cache_insert_scoped(
 
 // Record an elaborated proof node in the scoped table and, when `!uses_local`,
 // retain its shallowest-depth entry in the ambient table (1:1 port of
-// `ElaborationTermCache::record_elaborated`).
+// `ElaborationTermCache::record_elaborated`). Accepts any non-empty bucket slice length.
 public machine elaboration_term_cache_record(
     scoped_entries: @mutable [ScopedTermEntry],
     scoped_entry_count: u64,
@@ -555,20 +532,18 @@ public machine elaboration_term_cache_record(
                     },
                 _ -> {
                     let ambient_capacity: u64 = ambient_buckets.length;
-                    match ambient_capacity == 0u64 || (ambient_capacity & (ambient_capacity - 1u64)) != 0u64 {
+                    match ambient_capacity == 0u64 {
                         true -> CacheRecordOutcome {
                                 recorded: false,
                                 scoped_entry_count: scoped_outcome.entry_count,
                                 ambient_entry_count: ambient_entry_count
                             },
                         _ -> {
-                            let bucket_mask: u64 = ambient_capacity - 1u64;
-                            let start_bucket_index: u64 = hash_node_identity(node_identity) & bucket_mask;
+                            let start_bucket_index: u64 = hash_node_identity(node_identity) % ambient_capacity;
                             let ambient_outcome: CacheCountOutcome = probe_ambient_record_loop(
                                 ambient_entries,
                                 ambient_entry_count,
                                 ambient_buckets,
-                                bucket_mask,
                                 node_identity,
                                 binder_depth,
                                 term_handle,
