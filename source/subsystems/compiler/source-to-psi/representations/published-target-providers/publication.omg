@@ -131,53 +131,77 @@ machine find_sorted_u32_slot(
     }
 }
 
-machine insert_sorted_unique_u32(
-    buf: @mutable [u32],
-    len: u64,
-    val: u32
-) -> IndependentPackagesOutcome
-    requires len <= buf.length
+machine is_strictly_sorted_u32(
+    buf: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= buf.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
 {
-    transition (len == 0u64) {
-        true -> {
-            transition (len >= buf.length) {
-                true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
-                false -> {
-                    buf[0u64] = val;
-                    IndependentPackagesOutcome { status: PUB_OK, count: 1u64 }
-                }
+    transition idx < count {
+        false -> true,
+        true ->
+            match buf[idx - 1u64] < buf[idx] {
+                true -> is_strictly_sorted_u32(buf, count, idx + 1u64),
+                false -> false
             }
-        },
-        false -> {
-            let tail_value: u32 = buf[len - 1u64];
-            transition (tail_value < val) {
+    }
+}
+
+machine is_non_decreasing_u32(
+    buf: @[u32],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= buf.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match buf[idx] < buf[idx - 1u64] {
+                true -> false,
+                false -> is_non_decreasing_u32(buf, count, idx + 1u64)
+            }
+    }
+}
+
+machine sift_down_u32(
+    buf: @mutable [u32],
+    heap_len: u64,
+    root: u64,
+    fuel: u64
+)
+    requires heap_len <= buf.length && root < heap_len
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let rem_m1: u64 = (heap_len - root) - 1u64;
+            match root < rem_m1 {
+                false -> {},
                 true -> {
-                    transition (len >= buf.length) {
-                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
-                        false -> {
-                            buf[len] = val;
-                            IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
-                        }
-                    }
-                },
-                false -> {
-                    transition (tail_value == val) {
-                        true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
-                        false -> {
-                            let slot_index: u64 = find_sorted_u32_slot(buf, 0u64, len, val, 64u64);
-                            transition (slot_index < len && buf[slot_index] == val) {
-                                true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
-                                false -> {
-                                    transition (len >= buf.length || slot_index > len) {
-                                        true -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: len },
-                                        false -> {
-                                            shift_right_u32_iter(buf, slot_index, len);
-                                            buf[slot_index] = val;
-                                            IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
-                                        }
-                                    }
-                                }
+                    let tail: u64 = rem_m1 - root;
+                    let left: u64 = heap_len - tail;
+                    let best: u64 = match tail > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail - 1u64);
+                            match buf[left] < buf[right] {
+                                true -> right,
+                                false -> left
                             }
+                        },
+                        false -> left
+                    };
+                    match buf[root] < buf[best] {
+                        false -> {},
+                        true -> {
+                            let tmp: u32 = buf[root];
+                            buf[root] = buf[best];
+                            buf[best] = tmp;
+                            sift_down_u32(buf, heap_len, best, fuel - 1u64)
                         }
                     }
                 }
@@ -186,20 +210,128 @@ machine insert_sorted_unique_u32(
     }
 }
 
-machine shift_right_u32_iter(
+machine heapify_u32(
     buf: @mutable [u32],
-    stop: u64,
-    pos: u64
+    count: u64,
+    remaining: u64
 )
-    requires stop <= pos && pos < buf.length
-    terminates by pos - stop
+    requires count <= buf.length && remaining <= count
+    terminates by remaining
 {
-    transition (pos <= stop) {
-        true -> {},
-        false -> {
-            buf[pos] = buf[pos - 1u64];
-            shift_right_u32_iter(buf, stop, pos - 1u64)
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = remaining - 1u64;
+            sift_down_u32(buf, count, root, 64u64);
+            heapify_u32(buf, count, root)
         }
+    }
+}
+
+machine extract_u32(
+    buf: @mutable [u32],
+    heap_len: u64
+)
+    requires heap_len <= buf.length
+    terminates by heap_len
+{
+    transition heap_len > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = heap_len - 1u64;
+            let tmp: u32 = buf[0u64];
+            buf[0u64] = buf[last];
+            buf[last] = tmp;
+            sift_down_u32(buf, last, 0u64, 64u64);
+            extract_u32(buf, last)
+        }
+    }
+}
+
+machine dedup_sorted_u32(
+    buf: @mutable [u32],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires count <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count && result <= buf.length
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let val: u32 = buf[read_idx];
+            match val == buf[write_idx - 1u64] {
+                true -> dedup_sorted_u32(buf, count, read_idx + 1u64, write_idx),
+                false -> {
+                    buf[write_idx] = val;
+                    dedup_sorted_u32(buf, count, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine compact_sorted_unique_u32(
+    buf: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= buf.length
+    ensures result <= buf.length
+{
+    transition count <= 1u64 {
+        true -> count,
+        false ->
+            match is_strictly_sorted_u32(@buf[..], count, 1u64) {
+                true -> count,
+                false -> {
+                    match is_non_decreasing_u32(@buf[..], count, 1u64) {
+                        true -> {},
+                        false -> {
+                            heapify_u32(buf, count, count / 2u64);
+                            extract_u32(buf, count);
+                        }
+                    };
+                    dedup_sorted_u32(buf, count, 1u64, 1u64)
+                }
+            }
+    }
+}
+
+machine push_buffered_u32(
+    buf: @mutable [u32],
+    len: u64,
+    val: u32
+) -> IndependentPackagesOutcome
+    requires len <= buf.length
+    ensures result.count <= buf.length
+{
+    match len > 0u64 && buf[len - 1u64] == val {
+        true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
+        false ->
+            match len < buf.length {
+                true -> {
+                    buf[len] = val;
+                    IndependentPackagesOutcome { status: PUB_OK, count: len + 1u64 }
+                },
+                false -> {
+                    let compacted: u64 = compact_sorted_unique_u32(buf, len);
+                    match compacted < buf.length {
+                        true -> {
+                            buf[compacted] = val;
+                            IndependentPackagesOutcome { status: PUB_OK, count: compacted + 1u64 }
+                        },
+                        false -> {
+                            let slot_index: u64 = find_sorted_u32_slot(@buf[..], 0u64, compacted, val, 64u64);
+                            match slot_index < compacted && buf[slot_index] == val {
+                                true -> IndependentPackagesOutcome { status: PUB_OK, count: compacted },
+                                false -> IndependentPackagesOutcome { status: PUB_ERR_CAPACITY, count: compacted }
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -212,10 +344,14 @@ machine collect_independent_iter(
     written: u64
 ) -> IndependentPackagesOutcome
     requires start <= providers.length && len <= providers.length - start && off <= len && written <= out_packages.length
+    ensures result.count <= out_packages.length
     terminates by len - off
 {
     transition (off >= len) {
-        true -> IndependentPackagesOutcome { status: PUB_OK, count: written },
+        true -> IndependentPackagesOutcome {
+                status: PUB_OK,
+                count: compact_sorted_unique_u32(out_packages, written)
+            },
         false -> {
             let choice: SelectedProviderChoice = providers[start + off];
             transition (choice.composition_mode != COMPOSITION_INDEPENDENT) {
@@ -224,8 +360,8 @@ machine collect_independent_iter(
                     transition (!choice.has_provider_package) {
                         true -> IndependentPackagesOutcome { status: PUB_ERR_INDEPENDENT_NEEDS_PACKAGE, count: written },
                         false -> {
-                            let ins: IndependentPackagesOutcome = insert_sorted_unique_u32(out_packages, written, choice.provider_package_id);
-                            transition (ins.status != PUB_OK || ins.count > out_packages.length) {
+                            let ins: IndependentPackagesOutcome = push_buffered_u32(out_packages, written, choice.provider_package_id);
+                            transition (ins.status != PUB_OK) {
                                 true -> ins,
                                 false -> collect_independent_iter(providers, start, len, off + 1u64, out_packages, ins.count)
                             }
