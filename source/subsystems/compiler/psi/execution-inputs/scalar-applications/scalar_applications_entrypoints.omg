@@ -187,6 +187,110 @@ public machine sa_set_invocation_roots_slice(
     |obs|::set_invocation_roots_slice(header, roots_buf, roots)
 }
 
+public machine sa_configure_entry_result_span_slice(
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    app_idx: u64,
+    result_start: u64,
+    result_cap: u64,
+    pool_len: u64
+) -> u8 {
+    |obs|::configure_entry_result_span_slice(apps, app_idx, result_start, result_cap, pool_len)
+}
+
+public machine sa_configure_uniform_entry_result_spans_slice(
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    app_count: u64,
+    per_app_cap: u64,
+    pool_len: u64
+) -> u8 {
+    |obs|::configure_uniform_entry_result_spans_slice(apps, app_count, per_app_cap, pool_len)
+}
+
+public machine sa_extends_completed_application_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    inherited_has_value: @[bool],
+    reexecuted: @[bool],
+    app_idx: u64
+) -> bool {
+    |obs|::extends_completed_application_slices(header, inherited_has_value, reexecuted, app_idx)
+}
+
+public machine sa_request_additional_entry_result_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    entry_results: @[|sa|::EntryResult],
+    inherited_has_value: @[bool],
+    reexecuted: @[bool],
+    app_idx: u64,
+    needed_value_id: u64
+) -> u8 {
+    |obs|::request_additional_entry_result_slices(header, apps, entry_results, inherited_has_value, reexecuted, app_idx, needed_value_id)
+}
+
+public machine sa_record_application_value_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    inherited_has_value: @[bool],
+    inherited_value: @[i64],
+    reexecuted: @mutable [bool],
+    app_idx: u64,
+    expected_tag: u8,
+    actual_tag: u8,
+    value: i64,
+    carrier_min: i64,
+    carrier_max: i64
+) -> u8 {
+    |obs|::record_application_value_slices(
+        header,
+        apps,
+        inherited_has_value,
+        inherited_value,
+        reexecuted,
+        app_idx,
+        expected_tag,
+        actual_tag,
+        value,
+        carrier_min,
+        carrier_max
+    )
+}
+
+public machine sa_observe_layout_measurement_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @mutable [|sa|::ApplicationObservationsHeader],
+    inherited_has_value: @[bool],
+    inherited_value: @[i64],
+    reexecuted: @mutable [bool],
+    app_idx: u64,
+    semantics_version: u32,
+    size: u64,
+    alignment: u64,
+    measure_size: bool,
+    expected_tag: u8
+) -> u8 {
+    |obs|::observe_layout_measurement_slices(
+        header,
+        apps,
+        inherited_has_value,
+        inherited_value,
+        reexecuted,
+        app_idx,
+        semantics_version,
+        size,
+        alignment,
+        measure_size,
+        expected_tag
+    )
+}
+
+public machine sa_extent_u64_slices(
+    header: @|obs|::ScalarObservationsHeader,
+    apps: @[|sa|::ApplicationObservationsHeader],
+    app_idx: u64
+) -> |obs|::ExtentResult {
+    |obs|::extent_u64_slices(header, apps, app_idx)
+}
+
 public machine sa_record_entry_result_value_slices(
     header: @|obs|::ScalarObservationsHeader,
     apps: @mutable [|sa|::ApplicationObservationsHeader],
@@ -370,4 +474,24 @@ public machine sa_require_entry_checks_complete_slices(
     pending: @[|ec|::EntryCheckHeader]
 ) -> u8 {
     |ec|::require_entry_checks_complete_slices(header, pending)
+}
+
+public machine sa_collect_prerequisite_applications_slices(
+    specs: @[|ec|::ConditionSpecHeader],
+    spec_inputs: @[|ec|::ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    out_apps: @mutable [u64]
+) -> |ec|::PrepareResult {
+    |ec|::collect_prerequisite_applications_slices(specs, spec_inputs, application, entry_machine, out_apps)
+}
+
+public machine sa_find_dependency_reason_slices(
+    specs: @[|ec|::ConditionSpecHeader],
+    spec_inputs: @[|ec|::ObservationRef],
+    application: u64,
+    entry_machine: u64,
+    dependency: u64
+) -> |ec|::DependencyReasonResult {
+    |ec|::find_dependency_reason_slices(specs, spec_inputs, application, entry_machine, dependency)
 }
