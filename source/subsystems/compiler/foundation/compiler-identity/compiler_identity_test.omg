@@ -228,3 +228,86 @@ public machine test_cargo_env_prefix_matching(
     bufs.path.bytes[14u64] = 65u8;
     require_true(|ci|::is_tracked_cargo_env_prefix(@bufs.path));
 }
+
+machine fill_byte_slice(
+    buf: @mutable [u8],
+    val: u8,
+    i: u64
+)
+    requires i <= buf.length
+    terminates by buf.length - i
+{
+    transition i < buf.length {
+        true -> {
+            buf[i] = val;
+            fill_byte_slice(buf, val, i + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine test_unbounded_path_separator_normalization_and_env_prefix_slices(
+    bufs: @mutable CompilerIdentityTestBufs
+)
+    satisfies CompilerIdentityTests::run
+    crashes? Trap
+{
+    // 1. 200-byte relative path (> MAX_PATH_BYTES = 128) with backslashes across the boundary.
+    mutable long_path: [u8; 200];
+    fill_byte_slice(@mutable long_path[..], 97u8, 0u64);
+    long_path[1u64] = 92u8;
+    long_path[127u64] = 92u8;
+    long_path[128u64] = 92u8;
+    long_path[199u64] = 92u8;
+    |ci|::normalize_relative_path_separators_slice(@mutable long_path[..]);
+    require_true(long_path[0u64] == 97u8);
+    require_true(long_path[1u64] == 47u8);
+    require_true(long_path[127u64] == 47u8);
+    require_true(long_path[128u64] == 47u8);
+    require_true(long_path[199u64] == 47u8);
+
+    // 2. 160-byte CARGO_CFG_ and CARGO_FEATURE_ env names (> MAX_PATH_BYTES = 128).
+    mutable long_env: [u8; 160];
+    fill_byte_slice(@mutable long_env[..], 88u8, 0u64);
+    // "CARGO_CFG_..."
+    long_env[0u64] = 67u8;
+    long_env[1u64] = 65u8;
+    long_env[2u64] = 82u8;
+    long_env[3u64] = 71u8;
+    long_env[4u64] = 79u8;
+    long_env[5u64] = 95u8;
+    long_env[6u64] = 67u8;
+    long_env[7u64] = 70u8;
+    long_env[8u64] = 71u8;
+    long_env[9u64] = 95u8;
+    require_true(|ci|::is_tracked_cargo_env_prefix_slice(@long_env[..]));
+    // Negative twin: truncated prefix "CARGO_CFG" (9 bytes) -> false.
+    require_true(!|ci|::is_tracked_cargo_env_prefix_slice(@long_env[0u64..9u64]));
+
+    // "CARGO_FEATURE_..."
+    long_env[6u64] = 70u8;
+    long_env[7u64] = 69u8;
+    long_env[8u64] = 65u8;
+    long_env[9u64] = 84u8;
+    long_env[10u64] = 85u8;
+    long_env[11u64] = 82u8;
+    long_env[12u64] = 69u8;
+    long_env[13u64] = 95u8;
+    require_true(|ci|::is_tracked_cargo_env_prefix_slice(@long_env[..]));
+    // Negative twin: truncated prefix "CARGO_FEATURE" (13 bytes) -> false.
+    require_true(!|ci|::is_tracked_cargo_env_prefix_slice(@long_env[0u64..13u64]));
+
+    // Negative twin: fixed PathBytes wrapper fails closed if len > MAX_PATH_BYTES (128).
+    bufs.path.len = 160u64;
+    bufs.path.bytes[0u64] = 67u8;
+    bufs.path.bytes[1u64] = 65u8;
+    bufs.path.bytes[2u64] = 82u8;
+    bufs.path.bytes[3u64] = 71u8;
+    bufs.path.bytes[4u64] = 79u8;
+    bufs.path.bytes[5u64] = 95u8;
+    bufs.path.bytes[6u64] = 67u8;
+    bufs.path.bytes[7u64] = 70u8;
+    bufs.path.bytes[8u64] = 71u8;
+    bufs.path.bytes[9u64] = 95u8;
+    require_true(!|ci|::is_tracked_cargo_env_prefix(@bufs.path));
+}
