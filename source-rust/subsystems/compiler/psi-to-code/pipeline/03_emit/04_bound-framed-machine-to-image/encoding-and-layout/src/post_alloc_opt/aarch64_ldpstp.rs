@@ -99,6 +99,11 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
         let Some(pair_class) = op1.class.pair_class() else {
             continue;
         };
+        // If `op1` loads into its own GPR base register `rn`, any later `op2`
+        // reads the updated `rn`, so it can never pair with `op1`.
+        if op1.is_load && op1.class.is_gpr() && op1.rt == op1.rn && op1.rn != 31 {
+            continue;
+        }
         let stride = pair_class.stride_bytes();
         let base_mask = gpr_or_sp(op1.rn);
         let loc1 = MemLoc::BaseOffset {
@@ -141,14 +146,8 @@ fn pair_loads_and_stores(words: &mut [Option<u32>]) -> bool {
                 };
                 if let Some((rt_lo, rt_hi, base_offset)) = ordered {
                     // AArch64 architectural legality:
-                    // - `ldp Rt, Rt, [...]` is CONSTRAINED UNPREDICTABLE.
-                    // - If `op1` loads into its own GPR base register `rn`, `op2`
-                    //   reads the updated `rn`, so they do not share a base value.
-                    let legal = if op1.is_load {
-                        rt_lo != rt_hi && !(op1.class.is_gpr() && op1.rt == op1.rn && op1.rn != 31)
-                    } else {
-                        true
-                    };
+                    // `ldp Rt, Rt, [...]` is CONSTRAINED UNPREDICTABLE.
+                    let legal = !op1.is_load || rt_lo != rt_hi;
                     if legal
                         && let Some(encoded) = encode_ldp_stp(
                             op1.is_load,
@@ -400,5 +399,24 @@ mod stream_tests {
             assert!(!optimize_aarch64_region(&mut words));
             assert_eq!(words, before);
         }
+    }
+
+    #[test]
+    fn word_and_float_pairs_fold_and_skip_self_overwriting_base_load() {
+        // ldr w1,[x3,#0]; ldr w2,[x3,#4]; add x3,x3,#8 -> ldp w1,w2,[x3],#8
+        let mut w_words = [0xb940_0061, 0xb940_0462, 0x9100_2063].map(Some);
+        assert!(optimize_aarch64_region(&mut w_words));
+        assert_eq!(w_words, [Some(0x28c1_0861), None, None]);
+
+        // str s2,[x3,#4]; str s1,[x3,#0]; add x3,x3,#8 -> stp s1,s2,[x3],#8
+        let mut s_words = [0xbd00_0462, 0xbd00_0061, 0x9100_2063].map(Some);
+        assert!(optimize_aarch64_region(&mut s_words));
+        assert_eq!(s_words, [Some(0x2c81_0861), None, None]);
+
+        // ldr w3,[x3,#0]; ldr w2,[x3,#4] overwrites X3 base -> must not pair.
+        let before = [0xb940_0063, 0xb940_0462].map(Some);
+        let mut self_base = before;
+        assert!(!optimize_aarch64_region(&mut self_base));
+        assert_eq!(self_base, before);
     }
 }
