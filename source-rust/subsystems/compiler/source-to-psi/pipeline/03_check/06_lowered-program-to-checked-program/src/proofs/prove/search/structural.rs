@@ -1,6 +1,51 @@
 use super::super::*;
 
 impl<'a> Prover<'a> {
+    /// Before allocating a search frame or building the premise graph, try
+    /// only fixed-size leaves. Compound terms and wide literals can take work
+    /// proportional to their size even to compare or clone.
+    pub(in crate::proofs::prove) fn direct_leaf_proof(
+        &self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        use ScalarTerm::{Integer, Value};
+        match goal {
+            Proposition::Truth => Some(primitive(Proposition::Truth, PrimitiveJudgment::Truth)),
+            Proposition::LessOrEqual(Integer { .. }, Value { .. })
+            | Proposition::LessOrEqual(Value { .. }, Integer { .. }) => {
+                self.scalar_carrier_bound(goal)
+            }
+            Proposition::LessOrEqual(left @ Value { .. }, right @ Value { .. })
+                if left == right
+                    && left
+                        .scalar_type()
+                        .as_integer()
+                        .is_some_and(|integer| !integer.is_address()) =>
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                weaken(self.reflexive(equality)?).ok()
+            }
+            Proposition::Equal(Value { .. }, Value { .. })
+            | Proposition::IntegerMathEqual(
+                IntegerMathTerm::MathValue { .. },
+                IntegerMathTerm::MathValue { .. },
+            ) => self.reflexive_ref(goal),
+            Proposition::Equal(Integer { .. }, Integer { .. })
+            | Proposition::LessOrEqual(Integer { .. }, Integer { .. })
+            | Proposition::LessThan(Integer { .. }, Integer { .. }) => self.closed_ref(goal),
+            _ => None,
+        }
+    }
+
+    fn scalar_carrier_bound(&self, goal: &Proposition) -> Option<ProofNode> {
+        if !may_be_integer_carrier_bound(goal) {
+            return None;
+        }
+        let judgment = PrimitiveJudgment::IntegerCarrierBound;
+        decide_primitive(self.context, goal, judgment).ok()?;
+        Some(primitive(goal.clone(), judgment))
+    }
+
     pub(in crate::proofs::prove) fn prove_direct(
         &mut self,
         goal: &Proposition,
@@ -475,16 +520,8 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.closed_ref(goal) {
                     return Ok(proof);
                 }
-                // Carrier endpoints need no search through unrelated facts.
-                // The kernel checks the live value's exact type and endpoint.
-                if may_be_integer_carrier_bound(goal)
-                    && decide_primitive(self.context, goal, PrimitiveJudgment::IntegerCarrierBound)
-                        .is_ok()
-                {
-                    return Ok(primitive(
-                        goal.clone(),
-                        PrimitiveJudgment::IntegerCarrierBound,
-                    ));
+                if let Some(proof) = self.scalar_carrier_bound(goal) {
+                    return Ok(proof);
                 }
                 let strict = matches!(goal, Proposition::LessThan(..));
                 self.compare_goal(goal, left, right, strict)
