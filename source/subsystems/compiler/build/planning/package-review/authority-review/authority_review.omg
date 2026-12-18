@@ -9,7 +9,7 @@
 // - `package_review.rs` (`reviewed_build_requests`)
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_build_providers}/acceptance.omg as acc;
+use {compiler_build_providers}/validation/acceptance.omg as acc;
 
 // PackageReviewDangerousAuthorityClass tags (mirroring `authority.rs`).
 public const DANGEROUS_CLASS_NONE: u8 = 0u8;

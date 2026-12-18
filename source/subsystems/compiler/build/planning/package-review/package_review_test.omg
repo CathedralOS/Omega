@@ -4,7 +4,7 @@
 
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
-use {compiler_build_providers}/acceptance.omg as acc;
+use {compiler_build_providers}/validation/acceptance.omg as acc;
 use {build_planning_package_review_provider_review}/bindings/native_bindings_and_projection.omg as nbp;
 use {build_planning_package_review_provider_review}/calling/inventory_and_calling.omg as prv_ic;
 use authority-review/authority_review.omg as ar;

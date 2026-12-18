@@ -6,7 +6,7 @@ use test_results.omg as results;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
-use {compiler_build_providers}/selections.omg as provider_selections;
+use {compiler_build_providers}/validation/selections.omg as provider_selections;
 use {build_providers_settled_roster}/settled_roster.omg;
 use {build_time_evaluation}/demand.omg as build_demand;
 use {build_evaluation_admission}/provider_execution.omg as eval_provider_exec;

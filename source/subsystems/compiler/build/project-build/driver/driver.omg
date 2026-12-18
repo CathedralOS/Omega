@@ -40,8 +40,8 @@ use {compiler_foundation}/optimization-selections/selections.omg as opt_selectio
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_build_settings}/settings_extract.omg;
-use {compiler_build_providers}/acceptance.omg as provider_acceptance;
-use {compiler_build_providers}/selections.omg as provider_selections;
+use {compiler_build_providers}/validation/acceptance.omg as provider_acceptance;
+use {compiler_build_providers}/validation/selections.omg as provider_selections;
 use {build_provider_schema_method_validation}/schema_method_validation.omg as schema_validation;
 use {build_providers_settled_roster}/settled_roster.omg;
 use {build_provider_closure_recovery}/closure_recovery.omg;

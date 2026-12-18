@@ -7,7 +7,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/hashes/fnv1a.omg as fnv;
-use service_schemas.omg as ss;
+use model/service_schemas.omg as ss;
 
 // Ordering comparison results (mirrors `std::cmp::Ordering`).
 public const CMP_LESS: i8 = -1i8;
