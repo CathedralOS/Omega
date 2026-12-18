@@ -5537,7 +5537,8 @@ machine operand_range(
             count == 0 -> true,
             count > blocks.length -> false,
             _ -> {
-                let ok: bool = match blocks[count - 1].exit {
+                let block: ScalarBlock = blocks[count - 1];
+                let ok: bool = match block.exit {
                     ScalarExit::Jump { successor } -> include(bytes, facts, arguments, params, prior, formal, successor, result),
                     ScalarExit::Conditional { when_true, when_false,.. } ->
                         include(bytes, facts, arguments, params, prior, formal, when_true, result) && include(
