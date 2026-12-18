@@ -89,13 +89,16 @@ impl BehaviorExclusions {
         if other.is_empty() {
             return;
         }
-        self.crash_causes.extend_from_slice(&other.crash_causes);
-        self.services.extend_from_slice(&other.services);
-        self.absent_service_identities
-            .extend(other.absent_service_identities.iter().cloned());
-        self.physical_authority_classes
-            .extend_from_slice(&other.physical_authority_classes);
-        self.sort_and_deduplicate();
+        union_sorted_dedup(&mut self.crash_causes, &other.crash_causes);
+        union_sorted_dedup(&mut self.services, &other.services);
+        union_sorted_dedup(
+            &mut self.absent_service_identities,
+            &other.absent_service_identities,
+        );
+        union_sorted_dedup(
+            &mut self.physical_authority_classes,
+            &other.physical_authority_classes,
+        );
     }
 
     pub fn is_empty(&self) -> bool {
@@ -145,7 +148,11 @@ impl BehaviorExclusions {
     ) -> Result<Vec<PublishedBehaviorExclusion>, Vec<Diagnostic>> {
         let canonical =
             CanonicalBehaviorExclusionSet::from_behavior_exclusions(self, consumer_module)?;
-        let mut projected = Vec::new();
+        let mut projected = Vec::with_capacity(
+            canonical.crash_causes().len()
+                + canonical.physical_authority_classes().len()
+                + canonical.service_identities().len(),
+        );
         for &cause in canonical.crash_causes() {
             projected.push(PublishedBehaviorExclusion {
                 kind: PublishedBehaviorExclusionKind::CrashCause(cause),
@@ -158,46 +165,153 @@ impl BehaviorExclusions {
                 source_span: Default::default(),
             });
         }
+        let service_index =
+            ModuleServiceIndex::new(supplier_module, canonical.service_identities().len());
         for identity in canonical.service_identities() {
-            let mut matches = supplier_module
-                .interfaces
-                .services
-                .iter()
-                .filter(|service| {
-                    supplier_module.identities.text(service.identity) == Some(identity)
-                });
-            match (matches.next(), matches.next()) {
-                (Some(_), None) => projected.push(PublishedBehaviorExclusion {
+            match service_index.lookup(identity) {
+                ServiceMatch::Unique(_) => projected.push(PublishedBehaviorExclusion {
                     kind: PublishedBehaviorExclusionKind::Service(identity.clone()),
                     source_span: Default::default(),
                 }),
-                (Some(_), Some(_)) => {
+                ServiceMatch::Ambiguous => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has ambiguous declarations in the supplier Psi artifact"
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
-                (None, _) => {}
+                ServiceMatch::Missing => {}
             }
         }
         Ok(projected)
     }
 
     fn sort_and_deduplicate(&mut self) {
-        if self.crash_causes.len() > 1 {
-            self.crash_causes.sort_unstable();
-            self.crash_causes.dedup();
+        sort_and_dedup_strict(&mut self.crash_causes);
+        sort_and_dedup_strict(&mut self.services);
+        sort_and_dedup_strict(&mut self.absent_service_identities);
+        sort_and_dedup_strict(&mut self.physical_authority_classes);
+    }
+}
+
+pub(crate) fn sort_and_dedup_strict<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || items.windows(2).all(|pair| pair[0] < pair[1]) {
+        return;
+    }
+    if !items.is_sorted() {
+        items.sort_unstable();
+    }
+    items.dedup();
+}
+
+pub(crate) fn union_sorted_dedup<T: Ord + Clone>(dst: &mut Vec<T>, rhs: &[T]) {
+    if rhs.is_empty() {
+        return;
+    }
+    if dst.is_empty() {
+        dst.extend_from_slice(rhs);
+        return;
+    }
+    if let (Some(last), Some(first)) = (dst.last(), rhs.first())
+        && last < first
+    {
+        dst.extend_from_slice(rhs);
+        return;
+    }
+    let mut merged = Vec::with_capacity(dst.len() + rhs.len());
+    {
+        let mut left_iter = dst.drain(..).peekable();
+        let mut right_iter = rhs.iter().peekable();
+        loop {
+            match (left_iter.peek(), right_iter.peek()) {
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    std::cmp::Ordering::Less => merged.push(left_iter.next().expect("peeked")),
+                    std::cmp::Ordering::Greater => {
+                        merged.push(right_iter.next().expect("peeked").clone());
+                    }
+                    std::cmp::Ordering::Equal => {
+                        merged.push(left_iter.next().expect("peeked"));
+                        right_iter.next();
+                    }
+                },
+                (Some(_), None) => {
+                    merged.extend(left_iter);
+                    break;
+                }
+                (None, Some(_)) => {
+                    merged.extend(right_iter.cloned());
+                    break;
+                }
+                (None, None) => break,
+            }
         }
-        if self.services.len() > 1 {
-            self.services.sort_unstable();
-            self.services.dedup();
+    }
+    *dst = merged;
+}
+
+pub(crate) enum ServiceMatch {
+    Missing,
+    Unique(ServiceId),
+    Ambiguous,
+}
+
+pub(crate) enum ModuleServiceIndex<'a> {
+    Direct(&'a TerminalModule),
+    Sorted(Vec<(&'a str, ServiceId)>),
+}
+
+impl<'a> ModuleServiceIndex<'a> {
+    pub(crate) fn new(module: &'a TerminalModule, query_count: usize) -> Self {
+        if query_count <= 1 || module.interfaces.services.len() <= 8 {
+            return Self::Direct(module);
         }
-        if self.absent_service_identities.len() > 1 {
-            self.absent_service_identities.sort_unstable();
-            self.absent_service_identities.dedup();
+        let mut rows: Vec<(&'a str, ServiceId)> = module
+            .interfaces
+            .services
+            .iter()
+            .filter_map(|service| {
+                module
+                    .identities
+                    .text(service.identity)
+                    .map(|text| (text, service.id))
+            })
+            .collect();
+        if rows.len() > 1 && !rows.is_sorted_by_key(|&(text, _)| text) {
+            rows.sort_unstable_by_key(|&(text, _)| text);
         }
-        if self.physical_authority_classes.len() > 1 {
-            self.physical_authority_classes.sort_unstable();
-            self.physical_authority_classes.dedup();
+        Self::Sorted(rows)
+    }
+
+    pub(crate) fn lookup(&self, identity: &str) -> ServiceMatch {
+        match self {
+            Self::Direct(module) => {
+                let mut matches = module
+                    .interfaces
+                    .services
+                    .iter()
+                    .filter(|service| module.identities.text(service.identity) == Some(identity))
+                    .map(|service| service.id);
+                match (matches.next(), matches.next()) {
+                    (Some(service_id), None) => ServiceMatch::Unique(service_id),
+                    (Some(_), Some(_)) => ServiceMatch::Ambiguous,
+                    (None, _) => ServiceMatch::Missing,
+                }
+            }
+            Self::Sorted(rows) => {
+                let start = rows.partition_point(|&(text, _)| text < identity);
+                let Some(&(text, first_id)) = rows.get(start) else {
+                    return ServiceMatch::Missing;
+                };
+                if text != identity {
+                    return ServiceMatch::Missing;
+                }
+                if rows
+                    .get(start + 1)
+                    .is_some_and(|&(next_text, _)| next_text == identity)
+                {
+                    ServiceMatch::Ambiguous
+                } else {
+                    ServiceMatch::Unique(first_id)
+                }
+            }
         }
     }
 }
@@ -206,6 +320,11 @@ pub fn authored_behavior_exclusion_set_in(
     requests: &[PublishedBehaviorExclusion],
     module: &TerminalModule,
 ) -> Result<BehaviorExclusions, Vec<Diagnostic>> {
+    let service_request_count = requests
+        .iter()
+        .filter(|row| matches!(row.kind, PublishedBehaviorExclusionKind::Service(_)))
+        .count();
+    let service_index = ModuleServiceIndex::new(module, service_request_count);
     let mut resolved = Vec::with_capacity(requests.len());
     for row in requests {
         let exclusion = match &row.kind {
@@ -216,15 +335,31 @@ pub fn authored_behavior_exclusion_set_in(
                 BehaviorExclusion::PhysicalAuthorityClass(*class)
             }
             PublishedBehaviorExclusionKind::Service(identity) => {
-                let id = service_for_exclusion(module, identity).map_err(|reason| {
-                    vec![
-                        Diagnostic::error(format!("excluded service `{identity}` {reason}"))
+                let id = match service_index.lookup(identity) {
+                    ServiceMatch::Unique(service_id) => service_id,
+                    ServiceMatch::Missing => {
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "excluded service `{identity}` has no declaration in the selected Psi artifact"
+                            ))
                             .with_refusal_kind(
                                 diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
                             )
                             .with_source_span(row.source_span),
-                    ]
-                })?;
+                        ]);
+                    }
+                    ServiceMatch::Ambiguous => {
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "excluded service `{identity}` has ambiguous declarations in the selected Psi artifact"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
+                            )
+                            .with_source_span(row.source_span),
+                        ]);
+                    }
+                };
                 BehaviorExclusion::Service(id)
             }
         };
@@ -233,20 +368,38 @@ pub fn authored_behavior_exclusion_set_in(
     Ok(BehaviorExclusions::from_selections(resolved))
 }
 
+#[cfg(test)]
 fn service_for_exclusion(
     module: &TerminalModule,
     identity: &str,
 ) -> Result<ServiceId, &'static str> {
-    let mut matches = module
-        .interfaces
-        .services
-        .iter()
-        .filter(|service| module.identities.text(service.identity) == Some(identity));
-    let service = matches
-        .next()
-        .ok_or("has no declaration in the selected Psi artifact")?;
-    if matches.next().is_some() {
-        return Err("has ambiguous declarations in the selected Psi artifact");
+    match ModuleServiceIndex::Direct(module).lookup(identity) {
+        ServiceMatch::Unique(service_id) => Ok(service_id),
+        ServiceMatch::Missing => Err("has no declaration in the selected Psi artifact"),
+        ServiceMatch::Ambiguous => Err("has ambiguous declarations in the selected Psi artifact"),
     }
-    Ok(service.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sort_and_dedup_strict, union_sorted_dedup};
+
+    #[test]
+    fn sorted_dedup_and_linear_union_preserve_canonical_sets() {
+        let mut strictly_sorted = vec![1u64, 3, 5, 7];
+        sort_and_dedup_strict(&mut strictly_sorted);
+        assert_eq!(strictly_sorted, vec![1, 3, 5, 7]);
+
+        let mut unsorted = vec![5u64, 1, 5, 3, 1, 7];
+        sort_and_dedup_strict(&mut unsorted);
+        assert_eq!(unsorted, vec![1, 3, 5, 7]);
+
+        // Disjoint ascending append fast path.
+        union_sorted_dedup(&mut strictly_sorted, &[9, 11, 13]);
+        assert_eq!(strictly_sorted, vec![1, 3, 5, 7, 9, 11, 13]);
+
+        // Interleaved merge with duplicates.
+        union_sorted_dedup(&mut strictly_sorted, &[0, 3, 6, 11, 14]);
+        assert_eq!(strictly_sorted, vec![0, 1, 3, 5, 6, 7, 9, 11, 13, 14]);
+    }
 }
