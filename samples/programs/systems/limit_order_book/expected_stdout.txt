@@ -1,0 +1,7 @@
+asks 100x2 101x8, bid 99x6
+buy 5 for 503 cents, older ask retains 1
+replacement loses priority, cancellation removes 2
+repriced ask sells 6 at 99, rests 2 at 98
+buy limit 100 stops before ask 102, rests 3
+sell 4 for 402 cents, bid depth at 100 is 5
+settled 24 units for 2397 cents on each side, expired 2, book empty
