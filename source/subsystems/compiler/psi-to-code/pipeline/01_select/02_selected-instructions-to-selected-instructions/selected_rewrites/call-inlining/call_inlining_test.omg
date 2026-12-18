@@ -10,6 +10,14 @@ public trait CallInliningTests {
         crashes? Trap;
 }
 
+public data CallInliningTestFn = machine() crashes? Trap;
+
+public machine run_call_inlining_test<const Test: CallInliningTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

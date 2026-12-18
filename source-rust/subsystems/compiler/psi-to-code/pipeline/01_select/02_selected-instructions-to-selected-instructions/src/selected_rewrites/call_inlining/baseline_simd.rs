@@ -78,8 +78,8 @@ pub(super) fn compute_bottom_up_order(
     let mut edge_targets = Vec::new();
     let mut has_self_loop = vec![false; n];
     let mut call_counts = vec![0usize; n];
+    let mut seen_stamp = vec![usize::MAX; n];
     for (idx, function) in functions.iter().enumerate() {
-        let row_start = edge_targets.len();
         for inst in function.instructions() {
             if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
@@ -87,7 +87,8 @@ pub(super) fn compute_bottom_up_order(
                 call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
-                } else if !edge_targets[row_start..].contains(&target_idx) {
+                } else if seen_stamp[target_idx] != idx {
+                    seen_stamp[target_idx] = idx;
                     edge_targets.push(target_idx);
                 }
             }
@@ -100,7 +101,8 @@ pub(super) fn compute_bottom_up_order(
                 call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
-                } else if !edge_targets[row_start..].contains(&target_idx) {
+                } else if seen_stamp[target_idx] != idx {
+                    seen_stamp[target_idx] = idx;
                     edge_targets.push(target_idx);
                 }
             }

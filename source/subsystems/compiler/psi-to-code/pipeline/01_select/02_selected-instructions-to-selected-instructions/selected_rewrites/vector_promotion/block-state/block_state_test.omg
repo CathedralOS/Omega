@@ -5,6 +5,14 @@ public trait BlockStateTests {
         crashes? Trap;
 }
 
+public data BlockStateTestFn = machine() crashes? Trap;
+
+public machine run_block_state_test<const Test: BlockStateTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "call_inlining" };
-    _ = builder.tests.group::<|test|::CallInliningTests::run>();
+    _ = builder.tests.group::<|test|::CallInliningTests::run, |test|::run_call_inlining_test>();
 }

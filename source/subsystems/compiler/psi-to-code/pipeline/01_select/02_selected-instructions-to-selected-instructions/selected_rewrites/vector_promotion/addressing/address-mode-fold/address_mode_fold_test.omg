@@ -8,6 +8,14 @@ public trait AddressModeFoldTests {
         crashes? Trap;
 }
 
+public data AddressModeFoldTestFn = machine() crashes? Trap;
+
+public machine run_address_mode_fold_test<const Test: AddressModeFoldTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

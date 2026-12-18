@@ -94,8 +94,17 @@ pub(crate) fn invalidate_selected_value_ranges(
     if changed_machines.is_empty() || plan.contracts.all_selected_value_ranges().is_empty() {
         return;
     }
+    if changed_machines.len() <= 1 || changed_machines.windows(2).all(|pair| pair[0] < pair[1]) {
+        plan.contracts = std::sync::Arc::new(
+            plan.contracts
+                .without_selected_value_ranges_for(changed_machines),
+        );
+        return;
+    }
     let mut sorted = changed_machines.to_vec();
-    sorted.sort_unstable();
+    if !sorted.is_sorted() {
+        sorted.sort_unstable();
+    }
     sorted.dedup();
     plan.contracts = std::sync::Arc::new(plan.contracts.without_selected_value_ranges_for(&sorted));
 }

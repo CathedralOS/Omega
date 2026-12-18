@@ -9,6 +9,14 @@ public trait LoadForwardingAndDeadCompareTests {
         crashes? Trap;
 }
 
+public data LoadForwardingAndDeadCompareTestFn = machine() crashes? Trap;
+
+public machine run_load_forwarding_and_dead_compare_test<const Test: LoadForwardingAndDeadCompareTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

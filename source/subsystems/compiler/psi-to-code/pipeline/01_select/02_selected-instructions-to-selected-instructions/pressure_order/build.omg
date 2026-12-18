@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "pressure_order" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
-    _ = builder.tests.group::<|test|::PressureOrderTests::run>();
+    _ = builder.tests.group::<|test|::PressureOrderTests::run, |test|::run_pressure_order_test>();
 }

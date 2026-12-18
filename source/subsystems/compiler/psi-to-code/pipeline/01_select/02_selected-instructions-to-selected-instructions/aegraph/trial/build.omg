@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_aegraph_trial" };
-    _ = builder.tests.group::<|test|::AegraphTrialTests::run>();
+    _ = builder.tests.group::<|test|::AegraphTrialTests::run, |test|::run_aegraph_trial_test>();
 }
