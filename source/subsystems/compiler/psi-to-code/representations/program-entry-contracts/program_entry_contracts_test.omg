@@ -15,6 +15,14 @@ public trait ProgramEntryContractsTests {
         crashes? Trap;
 }
 
+public data ProgramEntryContractsTestFn = machine() crashes? Trap;
+
+public machine run_program_entry_contracts_test<const Test: ProgramEntryContractsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

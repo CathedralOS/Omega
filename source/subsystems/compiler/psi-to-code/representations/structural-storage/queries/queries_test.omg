@@ -18,6 +18,14 @@ public trait QueriesTests {
         crashes? Trap;
 }
 
+public data QueriesTestFn = machine() crashes? Trap;
+
+public machine run_queries_test<const Test: QueriesTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     ok: bool
 )

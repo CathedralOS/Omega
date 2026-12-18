@@ -13,6 +13,14 @@ public trait ObjectFileTests {
         crashes? Trap;
 }
 
+public data ObjectFileTestFn = machine() crashes? Trap;
+
+public machine run_object_file_test<const Test: ObjectFileTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

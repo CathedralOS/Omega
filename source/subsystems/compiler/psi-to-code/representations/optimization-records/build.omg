@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "optimization_core" };
-    _ = builder.tests.group::<|ortest|::OptimizationRecordsTests::run>();
+    _ = builder.tests.group::<|ortest|::OptimizationRecordsTests::run, |ortest|::run_optimization_records_test>();
 }

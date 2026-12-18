@@ -11,6 +11,14 @@ public trait OptimizationRecordsTests {
         crashes? Trap;
 }
 
+public data OptimizationRecordsTestFn = machine() crashes? Trap;
+
+public machine run_optimization_records_test<const Test: OptimizationRecordsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

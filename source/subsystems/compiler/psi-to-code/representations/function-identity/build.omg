@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "function_identity" };
-    _ = builder.tests.group::<|fitest|::FunctionIdentityTests::run>();
+    _ = builder.tests.group::<|fitest|::FunctionIdentityTests::run, |fitest|::run_function_identity_test>();
 }

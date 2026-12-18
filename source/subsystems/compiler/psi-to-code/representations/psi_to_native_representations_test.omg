@@ -5,6 +5,14 @@ public trait PsiToNativeRepresentationsTests {
         crashes? Trap;
 }
 
+public data PsiToNativeRepresentationsTestFn = machine() crashes? Trap;
+
+public machine run_representations_test<const Test: PsiToNativeRepresentationsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

@@ -41,18 +41,44 @@ impl SelectedProviderAdapters {
         mut self,
         imported: &[semantic_vocabulary::provider_identity::ProviderPlanDigest],
     ) -> Self {
-        if !imported.is_empty()
-            && self
-                .rows
-                .iter()
-                .any(|row| imported.contains(&row.provider_plan_digest))
+        if imported.is_empty() || self.rows.is_empty() {
+            return self;
+        }
+        let sorted_imported: Option<Vec<[u8; 32]>> =
+            if imported.len() > 4 && !imported.is_sorted_by_key(|digest| *digest.as_bytes()) {
+                let mut digests: Vec<[u8; 32]> =
+                    imported.iter().map(|digest| *digest.as_bytes()).collect();
+                digests.sort_unstable();
+                digests.dedup();
+                Some(digests)
+            } else {
+                None
+            };
+        let is_imported = |digest: &semantic_vocabulary::provider_identity::ProviderPlanDigest| {
+            if let Some(sorted) = &sorted_imported {
+                sorted.binary_search(digest.as_bytes()).is_ok()
+            } else if imported.len() > 4 {
+                imported
+                    .binary_search_by_key(digest.as_bytes(), |entry| *entry.as_bytes())
+                    .is_ok()
+            } else {
+                imported.contains(digest)
+            }
+        };
+        if let Some(first_removed) = self
+            .rows
+            .iter()
+            .position(|row| is_imported(&row.provider_plan_digest))
         {
-            self.rows = self
-                .rows
-                .iter()
-                .filter(|row| !imported.contains(&row.provider_plan_digest))
-                .cloned()
-                .collect();
+            let mut retained = Vec::with_capacity(self.rows.len() - 1);
+            retained.extend_from_slice(&self.rows[..first_removed]);
+            retained.extend(
+                self.rows[first_removed + 1..]
+                    .iter()
+                    .filter(|row| !is_imported(&row.provider_plan_digest))
+                    .cloned(),
+            );
+            self.rows = retained.into();
         }
         self
     }
@@ -206,7 +232,7 @@ pub fn retain_selected_provider_adapters(
         }
     }
     if adapters.len() > 1 {
-        adapters.sort_unstable_by(|left, right| {
+        let compare_adapters = |left: &SelectedProviderAdapter, right: &SelectedProviderAdapter| {
             left.requirement_identity
                 .cmp(&right.requirement_identity)
                 .then_with(|| {
@@ -214,7 +240,10 @@ pub fn retain_selected_provider_adapters(
                         .as_bytes()
                         .cmp(right.provider_plan_digest.as_bytes())
                 })
-        });
+        };
+        if !adapters.is_sorted_by(|left, right| compare_adapters(left, right).is_le()) {
+            adapters.sort_unstable_by(compare_adapters);
+        }
         if let Some(duplicate) = adapters.windows(2).find(|rows| {
             rows[0].requirement_identity == rows[1].requirement_identity
                 && rows[0].provider_plan_digest == rows[1].provider_plan_digest
