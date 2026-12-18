@@ -1351,7 +1351,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         0u8,
         0u8
     ];
-    require_ok(|ul|::compute_function_suffix_effects_csr(
+    require_ok(|entry|::post_allocation_compute_function_suffix_effects_csr(
         @block_inst_offsets[..],
         @insts[..],
         flags_bit,
@@ -1517,7 +1517,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         0u32,
         0u32
     ];
-    require_ok(|ul|::compute_unit_liveness_csr(
+    require_ok(|entry|::post_allocation_compute_unit_liveness_csr(
         @block_effects[..],
         @succ_offsets[..],
         @succ_targets[..],
@@ -1531,8 +1531,16 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     require_ok(!live_in[19u64]);
 
     // CSR live_after queries:
-    require_ok(|ul|::is_live_after_instruction_csr(0u64, 0u64, @block_inst_offsets[..], @suffix_effects[..], @succ_offsets[..], @succ_targets[..], @live_in[..]));
-    require_ok(!|ul|::is_live_after_instruction_csr(
+    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
+        0u64,
+        0u64,
+        @block_inst_offsets[..],
+        @suffix_effects[..],
+        @succ_offsets[..],
+        @succ_targets[..],
+        @live_in[..]
+    ));
+    require_ok(!|entry|::post_allocation_is_live_after_instruction_csr(
         18u64,
         0u64,
         @block_inst_offsets[..],
@@ -1541,7 +1549,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @succ_targets[..],
         @live_in[..]
     ));
-    require_ok(!|ul|::is_live_after_instruction_csr(
+    require_ok(!|entry|::post_allocation_is_live_after_instruction_csr(
         19u64,
         0u64,
         @block_inst_offsets[..],
@@ -1550,7 +1558,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @succ_targets[..],
         @live_in[..]
     ));
-    require_ok(|ul|::is_live_after_instruction_csr(
+    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
         19u64,
         1u64,
         @block_inst_offsets[..],
@@ -1562,7 +1570,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
 
     // 2. Fail-closed negative twin: truncated succ_offsets in is_live_after_instruction_csr returns true.
     let empty_succ_offsets: [u32; 1] = [0u32];
-    require_ok(|ul|::is_live_after_instruction_csr(
+    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
         19u64,
         1u64,
         @block_inst_offsets[..],
@@ -1572,7 +1580,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @live_in[..]
     ));
     // Out-of-range inst_index fails closed (true).
-    require_ok(|ul|::is_live_after_instruction_csr(
+    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
         19u64,
         5u64,
         @block_inst_offsets[..],
@@ -1584,7 +1592,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
 
     // 3. Fail-closed negative twin: undersized pred_blocks_scratch sets all live_in to true and returns false.
     mutable tiny_pred_blocks: [u32; 2] = [0u32, 0u32];
-    require_ok(!|ul|::compute_unit_liveness_csr(
+    require_ok(!|entry|::post_allocation_compute_unit_liveness_csr(
         @block_effects[..],
         @succ_offsets[..],
         @succ_targets[..],
@@ -1604,7 +1612,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     mutable empty_u32_a: [u32; 1] = [0u32];
     mutable empty_u32_b: [u32; 1] = [0u32];
     mutable two_wl: [u32; 2] = [0u32, 0u32];
-    require_ok(|ul|::compute_unit_liveness_csr(
+    require_ok(|entry|::post_allocation_compute_unit_liveness_csr(
         @no_trans_effects[..],
         @two_succ_offsets[..],
         @two_succ_targets[..],
@@ -2088,10 +2096,10 @@ public machine test_prepare_homes_stable_sort_with_scratch()
 
     mutable small_order: [u64; 3];
     mutable copy_buf: [|pl|::VirtualRegisterHome; 5];
-    require_ok(!|pl|::prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable small_order[..], @mutable copy_buf[..]));
+    require_ok(!|entry|::post_allocation_prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable small_order[..], @mutable copy_buf[..]));
 
     mutable order_buf: [u64; 5];
-    require_ok(|pl|::prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable order_buf[..], @mutable copy_buf[..]));
+    require_ok(|entry|::post_allocation_prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable order_buf[..], @mutable copy_buf[..]));
     require_ok(|pl|::is_homes_sorted(@homes[..]));
     require_ok(homes[0u64].virtual_register == 10u32 && homes[1u64].virtual_register == 20u32);
     // Relative order of duplicate virtual_register=30 preserved: view_id 10, 30, 50.
