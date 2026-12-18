@@ -355,8 +355,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     if !local.type_reference.is_valid()
                         && let Some(actual) = init_expr.result
-                        && !actual.qualification().domains.is_empty()
-                        && value_type.qualified(actual.qualification()) == Some(actual)
+                        && ((!actual.qualification().domains.is_empty()
+                            && value_type.qualified(actual.qualification()) == Some(actual))
+                            || (matches!(init_expr.kind, ExpressionKind::Field { .. })
+                                && self
+                                    .context
+                                    .field_openings
+                                    .get(self.machine_id, init_expr.source)
+                                    .is_some()))
                     {
                         value_type = actual;
                         self.scope.slots[slot] = actual;

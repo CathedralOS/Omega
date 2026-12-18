@@ -273,6 +273,49 @@ pub(super) fn data_symbol_has_callable_field(
     false
 }
 
+pub(super) fn trait_symbol_has_method(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    index: &DeclarationIndex,
+    trait_symbol_id: u32,
+    method_name: &str,
+) -> bool {
+    let mut visited = vec![trait_symbol_id];
+    let mut cursor = 0;
+    while let Some(&current_symbol) = visited.get(cursor) {
+        cursor += 1;
+        let Some(trait_item) = index.trait_by_symbol(current_symbol) else {
+            continue;
+        };
+        let Item::Trait(definition) = syntax.items.item(trait_item) else {
+            continue;
+        };
+        for &signature_handle in syntax.items.state_signatures(definition.machines) {
+            if syntax
+                .items
+                .state_signature(signature_handle)
+                .name
+                .as_str(syntax)
+                == method_name
+            {
+                return true;
+            }
+        }
+        let parents = syntax
+            .type_references
+            .type_reference_handles(definition.parents);
+        for parent_ref in parents.iter().copied().chain(definition.refines) {
+            if let Some(parent_symbol) = resolved.type_symbol(dense_index, parent_ref)
+                && !visited.contains(&parent_symbol.raw())
+            {
+                visited.push(parent_symbol.raw());
+            }
+        }
+    }
+    false
+}
+
 pub(super) fn unwrap_reference_carrier(type_id: u32, typed: &TypedSideTable) -> Option<TypeId> {
     let mut current = TypeId::new(type_id)?;
     for _ in 0..8 {

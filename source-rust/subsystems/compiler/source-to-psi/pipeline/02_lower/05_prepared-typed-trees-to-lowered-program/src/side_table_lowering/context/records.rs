@@ -25,19 +25,78 @@ impl<'a> SideTableContext<'a> {
             source_multiplicity(definition.properties.multiplicity)
         };
         let record_name = if type_args.is_empty() {
-            base_name
+            base_name.clone()
         } else {
+            use application_identity::type_identity::encoding::{atom, compound};
+            use application_identity::type_identity::vocabulary::{Label, TypeForm};
             let formatted_args: Vec<String> = type_args
                 .iter()
                 .map(|&raw_arg| {
                     if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
-                        const_val.to_string()
-                    } else {
-                        format!("#{raw_arg}")
+                        return compound(
+                            TypeForm::Named,
+                            [atom(Label::Name, &const_val.to_string())],
+                        );
                     }
+                    if let Some(arg_ty) = TypeId::new(raw_arg)
+                        && let Some(arg_row) = self.typed.type_pool.row(arg_ty)
+                    {
+                        match arg_row.kind {
+                            TypeKind::GenericParam => {
+                                if let Some(witness_id) = self
+                                    .active_some_witness_for_param(arg_row.data_second as usize)
+                                    .or_else(|| {
+                                        self.some_witness_for_owner_param(
+                                            arg_row.data_first,
+                                            arg_row.data_second as usize,
+                                        )
+                                    })
+                                    && let Some(witness_rec) = self.records.get(witness_id)
+                                {
+                                    return witness_rec.identity.clone();
+                                }
+                            }
+                            TypeKind::Data => {
+                                if let Some(rec_id) = self.record_for_symbol(arg_row.data_first)
+                                    && let Some(rec) = self.records.get(rec_id)
+                                {
+                                    if rec.identity.starts_with("named(")
+                                        || rec.identity.starts_with("generic(")
+                                    {
+                                        return rec.identity.clone();
+                                    }
+                                    return compound(
+                                        TypeForm::Named,
+                                        [atom(Label::Name, &rec.identity)],
+                                    );
+                                }
+                            }
+                            TypeKind::GenericInstance => {
+                                if let Some(rec_id) = self.record_for_type(arg_ty)
+                                    && let Some(rec) = self.records.get(rec_id)
+                                    && rec.identity.starts_with("generic(")
+                                {
+                                    return rec.identity.clone();
+                                }
+                            }
+                            _ => {
+                                if let Some(scalar_name) = self.typed.type_pool.scalar_name(arg_ty)
+                                {
+                                    return compound(
+                                        TypeForm::Named,
+                                        [atom(Label::Name, &scalar_name)],
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
                 })
                 .collect();
-            format!("{base_name}<{}>", formatted_args.join(", "))
+            compound(
+                TypeForm::Generic,
+                std::iter::once(atom(Label::Name, &base_name)).chain(formatted_args),
+            )
         };
         // `LayoutStorage<Value, Policy>` clones the schema record's shape with freshly
         // allocated field/case IDs so its `AuthoredLayout` (`Overlay` vs `SeparateFields`)
@@ -158,7 +217,15 @@ impl<'a> SideTableContext<'a> {
             .to_vec();
         for (param_index, param) in type_params.iter().enumerate() {
             if matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType) {
-                let witness_identity = format!("{record_name}::{}", param.name.as_str(self.syntax));
+                use application_identity::type_identity::encoding::{atom, compound};
+                use application_identity::type_identity::vocabulary::{Label, TypeForm};
+                let witness_identity = compound(
+                    TypeForm::Named,
+                    [atom(
+                        Label::Name,
+                        &format!("{base_name}::{}", param.name.as_str(self.syntax)),
+                    )],
+                );
                 let witness_id = self.records.push(RecordType {
                     multiplicity: StructuralMultiplicity::Linear,
                     cleanup: None,
@@ -557,16 +624,112 @@ impl<'a> SideTableContext<'a> {
         trait_def: &syntax_trees::item::TraitDefinition,
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        let trait_name = trait_def.name.as_str(self.syntax).to_owned();
-        let sig_handles: Vec<StateSignatureHandle> = self
-            .syntax
-            .items
-            .state_signatures(trait_def.machines)
-            .to_vec();
-        let mut fields = Vec::with_capacity(sig_handles.len());
-        let mut field_names = Vec::with_capacity(sig_handles.len());
+        self.materialize_trait_record_with_args(machine_id, trait_def, &[], cache_type_id)
+    }
 
-        for sig_handle in sig_handles {
+    pub(crate) fn materialize_trait_record_with_args(
+        &mut self,
+        machine_id: MachineId,
+        trait_def: &syntax_trees::item::TraitDefinition,
+        type_args: &[u32],
+        cache_type_id: Option<TypeId>,
+    ) -> Checked<StructuralTypeId> {
+        let base_name = trait_def.name.as_str(self.syntax).to_owned();
+        let trait_name = if type_args.is_empty() {
+            base_name
+        } else {
+            let formatted_args: Vec<String> = type_args
+                .iter()
+                .map(|&raw_arg| format!("#{raw_arg}"))
+                .collect();
+            format!("{base_name}<{}>", formatted_args.join(", "))
+        };
+
+        // Collect all machine signatures declared on this trait and its parent traits,
+        // carrying each trait's concrete type arguments along inheritance edges.
+        let mut collected_signatures: Vec<(StateSignatureHandle, Vec<u32>)> = Vec::new();
+        let mut visited_traits: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut worklist: Vec<(syntax_trees::item::TraitDefinition, Vec<u32>)> =
+            vec![(trait_def.clone(), type_args.to_vec())];
+        while let Some((current_trait, current_args)) = worklist.pop() {
+            for &sig_handle in self.syntax.items.state_signatures(current_trait.machines) {
+                let sig_name = self
+                    .syntax
+                    .items
+                    .state_signature(sig_handle)
+                    .name
+                    .as_str(self.syntax);
+                if !collected_signatures.iter().any(|&(existing, _)| {
+                    self.syntax
+                        .items
+                        .state_signature(existing)
+                        .name
+                        .as_str(self.syntax)
+                        == sig_name
+                }) {
+                    collected_signatures.push((sig_handle, current_args.clone()));
+                }
+            }
+            let parent_refs: Vec<TypeReferenceHandle> = self
+                .syntax
+                .type_references
+                .type_reference_handles(current_trait.parents)
+                .iter()
+                .copied()
+                .chain(current_trait.refines)
+                .collect();
+            for parent_ref in parent_refs.into_iter().rev() {
+                let Some(parent_ty) = self.type_reference_type(parent_ref) else {
+                    continue;
+                };
+                let Some(parent_row) = self.typed.type_pool.row(parent_ty) else {
+                    continue;
+                };
+                let (parent_symbol, parent_args) = match parent_row.kind {
+                    TypeKind::Data => (parent_row.data_first, Vec::new()),
+                    TypeKind::GenericInstance => {
+                        let raw_args = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(parent_row.data_second, parent_row.data_third);
+                        let substituted_args: Vec<u32> = raw_args
+                            .iter()
+                            .map(|&raw_arg| {
+                                if let Some(arg_ty) = TypeId::new(raw_arg)
+                                    && let Some(arg_row) = self.typed.type_pool.row(arg_ty)
+                                    && arg_row.kind == TypeKind::GenericParam
+                                    && let Some(&concrete_raw) =
+                                        current_args.get(arg_row.data_second as usize)
+                                {
+                                    concrete_raw
+                                } else {
+                                    raw_arg
+                                }
+                            })
+                            .collect();
+                        (parent_row.data_first, substituted_args)
+                    }
+                    _ => continue,
+                };
+                if visited_traits
+                    .iter()
+                    .any(|(sym, args)| *sym == parent_symbol && args == &parent_args)
+                {
+                    continue;
+                }
+                visited_traits.push((parent_symbol, parent_args.clone()));
+                if let Some(parent_item) = self.item_for_symbol(parent_symbol)
+                    && let Item::Trait(parent_def) = self.syntax.items.item(parent_item).clone()
+                {
+                    worklist.push((parent_def, parent_args));
+                }
+            }
+        }
+
+        let mut fields = Vec::with_capacity(collected_signatures.len());
+        let mut field_names = Vec::with_capacity(collected_signatures.len());
+
+        for (sig_handle, sig_type_args) in collected_signatures {
             let state_sig = self.syntax.items.state_signature(sig_handle);
             let method_name = state_sig.name.as_str(self.syntax).to_owned();
             if !state_sig.type_parameters.is_empty() {
@@ -602,7 +765,7 @@ impl<'a> SideTableContext<'a> {
                     machine_id,
                     param.type_reference,
                     carrier_type_id,
-                    &[],
+                    &sig_type_args,
                 )? {
                     let position = parameters.len();
                     if let Some((access, referent)) = self.borrowed_parameter_info(param_type_id) {
@@ -641,7 +804,12 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("trait machine return type missing TypeId"),
                             )
                         })?;
-                self.lower_type_for_reference(machine_id, state_sig.return_type, ret_type_id, &[])?
+                self.lower_type_for_reference(
+                    machine_id,
+                    state_sig.return_type,
+                    ret_type_id,
+                    &sig_type_args,
+                )?
             } else {
                 None
             };
@@ -682,7 +850,7 @@ impl<'a> SideTableContext<'a> {
             let requires_origins = super::super::contracts::lower_state_signature_contracts(
                 self,
                 machine_id,
-                &[],
+                &sig_type_args,
                 sig_handle,
                 &mut contract_sig,
                 None,

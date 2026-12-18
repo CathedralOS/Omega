@@ -37,7 +37,8 @@ fn reject(source: &str, original: &str, replacement: &str, reason: &str) {
         "panicked",
         "internal compiler error",
         "stack overflow",
-        "ice:",
+        " ice:",
+        "\nice:",
     ] {
         assert!(!lower.contains(failure), "{report}");
     }

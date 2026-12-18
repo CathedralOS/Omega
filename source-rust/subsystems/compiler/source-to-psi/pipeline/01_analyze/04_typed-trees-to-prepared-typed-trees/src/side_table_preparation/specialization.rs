@@ -325,6 +325,14 @@ pub(super) fn close_specializations(
                                             index,
                                             carrier_row.data_first,
                                             method_name,
+                                        )
+                                        || trait_symbol_has_method(
+                                            syntax,
+                                            dense_index,
+                                            resolved,
+                                            index,
+                                            carrier_row.data_first,
+                                            method_name,
                                         )))
                             {
                                 prepared.record_closed_call(
@@ -621,7 +629,19 @@ pub(super) fn close_specializations(
                             if let Item::Conformance(conformance) = syntax.items.item(conf_item) {
                                 let conf_tparams =
                                     syntax.items.type_parameters(conformance.type_parameters);
-                                if !conf_tparams.is_empty() {
+                                if !conf_tparams.is_empty()
+                                    && let Some(tag_ty) = TypeId::new(raw_tag)
+                                    && let Some(tag_row) = typed.type_pool.row(tag_ty)
+                                    && tag_row.kind == TypeKind::GenericInstance
+                                {
+                                    let applied = typed
+                                        .type_pool
+                                        .arguments_slice(tag_row.data_second, tag_row.data_third);
+                                    if applied.len() == conf_tparams.len() {
+                                        effective_args.extend_from_slice(applied);
+                                    }
+                                }
+                                if !conf_tparams.is_empty() && effective_args.is_empty() {
                                     let conf_trait_args = syntax
                                         .type_references
                                         .type_reference_handles(conformance.trait_arguments);
@@ -651,62 +671,78 @@ pub(super) fn close_specializations(
                                             .iter()
                                             .zip(param_trait_args.iter())
                                             .find_map(|(&c_arg, &p_arg)| {
-                                                let c_name = match syntax
-                                                    .type_references
-                                                    .type_reference(c_arg)
-                                                {
-                                                    TypeReferenceNode::Named(ident) => {
-                                                        Some(ident.as_str(syntax))
-                                                    }
-                                                    _ => None,
-                                                }?;
-                                                if c_name != conf_tp_name {
-                                                    return None;
-                                                }
-                                                let p_name = match syntax
+                                                let concrete_param_arg = match syntax
                                                     .type_references
                                                     .type_reference(p_arg)
                                                 {
                                                     TypeReferenceNode::Named(ident) => {
-                                                        Some(ident.as_str(syntax))
-                                                    }
-                                                    _ => None,
-                                                }?;
-                                                caller_type_params
-                                                    .iter()
-                                                    .position(|tp| tp.name.as_str(syntax) == p_name)
-                                                    .and_then(|idx| active_spec_args.get(idx))
-                                                    .copied()
-                                                    .or_else(|| {
-                                                        // Top-level `const` item (e.g. `Reader<Zero>`).
-                                                        let const_val = syntax.root_item_handles().iter().find_map(|&h| {
-                                                            let Item::Const(c) = syntax.items.item(h) else {
-                                                                return None;
-                                                            };
-                                                            if c.name.as_str(syntax) != p_name {
-                                                                return None;
-                                                            }
-                                                            let sym = resolved.item_symbol(dense_index, h)?;
-                                                            prepared.symbol_const_value(sym.raw())
-                                                        })?;
-                                                        let cid = prepared.push_const_value(const_val);
-                                                        Some(prepared_source::side_table::encode_spec_const_value(cid))
-                                                    })
-                                                    .or_else(|| {
-                                                        dense_index
-                                                            .type_reference_slot(p_arg)
-                                                            .and_then(|slot| {
-                                                                typed.type_reference_type(slot)
+                                                        let p_name = ident.as_str(syntax);
+                                                        caller_type_params
+                                                            .iter()
+                                                            .position(|tp| {
+                                                                tp.name.as_str(syntax) == p_name
                                                             })
-                                                            .map(|raw_ty| {
-                                                                substitute_type_id(
-                                                                    raw_ty,
-                                                                    typed,
-                                                                    &active_spec_args,
+                                                            .and_then(|idx| {
+                                                                active_spec_args.get(idx)
+                                                            })
+                                                            .copied()
+                                                            .or_else(|| {
+                                                                let const_val = syntax
+                                                                    .root_item_handles()
+                                                                    .iter()
+                                                                    .find_map(|&h| {
+                                                                        let Item::Const(c) =
+                                                                            syntax.items.item(h)
+                                                                        else {
+                                                                            return None;
+                                                                        };
+                                                                        if c.name.as_str(syntax)
+                                                                            != p_name
+                                                                        {
+                                                                            return None;
+                                                                        }
+                                                                        let sym = resolved
+                                                                            .item_symbol(
+                                                                                dense_index,
+                                                                                h,
+                                                                            )?;
+                                                                        prepared.symbol_const_value(
+                                                                            sym.raw(),
+                                                                        )
+                                                                    })?;
+                                                                let cid = prepared
+                                                                    .push_const_value(const_val);
+                                                                Some(
+                                                                    prepared_source::side_table::encode_spec_const_value(
+                                                                        cid,
+                                                                    ),
                                                                 )
                                                             })
-                                                            .filter(|&ty| ty != NONE_SENTINEL)
-                                                    })
+                                                    }
+                                                    _ => None,
+                                                }
+                                                .or_else(|| {
+                                                    dense_index
+                                                        .type_reference_slot(p_arg)
+                                                        .and_then(|slot| {
+                                                            typed.type_reference_type(slot)
+                                                        })
+                                                        .map(|raw_ty| {
+                                                            substitute_type_id(
+                                                                raw_ty,
+                                                                typed,
+                                                                &active_spec_args,
+                                                            )
+                                                        })
+                                                        .filter(|&ty| ty != NONE_SENTINEL)
+                                                })?;
+                                                match_conformance_trait_arg_pattern(
+                                                    syntax,
+                                                    typed,
+                                                    c_arg,
+                                                    concrete_param_arg,
+                                                    conf_tp_name,
+                                                )
                                             });
                                         if let Some(arg_val) = matched_arg {
                                             effective_args.push(arg_val);
@@ -1071,8 +1107,146 @@ pub(super) fn close_specializations(
                         },
                     );
                 }
+            } else if let ExpressionNode::Name {
+                members,
+                application: Some(app),
+            } = syntax.expressions.expression(expression)
+                && !app.arguments.is_empty()
+            {
+                let template = if app.member.is_valid() {
+                    syntax
+                        .expressions
+                        .static_member(app.member)
+                        .and_then(|member| member.selected_members(syntax).last())
+                        .and_then(|member_ident| {
+                            let method_name = member_ident.as_str(syntax);
+                            let qualifier = syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()?
+                                .as_str(syntax);
+                            index
+                                .find_conformance_method_by_name(syntax, qualifier, method_name)
+                                .map(|(template, _)| template)
+                        })
+                } else if specialized_symbol != NONE_SENTINEL {
+                    index.machine_by_symbol(specialized_symbol)
+                } else {
+                    None
+                };
+                if let Some(template) = template
+                    && !template.is_bodyless
+                    && template.generic_param_count > 0
+                {
+                    let specialization_scope = ActiveSpecializationScope {
+                        caller_type_params: &effective_caller_type_params,
+                        active_spec_args: &active_spec_args,
+                        spec_const_env: &spec_const_env,
+                        owner_symbol_id: spec_header.declaration_symbol_id,
+                    };
+                    call_type_args.clear();
+                    collect_static_call_args(
+                        inputs.with_index(index),
+                        prepared,
+                        StaticCallArguments {
+                            arguments: &app.arguments,
+                            call_slot: Some(global_slot),
+                        },
+                        specialization_scope,
+                        &mut call_type_args,
+                    );
+                    if call_type_args.len() == template.generic_param_count {
+                        let before_count = prepared.specialization_count();
+                        if let Some(target_spec_id) = prepared.register_specialization(
+                            template.symbol_id,
+                            template.declaration_index,
+                            template.is_nested,
+                            &call_type_args,
+                            0,
+                            0,
+                        ) {
+                            if prepared.specialization_count() > before_count {
+                                worklist.push(target_spec_id);
+                            }
+                            prepared.record_closed_call(
+                                caller_spec,
+                                local_index,
+                                PreparedCallTarget::Machine {
+                                    spec_id: target_spec_id,
+                                },
+                            );
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+fn match_conformance_trait_arg_pattern(
+    syntax: &SyntaxTrees,
+    typed: &TypedSideTable,
+    pattern: TypeReferenceHandle,
+    concrete_raw: u32,
+    target_param_name: &str,
+) -> Option<u32> {
+    match syntax.type_references.type_reference(pattern) {
+        TypeReferenceNode::Named(ident) if ident.as_str(syntax) == target_param_name => {
+            Some(concrete_raw)
+        }
+        TypeReferenceNode::Generic { arguments, .. } => {
+            let concrete_ty = TypeId::new(concrete_raw)?;
+            let concrete_row = typed.type_pool.row(concrete_ty)?;
+            if concrete_row.kind != TypeKind::GenericInstance {
+                return None;
+            }
+            let pattern_args = syntax.type_references.type_reference_handles(*arguments);
+            let concrete_args = typed
+                .type_pool
+                .arguments_slice(concrete_row.data_second, concrete_row.data_third);
+            for (&p_arg, &c_arg) in pattern_args.iter().zip(concrete_args.iter()) {
+                if let Some(matched) = match_conformance_trait_arg_pattern(
+                    syntax,
+                    typed,
+                    p_arg,
+                    c_arg,
+                    target_param_name,
+                ) {
+                    return Some(matched);
+                }
+            }
+            None
+        }
+        TypeReferenceNode::Reference { referee, .. } => {
+            let concrete_ty = TypeId::new(concrete_raw)?;
+            let concrete_row = typed.type_pool.row(concrete_ty)?;
+            if concrete_row.kind != TypeKind::Reference {
+                return None;
+            }
+            match_conformance_trait_arg_pattern(
+                syntax,
+                typed,
+                *referee,
+                concrete_row.data_first,
+                target_param_name,
+            )
+        }
+        TypeReferenceNode::Slice { element_type }
+        | TypeReferenceNode::FixedArray { element_type, .. } => {
+            let concrete_ty = TypeId::new(concrete_raw)?;
+            let concrete_row = typed.type_pool.row(concrete_ty)?;
+            if !matches!(concrete_row.kind, TypeKind::Slice | TypeKind::Array) {
+                return None;
+            }
+            match_conformance_trait_arg_pattern(
+                syntax,
+                typed,
+                *element_type,
+                concrete_row.data_first,
+                target_param_name,
+            )
+        }
+        _ => None,
     }
 }
 
