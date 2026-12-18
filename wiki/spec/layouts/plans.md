@@ -19,22 +19,34 @@ and layout policies, and the compiler validates and consumes the resulting
 plans. [UEFI ownership](../build/uefi_entry.md#authored-firmware-definitions-and-adapters)
 introduces neither a compiler-owned table schema nor a separate layout mechanism.
 
-## Home-layout realization
+<a id="home-layout-realization"></a>
+## Layout contracts and optimization
 
-Home-layout realization may choose any representation that preserves language
-semantics and applicable representation commitments. Field packing, tag
-elimination, and storage elimination are permitted examples, not an exhaustive
-list. No source annotation or authored layout policy is needed to enable them. Optional
-optimizations follow the ordinary
+Every storage layout in Omega is a `Layout<Value>` policy. There is no separate
+"fixed layout" tier versus a magic compiler-only layout tier: `OmegaLayout<Value>`
+is simply the default `Layout<Value>` policy when no layout is named explicitly.
+
+A `Layout<Value>` policy defines the **observable** geometry contract. Whenever a
+value crosses an ABI or hardware boundary, serializes, exposes raw bytes or
+addresses, participates in a same-storage recast, or answers a layout query
+(`size_of`, `align_of`), it must observe the validated plan produced by its
+selected `Layout<Value>` (`OmegaLayout`, `CLayout`, `PackedLayout`, or a custom
+policy).
+
+When a value's layout is **not** observed, the compiler may choose any physical
+representation that preserves language semantics and applicable representation
+commitments—holding fields in registers, reordering, packing, eliminating tags,
+or eliminating dead storage—regardless of which `Layout<Value>` policy the type
+uses (including `CLayout`). No source annotation or separate layout policy is
+needed to enable these optimizations; optional optimizations follow the ordinary
 [selection and validation rules](../build/optimizations.md).
 
 All readers, writers, projections, and layout queries must agree on the chosen
-realization. Where home geometry is unconstrained, the compiler may pick a
-different size, alignment, or encoding. Once a layout-dependent observation or
-checked contract fixes a relationship, later transformations must preserve it.
-Explicit placements, ABI contracts, exposed bytes and addresses, compatible
-views, loans, custody, cleanup, and permitted survivor/recovery behavior all
-constrain the choice even when storage never crosses an ABI.
+realization. Once a layout-dependent observation or checked contract fixes a
+relationship, later transformations must preserve it. Explicit placements, ABI
+contracts, exposed bytes and addresses, compatible views, loans, custody,
+cleanup, and permitted survivor/recovery behavior all constrain the choice even
+when storage never crosses an ABI.
 
 For example, a sum with a payload-free first case and a nonzero integer payload
 in its second case may encode the first case as zero and the second as the
@@ -67,11 +79,11 @@ implementation and its versioned optimization policy.
 
 ## Policy evaluation and schema
 
-A fixed-memory policy is a named implementation of the core trait
-`FixedLayout<Value>`, not a data type or boundary service:
+A layout policy is a named implementation of the core trait `Layout<Value>`,
+not a data type or boundary service:
 
 ```omega
-public trait FixedLayout<Value> {
+public trait Layout<Value> {
   machine plan(
     schema: Schema,
     target: LayoutTarget
@@ -97,7 +109,7 @@ shipped in core or system.
 For example, a sparse Darwin view may select:
 
 ```omega
-public DarwinStatLayout satisfies FixedLayout<DarwinStatRecord> {
+public DarwinStatLayout satisfies Layout<DarwinStatRecord> {
   machine plan(
     schema: Schema,
     target: LayoutTarget
@@ -125,7 +137,7 @@ Reflection retains fields, sum cases, structured-case payload fields, and
 retired identities per scope. Ordinary fields and cases may carry stable `#ID`
 identities, and `retired #ID;` reserves removed identities. Numbering is
 all-or-nothing within each record, sum, or structured payload scope. Authored
-case order stays available to home-layout policies. Canonical numbered schemas
+case order stays available to layout policies. Canonical numbered schemas
 and plans sort members by stable identity; those identities are not runtime
 discriminants.
 
@@ -244,7 +256,7 @@ the declared field exactly once. A `bool` contributes one bit, and an `i<WIDTH>`
 eight source bits: a three-bit placement rejects for that field and fits a `u3`
 field instead.
 
-Under [home-layout realization](#home-layout-realization), the compiler may
+When layout is unobserved ([layout contracts and optimization](#layout-contracts-and-optimization)), the compiler may
 store a private copy of that constrained value in three bits, hold it in a
 register, or eliminate it whenever every defined observation stays the same. An
 ABI, explicit placement, or admitted byte view must still observe the promised
@@ -313,7 +325,7 @@ A validated plan proves that:
 - normalization yields a single stable identity.
 
 The normalizer owns published layout/type identity. Proofs may enable a
-permitted home-layout realization, whose concrete plan and selection
+permitted representation optimization, whose concrete plan and selection
 dependencies keep their own identities, but proofs cannot equate incompatible
 plans or alter a committed ABI. A plan application's canonical identity is
 independent of how its validity was proved. Consumer applicability is derived:
@@ -372,9 +384,9 @@ correspondence.
 
 ## Representation applications
 
-`LayoutStorage<Value, Policy>` is the compiler-supported core constructor for fixed
+`LayoutStorage<Value, Policy>` is the compiler-supported core constructor for
 representation storage. `Value` is the complete semantic type application, and `Policy`
-is an explicitly selected named implementation satisfying `FixedLayout<Value>`—not
+is an explicitly selected named implementation satisfying `Layout<Value>`—not
 a data subject or inferred visible conformance. Its normalized application
 preserves both selections, validated geometry, target dependencies, ownership,
 qualifications, and lifetime obligations. It adds no wrapper header or
@@ -384,6 +396,7 @@ through the chosen geometry rather than through a `value: Value` wrapper.
 Library families use [transparent generic aliases](../language/generics.md#transparent-type-aliases):
 
 ```omega
+public data OmegaLayout<Value> = LayoutStorage<Value, OmegaPolicy<Value>>;
 public data CLayout<Value> = LayoutStorage<Value, CAbiPolicy<Value>>;
 public data PackedLayout<Value> = LayoutStorage<Value, PackedPolicy<Value>>;
 
@@ -397,16 +410,16 @@ machine consume(descriptor: @CLayout<Descriptor>) {
 }
 ```
 
-`CAbiPolicy<Value>` and `PackedPolicy<Value>` are ordinary generic named
+`OmegaPolicy<Value>`, `CAbiPolicy<Value>`, and `PackedPolicy<Value>` are ordinary generic named
 implementations; their package names and bodies are not compiler syntax. Core
-or system may supply C layout, and community packages may add other policies
+or system may supply default Omega and C layouts, and community packages may add other policies
 using the compiler's existing placement vocabulary. Nested representation
 choices are explicit parts of policy composition so an outer policy never
 accidentally inherits an unrelated native child layout.
 
 Data declarations stay layout-neutral, and domain qualification does not select
-a storage layout. An unqualified storage declaration or parameter uses the
-language's default storage rules for that occurrence, not a layout ambiently
+a storage layout. An unqualified storage declaration or parameter uses
+`OmegaLayout<Value>` as its default layout policy for that occurrence, not a layout ambiently
 attached to `Value`. Distinct representations never implicitly coerce, repack, copy
 linear content, or swap references. Recasts keep their compatibility and
 custody rules, and conversions use explicit
@@ -421,8 +434,8 @@ foreign header or external behavior.
 
 Packed layout is a policy, not a `[packed]` escape hatch. Bit-addressable
 fields use ordinary integer carriers with range contracts rather than extra
-integer primitives. Default Omega storage, C ABI policies, and custom fixed
-policies share one mechanism. Variable-length wire formats do not gain fixed
+integer primitives. `OmegaLayout`, `CLayout`, `PackedLayout`, and custom
+policies all share one `Layout<Value>` mechanism. Variable-length wire formats do not gain fixed
 offsets, addressable fields, or by-value C ABI eligibility.
 
 ## Compile-time journey and Build

@@ -9,3 +9,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 ## Priority (human-set only)
 
 ## Compiler and proof closure
+
+- **LAYOUT-RENAME.** Rename `FixedLayout<Value>` to `Layout<Value>` and align `OmegaLayout` default-policy references across `source/library/core/memory/layout.omg`, `source-rust/`, `source/`, tests, samples, and remaining `wiki/` references to match [wiki/spec/layouts/plans.md](wiki/spec/layouts/plans.md).
+  Acceptance: `git grep FixedLayout` returns zero matches in `source/`, `source-rust/`, `tests/`, `samples/`, and `wiki/spec/`, and the layout/codec tests pass.
