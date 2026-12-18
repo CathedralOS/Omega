@@ -2354,11 +2354,11 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
     assert_true(|bv|::validate_abi_shape(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64) == |bv|::BV_ERR_NESTING_LIMIT);
 
     // Negative twins: undersized caller scratch slices (0 and 49 frames for depth 50) fail closed.
-    assert_true(|bv|::classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..0u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
-    assert_true(|bv|::classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..49u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
+    assert_true(|cc_ep|::cc_classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..0u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
+    assert_true(|cc_ep|::cc_classify_boundary_value_with_scratch(@shapes[..], @fields[..], 0u16, |voc|::POLICY_AAPCS64, @mutable walk_stack[0u64..49u64]).error == |bv|::BV_ERR_NESTING_LIMIT);
 
     // Positive runs: 50-frame caller scratch classifies and validates beyond legacy 32 nesting cap.
-    let aapcs_result: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(
+    let aapcs_result: |bv|::BoundaryClassifyResult = |cc_ep|::cc_classify_boundary_value_with_scratch(
         @shapes[..],
         @fields[..],
         0u16,
@@ -2366,7 +2366,7 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
         @mutable walk_stack[..]
     );
     assert_true(aapcs_result.error == |bv|::BV_OK && |voc|::shape_eq(aapcs_result.shape, expected_hfa));
-    let sysv_result: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value_with_scratch(
+    let sysv_result: |bv|::BoundaryClassifyResult = |cc_ep|::cc_classify_boundary_value_with_scratch(
         @shapes[..],
         @fields[..],
         0u16,
@@ -2375,8 +2375,17 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
     );
     assert_true(sysv_result.error == |bv|::BV_OK && |voc|::shape_eq(sysv_result.shape, expected_hfa));
 
-    assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_OK);
-    assert_true(|bv|::validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, wrong_int, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_ERR_CLASS_MISMATCH);
+    assert_true(|cc_ep|::cc_validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, expected_hfa, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_OK);
+    assert_true(|cc_ep|::cc_validate_abi_shape_with_scratch(@shapes[..], @fields[..], 0u16, wrong_int, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_ERR_CLASS_MISMATCH);
+    assert_true(|cc_ep|::cc_validate_abi_shape_with_scratch(
+        @shapes[..],
+        @fields[..],
+        0u16,
+        expected_hfa,
+        |voc|::POLICY_AAPCS64,
+        @mutable walk_stack[0u64..49u64]
+    ) == |bv|::BV_ERR_NESTING_LIMIT);
+    assert_true(|cc_ep|::cc_validate_abi_shape_with_scratch(@shapes[..], @fields[..], 99u16, expected_hfa, |voc|::POLICY_AAPCS64, @mutable walk_stack[..]) == |bv|::BV_ERR_ROOT_OUT_OF_RANGE);
 }
 
 machine init_68_mixed_sum_fields(
@@ -2627,10 +2636,11 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     // 2. canonicalize_locations_slice: 48 reverse-ordered stack fragments -> sorted ascending.
     mutable locs48: [|voc|::ValueLocation; 48];
     fill_locs48(@mutable locs48[..], 0u64);
-    |pl|::canonicalize_locations_slice(@mutable locs48[..]);
+    |cc_ep|::cc_canonicalize_locations_slice(@mutable locs48[0u64..0u64]);
+    |cc_ep|::cc_canonicalize_locations_slice(@mutable locs48[..]);
     verify_locs48(@locs48[..], 0u64);
     // Re-running hits O(n) sorted fast path.
-    |pl|::canonicalize_locations_slice(@mutable locs48[..]);
+    |cc_ep|::cc_canonicalize_locations_slice(@mutable locs48[..]);
     verify_locs48(@locs48[..], 0u64);
 
     // 3. validate_value_placement: 48 reverse-ordered 8-byte stack fragments covering a 384-byte integer.

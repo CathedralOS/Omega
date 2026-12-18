@@ -193,6 +193,27 @@ public machine cc_bshape_integer(
     |bv|::bshape_integer(byte_size, alignment)
 }
 
+public machine cc_classify_boundary_value_with_scratch(
+    shapes: @[|bv|::BoundaryValueShape],
+    fields: @[|bv|::BoundaryValueField],
+    root: u16,
+    policy: u8,
+    stack_scratch: @mutable [|bv|::BoundaryWalkFrame]
+) -> |bv|::BoundaryClassifyResult {
+    |bv|::classify_boundary_value_with_scratch(shapes, fields, root, policy, stack_scratch)
+}
+
+public machine cc_validate_abi_shape_with_scratch(
+    shapes: @[|bv|::BoundaryValueShape],
+    fields: @[|bv|::BoundaryValueField],
+    root: u16,
+    abi: |voc|::ValueShape,
+    policy: u8,
+    stack_scratch: @mutable [|bv|::BoundaryWalkFrame]
+) -> u8 {
+    |bv|::validate_abi_shape_with_scratch(shapes, fields, root, abi, policy, stack_scratch)
+}
+
 public machine cc_is_power_of_two_u16(
     v: u16
 ) -> bool {
@@ -218,6 +239,12 @@ public machine cc_machine_state_for_registers(
     regs: @[|na|::MachineRegister]
 ) -> |voc|::MachineStateSet {
     |pl|::machine_state_for_registers(regs)
+}
+
+public machine cc_canonicalize_locations_slice(
+    locs: @mutable [|voc|::ValueLocation]
+) {
+    |pl|::canonicalize_locations_slice(locs);
 }
 
 public machine cc_physical_arrival(
