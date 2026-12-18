@@ -62,6 +62,29 @@ public machine cr_fact_expression_is_constant_false(
     |dzg|::fact_expression_is_constant_false(nodes, expression_index)
 }
 
+public machine cr_zero_fold_expression_with_scratch(
+    nodes: @[|dzg|::ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    expression_index: u32,
+    work_stack: @mutable [|dzg|::FoldWorkFrame],
+    value_stack: @mutable [|dzg|::ZeroFoldValue],
+    remaining_steps: u32
+) -> |dzg|::ZeroFoldValue {
+    |dzg|::zero_fold_expression_with_scratch(nodes, data_field_symbols, expression_index, work_stack, value_stack, remaining_steps)
+}
+
+public machine cr_evaluate_data_zero_gate_with_scratch(
+    summary: |dzg|::DeclarationFactSummary,
+    nodes: @[|dzg|::ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    fact_expression_indices: @[u32],
+    work_stack: @mutable [|dzg|::FoldWorkFrame],
+    value_stack: @mutable [|dzg|::ZeroFoldValue],
+    step_budget: u32
+) -> bool {
+    |dzg|::evaluate_data_zero_gate_with_scratch(summary, nodes, data_field_symbols, fact_expression_indices, work_stack, value_stack, step_budget)
+}
+
 // 5. mathematical_binders_and_clauses.omg
 public machine cr_collect_local_arrow_binders(
     roots: @[u32],
