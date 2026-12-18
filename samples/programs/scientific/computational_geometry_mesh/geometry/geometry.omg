@@ -1,0 +1,29 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Coordinates in [-10^9, 10^9] bound each product by 4*10^18
+// and their difference by 8*10^18, even for almost parallel rays.
+public data Point { east: i64 in |numeric_policy|::Wrapping; north: i64 in |numeric_policy|::Wrapping; }
+public data Polygon { vertices: [Point; 20]; count: u64; }
+public machine point(east: i64, north: i64) -> Point {
+ Point {east: east as + |numeric_policy|::Wrapping, north: north as + |numeric_policy|::Wrapping}
+}
+public machine same(first: Point, second: Point) -> bool {
+ first.east == second.east && first.north == second.north
+}
+public machine turn(origin: Point, first: Point, second: Point) -> i64 in |numeric_policy|::Wrapping {
+ (first.east-origin.east)*(second.north-origin.north) - (first.north-origin.north)*(second.east-origin.east)
+}
+public machine distance_squared(origin: Point, target: Point) -> i64 in |numeric_policy|::Wrapping {
+ let horizontal: i64 in |numeric_policy|::Wrapping = target.east-origin.east;
+ let vertical: i64 in |numeric_policy|::Wrapping = target.north-origin.north;
+ horizontal*horizontal + vertical*vertical
+}
+public machine append(polygon: @mutable Polygon, vertex: Point) -> bool {
+ let index: u64 = polygon.count;
+ transition index < 20 { true -> store(polygon, index, vertex), false -> false }
+ machine store(polygon: @mutable Polygon, index: u64, vertex: Point) -> bool requires index < 20 {
+ polygon.vertices[index] = vertex;
+ polygon.count = index + 1;
+ true
+ }
+}

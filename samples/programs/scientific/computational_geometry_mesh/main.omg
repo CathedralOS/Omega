@@ -1,0 +1,80 @@
+use geometry/geometry.omg;
+use hull/hull.omg;
+use clip/clip.omg;
+use quadtree/quadtree.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+// Expected exit: 0.
+machine predicates() -> bool {
+ let origin: |geometry|::Point = |geometry|::point(0,0);
+ let first: |geometry|::Point = |geometry|::point(1000000000,999999999);
+ let second: |geometry|::Point = |geometry|::point(999999999,999999998);
+ |geometry|::turn(origin,first,second) == -1 && |geometry|::turn(origin,second,first) == 1 &&
+ |geometry|::turn(|geometry|::point(-8,8),origin,|geometry|::point(8,-8)) == 0
+}
+machine expected_hull(polygon: @|geometry|::Polygon) -> bool {
+ polygon.count == 4 &&
+ |geometry|::same(polygon.vertices[0],|geometry|::point(7,0)) &&
+ |geometry|::same(polygon.vertices[1],|geometry|::point(14,7)) &&
+ |geometry|::same(polygon.vertices[2],|geometry|::point(7,14)) &&
+ |geometry|::same(polygon.vertices[3],|geometry|::point(0,7))
+}
+machine expected_clip(polygon: @|geometry|::Polygon) -> bool {
+ polygon.count == 8 &&
+ |geometry|::same(polygon.vertices[0],|geometry|::point(2,5)) &&
+ |geometry|::same(polygon.vertices[1],|geometry|::point(5,2)) &&
+ |geometry|::same(polygon.vertices[2],|geometry|::point(9,2)) &&
+ |geometry|::same(polygon.vertices[3],|geometry|::point(12,5)) &&
+ |geometry|::same(polygon.vertices[4],|geometry|::point(12,9)) &&
+ |geometry|::same(polygon.vertices[5],|geometry|::point(9,12)) &&
+ |geometry|::same(polygon.vertices[6],|geometry|::point(5,12)) &&
+ |geometry|::same(polygon.vertices[7],|geometry|::point(2,9))
+}
+machine scan(points: @[|geometry|::Point], minimum: |geometry|::Point, maximum: |geometry|::Point) -> i64 in |numeric_policy|::Wrapping terminates? {
+ transition { _ -> next(points,minimum,maximum,0,0 as + |numeric_policy|::Wrapping) }
+ machine next(points: @[|geometry|::Point], minimum: |geometry|::Point, maximum: |geometry|::Point, index: u64, total: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping terminates? {
+ transition index < points.length {
+ true -> test(points,minimum,maximum,index,total,points[index]), false -> total
+ }
+ }
+ machine test(points: @[|geometry|::Point], minimum: |geometry|::Point, maximum: |geometry|::Point, index: u64, total: i64 in |numeric_policy|::Wrapping, vertex: |geometry|::Point) -> i64 in |numeric_policy|::Wrapping terminates? requires index < points.length {
+ transition vertex.east < minimum.east || vertex.north < minimum.north || vertex.east > maximum.east || vertex.north > maximum.north {
+ true -> next(points,minimum,maximum,index+1,total),
+ false -> next(points,minimum,maximum,index+1,total+1)
+ }
+ }
+}
+machine verify(points: @[|geometry|::Point], tree: @|quadtree|::Tree, minimum: |geometry|::Point, maximum: |geometry|::Point, expected: i64) -> bool terminates? {
+ let window: |quadtree|::Window = |quadtree|::Window { minimum: minimum, maximum: maximum };
+ let observed: i64 in |numeric_policy|::Wrapping = |quadtree|::count(points,tree,window);
+ observed == (expected as + |numeric_policy|::Wrapping) && observed == scan(points,minimum,maximum)
+}
+machine survey(points: @[|geometry|::Point]) -> bool terminates? {
+ mutable outline: |geometry|::Polygon;
+ mutable clipped: |geometry|::Polygon;
+ mutable tree: |quadtree|::Tree;
+ let built: bool = |hull|::graham(points,@mutable outline);
+ let cut: bool = |clip|::rectangle(@outline,@mutable clipped,|geometry|::point(2,2),|geometry|::point(12,12));
+ let indexed: bool = |quadtree|::build_index(points,@mutable tree);
+ built && expected_hull(@outline) && cut && expected_clip(@clipped) && indexed &&
+ verify(points,@tree,|geometry|::point(0,0),|geometry|::point(15,15),12) &&
+ verify(points,@tree,|geometry|::point(4,4),|geometry|::point(8,8),5) &&
+ verify(points,@tree,|geometry|::point(7,7),|geometry|::point(7,7),2) &&
+ verify(points,@tree,|geometry|::point(8,8),|geometry|::point(8,8),1) &&
+ verify(points,@tree,|geometry|::point(0,0),|geometry|::point(1,1),0)
+}
+machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput terminates? {
+ let points: [|geometry|::Point;12] = [|geometry|::point(7,7), |geometry|::point(14,7), |geometry|::point(4,4), |geometry|::point(7,0), |geometry|::point(8,8), |geometry|::point(0,7), |geometry|::point(7,14), |geometry|::point(7,7), |geometry|::point(9,2), |geometry|::point(8,7), |geometry|::point(3,4), |geometry|::point(7,0)];
+ transition predicates() && survey(@points[..]) { true -> report(), false -> failed() }
+ machine report() {
+ |console|::Console::write_line("orientation: -1 +1 0");
+ |console|::Console::write_line("hull: 7,0 14,7 7,14 0,7");
+ |console|::Console::write_line("clip: 2,5 5,2 9,2 12,5 12,9 9,12 5,12 2,9");
+ |console|::Console::write_line("range counts: 12 5 2 1 0");
+ |process_exit|::ProcessExit::exit_process(0);
+ }
+ machine failed() { |process_exit|::ProcessExit::exit_process(1); }
+}
