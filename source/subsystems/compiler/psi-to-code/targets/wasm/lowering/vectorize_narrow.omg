@@ -1,0 +1,376 @@
+// WebAssembly SIMD128 narrowing helper recognizer (`wraps_word_to_halfword` & `bit_view`).
+//
+// Mirrors `targets/wasm/src/lower/vectorize/narrow.rs`:
+// proves that a unary callee computes the exact wrapping `i32 -> i16` low-halfword
+// narrowing via `i32 -> i64` widen, shared zero-offset `i64 -> u64` bit view,
+// `& 0xffff` mask, exact cast `u64 -> u16`, and shared zero-offset `u16 -> i16`
+// bit view. Any different mask, escaping/mutable borrow, non-zero offset,
+// windowed reference, or extra operation fails closed (`false`).
+
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
+// Storage & return op kinds for `bit_view` / unary helper bodies.
+public const NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL: u8 = 40u8;
+public const NARROW_OP_ESTABLISH_REFERENCE: u8 = 41u8;
+public const NARROW_OP_PRIMITIVE_SCALAR_READ: u8 = 42u8;
+public const NARROW_OP_RELEASE_REFERENCE: u8 = 43u8;
+public const NARROW_OP_RETURN: u8 = 44u8;
+
+public const NARROW_ACCESS_SHARED_BORROW: u8 = 0u8;
+public const NARROW_ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const NARROW_ACCESS_WRITE_ONLY: u8 = 2u8;
+
+public const NARROW_PATH_EMPTY: u8 = 0u8;
+public const NARROW_PATH_REFERENT_ONLY: u8 = 1u8;
+public const NARROW_PATH_OTHER: u8 = 2u8;
+
+public data NarrowFunctionEntry [copy] {
+    machine_id: u64;
+    entry_block_id: u64;
+    block_id: u64;
+    block_count: u64;
+    param_count: u64;
+    param_value_id: u64;
+    param_scalar_type: u8;
+    has_scalar_result: bool;
+    result_value_id: u64;
+    result_scalar_type: u8;
+    has_structural_params: bool;
+    has_entry_claims: bool;
+    has_block_entry_claims: bool;
+    has_service_ceiling: bool;
+    block_has_params: bool;
+    block_has_structural_params: bool;
+    ops_start: u64;
+    ops_len: u64;
+}
+
+public data NarrowOpEntry [copy] {
+    kind: u8;
+    result_value_id: u64;
+    result_scalar_type: u8;
+    source_type: u8;
+    target_type: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+    has_observed: bool;
+    immediate_unsigned: u64;
+    callee_machine_id: u64;
+    arg_count: u64;
+    arg0_value_id: u64;
+    has_suspension_crossing: bool;
+    has_requirement_obligations: bool;
+    has_crash_continuations: bool;
+    has_cleanup_actions: bool;
+    has_range_obligation: bool;
+    result_place: u64;
+    result_is_unrestricted_plain: bool;
+    result_is_affine_plain: bool;
+    source_place: u64;
+    source_access: u8;
+    path_shape: u8;
+    has_storage: bool;
+    storage_byte_offset_value_id: u64;
+    storage_has_window_end: bool;
+    storage_has_stored_scalar: bool;
+    storage_stored_scalar: u8;
+    storage_scalar: u8;
+}
+
+data UnaryBodyMatch [copy] {
+    found: bool;
+    param_value_id: u64;
+    body_start: u64;
+    body_end: u64;
+    returned_value_id: u64;
+}
+
+data BitViewMatch [copy] {
+    found: bool;
+    result_value_id: u64;
+}
+
+public machine empty_narrow_function(
+) -> NarrowFunctionEntry {
+    NarrowFunctionEntry {
+        machine_id: 0u64,
+        entry_block_id: 0u64,
+        block_id: 0u64,
+        block_count: 0u64,
+        param_count: 0u64,
+        param_value_id: 0u64,
+        param_scalar_type: 0u8,
+        has_scalar_result: false,
+        result_value_id: 0u64,
+        result_scalar_type: 0u8,
+        has_structural_params: false,
+        has_entry_claims: false,
+        has_block_entry_claims: false,
+        has_service_ceiling: false,
+        block_has_params: false,
+        block_has_structural_params: false,
+        ops_start: 0u64,
+        ops_len: 0u64
+    }
+}
+
+public machine empty_narrow_op(
+) -> NarrowOpEntry {
+    NarrowOpEntry {
+        kind: 0u8,
+        result_value_id: 0u64,
+        result_scalar_type: 0u8,
+        source_type: 0u8,
+        target_type: 0u8,
+        left_value_id: 0u64,
+        right_value_id: 0u64,
+        has_observed: false,
+        immediate_unsigned: 0u64,
+        callee_machine_id: 0u64,
+        arg_count: 0u64,
+        arg0_value_id: 0u64,
+        has_suspension_crossing: false,
+        has_requirement_obligations: false,
+        has_crash_continuations: false,
+        has_cleanup_actions: false,
+        has_range_obligation: false,
+        result_place: 0u64,
+        result_is_unrestricted_plain: false,
+        result_is_affine_plain: false,
+        source_place: 0u64,
+        source_access: 0u8,
+        path_shape: 0u8,
+        has_storage: false,
+        storage_byte_offset_value_id: 0u64,
+        storage_has_window_end: false,
+        storage_has_stored_scalar: false,
+        storage_stored_scalar: 0u8,
+        storage_scalar: 0u8
+    }
+}
+
+machine no_unary_body(
+) -> UnaryBodyMatch
+    ensures !result.found && result.body_start == 0u64 && result.body_end == 0u64
+{
+    UnaryBodyMatch {
+        found: false,
+        param_value_id: 0u64,
+        body_start: 0u64,
+        body_end: 0u64,
+        returned_value_id: 0u64
+    }
+}
+
+machine no_bit_view(
+) -> BitViewMatch
+    ensures !result.found
+{
+    BitViewMatch { found: false, result_value_id: 0u64 }
+}
+
+machine find_function_loop(
+    functions: @[NarrowFunctionEntry],
+    fn_count: u64,
+    callee: u64,
+    cursor: u64
+) -> u64
+    requires fn_count <= functions.length && cursor <= fn_count
+    ensures result <= fn_count
+    terminates by fn_count - cursor
+{
+    transition cursor < fn_count {
+        false -> fn_count,
+        true -> {
+            transition functions[cursor].machine_id == callee {
+                true -> cursor,
+                false -> find_function_loop(functions, fn_count, callee, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine match_unary_body(
+    functions: @[NarrowFunctionEntry],
+    fn_count: u64,
+    ops: @[NarrowOpEntry],
+    op_count: u64,
+    callee: u64,
+    source_type: u8,
+    target_type: u8
+) -> UnaryBodyMatch
+    requires fn_count <= functions.length && op_count <= ops.length
+    ensures result.body_start <= result.body_end && result.body_end <= op_count
+{
+    let fn_idx: u64 = find_function_loop(functions, fn_count, callee, 0u64);
+    transition fn_idx < fn_count {
+        false -> no_unary_body(),
+        true -> {
+            let f: NarrowFunctionEntry = functions[fn_idx];
+            let header_ok: bool = f.param_count == 1u64 && f.block_count == 1u64 && f.entry_block_id == f.block_id && f.param_scalar_type == source_type
+                && f.has_scalar_result && f.result_scalar_type == target_type && !f.has_structural_params && !f.has_entry_claims && !f.has_block_entry_claims
+                && !f.has_service_ceiling && !f.block_has_params && !f.block_has_structural_params;
+            transition header_ok {
+                false -> no_unary_body(),
+                true -> {
+                    let ops_start: u64 = f.ops_start;
+                    let ops_len: u64 = f.ops_len;
+                    transition ops_len > 0u64 {
+                        false -> no_unary_body(),
+                        true -> {
+                            transition ops_start <= op_count {
+                                false -> no_unary_body(),
+                                true -> {
+                                    transition ops_len <= op_count - ops_start {
+                                        false -> no_unary_body(),
+                                        true -> {
+                                            let fn_ops: @[NarrowOpEntry] = @ops[ops_start..ops_start + ops_len];
+                                            let body_len: u64 = ops_len - 1u64;
+                                            let ret: NarrowOpEntry = fn_ops[body_len];
+                                            let ret_ok: bool = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == f.result_scalar_type
+                                                && ret.result_value_id == f.result_value_id && !ret.has_cleanup_actions;
+                                            transition ret_ok {
+                                                false -> no_unary_body(),
+                                                true ->
+                                                    UnaryBodyMatch {
+                                                        found: true,
+                                                        param_value_id: f.param_value_id,
+                                                        body_start: ops_start,
+                                                        body_end: ops_start + body_len,
+                                                        returned_value_id: ret.left_value_id
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_bit_view(
+    functions: @[NarrowFunctionEntry],
+    fn_count: u64,
+    ops: @[NarrowOpEntry],
+    op_count: u64,
+    call: NarrowOpEntry,
+    argument: u64,
+    source_type: u8,
+    target_type: u8
+) -> BitViewMatch
+    requires fn_count <= functions.length && op_count <= ops.length
+{
+    let call_ok: bool = call.kind == |ir|::ADMIT_OP_CALL_MACHINE && !call.has_suspension_crossing && call.arg_count == 1u64 && call.arg0_value_id == argument
+        && call.result_scalar_type == target_type && !call.has_requirement_obligations && !call.has_crash_continuations;
+    transition call_ok {
+        false -> no_bit_view(),
+        true -> {
+            let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, call.callee_machine_id, source_type, target_type);
+            transition ub.found {
+                false -> no_bit_view(),
+                true -> {
+                    let body: @[NarrowOpEntry] = @ops[ub.body_start..ub.body_end];
+                    transition body.length == 5u64 {
+                        false -> no_bit_view(),
+                        true -> {
+                            let op_slot: NarrowOpEntry = body[0u64];
+                            let op_off: NarrowOpEntry = body[1u64];
+                            let op_ref: NarrowOpEntry = body[2u64];
+                            let op_read: NarrowOpEntry = body[3u64];
+                            let op_rel: NarrowOpEntry = body[4u64];
+
+                            let slot_ok: bool = op_slot.kind == NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL && !op_slot.has_range_obligation && op_slot.left_value_id == ub.param_value_id
+                                && op_slot.result_scalar_type == source_type && op_slot.result_is_unrestricted_plain;
+                            let off_ok: bool = op_off.kind == |ir|::ADMIT_OP_CONST_INT && !op_off.has_observed && op_off.immediate_unsigned == 0u64;
+                            let ref_ok: bool = op_ref.kind == NARROW_OP_ESTABLISH_REFERENCE && op_ref.result_is_affine_plain && op_ref.source_place == op_slot.result_place
+                                && op_ref.source_access == NARROW_ACCESS_SHARED_BORROW && op_ref.path_shape == NARROW_PATH_EMPTY && op_ref.has_storage
+                                && op_ref.storage_byte_offset_value_id == op_off.result_value_id && !op_ref.storage_has_window_end && op_ref.storage_has_stored_scalar
+                                && op_ref.storage_stored_scalar == source_type;
+                            let read_ok: bool = op_read.kind == NARROW_OP_PRIMITIVE_SCALAR_READ && op_read.source_place == op_ref.result_place
+                                && op_read.path_shape == NARROW_PATH_REFERENT_ONLY && op_read.storage_scalar == target_type && op_read.result_scalar_type == target_type
+                                && op_read.result_value_id == ub.returned_value_id;
+                            let rel_ok: bool = op_rel.kind == NARROW_OP_RELEASE_REFERENCE && op_rel.source_place == op_ref.result_place && op_rel.path_shape == NARROW_PATH_EMPTY;
+
+                            transition slot_ok && off_ok && ref_ok && read_ok && rel_ok {
+                                false -> no_bit_view(),
+                                true -> BitViewMatch { found: true, result_value_id: call.result_value_id }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wraps_word_to_halfword(
+    functions: @[NarrowFunctionEntry],
+    fn_count: u64,
+    ops: @[NarrowOpEntry],
+    op_count: u64,
+    callee: u64
+) -> bool
+    requires fn_count <= functions.length && op_count <= ops.length
+{
+    let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, callee, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I16);
+    transition ub.found {
+        false -> false,
+        true -> {
+            let body: @[NarrowOpEntry] = @ops[ub.body_start..ub.body_end];
+            transition body.length == 6u64 {
+                false -> false,
+                true -> {
+                    let op_widen: NarrowOpEntry = body[0u64];
+                    let op_view_word: NarrowOpEntry = body[1u64];
+                    let op_mask: NarrowOpEntry = body[2u64];
+                    let op_and: NarrowOpEntry = body[3u64];
+                    let op_cast: NarrowOpEntry = body[4u64];
+                    let op_view_half: NarrowOpEntry = body[5u64];
+
+                    // Verify all local scalar/type invariants before resolving the two
+                    // callee `bit_view` helpers.
+                    let local_ok: bool = op_widen.kind == |ir|::ADMIT_OP_INTEGER_WIDEN && op_widen.left_value_id == ub.param_value_id && op_widen.source_type == |ir|::SCALAR_TYPE_I32
+                        && op_widen.target_type == |ir|::SCALAR_TYPE_I64 && op_mask.kind == |ir|::ADMIT_OP_CONST_INT && !op_mask.has_observed
+                        && op_mask.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_mask.immediate_unsigned == 0xFFFFu64 && op_and.kind == |ir|::ADMIT_OP_BIT_AND
+                        && op_and.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_and.right_value_id == op_mask.result_value_id && op_cast.kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST
+                        && op_cast.left_value_id == op_and.result_value_id && op_cast.source_type == |ir|::SCALAR_TYPE_U64 && op_cast.target_type == |ir|::SCALAR_TYPE_U16;
+                    transition local_ok {
+                        false -> false,
+                        true -> {
+                            let bv_word: BitViewMatch = match_bit_view(
+                                functions,
+                                fn_count,
+                                ops,
+                                op_count,
+                                op_view_word,
+                                op_widen.result_value_id,
+                                |ir|::SCALAR_TYPE_I64,
+                                |ir|::SCALAR_TYPE_U64
+                            );
+                            transition bv_word.found && bv_word.result_value_id == op_and.left_value_id {
+                                false -> false,
+                                true -> {
+                                    let bv_half: BitViewMatch = match_bit_view(
+                                        functions,
+                                        fn_count,
+                                        ops,
+                                        op_count,
+                                        op_view_half,
+                                        op_cast.result_value_id,
+                                        |ir|::SCALAR_TYPE_U16,
+                                        |ir|::SCALAR_TYPE_I16
+                                    );
+                                    bv_half.found && bv_half.result_value_id == ub.returned_value_id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

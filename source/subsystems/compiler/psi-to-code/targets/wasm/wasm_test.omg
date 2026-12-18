@@ -16,6 +16,7 @@ use lowering/memory_layout.omg as mlay;
 use lowering/reductions.omg as red;
 use lowering/rotate.omg as rot;
 use lowering/vectorize_diff.omg as vdiff;
+use lowering/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize_schedule.omg as vsched;
 use simd/simd_emit.omg as semit;
 use {operation_operands}/integer_arithmetic.omg as int_op;
@@ -3535,5 +3536,221 @@ public machine test_wasm_vectorize_schedule(
     require_ok(ok_sad.valid && ok_sad.lanes == 16u32 && ok_sad.capacity == 64u64 && ok_sad.demand.reduction);
     require_ok(ok_sad.demand.loads == 2u16 && ok_sad.demand.other_arithmetic == 6u16 && ok_sad.demand.peak_vectors == 3u16);
     require_ok(ok_sad.width == 4u32);
+    bufs.bytes_buf[0u64] = 0u8;
+}
+
+public machine test_wasm_vectorize_narrow(
+    bufs: @mutable WasmTestBufs
+)
+    satisfies WasmTests::run
+    crashes? Trap
+{
+    mutable functions: [|vnarrow|::NarrowFunctionEntry; 4] = zero_value::<[|vnarrow|::NarrowFunctionEntry; 4]>();
+    mutable ops: [|vnarrow|::NarrowOpEntry; 24] = zero_value::<[|vnarrow|::NarrowOpEntry; 24]>();
+
+    // Function 1: wraps_word_to_halfword (ops 0..7)
+    functions[0u64] = |vnarrow|::NarrowFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        block_id: 1u64,
+        block_count: 1u64,
+        param_count: 1u64,
+        param_value_id: 1u64,
+        param_scalar_type: |ir|::SCALAR_TYPE_I32,
+        has_scalar_result: true,
+        result_value_id: 8u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_I16,
+        has_structural_params: false,
+        has_entry_claims: false,
+        has_block_entry_claims: false,
+        has_service_ceiling: false,
+        block_has_params: false,
+        block_has_structural_params: false,
+        ops_start: 0u64,
+        ops_len: 7u64
+    };
+    // Function 2: bit_view i64 -> u64 (ops 7..13)
+    functions[1u64] = |vnarrow|::NarrowFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 1u64,
+        block_id: 1u64,
+        block_count: 1u64,
+        param_count: 1u64,
+        param_value_id: 1u64,
+        param_scalar_type: |ir|::SCALAR_TYPE_I64,
+        has_scalar_result: true,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        has_structural_params: false,
+        has_entry_claims: false,
+        has_block_entry_claims: false,
+        has_service_ceiling: false,
+        block_has_params: false,
+        block_has_structural_params: false,
+        ops_start: 7u64,
+        ops_len: 6u64
+    };
+    // Function 3: bit_view u16 -> i16 (ops 13..19)
+    functions[2u64] = |vnarrow|::NarrowFunctionEntry {
+        machine_id: 3u64,
+        entry_block_id: 1u64,
+        block_id: 1u64,
+        block_count: 1u64,
+        param_count: 1u64,
+        param_value_id: 1u64,
+        param_scalar_type: |ir|::SCALAR_TYPE_U16,
+        has_scalar_result: true,
+        result_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_I16,
+        has_structural_params: false,
+        has_entry_claims: false,
+        has_block_entry_claims: false,
+        has_service_ceiling: false,
+        block_has_params: false,
+        block_has_structural_params: false,
+        ops_start: 13u64,
+        ops_len: 6u64
+    };
+
+    // Main body: widen, call(2), const(0xffff), bit_and, exact_cast, call(3), return
+    ops[0u64].kind = |ir|::ADMIT_OP_INTEGER_WIDEN;
+    ops[0u64].result_value_id = 2u64;
+    ops[0u64].source_type = |ir|::SCALAR_TYPE_I32;
+    ops[0u64].target_type = |ir|::SCALAR_TYPE_I64;
+    ops[0u64].left_value_id = 1u64;
+
+    ops[1u64].kind = |ir|::ADMIT_OP_CALL_MACHINE;
+    ops[1u64].result_value_id = 3u64;
+    ops[1u64].result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ops[1u64].callee_machine_id = 2u64;
+    ops[1u64].arg_count = 1u64;
+    ops[1u64].arg0_value_id = 2u64;
+
+    ops[2u64].kind = |ir|::ADMIT_OP_CONST_INT;
+    ops[2u64].result_value_id = 4u64;
+    ops[2u64].result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ops[2u64].immediate_unsigned = 0xFFFFu64;
+
+    ops[3u64].kind = |ir|::ADMIT_OP_BIT_AND;
+    ops[3u64].result_value_id = 5u64;
+    ops[3u64].result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ops[3u64].left_value_id = 3u64;
+    ops[3u64].right_value_id = 4u64;
+
+    ops[4u64].kind = |ir|::ADMIT_OP_INTEGER_EXACT_CAST;
+    ops[4u64].result_value_id = 6u64;
+    ops[4u64].source_type = |ir|::SCALAR_TYPE_U64;
+    ops[4u64].target_type = |ir|::SCALAR_TYPE_U16;
+    ops[4u64].left_value_id = 5u64;
+
+    ops[5u64].kind = |ir|::ADMIT_OP_CALL_MACHINE;
+    ops[5u64].result_value_id = 7u64;
+    ops[5u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    ops[5u64].callee_machine_id = 3u64;
+    ops[5u64].arg_count = 1u64;
+    ops[5u64].arg0_value_id = 6u64;
+
+    ops[6u64].kind = |vnarrow|::NARROW_OP_RETURN;
+    ops[6u64].result_value_id = 8u64;
+    ops[6u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    ops[6u64].left_value_id = 7u64;
+
+    // bit_view i64 -> u64 (ops 7..13)
+    ops[7u64].kind = |vnarrow|::NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL;
+    ops[7u64].result_place = 1u64;
+    ops[7u64].result_is_unrestricted_plain = true;
+    ops[7u64].left_value_id = 1u64;
+    ops[7u64].result_scalar_type = |ir|::SCALAR_TYPE_I64;
+
+    ops[8u64].kind = |ir|::ADMIT_OP_CONST_INT;
+    ops[8u64].result_value_id = 2u64;
+    ops[8u64].immediate_unsigned = 0u64;
+
+    ops[9u64].kind = |vnarrow|::NARROW_OP_ESTABLISH_REFERENCE;
+    ops[9u64].result_place = 2u64;
+    ops[9u64].result_is_affine_plain = true;
+    ops[9u64].source_place = 1u64;
+    ops[9u64].source_access = |vnarrow|::NARROW_ACCESS_SHARED_BORROW;
+    ops[9u64].path_shape = |vnarrow|::NARROW_PATH_EMPTY;
+    ops[9u64].has_storage = true;
+    ops[9u64].storage_byte_offset_value_id = 2u64;
+    ops[9u64].storage_has_stored_scalar = true;
+    ops[9u64].storage_stored_scalar = |ir|::SCALAR_TYPE_I64;
+
+    ops[10u64].kind = |vnarrow|::NARROW_OP_PRIMITIVE_SCALAR_READ;
+    ops[10u64].source_place = 2u64;
+    ops[10u64].path_shape = |vnarrow|::NARROW_PATH_REFERENT_ONLY;
+    ops[10u64].storage_scalar = |ir|::SCALAR_TYPE_U64;
+    ops[10u64].result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ops[10u64].result_value_id = 3u64;
+
+    ops[11u64].kind = |vnarrow|::NARROW_OP_RELEASE_REFERENCE;
+    ops[11u64].source_place = 2u64;
+    ops[11u64].path_shape = |vnarrow|::NARROW_PATH_EMPTY;
+
+    ops[12u64].kind = |vnarrow|::NARROW_OP_RETURN;
+    ops[12u64].result_value_id = 4u64;
+    ops[12u64].result_scalar_type = |ir|::SCALAR_TYPE_U64;
+    ops[12u64].left_value_id = 3u64;
+
+    // bit_view u16 -> i16 (ops 13..19)
+    ops[13u64].kind = |vnarrow|::NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL;
+    ops[13u64].result_place = 1u64;
+    ops[13u64].result_is_unrestricted_plain = true;
+    ops[13u64].left_value_id = 1u64;
+    ops[13u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
+
+    ops[14u64].kind = |ir|::ADMIT_OP_CONST_INT;
+    ops[14u64].result_value_id = 2u64;
+    ops[14u64].immediate_unsigned = 0u64;
+
+    ops[15u64].kind = |vnarrow|::NARROW_OP_ESTABLISH_REFERENCE;
+    ops[15u64].result_place = 2u64;
+    ops[15u64].result_is_affine_plain = true;
+    ops[15u64].source_place = 1u64;
+    ops[15u64].source_access = |vnarrow|::NARROW_ACCESS_SHARED_BORROW;
+    ops[15u64].path_shape = |vnarrow|::NARROW_PATH_EMPTY;
+    ops[15u64].has_storage = true;
+    ops[15u64].storage_byte_offset_value_id = 2u64;
+    ops[15u64].storage_has_stored_scalar = true;
+    ops[15u64].storage_stored_scalar = |ir|::SCALAR_TYPE_U16;
+
+    ops[16u64].kind = |vnarrow|::NARROW_OP_PRIMITIVE_SCALAR_READ;
+    ops[16u64].source_place = 2u64;
+    ops[16u64].path_shape = |vnarrow|::NARROW_PATH_REFERENT_ONLY;
+    ops[16u64].storage_scalar = |ir|::SCALAR_TYPE_I16;
+    ops[16u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    ops[16u64].result_value_id = 3u64;
+
+    ops[17u64].kind = |vnarrow|::NARROW_OP_RELEASE_REFERENCE;
+    ops[17u64].source_place = 2u64;
+    ops[17u64].path_shape = |vnarrow|::NARROW_PATH_EMPTY;
+
+    ops[18u64].kind = |vnarrow|::NARROW_OP_RETURN;
+    ops[18u64].result_value_id = 4u64;
+    ops[18u64].result_scalar_type = |ir|::SCALAR_TYPE_I16;
+    ops[18u64].left_value_id = 3u64;
+
+    // Positive match.
+    require_ok(|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
+
+    // Negative twin 1: wrong mask (0x00FF instead of 0xFFFF).
+    ops[2u64].immediate_unsigned = 0x00FFu64;
+    require_ok(!|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
+    ops[2u64].immediate_unsigned = 0xFFFFu64;
+
+    // Negative twin 2: mutable borrow inside bit_view rejected.
+    ops[9u64].source_access = |vnarrow|::NARROW_ACCESS_MUTABLE_BORROW;
+    require_ok(!|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
+    ops[9u64].source_access = |vnarrow|::NARROW_ACCESS_SHARED_BORROW;
+
+    // Negative twin 3: non-zero byte offset inside bit_view rejected.
+    ops[8u64].immediate_unsigned = 1u64;
+    require_ok(!|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
+    ops[8u64].immediate_unsigned = 0u64;
+
+    // Negative twin 4: windowed reference rejected.
+    ops[9u64].storage_has_window_end = true;
+    require_ok(!|entry|::wasm_wraps_word_to_halfword(@functions[..], 3u64, @ops[..], 19u64, 1u64));
     bufs.bytes_buf[0u64] = 0u8;
 }
