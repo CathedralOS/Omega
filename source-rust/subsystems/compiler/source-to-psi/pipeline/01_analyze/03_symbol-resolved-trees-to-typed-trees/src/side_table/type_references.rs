@@ -519,11 +519,26 @@ impl<'input> SideTableTyper<'input> {
             TypeReferenceNode::Unit => Some(TypeId::UNIT),
             TypeReferenceNode::Named(identifier) => {
                 let spelling = identifier.as_str(self.ast);
-                if let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, spelling) {
+                let resolved_symbol = self.resolved.type_symbol(self.dense_index, handle);
+                let shadowed_by_user = resolved_symbol.is_some_and(|symbol| {
+                    self.find_alias(symbol.raw()).is_some()
+                        || self.data_names.contains_key(symbol.raw())
+                        || self.active_generic_params.iter().any(|param| {
+                            if param.is_const {
+                                param.param_symbol == Some(symbol)
+                            } else {
+                                param.param_name == spelling
+                            }
+                        })
+                });
+                if !shadowed_by_user
+                    && let Some(builtin) =
+                        builtin_type_from_name(&mut self.typed.type_pool, spelling)
+                {
                     Some(builtin)
                 } else if let Some(method) = self.resolved_trait_method(handle) {
                     Some(method.signature_type)
-                } else if let Some(symbol) = self.resolved.type_symbol(self.dense_index, handle) {
+                } else if let Some(symbol) = resolved_symbol {
                     if matches!(
                         spelling,
                         "AtomicBool"
@@ -866,7 +881,15 @@ impl<'input> SideTableTyper<'input> {
                 arguments,
             } => {
                 let base_spelling = base_name.as_str(self.ast);
-                if !matches!(base_spelling, "u" | "i")
+                let owner_symbol = self
+                    .resolved
+                    .type_symbol(self.dense_index, handle)
+                    .map(SymbolId::raw);
+                let shadowed_by_user = owner_symbol.is_some_and(|symbol_id| {
+                    self.find_alias(symbol_id).is_some() || self.data_names.contains_key(symbol_id)
+                });
+                if !shadowed_by_user
+                    && !matches!(base_spelling, "u" | "i")
                     && builtin_type_from_name(&mut self.typed.type_pool, base_spelling).is_some()
                 {
                     self.record_refusal(
@@ -877,10 +900,6 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
-                let owner_symbol = self
-                    .resolved
-                    .type_symbol(self.dense_index, handle)
-                    .map(SymbolId::raw);
                 let Some(owner_symbol_id) = owner_symbol else {
                     self.record_refusal(
                         TypeRefusalKind::UndeclaredType,
