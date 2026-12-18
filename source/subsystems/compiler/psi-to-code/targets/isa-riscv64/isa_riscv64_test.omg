@@ -5,6 +5,7 @@ use float_selection.omg as fsel;
 use call_selection.omg as csel;
 use integer_selection.omg as isel;
 use structural_selection.omg as ssel;
+use block_selection.omg as bsel;
 use isa_riscv64_entrypoints.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -875,4 +876,99 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
 
     let asc_len: u64 = |entry|::riscv64_select_byte_sequence_predicate_into(@mutable sel[..], 0u64, v2, aux, v1, |ssel|::BSPRED_ASCII_ONLY, 70u64);
     require_true(asc_len == 16u64 && sel[1u64].op == |bnd|::OP_CONSTANT && sel[1u64].imm == 128i64 && sel[2u64].op == |fsel|::OP_LABEL);
+}
+
+public machine test_rv64_block_edge_and_conditional_selection()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap
+{
+    // 1. Owned local slot layout.
+    let s0: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(0u32, 1u32);
+    require_true(s0.byte_size == 0u64 && s0.alignment == 8u64);
+    let s4: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(4u32, 4u32);
+    require_true(s4.byte_size == 8u64 && s4.alignment == 8u64);
+    let s24: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(24u32, 16u32);
+    require_true(s24.byte_size == 24u64 && s24.alignment == 16u64);
+
+    let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |enc|::RV_ZERO
+    };
+    let v1: |bnd|::RvRegSpec = |bnd|::RvRegSpec { value_id: 1u64, kind: |bnd|::REG_VALUE, reg_num: 0u8 };
+    let blank: |bnd|::RvSelectedInst = |bnd|::RvSelectedInst {
+        imm: 0i64,
+        slot_index: 0u64,
+        dest: zero,
+        left: zero,
+        right: zero,
+        third: zero,
+        op: 0u8,
+        aux0: 0u8,
+        aux1: 0u8,
+        aux2: 0u8
+    };
+    mutable sel: [|bnd|::RvSelectedInst; 16] = [
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+
+    // 2. Single non-identity binding + identity self-copy elision -> direct copy, 0 stage slots!
+    let single_bindings: [|bsel|::RvScalarEdgeBinding; 2] = [
+        |bsel|::RvScalarEdgeBinding { parameter_id: 5u64, argument_id: 5u64, is_float: false },
+        |bsel|::RvScalarEdgeBinding { parameter_id: 10u64, argument_id: 11u64, is_float: false }
+    ];
+    let r_single: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_scalar_edge_into(@mutable sel[..], 0u64, 3i64, 7u64, @single_bindings[..], 2u64, 0u64);
+    require_true(r_single.emitted_count == 2u64 && r_single.stage_slots_used == 0u64);
+    require_true(sel[0u64].op == |bnd|::OP_ADD_IMM && sel[0u64].dest.kind == |bsel|::REG_PARAMETER && sel[0u64].dest.value_id == 10u64);
+    require_true(sel[1u64].op == |prog|::OP_JUMP && sel[1u64].slot_index == 7u64);
+
+    // 3. Permuted 2-binding backedge -> 2 stores + 2 loads + jump, 2 stage slots.
+    let swap_bindings: [|bsel|::RvScalarEdgeBinding; 2] = [
+        |bsel|::RvScalarEdgeBinding { parameter_id: 10u64, argument_id: 11u64, is_float: false },
+        |bsel|::RvScalarEdgeBinding { parameter_id: 11u64, argument_id: 10u64, is_float: true }
+    ];
+    let r_swap: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_scalar_edge_into(@mutable sel[..], 0u64, 3i64, 7u64, @swap_bindings[..], 2u64, 4u64);
+    require_true(r_swap.emitted_count == 5u64 && r_swap.stage_slots_used == 2u64);
+    require_true(sel[0u64].op == |bnd|::OP_STORE_LOCAL && sel[0u64].slot_index == 4u64);
+    require_true(sel[1u64].op == |bnd|::OP_STORE_FLOAT_LOCAL && sel[1u64].slot_index == 5u64);
+    require_true(sel[3u64].op == |bnd|::OP_LOAD_FLOAT_LOCAL && sel[3u64].dest.value_id == 11u64);
+
+    // 4. Conditional with trivial false edge branches directly to Block(false_target) without `otherwise` label.
+    let r_cond: |bsel|::RvEdgeEmitResult = |entry|::riscv64_select_conditional_into(
+        @mutable sel[..],
+        0u64,
+        3i64,
+        v1,
+        8u64,
+        @single_bindings[..],
+        2u64,
+        9u64,
+        @single_bindings[..],
+        0u64,
+        0u64,
+        50u64
+    );
+    require_true(r_cond.emitted_count == 3u64 && r_cond.stage_slots_used == 0u64);
+    require_true(sel[0u64].op == |fsel|::OP_BRANCH && sel[0u64].aux0 == |enc|::COND_EQ && sel[0u64].aux1 == |prog|::LABEL_BLOCK && sel[0u64].slot_index == 9u64);
+
+    // 5. Hosted write byte (8 insts, syscall 64) & hosted exit (4 insts, syscall 94).
+    let wr_len: u64 = |entry|::riscv64_select_hosted_write_byte_into(@mutable sel[..], 0u64, v1);
+    require_true(wr_len == 8u64 && sel[5u64].imm == 64i64 && sel[6u64].op == |csel|::OP_ECALL);
+    let ex_len: u64 = |entry|::riscv64_select_hosted_exit_into(@mutable sel[..], 0u64, v1);
+    require_true(ex_len == 4u64 && sel[1u64].imm == 94i64 && sel[2u64].op == |csel|::OP_ECALL && sel[3u64].op == |csel|::OP_TRAP);
 }
