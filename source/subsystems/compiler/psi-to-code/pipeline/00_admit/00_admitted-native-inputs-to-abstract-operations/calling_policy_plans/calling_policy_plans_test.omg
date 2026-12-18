@@ -1461,8 +1461,8 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
     mutable node_state: [u8; 270];
     mutable seen_formals: [bool; 70];
 
-    // 1. Positive twin: 20-deep path in 270-node graph succeeds via boundary_shape_path_into.
-    let path_ok: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    // 1. Positive twin: 20-deep path in 270-node graph succeeds via cpp_boundary_shape_path_into.
+    let path_ok: |bs|::BoundaryShapePathSummary = |cpe|::cpp_boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
@@ -1476,7 +1476,7 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
     require_ok(out_path[19u64].kind == |bs|::PATH_ELEM_FIXED_ARRAY_ELEMENT);
 
     // 2. Negative twins: undersized stack (19 < 20) and undersized node_state (269 < 270) fail closed.
-    let short_stack: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    let short_stack: |bs|::BoundaryShapePathSummary = |cpe|::cpp_boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
@@ -1487,7 +1487,7 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
         @mutable node_state[..]
     );
     require_ok(short_stack.status == |bs|::OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED);
-    let short_nodes: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
+    let short_nodes: |bs|::BoundaryShapePathSummary = |cpe|::cpp_boundary_shape_path_into(
         @shapes[..],
         @no_fields[..],
         269u16,
@@ -1559,6 +1559,46 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
         @mutable seen_formals[..]
     );
     require_ok(bad_moves == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
+
+    // 5. Direct facade positive + fail-closed twins for cpp_resolve_opaque_representation_movement_into.
+    let res_move_ok: |bs|::OpaqueMovementSummary = |cpe|::cpp_resolve_opaque_representation_movement_into(
+        @shapes[..],
+        @no_fields[..],
+        @params[..],
+        false,
+        0u16,
+        @native_params[..],
+        249u16,
+        |bs|::ValidatedCallPlacements { parameter_count: 69u64, has_result: false },
+        true,
+        68u32,
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(res_move_ok.status == |bs|::OPAQUE_MOVE_OK && res_move_ok.path_len == 20u64);
+    let res_move_bad: |bs|::OpaqueMovementSummary = |cpe|::cpp_resolve_opaque_representation_movement_into(
+        @shapes[..],
+        @no_fields[..],
+        @params[..],
+        false,
+        0u16,
+        @native_params[..],
+        249u16,
+        |bs|::ValidatedCallPlacements { parameter_count: 68u64, has_result: false },
+        true,
+        68u32,
+        @mutable stack[..],
+        @mutable cur_path[..],
+        @mutable scratch_path[..],
+        @mutable out_path[..],
+        @mutable node_state[..],
+        @mutable seen_formals[..]
+    );
+    require_ok(res_move_bad.status == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
 }
 
 machine fill_unbounded_default_params_70(
