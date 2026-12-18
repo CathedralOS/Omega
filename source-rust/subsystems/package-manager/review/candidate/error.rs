@@ -126,13 +126,15 @@ pub struct CompileResolvedPackageReviewsError {
 
 impl CompileResolvedPackageReviewsError {
     pub fn new(cause: CompileResolvedPackageReviewCause) -> Self {
-        let accounting = match &cause {
-            CompileResolvedPackageReviewCause::Compilation { failure, .. } => failure
-                .source_completion_accounting()
-                .cloned()
-                .unwrap_or_default(),
-            _ => Default::default(),
-        };
+        let accounting =
+            if let CompileResolvedPackageReviewCause::Compilation { failure, .. } = &cause {
+                failure
+                    .source_completion_accounting()
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                Default::default()
+            };
         Self { cause, accounting }
     }
 

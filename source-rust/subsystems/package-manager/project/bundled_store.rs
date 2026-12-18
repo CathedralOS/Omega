@@ -405,12 +405,13 @@ pub(super) fn restore_bundled_into_host(
         transitive_bundled_children: record.transitive_children.clone(),
     })?;
     if host.active_bundled_children.has_active_frame() {
-        let child_name = match child.root_request() {
-            PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
-            _ => host.settled[restored_source_index]
+        let child_name = if let PackageRootSourceRequest::Bundled { name } = child.root_request() {
+            name.as_str().to_owned()
+        } else {
+            host.settled[restored_source_index]
                 .declaration
                 .package_name()
-                .to_owned(),
+                .to_owned()
         };
         host.active_bundled_children.merge_into_top_frame(
             &record.transitive_children,
@@ -670,9 +671,12 @@ pub(super) fn decode_verified_entry(
 }
 
 fn captured_files(tree: &CapturedSourceTree) -> impl Iterator<Item = &Arc<[u8]>> {
-    tree.entries().filter_map(|(_, node)| match node {
-        CapturedSourceNode::File { bytes, .. } => Some(bytes),
-        _ => None,
+    tree.entries().filter_map(|(_, node)| {
+        if let CapturedSourceNode::File { bytes, .. } = node {
+            Some(bytes)
+        } else {
+            None
+        }
     })
 }
 

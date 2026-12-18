@@ -151,11 +151,13 @@ impl PackageLockTarget {
         if has_preparation {
             return Err(Error::MultipleBuildEntries);
         }
-        let purpose_masks =
-            occurrences::derive_purpose_masks(&self.source).map_err(|error| match error {
-                self::PackageOccurrenceRosterError::AllocationFailed => Error::AllocationFailed,
-                _ => Error::OccurrenceCoverage,
-            })?;
+        let purpose_masks = occurrences::derive_purpose_masks(&self.source).map_err(|error| {
+            if matches!(error, self::PackageOccurrenceRosterError::AllocationFailed) {
+                Error::AllocationFailed
+            } else {
+                Error::OccurrenceCoverage
+            }
+        })?;
         let expected_occurrence_count: usize = purpose_masks
             .iter()
             .map(|mask| mask.count_ones() as usize)

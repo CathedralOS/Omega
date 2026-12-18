@@ -63,7 +63,9 @@ impl PackagePolicyBaseline {
                 PackagePolicyExternalRequirement::TopLevelRequirement { .. }
                     if callable.conformances.is_empty()
                         && callable.operator_realizations.is_empty() => {}
-                _ => {
+                PackagePolicyExternalRequirement::Trait(_)
+                | PackagePolicyExternalRequirement::Operator { .. }
+                | PackagePolicyExternalRequirement::TopLevelRequirement { .. } => {
                     return Err(
                         "internal compiler error: external policy requirement does not match its saved callable",
                     );

@@ -84,7 +84,10 @@ impl PackagePolicyBaseline {
                 {
                     return Err("external policy binding belongs to another target");
                 }
-                _ => {}
+                PackagePolicyExternalBinding::NormalizedImport { .. }
+                | PackagePolicyExternalBinding::NormalizedSyscall { .. }
+                | PackagePolicyExternalBinding::Syscall { .. }
+                | PackagePolicyExternalBinding::CompilerIntrinsic => {}
             }
         }
         // Build a sorted union of exposed services once when >2 capabilities check >4 callables, avoiding repeated per-callable scans.

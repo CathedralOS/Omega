@@ -177,10 +177,13 @@ pub fn package_authored_type_name<'syntax>(
     syntax_trees: &'syntax SyntaxTrees,
     item: &'syntax Item,
 ) -> Option<&'syntax str> {
-    match item {
-        Item::Data(data) => Some(data.name.as_str(syntax_trees)),
-        Item::Domain(domain) => Some(domain.name.as_str(syntax_trees)),
-        Item::Trait(definition) => Some(definition.name.as_str(syntax_trees)),
-        _ => None,
+    if let Item::Data(data) = item {
+        Some(data.name.as_str(syntax_trees))
+    } else if let Item::Domain(domain) = item {
+        Some(domain.name.as_str(syntax_trees))
+    } else if let Item::Trait(definition) = item {
+        Some(definition.name.as_str(syntax_trees))
+    } else {
+        None
     }
 }

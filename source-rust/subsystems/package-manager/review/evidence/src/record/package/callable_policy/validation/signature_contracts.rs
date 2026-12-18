@@ -123,7 +123,9 @@ fn proposition(
                     return Err("proposition generic argument escapes its exact binder kind");
                 }
             }
-            _ => return Err("proposition value does not inhabit its binder category"),
+            Value::Type(_) | Value::Machine(_) | Value::Integer(_) => {
+                return Err("proposition value does not inhabit its binder category");
+            }
         }
     }
     Ok(())

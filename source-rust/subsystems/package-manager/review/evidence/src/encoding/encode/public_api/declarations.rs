@@ -219,11 +219,12 @@ fn encode_lifetime_member(
 ) -> Result<(), PackageReviewEncodingError> {
     use terminal_psi::LifetimeMember::*;
     match member {
-        Field(name) | Case(name) => {
-            match member {
-                Field(_) => encoder.tag("field", 0),
-                _ => encoder.tag("case", 1),
-            }
+        Field(name) => {
+            encoder.tag("field", 0);
+            encoder.field("name", |encoder| encoder.string(name))
+        }
+        Case(name) => {
+            encoder.tag("case", 1);
             encoder.field("name", |encoder| encoder.string(name))
         }
         AllElements => {

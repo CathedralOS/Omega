@@ -128,13 +128,19 @@ impl<Contains: FnMut(PackageKeyIdentity) -> bool> Visitor<Contains> {
             if self.failure.is_none() {
                 self.failure = Some(error);
             }
-            match error {
-                Error::UnknownPackage { .. } => TypeIdentityVisitError::UnknownPackage,
+            if matches!(error, Error::UnknownPackage { .. }) {
+                TypeIdentityVisitError::UnknownPackage
+            } else if matches!(
+                error,
                 Error::OwnedBytesLimitExceeded
-                | Error::IdentityNodeLimitExceeded
-                | Error::NestingLimitExceeded => TypeIdentityVisitError::ResourceLimitExceeded,
-                Error::AllocationFailed => TypeIdentityVisitError::AllocationFailed,
-                _ => TypeIdentityVisitError::MalformedIdentity,
+                    | Error::IdentityNodeLimitExceeded
+                    | Error::NestingLimitExceeded
+            ) {
+                TypeIdentityVisitError::ResourceLimitExceeded
+            } else if matches!(error, Error::AllocationFailed) {
+                TypeIdentityVisitError::AllocationFailed
+            } else {
+                TypeIdentityVisitError::MalformedIdentity
             }
         })
     }

@@ -55,7 +55,13 @@ impl PackagePolicyProviderBinding {
             {
                 validate_producer(&evaluated.producer)
             }
-            _ => Err("native inventory has an invalid target, coordinate or producer"),
+            Self::FunctionField { .. }
+            | Self::Import { .. }
+            | Self::Syscall { .. }
+            | Self::CompilerIntrinsic { .. }
+            | Self::CheckedAdapter { .. } => {
+                Err("native inventory has an invalid target, coordinate or producer")
+            }
         }
     }
     pub(super) fn validate_canonical_structure(

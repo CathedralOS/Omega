@@ -11,6 +11,7 @@
 // Checking a project, proving its obligations, and admitting it at runtime
 // require the compiler and Build issuers that own it.
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 pub mod encoding;
 pub mod permission_acceptance;

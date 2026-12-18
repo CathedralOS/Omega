@@ -192,7 +192,35 @@ fn integer_binary_types(
                 matches(Primitive::Addr, Primitive::U64) || matches(Primitive::U64, Primitive::Addr)
             }
             Binary::ExactSubtract => matches(Primitive::Addr, Primitive::U64),
-            _ => false,
+            Binary::ExactMultiply
+            | Binary::ExactDivide
+            | Binary::ExactRemainder
+            | Binary::WrappingDivide
+            | Binary::WrappingRemainder
+            | Binary::SaturatingDivide
+            | Binary::SaturatingRemainder
+            | Binary::WrappingAdd
+            | Binary::SaturatingAdd
+            | Binary::WrappingSubtract
+            | Binary::SaturatingSubtract
+            | Binary::WrappingMultiply
+            | Binary::SaturatingMultiply
+            | Binary::BitwiseAnd
+            | Binary::BitwiseOr
+            | Binary::BitwiseXor
+            | Binary::WrappingShiftLeft
+            | Binary::WrappingShiftRight
+            | Binary::ExactShiftLeft
+            | Binary::ExactShiftRight
+            | Binary::TrappingShiftLeft
+            | Binary::TrappingShiftRight
+            | Binary::TrappingAdd
+            | Binary::TrappingSubtract
+            | Binary::TrappingMultiply
+            | Binary::TrappingDivide
+            | Binary::TrappingRemainder
+            | Binary::SaturatingShiftLeft
+            | Binary::SaturatingShiftRight => false,
         };
     }
     if !result.is_integer() {
@@ -213,7 +241,29 @@ fn integer_binary_types(
             left.is_none_or(|actual| actual == result)
                 && right.is_none_or(|actual| actual.is_integer())
         }
-        _ => matches(result, result),
+        Binary::ExactAdd
+        | Binary::ExactSubtract
+        | Binary::ExactMultiply
+        | Binary::ExactDivide
+        | Binary::ExactRemainder
+        | Binary::WrappingDivide
+        | Binary::WrappingRemainder
+        | Binary::SaturatingDivide
+        | Binary::SaturatingRemainder
+        | Binary::WrappingAdd
+        | Binary::SaturatingAdd
+        | Binary::WrappingSubtract
+        | Binary::SaturatingSubtract
+        | Binary::WrappingMultiply
+        | Binary::SaturatingMultiply
+        | Binary::BitwiseAnd
+        | Binary::BitwiseOr
+        | Binary::BitwiseXor
+        | Binary::TrappingAdd
+        | Binary::TrappingSubtract
+        | Binary::TrappingMultiply
+        | Binary::TrappingDivide
+        | Binary::TrappingRemainder => matches(result, result),
     }
 }
 
@@ -265,7 +315,10 @@ fn structural_path(
                     }
                 }
             }
-            _ => {}
+            PackageReviewStructuralPredicatePathSegment::Referent
+            | PackageReviewStructuralPredicatePathSegment::Field(_)
+            | PackageReviewStructuralPredicatePathSegment::Case(_)
+            | PackageReviewStructuralPredicatePathSegment::FixedIndex(_) => {}
         }
     }
     Ok(())

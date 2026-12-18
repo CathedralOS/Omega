@@ -124,13 +124,16 @@ fn registration(
     statement: StatementHandle,
     receiver: &str,
 ) -> Result<Option<Registration>, DependencyRowError> {
-    let (expression, discarded) = match syntax_trees.statements.statement(statement) {
-        StatementNode::Call(statement) => (statement.expression, Some(statement.discards_result)),
-        StatementNode::LocalData(local) if local.initial_value.is_valid() => {
+    let (expression, discarded) =
+        if let StatementNode::Call(statement) = syntax_trees.statements.statement(statement) {
+            (statement.expression, Some(statement.discards_result))
+        } else if let StatementNode::LocalData(local) = syntax_trees.statements.statement(statement)
+            && local.initial_value.is_valid()
+        {
             (local.initial_value, None)
-        }
-        _ => return Ok(None),
-    };
+        } else {
+            return Ok(None);
+        };
     let ExpressionNode::Call(call) = syntax_trees.expressions.expression(expression) else {
         return Ok(None);
     };

@@ -74,11 +74,14 @@ pub(super) fn discover_build_layout(
 ) -> Option<Option<BuildLayout>> {
     let source_syntax::ParsedText { tokens, syntax } = parsed;
     let source = tokens.source_text();
-    let build = syntax.root_items().find_map(|item| match item {
-        Item::Machine(machine) if machine.name.as_str(syntax) == BUILD_MACHINE_NAME => {
+    let build = syntax.root_items().find_map(|item| {
+        if let Item::Machine(machine) = item
+            && machine.name.as_str(syntax) == BUILD_MACHINE_NAME
+        {
             Some(machine)
+        } else {
+            None
         }
-        _ => None,
     })?;
     let semantic = semantic_indices(tokens);
     let name_span = build.name.source_span().span;
@@ -117,12 +120,16 @@ pub(super) fn discover_build_layout(
         .items
         .statements(entry.statements)
         .iter()
-        .find_map(|handle| match syntax.statements.statement(*handle) {
-            StatementNode::Dispatch(handle) => {
+        .find_map(|handle| {
+            if let StatementNode::Dispatch(handle) = syntax.statements.statement(*handle) {
                 Some(syntax.statements.dispatch(*handle).source_span.span.start)
+            } else if let StatementNode::Transition(transition) =
+                syntax.statements.statement(*handle)
+            {
+                Some(transition.source_span.span.start)
+            } else {
+                None
             }
-            StatementNode::Transition(transition) => Some(transition.source_span.span.start),
-            _ => None,
         })
         .or_else(|| {
             states.get(1).map(|handle| {
@@ -165,21 +172,24 @@ fn entry_insertion_start(
         if token.span.start >= bound {
             return start;
         }
-        match token.kind {
-            TokenKind::Punctuation(
-                PunctuationKind::LeftBrace
-                | PunctuationKind::LeftParen
-                | PunctuationKind::LeftBracket,
-            ) => depth = depth.checked_add(1)?,
-            TokenKind::Punctuation(
-                PunctuationKind::RightBrace
-                | PunctuationKind::RightParen
-                | PunctuationKind::RightBracket,
-            ) => {
-                depth = depth.checked_sub(1)?;
-            }
-            TokenKind::Punctuation(PunctuationKind::Semicolon) if depth == 0 => start = None,
-            _ => {}
+        if let TokenKind::Punctuation(
+            PunctuationKind::LeftBrace | PunctuationKind::LeftParen | PunctuationKind::LeftBracket,
+        ) = token.kind
+        {
+            depth = depth.checked_add(1)?;
+        } else if let TokenKind::Punctuation(
+            PunctuationKind::RightBrace
+            | PunctuationKind::RightParen
+            | PunctuationKind::RightBracket,
+        ) = token.kind
+        {
+            depth = depth.checked_sub(1)?;
+        } else if matches!(
+            token.kind,
+            TokenKind::Punctuation(PunctuationKind::Semicolon)
+        ) && depth == 0
+        {
+            start = None;
         }
     }
     None
