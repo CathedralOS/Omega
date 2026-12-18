@@ -3890,6 +3890,10 @@ pub(super) fn register_boundary_trait_method(
             context.resolved.boundary_member(sig_handle)?,
             BuildRequestOperation::SandboxWrite,
         )),
+        (Some(BuildCompanionFile::BuildProgram), "Launcher", "launch_program") => Some((
+            context.resolved.boundary_member(sig_handle)?,
+            BuildRequestOperation::LaunchProgram,
+        )),
         _ => request,
     };
     let filesystem = match (companion, trait_name) {

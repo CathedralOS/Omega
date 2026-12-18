@@ -30,21 +30,92 @@ pub(super) fn constant(
     )?;
     let syntax = &declarations.syntax;
     let expression = syntax.ast.expressions.expression(constant.value());
-    let value = match expression {
-        ExpressionNode::Integer(literal) if canonical == compiler_type_identity("u64") => literal
-            .value_bignum()
-            .and_then(|number| number.to_string().parse::<u64>().ok())
-            .ok_or_else(|| unavailable("a checked constant integer"))?
-            .to_string(),
+    let meaning = match expression {
+        ExpressionNode::Integer(literal) if canonical == compiler_type_identity("u64") => {
+            PackageReviewConstMeaning::Evaluated(
+                literal
+                    .value_bignum()
+                    .and_then(|number| number.to_string().parse::<u64>().ok())
+                    .ok_or_else(|| unavailable("a checked constant integer"))?
+                    .to_string(),
+            )
+        }
         ExpressionNode::Boolean(value) if canonical == compiler_type_identity("bool") => {
-            value.to_string()
+            PackageReviewConstMeaning::Evaluated(value.to_string())
+        }
+        ExpressionNode::Call(call)
+            if !call.receiver.is_valid()
+                && call.lifetime_arguments.is_empty()
+                && call.machine_arguments.is_empty()
+                && call.evidence_arguments.is_empty()
+                && syntax
+                    .ast
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .is_empty() =>
+        {
+            let symbol = syntax
+                .resolved
+                .expression_symbol(&syntax.dense_index, constant.value())
+                .or_else(|| {
+                    syntax
+                        .resolved
+                        .expression_symbol(&syntax.dense_index, call.callee)
+                })
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let mut owners = syntax
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&owner| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, owner) == Some(symbol)
+                });
+            let (Some(owner), None) = (owners.next(), owners.next()) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            let Item::Machine(callee) = syntax.ast.root_item(owner) else {
+                return Err(unavailable("the evaluated constant"));
+            };
+            if callee.bodyless
+                || callee.boundary
+                || !callee.type_parameters.is_empty()
+                || !callee.lifetime_parameters.is_empty()
+            {
+                return Err(unavailable("the evaluated constant"));
+            }
+            let file = files
+                .file_at(callee.name.source_span())
+                .filter(|file| {
+                    files.source_is_selected(file.source_id)
+                        && !file.origin.is_toolchain()
+                        && file.package_identity.is_some()
+                })
+                .ok_or_else(|| unavailable("the evaluated constant"))?;
+            let path = format!(
+                "{}::{}",
+                file.logical_filename().map_err(unavailable)?,
+                callee.name.as_str(&syntax.ast)
+            );
+            let callee_identity = super::declarations::nominal_identity_from_parts(
+                file,
+                &path,
+                files.toolchain_source_identities().map_err(unavailable)?,
+            )?;
+            PackageReviewConstMeaning::TargetDependent(PackageReviewContractExpression::Call {
+                receiver: None,
+                target: PackageReviewContractCallTarget::Nominal(callee_identity),
+                static_arguments: Vec::new(),
+                evidence_arguments: Vec::new(),
+                arguments: Vec::new(),
+            })
         }
         _ => return Err(unavailable("the evaluated constant")),
     };
     Ok(PackageReviewConstShape {
         identity,
         declared_type: PackageReviewTypeIdentity { canonical },
-        meaning: PackageReviewConstMeaning::Evaluated(value),
+        meaning,
     })
 }
 

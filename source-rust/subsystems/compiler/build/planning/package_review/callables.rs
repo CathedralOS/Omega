@@ -57,7 +57,6 @@ impl Inventory<'_> {
         let source_parameters = syntax.items.state_parameters(state.parameters);
         let incomplete = || unavailable(format!("the complete contract of {}", identity.path));
         if !machine.type_parameters.is_empty()
-            || !machine.satisfies.is_empty()
             || !machine.conformance_bounds.is_empty()
             || !header.outcome_specific_ensures.is_empty()
             || header.parameter_order.len() != source_parameters.len()
@@ -166,6 +165,92 @@ impl Inventory<'_> {
                 .then(|| PackagePolicyTermination::Terminates {
                     premises: Vec::new(),
                 });
+        let mut requirement_realizations = Vec::new();
+        for clause in syntax.items.satisfies_clauses(machine.satisfies) {
+            if !clause.lifetime_arguments.is_empty()
+                || !clause.arguments.is_empty()
+                || clause.via.is_some()
+                || clause.via_expression.is_valid()
+            {
+                return Err(incomplete());
+            }
+            let Some(req_ident) = clause.requirement.as_ref() else {
+                return Err(incomplete());
+            };
+            let clause_span = clause.trait_name.source_span();
+            let Some(trait_symbol) = self
+                .declarations
+                .syntax
+                .resolved
+                .satisfied_traits
+                .iter()
+                .find_map(|&(span, symbol)| (span == clause_span).then_some(symbol))
+            else {
+                return Err(incomplete());
+            };
+            let mut owners = syntax
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&handle| {
+                    self.declarations
+                        .syntax
+                        .resolved
+                        .item_symbol(&self.declarations.syntax.dense_index, handle)
+                        == Some(trait_symbol)
+                });
+            let (Some(handle), None) = (owners.next(), owners.next()) else {
+                return Err(incomplete());
+            };
+            let syntax_trees::item::Item::Trait(trait_def) = syntax.root_item(handle) else {
+                return Err(incomplete());
+            };
+            let req_name = req_ident.as_str(syntax);
+            if !syntax
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .any(|&sig| syntax.items.state_signature(sig).name.as_str(syntax) == req_name)
+            {
+                return Err(incomplete());
+            }
+            let trait_file = self
+                .files
+                .file_at(trait_def.name.source_span())
+                .filter(|file| self.files.source_is_selected(file.source_id))
+                .ok_or_else(incomplete)?;
+            if machine.is_public && !trait_def.is_public && !trait_file.origin.is_toolchain() {
+                return Err(unavailable(format!(
+                    "private declaration `{}` in the public contract of `{}`",
+                    trait_def.name.as_str(syntax),
+                    identity.path
+                )));
+            }
+            let req_path = format!(
+                "{}::{}::{req_name}",
+                trait_file.logical_filename().map_err(unavailable)?,
+                trait_def.name.as_str(syntax)
+            );
+            let req_identity = super::declarations::nominal_identity_from_parts(
+                trait_file,
+                &req_path,
+                self.files
+                    .toolchain_source_identities()
+                    .map_err(unavailable)?,
+            )?;
+            let alias = clause
+                .alias
+                .as_ref()
+                .map(|ident| ident.as_str(syntax).to_owned());
+            requirement_realizations.push(
+                review_evidence::record::PackageReviewRequirementRealization::new(
+                    req_identity,
+                    alias,
+                ),
+            );
+        }
+        requirement_realizations.sort();
+        requirement_realizations.dedup();
         let lifetime_parameter_count = lifetimes.count;
         Ok(PackagePolicyCallable {
             target_context: PackagePolicyTargetContext::TargetIndependent,
@@ -181,7 +266,7 @@ impl Inventory<'_> {
             return_type,
             conformances: Vec::new(),
             operator_realizations: Vec::new(),
-            requirement_realizations: Vec::new(),
+            requirement_realizations,
             contracts,
             declared_service_reach,
             service_reach_dependency: PackagePolicyServiceReachDependency {
@@ -842,6 +927,97 @@ pub(super) fn declared_type(
     if syntax.type_reference_type(reference).is_none() {
         return Err(unavailable("a typed signature occurrence"));
     }
+    if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
+        syntax.ast.type_references.type_reference(reference)
+        && let syntax_trees::expression::ExpressionNode::Call(call) =
+            syntax.ast.expressions.expression(*expr_handle)
+        && let [target_expr] = syntax.ast.expressions.expression_handles(call.arguments)
+        && let Some(target_symbol) = syntax
+            .resolved
+            .expression_symbol(&syntax.dense_index, *target_expr)
+    {
+        use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
+        let decoded = if let Some((trait_symbol, ordinal)) =
+            syntax.resolved.trait_method(target_symbol)
+        {
+            let mut matches = syntax
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(trait_symbol)
+                });
+            let (Some(handle), None) = (matches.next(), matches.next()) else {
+                return Err(unavailable("one resolved callable requirement trait"));
+            };
+            let Item::Trait(trait_def) = syntax.ast.root_item(handle) else {
+                return Err(unavailable("a resolved callable requirement trait"));
+            };
+            let Some(&sig_handle) = syntax
+                .ast
+                .items
+                .state_signatures(trait_def.machines)
+                .get(ordinal as usize)
+            else {
+                return Err(unavailable("a resolved callable requirement signature"));
+            };
+            let nominal = signature_nominal(
+                declarations,
+                files,
+                &trait_def.name,
+                trait_def.is_public,
+                public_owner,
+            )?;
+            let requirement = syntax
+                .ast
+                .items
+                .state_signature(sig_handle)
+                .name
+                .as_str(&syntax.ast)
+                .to_owned();
+            Some(DecodedCanonicalConstValue::StaticCallable {
+                declaration: nominal,
+                application: None,
+                requirement: Some(requirement),
+            })
+        } else {
+            let mut matches = syntax
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .filter(|&handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(target_symbol)
+                });
+            match (matches.next(), matches.next()) {
+                (Some(handle), None) => match syntax.ast.root_item(handle) {
+                    Item::Machine(machine) => {
+                        let nominal = signature_nominal(
+                            declarations,
+                            files,
+                            &machine.name,
+                            machine.is_public,
+                            public_owner,
+                        )?;
+                        Some(DecodedCanonicalConstValue::StaticCallable {
+                            declaration: nominal,
+                            application: None,
+                            requirement: None,
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        if let Some(decoded) = decoded {
+            let encoded = CanonicalConstValue::from_decoded_in_type("CallableInfo", &decoded, "")
+                .and_then(|value| value.application_identity())
+                .ok_or_else(|| unavailable("a canonical callable reflection value"))?;
+            return Ok(encoded);
+        }
+    }
     if let syntax_trees::types::TypeReferenceNode::Named(_) =
         syntax.ast.type_references.type_reference(reference)
         && let Some(symbol) = syntax.resolved.type_symbol(&syntax.dense_index, reference)
@@ -863,6 +1039,12 @@ pub(super) fn declared_type(
                     if data.generic_instance.is_none() && data.type_parameters.is_empty() =>
                 {
                     (&data.name, data.is_public)
+                }
+                Item::Conformance(conformance) if conformance.type_parameters.is_empty() => {
+                    let Some(alias) = &conformance.alias else {
+                        return Err(unavailable("the applied signature type"));
+                    };
+                    (alias, conformance.is_public)
                 }
                 Item::TypeAlias(alias) => {
                     if !alias.is_public

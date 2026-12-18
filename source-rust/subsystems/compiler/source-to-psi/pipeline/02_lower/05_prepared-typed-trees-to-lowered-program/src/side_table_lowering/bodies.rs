@@ -6812,7 +6812,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         callee_sig_info.as_ref(),
                     );
                     if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
-                        self.names.push_loan(call_span, 0, &recv_text);
+                        let loan_span = adapted.source.span().unwrap_or(call_span);
+                        self.names.push_loan(loan_span, 0, &recv_text);
                     }
                     call_arg_texts.push(recv_text);
                     arguments.push(adapted);
@@ -6991,7 +6992,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .expressions
                             .expression(arg_handle)
                             .display_name(syntax);
-                        self.names.push_loan(call_span, arg_pos, &lender);
+                        let loan_span = adapted.source.span().unwrap_or(call_span);
+                        self.names.push_loan(loan_span, arg_pos, &lender);
                     }
                     arguments.push(adapted);
                 }

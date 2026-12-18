@@ -157,3 +157,5 @@ pub(crate) fn empty_test_machine(
         },
     }
 }
+
+pub use psi_publication_records::{ExportedDataObject, ExportedDataRelocation};
