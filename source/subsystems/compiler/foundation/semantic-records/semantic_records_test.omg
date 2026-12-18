@@ -26,6 +26,7 @@ use semantic-records/proofs/propositions.omg as pr;
 use numerics/integer_carrier.omg as ic;
 use numerics/float_projection.omg as fp;
 use numerics/float_semantics.omg as fs;
+use foundation_entrypoints.omg as fe;
 
 public data SemanticRecordsTestBufs {
     buf: [u8; 128];
@@ -2591,7 +2592,7 @@ public machine test_dependency_reach_unbounded_slices(
 
     mutable sorted_48: [|reach|::ServiceByteSpan; 48] = zero_value::<[|reach|::ServiceByteSpan; 48]>();
     mutable count_48: u64 = 0u64;
-    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable sorted_48[..], @mutable count_48) == |reach|::REACH_OK);
+    require_true(|fe|::fe_dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable sorted_48[..], @mutable count_48) == |reach|::REACH_OK);
     require_true(count_48 == 48u64);
 
     // Legacy 32-entry table fails closed with REACH_ERR_CAPACITY_EXCEEDED on 48 unique services:
@@ -2601,33 +2602,33 @@ public machine test_dependency_reach_unbounded_slices(
     // Undersized 16-entry slice fails closed with REACH_ERR_CAPACITY_EXCEEDED:
     mutable tiny_16: [|reach|::ServiceByteSpan; 16] = zero_value::<[|reach|::ServiceByteSpan; 16]>();
     mutable tiny_cnt: u64 = 0u64;
-    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable tiny_16[..], @mutable tiny_cnt) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
+    require_true(|fe|::fe_dependency_reach_from_checked_into(@pool[..], @raw_60[..], @mutable tiny_16[..], @mutable tiny_cnt) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
 
     // 2. O(log N) admits_slice across all 48 entries (first, middle, last, absent):
-    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[0u64..4u64]));
-    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[96u64..100u64]));
-    require_true(|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[188u64..192u64]));
-    require_true(!|reach|::dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[192u64..220u64]));
-    require_true(!|reach|::dependency_reach_has_deferred_slice(@sorted_48[..], @pool[..]));
+    require_true(|fe|::fe_dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[0u64..4u64]));
+    require_true(|fe|::fe_dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[96u64..100u64]));
+    require_true(|fe|::fe_dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[188u64..192u64]));
+    require_true(!|fe|::fe_dependency_reach_admits_slice(@sorted_48[..], @pool[..], @pool[192u64..220u64]));
+    require_true(!|fe|::fe_dependency_reach_has_deferred_slice(@sorted_48[..], @pool[..]));
 
     // 3. O(N + M) is_subset_of_slice over 24-entry subset vs 48-entry superset:
     mutable sub_24: [|reach|::ServiceByteSpan; 24] = zero_value::<[|reach|::ServiceByteSpan; 24]>();
     mutable sub_cnt: u64 = 0u64;
-    require_true(|reach|::dependency_reach_from_checked_into(@pool[..], @sorted_48[0u64..24u64], @mutable sub_24[..], @mutable sub_cnt) == |reach|::REACH_OK);
+    require_true(|fe|::fe_dependency_reach_from_checked_into(@pool[..], @sorted_48[0u64..24u64], @mutable sub_24[..], @mutable sub_cnt) == |reach|::REACH_OK);
     require_true(sub_cnt == 24u64);
-    require_true(|reach|::dependency_reach_is_subset_of_slice(@sub_24[..], @pool[..], @sorted_48[..], @pool[..]));
-    require_true(!|reach|::dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @sub_24[..], @pool[..]));
+    require_true(|fe|::fe_dependency_reach_is_subset_of_slice(@sub_24[..], @pool[..], @sorted_48[..], @pool[..]));
+    require_true(!|fe|::fe_dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @sub_24[..], @pool[..]));
 
     // 4. resolve_deferred_into: 1 deferred entry + 24 direct entries -> expands to all 48 sorted services!
     mutable with_def: [|reach|::ServiceByteSpan; 25] = zero_value::<[|reach|::ServiceByteSpan; 25]>();
     copy_24_spans(@mutable with_def[0u64..24u64], @sorted_48[0u64..24u64], 0u64);
     with_def[24u64] = |reach|::ServiceByteSpan { offset: 192u64, length: 28u64 };
-    require_true(|reach|::dependency_reach_has_deferred_slice(@with_def[..], @pool[..]));
+    require_true(|fe|::fe_dependency_reach_has_deferred_slice(@with_def[..], @pool[..]));
 
     let mappings: [|reach|::DeferredServiceMapping; 1] = [|reach|::DeferredServiceMapping { deferred_path: |reach|::ServiceByteSpan { offset: 217u64, length: 2u64 }, resolved_start: 0u64, resolved_count: 24u64 }];
     mutable resolved_out: [|reach|::ServiceByteSpan; 48] = zero_value::<[|reach|::ServiceByteSpan; 48]>();
     mutable resolved_cnt: u64 = 0u64;
-    require_true(|reach|::dependency_reach_resolve_deferred_into(
+    require_true(|fe|::fe_dependency_reach_resolve_deferred_into(
         @with_def[..],
         @pool[..],
         @mappings[..],
@@ -2635,12 +2636,12 @@ public machine test_dependency_reach_unbounded_slices(
         @mutable resolved_out[..],
         @mutable resolved_cnt
     ) == |reach|::REACH_OK);
-    require_true(resolved_cnt == 48u64 && !|reach|::dependency_reach_has_deferred_slice(@resolved_out[..], @pool[..]));
-    require_true(|reach|::dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @resolved_out[..], @pool[..]));
-    require_true(|reach|::dependency_reach_is_subset_of_slice(@resolved_out[..], @pool[..], @sorted_48[..], @pool[..]));
+    require_true(resolved_cnt == 48u64 && !|fe|::fe_dependency_reach_has_deferred_slice(@resolved_out[..], @pool[..]));
+    require_true(|fe|::fe_dependency_reach_is_subset_of_slice(@sorted_48[..], @pool[..], @resolved_out[..], @pool[..]));
+    require_true(|fe|::fe_dependency_reach_is_subset_of_slice(@resolved_out[..], @pool[..], @sorted_48[..], @pool[..]));
 
     // Undersized output slice (16 < 48) fails closed on both fast-path and deferred expansion:
-    require_true(|reach|::dependency_reach_resolve_deferred_into(
+    require_true(|fe|::fe_dependency_reach_resolve_deferred_into(
         @sorted_48[..],
         @pool[..],
         @mappings[..],
@@ -2648,7 +2649,7 @@ public machine test_dependency_reach_unbounded_slices(
         @mutable tiny_16[..],
         @mutable tiny_cnt
     ) == |reach|::REACH_ERR_CAPACITY_EXCEEDED);
-    require_true(|reach|::dependency_reach_resolve_deferred_into(
+    require_true(|fe|::fe_dependency_reach_resolve_deferred_into(
         @with_def[..],
         @pool[..],
         @mappings[..],
@@ -2758,16 +2759,16 @@ public machine test_float_meaning_clauses_unbounded_slices(
 
     // Pre-dirty `reached` with `true` to verify `fm_validate_slice` clears it before DFS.
     fill_true_40(@mutable reached[..], 0u64);
-    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_OK);
+    require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_OK);
 
     // Pre-dirty `reached` with `true` and omit root 39 -> must still report FM_ERR_DISCONNECTED_VALUE.
     fill_true_40(@mutable reached[..], 0u64);
-    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 38u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_ERR_DISCONNECTED_VALUE);
+    require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 38u32, @mutable reached[..], @mutable pending[..]) == |fm|::FM_ERR_DISCONNECTED_VALUE);
 
     // Fail-closed on undersized scratch slices.
-    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[0u64..39u64], @mutable pending[..]) == |fm|::FM_ERR_OVERFLOW);
-    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..1u64]) == |fm|::FM_ERR_OVERFLOW);
-    require_true(|fm|::fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..2u64]) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[0u64..39u64], @mutable pending[..]) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..1u64]) == |fm|::FM_ERR_OVERFLOW);
+    require_true(|fe|::fe_fm_validate_slice(@src_vals[..], 38u32, 39u32, @mutable reached[..], @mutable pending[0u64..2u64]) == |fm|::FM_ERR_OVERFLOW);
 
     // Legacy fixed-cap wrapper refuses `len = 17 > FM_MAX_VALUES`.
     bufs.fm_src.len = 17u64;
@@ -2775,7 +2776,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
     require_true(|fm|::fm_intern_substituted(@bufs.fm_src, @mutable bufs.fm_dst, @mutable bufs.fm_scratch, 2u32, 1u32) == |fm|::FM_ERR_OVERFLOW);
 
     // Positive slice substitution: remap source_id 2 -> 1 aliases slots 0 & 1, collapsing 40 -> 39.
-    let res: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+    let res: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(
         @src_vals[..],
         38u32,
         39u32,
@@ -2792,7 +2793,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
     require_true(dst_vals[37u64].operands[0u64].value == 18u32 && dst_vals[37u64].operands[1u64].value == 36u32);
 
     // Fail-closed on undersized `slots` (39 < 40) and undersized `dst_vals` (38 < 39).
-    let res_slots: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+    let res_slots: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(
         @src_vals[..],
         38u32,
         39u32,
@@ -2804,7 +2805,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
         1u32
     );
     require_true(res_slots.status == |fm|::FM_ERR_OVERFLOW);
-    let res_dst: |fm|::FloatMeaningInternResult = |fm|::fm_intern_substituted_slice(
+    let res_dst: |fm|::FloatMeaningInternResult = |fe|::fe_fm_intern_substituted_slice(
         @src_vals[..],
         38u32,
         39u32,
