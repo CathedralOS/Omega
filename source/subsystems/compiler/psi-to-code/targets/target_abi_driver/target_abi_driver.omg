@@ -1,8 +1,12 @@
-// Top-level canonical Cross-Target ABI, Layout, Runtime-ABI, Register-Model &
-// Intrinsics Driver composing all 12 canonical `psi-to-code/targets/*`
-// subpackages across the 6 hosted native targets (`linux_x86_64`,
-// `windows_x86_64`, `macos_x86_64`, `linux_arm64`, `windows_arm64`,
+// Entry point for `source/subsystems/compiler/psi-to-code/targets/target_abi_driver`.
+// Composes all 12 `psi-to-code/targets/*` subpackages across the 6 hosted native targets
+// (`linux_x86_64`, `windows_x86_64`, `macos_x86_64`, `linux_arm64`, `windows_arm64`,
 // `macos_arm64`).
+//
+// Directory map:
+// - `target_abi_driver.omg` — package entry point, cross-target driver, and unified stage entrypoints
+// - `refusals.omg` — shared refusal codes and digest helpers
+// - `stages/` — per-concern ABI stages (`abi_and_layout`, `register_and_call_abi`, `arch_lowering_and_isa`)
 
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg;
@@ -15,9 +19,9 @@ use {backend_runtime_abi}/storage/borrowed_storage.omg;
 use {native_intrinsics}/intrinsics.omg as native_intrinsics;
 use {backend_calling_conventions}/plans/plan_identity.omg;
 use refusals.omg;
-use abi_and_layout.omg;
-use register_and_call_abi.omg;
-use arch_lowering_and_isa.omg;
+use stages/abi_and_layout.omg;
+use stages/register_and_call_abi.omg;
+use stages/arch_lowering_and_isa.omg;
 
 // Reusable caller-owned workspace eliminating heap allocation across all
 // target ABI planning, layout, register environment, and ISA verification runs.
@@ -593,4 +597,29 @@ public machine driver_aarch64_encode_table_lookup_raw_u8x16_reg(
     output: @mutable [u8]
 ) -> bool {
     |arch_lowering_and_isa|::arch_aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output).ok
+}
+
+public machine is_hosted_native_profile(
+    profile: u8
+) -> bool {
+    |abi_and_layout|::is_hosted_native_profile(profile)
+}
+
+public machine zero_digest32(
+) -> [u8; 32] {
+    |refusals|::zero_digest32()
+}
+
+public machine digest32_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    |refusals|::digest32_is_nonzero(digest)
+}
+
+public machine check_register_request(
+    row: @|register_and_call_abi|::RegisterEnvironmentRow,
+    check_allocatable_unit: bool,
+    requested_unit_id: u16
+) -> |register_and_call_abi|::RegisterEnvironmentPlan {
+    |register_and_call_abi|::check_register_request(row, check_allocatable_unit, requested_unit_id)
 }
