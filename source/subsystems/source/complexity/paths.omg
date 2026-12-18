@@ -133,17 +133,17 @@ const PHASE_AFTER_SUCCESSOR_CLEANUP_CALL: u8 = 9u8;
 const PHASE_AFTER_SUCCESSOR_WALK: u8 = 10u8;
 const PHASE_FINISH_BLOCK: u8 = 11u8;
 
-data SuffixSlot [copy] {
+public data SuffixSlot [copy] {
     occupied: bool;
     channels: |work_algebra|::WorkChannels;
 }
 
-data LoopEntry [copy] {
+public data LoopEntry [copy] {
     serial: u64;
     count: |work_algebra|::WorkBound;
 }
 
-data CallFrameState [copy] {
+public data CallFrameState [copy] {
     machine_index: u64;
     machine_id: u64;
     has_header: bool;
@@ -160,7 +160,7 @@ data CallFrameState [copy] {
     initial_serial: u64;
 }
 
-data WalkFrame [copy] {
+public data WalkFrame [copy] {
     phase: u8;
     call_frame_index: u64;
     block_index: u64;
@@ -960,9 +960,9 @@ machine prepare_invocation(
     active_loops: @[LoopEntry],
     active_loop_count: u64,
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_depth: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     walk_depth: u64,
     fuel: |work_algebra|::FuelState,
     serial: u64
@@ -973,8 +973,8 @@ machine prepare_invocation(
     requires length_arg_count <= summary_lengths.length
     requires length_arg_count <= 8u64
     requires active_loop_count <= active_loops.length
-    requires call_depth <= 16u64
-    requires walk_depth <= 24u64
+    requires call_depth <= call_frames.length
+    requires walk_depth <= walk_frames.length
 {
     transition next_depth > depth_limit {
         true -> fail_invoke(STATUS_DEPTH, call_depth, walk_depth, fuel, serial),
@@ -1021,10 +1021,10 @@ machine prepare_invocation(
                             }
                         },
                         false -> {
-                            transition call_depth < MAX_CALL_STACK {
+                            transition call_depth < call_frames.length {
                                 false -> fail_invoke(|lengths_and_summaries|::TABLE_ERR_CAPACITY, call_depth, walk_depth, fuel, serial),
                                 true -> {
-                                    transition walk_depth < MAX_WALK_STACK {
+                                    transition walk_depth < walk_frames.length {
                                         false -> fail_invoke(|lengths_and_summaries|::TABLE_ERR_CAPACITY, call_depth, walk_depth, fuel, serial),
                                         true -> {
                                             let found_machine: FindOutcome = find_machine_index(machines, 0u64, machine_count, target_machine_id);
@@ -1510,15 +1510,15 @@ machine step_enter_start_block(
     structural_params: @[StructuralParam],
     operations: @[PathOperation],
     cycle_blocks: @[u64],
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState,
     paid_fuel: |work_algebra|::FuelState
 ) -> StepOutcome
-    requires call_index < 16u64
-    requires top_index < 24u64
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
 {
     mutable frame: WalkFrame = frame_in;
@@ -1693,14 +1693,14 @@ machine step_enter_block(
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires call_index < 16u64
-    requires top_index < 24u64
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
     requires frame.length_count <= 8u64
     requires call_frame.header_length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
@@ -1806,14 +1806,14 @@ machine step_recognize_header_and_advance(
     current_block: PathBlock,
     header_params: @[|inputs_and_estimate|::HeaderParam],
     operations: @[PathOperation],
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires call_index < 16u64
-    requires top_index < 24u64
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
 {
     mutable frame: WalkFrame = frame_in;
     mutable call_frame: CallFrameState = call_frame_in;
@@ -1973,18 +1973,18 @@ machine step_invoke_module_call(
     view_args: @[StructuralViewArg],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
-    walk_frames: @mutable [WalkFrame; 24],
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState,
     base_fuel: |work_algebra|::FuelState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -2111,19 +2111,19 @@ machine step_run_operations(
     view_args: @[StructuralViewArg],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires call_index < 16u64
-    requires top_index < 24u64
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -2315,11 +2315,11 @@ machine step_after_op_call(
     current_block: PathBlock,
     operations: @[PathOperation],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
     requires call_frame.summary_length_count <= 8u64
@@ -2405,17 +2405,17 @@ machine step_terminator(
     view_args: @[StructuralViewArg],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
-    walk_frames: @mutable [WalkFrame; 24],
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -2509,8 +2509,8 @@ machine step_cleanup_invoke(
     structural_params: @[StructuralParam],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
-    walk_frames: @mutable [WalkFrame; 24],
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState,
@@ -2518,9 +2518,9 @@ machine step_cleanup_invoke(
     next_notes: u64
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires top_index < 24u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires top_index < walk_frames.length
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -2584,16 +2584,16 @@ machine step_return_cleanup(
     cleanup_actions: @[CleanupAction],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
-    walk_frames: @mutable [WalkFrame; 24],
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires top_index < 24u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires top_index < walk_frames.length
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -2683,11 +2683,11 @@ machine step_return_cleanup(
 
 machine step_after_invoke_no_normal(
     frame_in: WalkFrame,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
 {
     mutable frame: WalkFrame = frame_in;
     let total: |work_algebra|::BoundOutcome = |work_algebra|::channels_total(state.child_channels);
@@ -2718,13 +2718,13 @@ machine step_successor_loop(
     call_frame: CallFrameState,
     current_block: PathBlock,
     edges: @[PathEdge],
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
-    active_loops: @mutable [LoopEntry; 16],
+    active_loops: @mutable [LoopEntry],
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < 24u64
-    requires state.active_loop_count <= 16u64
+    requires top_index < walk_frames.length
+    requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
     transition frame.edge_cursor >= current_block.edges_count {
@@ -2769,7 +2769,7 @@ machine step_successor_loop(
                                             let should_push_loop: bool = is_header_cond && continuing;
                                             transition should_push_loop {
                                                 true -> {
-                                                    transition state.active_loop_count < MAX_ACTIVE_LOOPS {
+                                                    transition state.active_loop_count < active_loops.length {
                                                         false ->
                                                             step_fail(
                                                                 |lengths_and_summaries|::TABLE_ERR_CAPACITY,
@@ -2840,17 +2840,17 @@ machine step_push_successor_walk(
     scalar_args: @[u64],
     view_args: @[StructuralViewArg],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState,
     next_notes: u64
 ) -> StepOutcome
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.walk_depth <= 24u64
+    requires state.walk_depth <= walk_frames.length
 {
     mutable frame: WalkFrame = frame_in;
-    transition state.walk_depth < MAX_WALK_STACK {
+    transition state.walk_depth < walk_frames.length {
         false -> step_fail(|lengths_and_summaries|::TABLE_ERR_CAPACITY, state, state.fuel, state.serial, next_notes),
         true -> {
             transition current_block.edges_start <= edges.length {
@@ -3157,18 +3157,18 @@ machine step_successor_cleanup(
     cleanup_actions: @[CleanupAction],
     summary_table: @[|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     active_loops: @[LoopEntry],
     state: WalkerState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
     requires frame_in.length_count <= 8u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
     requires state.active_loop_count <= active_loops.length
 {
     mutable frame: WalkFrame = frame_in;
@@ -3295,11 +3295,11 @@ machine step_successor_cleanup(
 
 machine step_after_successor_walk(
     frame_in: WalkFrame,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires top_index < 24u64
+    requires top_index < walk_frames.length
 {
     mutable frame: WalkFrame = frame_in;
     let next_loop_count: u64 = match frame.edge_pushed_loop &&
@@ -3340,12 +3340,12 @@ machine step_finish_block(
     call_frame_in: CallFrameState,
     current_machine: PathMachine,
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
     top_index: u64,
     state: WalkerState
 ) -> StepOutcome
-    requires call_index < 16u64
+    requires call_index < call_frames.length
     requires call_frame_in.summary_arg_count <= 8u64
     requires call_frame_in.summary_length_count <= 8u64
 {
@@ -3444,23 +3444,23 @@ machine dispatch_walker_step(
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
+    call_frames: @mutable [CallFrameState],
     call_index: u64,
-    walk_frames: @mutable [WalkFrame; 24],
+    walk_frames: @mutable [WalkFrame],
     top_index: u64,
-    active_loops: @mutable [LoopEntry; 16],
+    active_loops: @mutable [LoopEntry],
     state: WalkerState
 ) -> StepOutcome
     requires machine_count <= machines.length
-    requires call_index < 16u64
-    requires top_index < 24u64
+    requires call_index < call_frames.length
+    requires top_index < walk_frames.length
     requires frame.length_count <= 8u64
     requires call_frame.header_length_count <= 8u64
     requires call_frame.summary_arg_count <= 8u64
     requires call_frame.summary_length_count <= 8u64
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
-    requires state.active_loop_count <= 16u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
 {
     transition frame.phase == PHASE_ENTER_BLOCK {
         true ->
@@ -3638,16 +3638,16 @@ machine run_walker_steps(
     cycle_blocks: @[u64],
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     depth_limit: u64,
-    call_frames: @mutable [CallFrameState; 16],
-    walk_frames: @mutable [WalkFrame; 24],
-    active_loops: @mutable [LoopEntry; 16],
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
+    active_loops: @mutable [LoopEntry],
     state: WalkerState,
     remaining_steps: u64
 ) -> WalkOutcome
     requires machine_count <= machines.length
-    requires state.call_depth <= 16u64
-    requires state.walk_depth <= 24u64
-    requires state.active_loop_count <= 16u64
+    requires state.call_depth <= call_frames.length
+    requires state.walk_depth <= walk_frames.length
+    requires state.active_loop_count <= active_loops.length
     terminates by remaining_steps
 {
     transition state.walk_depth == 0u64 {
@@ -3737,7 +3737,7 @@ machine run_walker_steps(
                                                                                         outcome.state.cleanup_call_notes
                                                                                     ),
                                                                                 false -> {
-                                                                                    transition outcome.state.call_depth <= 16u64 {
+                                                                                    transition outcome.state.call_depth <= call_frames.length {
                                                                                         false ->
                                                                                             fail_walk(
                                                                                                 |lengths_and_summaries|::TABLE_ERR_CAPACITY,
@@ -3746,7 +3746,7 @@ machine run_walker_steps(
                                                                                                 outcome.state.cleanup_call_notes
                                                                                             ),
                                                                                         true -> {
-                                                                                            transition outcome.state.walk_depth <= 24u64 {
+                                                                                            transition outcome.state.walk_depth <= walk_frames.length {
                                                                                                 false ->
                                                                                                     fail_walk(
                                                                                                         |lengths_and_summaries|::TABLE_ERR_CAPACITY,
@@ -3755,7 +3755,7 @@ machine run_walker_steps(
                                                                                                         outcome.state.cleanup_call_notes
                                                                                                     ),
                                                                                                 true -> {
-                                                                                                    transition outcome.state.active_loop_count <= 16u64 {
+                                                                                                    transition outcome.state.active_loop_count <= active_loops.length {
                                                                                                         false ->
                                                                                                             fail_walk(
                                                                                                                 |lengths_and_summaries|::TABLE_ERR_CAPACITY,
@@ -3812,7 +3812,117 @@ machine run_walker_steps(
 }
 
 // Mirrors `paths.rs::Analysis::walk`, `successors`, `cleanup`, and `call`
-// using explicit constant-stack frames driven by a bounded tail-recursive step loop.
+// using caller-owned explicit stack slices driven by a bounded tail-recursive step loop.
+public machine analyze_machine_paths_slice(
+    machines: @[PathMachine],
+    machine_count: u64,
+    blocks: @[PathBlock],
+    header_params: @[|inputs_and_estimate|::HeaderParam],
+    structural_params: @[StructuralParam],
+    operations: @[PathOperation],
+    edges: @[PathEdge],
+    scalar_args: @[u64],
+    view_args: @[StructuralViewArg],
+    cleanup_actions: @[CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    initial_args: @[|lengths_and_summaries|::SummaryArg],
+    initial_arg_count: u64,
+    initial_lengths: @[|lengths_and_summaries|::SummaryLength],
+    initial_length_count: u64,
+    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
+    config: WalkConfig,
+    initial_fuel: |work_algebra|::FuelState,
+    call_frames: @mutable [CallFrameState],
+    walk_frames: @mutable [WalkFrame],
+    active_loops: @mutable [LoopEntry]
+) -> WalkOutcome
+    requires machine_count <= machines.length
+    requires initial_arg_count <= initial_args.length
+    requires initial_arg_count <= 8u64
+    requires initial_length_count <= initial_lengths.length
+    requires initial_length_count <= 8u64
+{
+    let pushed: PushInvokeOutcome = prepare_invocation(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        entry_machine_id,
+        initial_args,
+        initial_arg_count,
+        initial_lengths,
+        initial_length_count,
+        0u64,
+        config.depth_limit,
+        @active_loops[..],
+        0u64,
+        @summary_table[..],
+        call_frames,
+        0u64,
+        walk_frames,
+        0u64,
+        initial_fuel,
+        0u64
+    );
+    transition pushed.status != |work_algebra|::STATUS_OK {
+        true -> fail_walk(pushed.status, pushed.fuel, pushed.serial, 0u64),
+        false -> {
+            transition pushed.cache_hit {
+                true ->
+                    WalkOutcome {
+                        status: |work_algebra|::STATUS_OK,
+                        channels: pushed.cached_channels,
+                        fuel: pushed.fuel,
+                        serial: pushed.serial,
+                        cleanup_call_notes: 0u64
+                    },
+                false -> {
+                    transition pushed.call_depth <= call_frames.length {
+                        false -> fail_walk(|lengths_and_summaries|::TABLE_ERR_CAPACITY, pushed.fuel, pushed.serial, 0u64),
+                        true -> {
+                            transition pushed.walk_depth <= walk_frames.length {
+                                false -> fail_walk(|lengths_and_summaries|::TABLE_ERR_CAPACITY, pushed.fuel, pushed.serial, 0u64),
+                                true ->
+                                    run_walker_steps(
+                                        machines,
+                                        machine_count,
+                                        blocks,
+                                        header_params,
+                                        structural_params,
+                                        operations,
+                                        edges,
+                                        scalar_args,
+                                        view_args,
+                                        cleanup_actions,
+                                        cycle_blocks,
+                                        summary_table,
+                                        config.depth_limit,
+                                        call_frames,
+                                        walk_frames,
+                                        active_loops,
+                                        WalkerState {
+                                            call_depth: pushed.call_depth,
+                                            walk_depth: pushed.walk_depth,
+                                            active_loop_count: 0u64,
+                                            fuel: pushed.fuel,
+                                            serial: pushed.serial,
+                                            cleanup_call_notes: 0u64,
+                                            has_child_result: false,
+                                            child_channels: |work_algebra|::channels_empty()
+                                        },
+                                        config.max_steps
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine analyze_machine_paths(
     machines: @[PathMachine],
     machine_count: u64,
@@ -3843,82 +3953,28 @@ public machine analyze_machine_paths(
     mutable call_frames: [CallFrameState; 16];
     mutable walk_frames: [WalkFrame; 24];
     mutable active_loops: [LoopEntry; 16];
-    let pushed: PushInvokeOutcome = prepare_invocation(
+    analyze_machine_paths_slice(
         machines,
         machine_count,
         blocks,
         header_params,
         structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
         entry_machine_id,
         initial_args,
         initial_arg_count,
         initial_lengths,
         initial_length_count,
-        0u64,
-        config.depth_limit,
-        @active_loops[..],
-        0u64,
-        @summary_table[..],
-        @mutable call_frames,
-        0u64,
-        @mutable walk_frames,
-        0u64,
+        summary_table,
+        config,
         initial_fuel,
-        0u64
-    );
-    transition pushed.status != |work_algebra|::STATUS_OK {
-        true -> fail_walk(pushed.status, pushed.fuel, pushed.serial, 0u64),
-        false -> {
-            transition pushed.cache_hit {
-                true ->
-                    WalkOutcome {
-                        status: |work_algebra|::STATUS_OK,
-                        channels: pushed.cached_channels,
-                        fuel: pushed.fuel,
-                        serial: pushed.serial,
-                        cleanup_call_notes: 0u64
-                    },
-                false -> {
-                    transition pushed.call_depth <= 16u64 {
-                        false -> fail_walk(|lengths_and_summaries|::TABLE_ERR_CAPACITY, pushed.fuel, pushed.serial, 0u64),
-                        true -> {
-                            transition pushed.walk_depth <= 24u64 {
-                                false -> fail_walk(|lengths_and_summaries|::TABLE_ERR_CAPACITY, pushed.fuel, pushed.serial, 0u64),
-                                true ->
-                                    run_walker_steps(
-                                        machines,
-                                        machine_count,
-                                        blocks,
-                                        header_params,
-                                        structural_params,
-                                        operations,
-                                        edges,
-                                        scalar_args,
-                                        view_args,
-                                        cleanup_actions,
-                                        cycle_blocks,
-                                        summary_table,
-                                        config.depth_limit,
-                                        @mutable call_frames,
-                                        @mutable walk_frames,
-                                        @mutable active_loops,
-                                        WalkerState {
-                                            call_depth: pushed.call_depth,
-                                            walk_depth: pushed.walk_depth,
-                                            active_loop_count: 0u64,
-                                            fuel: pushed.fuel,
-                                            serial: pushed.serial,
-                                            cleanup_call_notes: 0u64,
-                                            has_child_result: false,
-                                            child_channels: |work_algebra|::channels_empty()
-                                        },
-                                        config.max_steps
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..]
+    )
 }

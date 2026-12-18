@@ -1539,3 +1539,338 @@ public machine test_wired_all_complexity_entrypoints()
     let ov_lim: u64 = |cep|::complexity_effective_analysis_limit(true, 1234u64);
     require_true(def_lim > 0u64 && ov_lim == 1234u64);
 }
+
+machine fill_linear_chain_blocks(
+    blocks: @mutable [|paths|::PathBlock],
+    edges: @mutable [|paths|::PathEdge],
+    index: u64
+)
+    requires
+    blocks.length >= 2u64
+    requires edges.length ==
+    blocks.length - 1u64
+    requires index <=
+    blocks.length
+    terminates by
+    blocks.length - index
+{
+    transition index == blocks.length {
+        true -> {},
+        false -> {
+            let block_id: u64 = index + 1u64;
+            transition index + 1u64 == blocks.length {
+                true -> {
+                    blocks[index] = empty_path_block(block_id, |paths|::TERM_RETURN, 1u64);
+                },
+                false -> {
+                    mutable jump_block: |paths|::PathBlock = empty_path_block(block_id, |paths|::TERM_JUMP, 1u64);
+                    jump_block.edges_start = index;
+                    jump_block.edges_count = 1u64;
+                    blocks[index] = jump_block;
+                    edges[index] = empty_path_edge(block_id, block_id + 1u64, true);
+                    fill_linear_chain_blocks(blocks, edges, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_call_chain_machines(
+    machines: @mutable [|paths|::PathMachine],
+    blocks: @mutable [|paths|::PathBlock],
+    ops: @mutable [|paths|::PathOperation],
+    index: u64
+)
+    requires machines.length >= 2u64
+    requires
+    blocks.length == machines.length
+    requires ops.length == machines.length - 1u64
+    requires index <= machines.length
+    terminates by machines.length - index
+{
+    transition index == machines.length {
+        true -> {},
+        false -> {
+            let machine_id: u64 = index + 1u64;
+            machines[index] = |paths|::PathMachine {
+                machine_id: machine_id,
+                entry_block_id: 1u64,
+                blocks_start: index,
+                blocks_count: 1u64,
+                cycle_start: 0u64,
+                cycle_count: 0u64
+            };
+            transition index + 1u64 == machines.length {
+                true -> {
+                    blocks[index] = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+                },
+                false -> {
+                    mutable call_op: |paths|::PathOperation = simple_path_op(blank_block_op(), 1u64, false);
+                    call_op.call_kind = |paths|::CALL_MODULE;
+                    call_op.callee_machine_id = machine_id + 1u64;
+                    ops[index] = call_op;
+                    mutable call_block: |paths|::PathBlock = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
+                    call_block.ops_start = index;
+                    call_block.ops_count = 1u64;
+                    blocks[index] = call_block;
+                    fill_call_chain_machines(machines, blocks, ops, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
+    satisfies SourceComplexityTests::run
+    crashes? Trap
+{
+    let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
+    let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
+    let empty_ops: [|paths|::PathOperation; 1] = [simple_path_op(blank_block_op(), 0u64, false)];
+    let empty_edges: [|paths|::PathEdge; 1] = [empty_path_edge(0u64, 0u64, false)];
+    let empty_scalars: [u64; 1] = [0u64];
+    let empty_views: [|paths|::StructuralViewArg; 1] = [|paths|::StructuralViewArg { slot_id: 0u64, path_empty: true, access: 0u8 }];
+    let empty_cleanups: [|paths|::CleanupAction; 1] = [|paths|::CleanupAction { has_callee: false, callee_machine_id: 0u64 }];
+    let empty_cycles: [u64; 1] = [0u64];
+    let empty_init_args: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: false, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
+    let empty_init_lens: [|ls|::SummaryLength; 1] = [|ls|::SummaryLength { present: false, length: 0u64 }];
+
+    // 1. Linear 28-block jump chain exceeds legacy MAX_WALK_STACK (24).
+    mutable chain_blocks: [|paths|::PathBlock; 28];
+    mutable chain_edges: [|paths|::PathEdge; 27];
+    fill_linear_chain_blocks(@mutable chain_blocks[..], @mutable chain_edges[..], 0u64);
+    let chain_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 1u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 28u64, cycle_start: 0u64, cycle_count: 0u64 }];
+    mutable chain_summaries: [|ls|::SummaryRecord; 8];
+    let chain_config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 32u64, max_steps: 500u64 };
+
+    mutable wide_call_frames: [|paths|::CallFrameState; 20];
+    mutable wide_walk_frames: [|paths|::WalkFrame; 32];
+    mutable wide_active_loops: [|paths|::LoopEntry; 4];
+
+    let chain_slice_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @chain_machines[..],
+        1u64,
+        @chain_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @chain_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable chain_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 2000u64 },
+        @mutable wide_call_frames[..],
+        @mutable wide_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(chain_slice_out.status == |wa|::STATUS_OK);
+    let chain_total: |wa|::BoundOutcome = |wa|::channels_total(chain_slice_out.channels);
+    require_true(chain_total.status == |wa|::STATUS_OK && chain_total.bound.has_maximum && chain_total.bound.maximum == 28u64);
+
+    // Dirty-scratch reuse with fresh summary table produces identical result.
+    mutable fresh_chain_summaries: [|ls|::SummaryRecord; 8];
+    let chain_reuse_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @chain_machines[..],
+        1u64,
+        @chain_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @chain_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable fresh_chain_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 2000u64 },
+        @mutable wide_call_frames[..],
+        @mutable wide_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(chain_reuse_out.status == |wa|::STATUS_OK);
+    let chain_reuse_total: |wa|::BoundOutcome = |wa|::channels_total(chain_reuse_out.channels);
+    require_true(chain_reuse_total.status == |wa|::STATUS_OK && chain_reuse_total.bound.has_maximum && chain_reuse_total.bound.maximum == 28u64);
+
+    // Negative twin: legacy fixed-24-frame wrapper fails closed with TABLE_ERR_CAPACITY.
+    mutable legacy_chain_summaries: [|ls|::SummaryRecord; 8];
+    let legacy_chain_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @chain_machines[..],
+        1u64,
+        @chain_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @chain_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable legacy_chain_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 2000u64 }
+    );
+    require_true(legacy_chain_out.status == |ls|::TABLE_ERR_CAPACITY);
+
+    // Negative twin: zero-length call or walk slices fail closed with TABLE_ERR_CAPACITY.
+    mutable empty_call_frames: [|paths|::CallFrameState; 0];
+    mutable empty_walk_frames: [|paths|::WalkFrame; 0];
+    let zero_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @chain_machines[..],
+        1u64,
+        @chain_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @chain_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable legacy_chain_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 2000u64 },
+        @mutable empty_call_frames[..],
+        @mutable wide_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(zero_call_out.status == |ls|::TABLE_ERR_CAPACITY);
+
+    let zero_walk_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @chain_machines[..],
+        1u64,
+        @chain_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @empty_ops[..],
+        @chain_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable legacy_chain_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 2000u64 },
+        @mutable wide_call_frames[..],
+        @mutable empty_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(zero_walk_out.status == |ls|::TABLE_ERR_CAPACITY);
+
+    // 2. 18-deep call chain exceeds legacy MAX_CALL_STACK (16).
+    // 17 callers (1u call op + 1u return) + 1 leaf (1u return) = 35u.
+    mutable call_machines: [|paths|::PathMachine; 18];
+    mutable call_blocks: [|paths|::PathBlock; 18];
+    mutable call_ops: [|paths|::PathOperation; 17];
+    fill_call_chain_machines(@mutable call_machines[..], @mutable call_blocks[..], @mutable call_ops[..], 0u64);
+    mutable call_summaries: [|ls|::SummaryRecord; 32];
+
+    let deep_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @call_machines[..],
+        18u64,
+        @call_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @call_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable call_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 4000u64 },
+        @mutable wide_call_frames[..],
+        @mutable wide_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(deep_call_out.status == |wa|::STATUS_OK);
+    let deep_call_total: |wa|::BoundOutcome = |wa|::channels_total(deep_call_out.channels);
+    require_true(deep_call_total.status == |wa|::STATUS_OK && deep_call_total.bound.has_maximum && deep_call_total.bound.maximum == 35u64);
+
+    // Negative twin: legacy 16-frame wrapper fails closed on 18-deep call chain.
+    mutable legacy_call_summaries: [|ls|::SummaryRecord; 32];
+    let legacy_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+        @call_machines[..],
+        18u64,
+        @call_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @call_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable legacy_call_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 4000u64 }
+    );
+    require_true(legacy_call_out.status == |ls|::TABLE_ERR_CAPACITY);
+
+    // Negative twin: 17-frame call slice (one short of 18) fails closed with TABLE_ERR_CAPACITY.
+    mutable tight_call_summaries: [|ls|::SummaryRecord; 32];
+    let tight_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths_slice(
+        @call_machines[..],
+        18u64,
+        @call_blocks[..],
+        @empty_params[..],
+        @empty_struct_params[..],
+        @call_ops[..],
+        @empty_edges[..],
+        @empty_scalars[..],
+        @empty_views[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @empty_init_args[..],
+        0u64,
+        @empty_init_lens[..],
+        0u64,
+        @mutable tight_call_summaries[..],
+        chain_config,
+        |wa|::FuelState { remaining: 4000u64 },
+        @mutable wide_call_frames[0u64..17u64],
+        @mutable wide_walk_frames[..],
+        @mutable wide_active_loops[..]
+    );
+    require_true(tight_call_out.status == |ls|::TABLE_ERR_CAPACITY);
+}
