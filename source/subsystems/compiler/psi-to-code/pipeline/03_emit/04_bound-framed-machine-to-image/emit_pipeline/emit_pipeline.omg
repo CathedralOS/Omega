@@ -1667,8 +1667,7 @@ machine frame_address(
     transition {
         pos > REL32_SPAN || offset > |bound_ir|::MAX_FRAME_BYTES -> INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && dst < 16 -> append_x86_lea_disp(text, dst, 4, offset, false, pos, ws),
-        arch == |bound_ir|::BOUND_ARCH_AARCH64 && dst < 31 ->
-            arm64_stack_immediate(text, ARM64_OPC_ADD_X_IMM, dst, offset, pos),
+        arch == |bound_ir|::BOUND_ARCH_AARCH64 && dst < 31 -> arm64_stack_immediate(text, ARM64_OPC_ADD_X_IMM, dst, offset, pos),
         _ -> INVALID_OFFSET
     }
 }
@@ -7646,16 +7645,17 @@ machine emit_hosted_image(
                                 // Keep PE frames within a page until stack probing is available.
                                 let saved_entry: u64 = match |target_profile_mod|::profile_imports_through_pe(profile) && frame_bytes > 4080 {
                                     true -> INVALID_OFFSET,
-                                    false -> emit_function_prologue(
-                                        text_store,
-                                        prog.target_arch,
-                                        frame_bytes,
-                                        spill_slots,
-                                        func.has_calls,
-                                        func.callee_saved_mask,
-                                        cursor.text_len,
-                                        ws
-                                    )
+                                    false ->
+                                        emit_function_prologue(
+                                            text_store,
+                                            prog.target_arch,
+                                            frame_bytes,
+                                            spill_slots,
+                                            func.has_calls,
+                                            func.callee_saved_mask,
+                                            cursor.text_len,
+                                            ws
+                                        )
                                 };
                                 let after_parameters: u64 = emit_parameter_moves(
                                     text_store,

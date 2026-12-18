@@ -1912,7 +1912,8 @@ public machine allocate_selected_instructions(
         let count: u64 = ((inst.local_storage_bytes as u64) + 7) >> 3;
         transition {
             inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0,
-            count == 0 || first > |bound_ir|::MAX_FRAME_SLOTS || count > |bound_ir|::MAX_FRAME_SLOTS - first || inst.destination_vreg == 0 || inst.source_left_vreg != 0 || inst.source_right_vreg != 0 -> false,
+            count == 0 || first > |bound_ir|::MAX_FRAME_SLOTS || count > |bound_ir|::MAX_FRAME_SLOTS - first || inst.destination_vreg == 0 || inst.source_left_vreg != 0 || inst.source_right_vreg != 0 ->
+                false,
             _ -> {
                 state.spill_slot_count = first + count;
                 $displacement = (first * 8) as u32;
