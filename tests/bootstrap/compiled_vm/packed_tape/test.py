@@ -76,6 +76,16 @@ def main(inspector):
            tape(b"\x10", 1), tape(b"\x10", 1, [b""]),
            tape(b"\x10", 1, [b"\x16"]), tape(b"\x10", 1, [b"\x14\x00"]),
            tape(branch(BASE - 1), 9), tape(branch(BASE + 10), 9), tape(branch((1 << 40) | BASE), 9)]
+    # A dictionary token can cross the declared end even when the packed
+    # bytes fit. Refuse at that instruction before scanning the invalid tail.
+    overrun = tape(b"\x10\x10\x00", 3, [b"\x00\x00"])
+    try:
+        inspect(overrun)
+    except ValueError as error:
+        assert "exceeds the expanded code interval" in str(error), error
+    else:
+        raise AssertionError("accepted a dictionary expansion past the end")
+    bad.append(overrun)
     for pos, word in ((2, 61), (2, 0xFFFFFFFFFFFFFFFF), (15, 17), (15, 3856),
                       (31, 16777212), (44, BASE + 1), (54, BASE), (54, 0x30000001)):
         damaged = bytearray(packed)

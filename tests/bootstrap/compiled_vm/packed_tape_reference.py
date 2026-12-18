@@ -60,6 +60,8 @@ def inspect(tape, plain=None):
         if (not instruction or instruction[0] >= len(WIDTHS) or
                 len(instruction) != WIDTHS[instruction[0]]):
             raise ValueError(f"invalid instruction at expanded byte {size}")
+        if size + len(instruction) > end - base:
+            raise ValueError("instruction exceeds the expanded code interval")
         if instruction[0] in BRANCHES:
             target = int.from_bytes(instruction[-8:], "little")
             if not base <= target <= end:
