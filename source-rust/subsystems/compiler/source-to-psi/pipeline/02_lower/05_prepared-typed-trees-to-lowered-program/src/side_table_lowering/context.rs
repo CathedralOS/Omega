@@ -332,6 +332,9 @@ pub(crate) struct SideTableContext<'a> {
     const_items: Vec<(String, ItemHandle)>,
     /// Active data applications use the same keys as completed layouts.
     active_layouts: Vec<(u32, Vec<CanonicalGenericArg>)>,
+    /// Enclosing specialization type arguments for each active data materialization,
+    /// so compound arguments like `Outer<@T>` resolve `T` in their lexical scope.
+    outer_spec_type_args: Vec<Vec<u32>>,
     expanding_aliases: Vec<u32>,
     /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
     type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
@@ -451,6 +454,7 @@ impl<'a> SideTableContext<'a> {
             views: Vec::new(),
             const_items: Vec::new(),
             active_layouts: Vec::new(),
+            outer_spec_type_args: Vec::new(),
             expanding_aliases: Vec::new(),
             type_to_callable_signature: Vec::new(),
             next_field_id: 1,
@@ -4458,7 +4462,15 @@ impl<'a> SideTableContext<'a> {
                         {
                             return Ok(Some(ValueType::record(witness_id)));
                         }
-                        return self.lower_type(machine_id, arg_type, &[]);
+                        let outer_args = self.outer_spec_type_args.pop();
+                        let lowered = match outer_args.as_deref() {
+                            Some(enclosing) => self.lower_type(machine_id, arg_type, enclosing),
+                            None => self.lower_type(machine_id, arg_type, &[]),
+                        };
+                        if let Some(enclosing) = outer_args {
+                            self.outer_spec_type_args.push(enclosing);
+                        }
+                        return lowered;
                     }
                 }
                 if let Some(witness_id) = self
@@ -5595,6 +5607,7 @@ impl<'a> SideTableContext<'a> {
             ));
         }
         self.active_layouts.push((owner_symbol, canonical_args));
+        self.outer_spec_type_args.push(spec_type_args.to_vec());
         let result: Checked<_> = (|| {
             let record_id = self.declare_data_record(
                 machine_id,
@@ -5643,6 +5656,7 @@ impl<'a> SideTableContext<'a> {
             }
             Ok(record_id)
         })();
+        self.outer_spec_type_args.pop();
         let (_, canonical_args) = self.active_layouts.pop().expect("active data layout");
         let record_id = result?;
         if !canonical_args.is_empty() {

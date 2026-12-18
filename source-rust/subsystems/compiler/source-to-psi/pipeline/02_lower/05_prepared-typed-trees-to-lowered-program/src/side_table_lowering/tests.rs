@@ -7769,3 +7769,93 @@ fn module_qualified_contract_membership_domain_twins() {
         "unknown module-qualified domain membership must be refused fail-closed"
     );
 }
+
+#[test]
+fn enclosing_spec_type_args_resolve_compound_generic_data_argument_twins() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // data Boxed<A> { item: A; }
+    let tparam_a = syntax
+        .items
+        .append_type_parameter(syntax_trees::item::TypeParameter {
+            name: make_ident("A", 1),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            ..Default::default()
+        });
+    let a_field_ty = make_named_type(&mut syntax, "A");
+    let member_start = syntax
+        .items
+        .append_data_member(DataMember::Field(DataField {
+            name: make_ident("item", 5),
+            type_reference: a_field_ty,
+            relevance: language_core::BindingRelevance::Relevant,
+            identity: None,
+            mathematical_type: None,
+        }));
+    let boxed_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Boxed", 0),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::from_parts(tparam_a, 1),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: HandleSpan::from_parts(member_start, 1),
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 32);
+    let boxed_sym = SymbolId::new(2).unwrap();
+    let outer_owner_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, boxed_item, boxed_sym);
+
+    // A is GenericParam(boxed_sym, 0); T is GenericParam(outer_owner_sym, 0).
+    let param_a_ty = typed
+        .type_pool
+        .intern(TypeKind::GenericParam, boxed_sym.raw(), 0, 0);
+    let param_t_ty = typed
+        .type_pool
+        .intern(TypeKind::GenericParam, outer_owner_sym.raw(), 0, 0);
+    // Compound argument `@T` (`TypeKind::Reference` wrapping `GenericParam(outer_owner_sym, 0)`).
+    let ref_t_ty = typed
+        .type_pool
+        .intern_reference(param_t_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+    // `Boxed<@T>` (`GenericInstance(boxed_sym, [ref_t_ty])`).
+    let boxed_ref_t_ty = typed
+        .type_pool
+        .intern_generic_instance(boxed_sym.raw(), &[ref_t_ty.raw()]);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(a_field_ty).unwrap(),
+        param_a_ty,
+    );
+
+    let machine = super::MachineId::new(1).unwrap();
+
+    // Positive twin: lowering `Boxed<@T>` inside enclosing specialization `[u64]` resolves `T -> u64`.
+    let mut positive_ctx =
+        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    positive_ctx.bind_symbol_item(boxed_sym.raw(), boxed_item);
+    let lowered = positive_ctx
+        .lower_type(machine, boxed_ref_t_ty, &[TypeId::U64.raw()])
+        .expect("Boxed<@T> with enclosing spec_type_args=[u64] must lower cleanly");
+    assert!(
+        matches!(lowered, Some(crate::body::ValueType::Record(..))),
+        "Boxed<@T> must lower to a concrete RecordType"
+    );
+
+    // Negative twin: without enclosing spec_type_args, `Boxed<@T>` must still fail closed.
+    let mut negative_ctx =
+        super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+    negative_ctx.bind_symbol_item(boxed_sym.raw(), boxed_item);
+    assert!(
+        negative_ctx
+            .lower_type(machine, boxed_ref_t_ty, &[])
+            .is_err(),
+        "Boxed<@T> without enclosing specialization args must fail closed"
+    );
+}
