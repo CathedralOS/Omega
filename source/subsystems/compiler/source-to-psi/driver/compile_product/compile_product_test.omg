@@ -406,3 +406,108 @@ public machine test_wired_compile_product_subpackages()
     require_true(|cp_ep|::cp_decide_confirmed_provider_step(|product_mod|::PROVIDER_WORK_COMPLETE) == |product_mod|::CONFIRM_LOOP_ACCEPT_JUDGED);
     require_true(|cp_ep|::cp_decide_confirmed_provider_step(99u64) == |product_mod|::CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS);
 }
+
+public machine test_compile_product_review_and_demanded_into_exceed_legacy_caps()
+    satisfies CompilerDriverCompileProductTests::run
+    crashes? Trap
+{
+    // 1. retain_package_review_bindings_into with 24 matching supplies (> MAX_REVIEW_SUPPLIES = 16).
+    mutable supplies: [|product_mod|::ReviewNativeSupply; 24];
+    fill_review_supplies(@mutable supplies[..], 0u64);
+    let declared_req: [|product_mod|::BoundaryRequirementRow; 1] = [|product_mod|::BoundaryRequirementRow { slot_id: 500u64, requirement_id: 600u64 }];
+    mutable retained_ids: [u64; 24];
+    let retained_ok: |product_mod|::RetainedNativeSuppliesOutcome = |product_mod|::retain_package_review_bindings_into(
+        @supplies[..],
+        @declared_req[..],
+        7u64,
+        1u64,
+        @mutable retained_ids[..]
+    );
+    require_true(retained_ok.status == |product_mod|::COLLECTION_OK && retained_ok.supply_count == 24u64);
+    require_true(!retained_ok.used_same_package_fast_path);
+    require_true(retained_ids[0u64] == 100u64 && retained_ids[23u64] == 123u64);
+
+    // Undersized 23-slot slice fails closed instead of silently truncating.
+    let retained_short: |product_mod|::RetainedNativeSuppliesOutcome = |product_mod|::retain_package_review_bindings_into(
+        @supplies[..],
+        @declared_req[..],
+        7u64,
+        1u64,
+        @mutable retained_ids[0u64..23u64]
+    );
+    require_true(retained_short.status == |product_mod|::COLLECTION_CAPACITY_EXCEEDED && retained_short.supply_count == 23u64);
+
+    // 2. collect_demanded_selection_into with 24 base + 20 exported (4 dup + 16 new) + 1 inspection = 41 (> 32).
+    mutable base_syms: [u64; 24];
+    mutable export_syms: [u64; 20];
+    fill_seq(@mutable base_syms[..], 0u64, 1000u64);
+    fill_seq(@mutable export_syms[..], 0u64, 1020u64);
+    mutable selected_out: [u64; 41];
+    let sel_ok: |product_mod|::SelectedSymbolOutcome = |product_mod|::collect_demanded_selection_into(
+        @base_syms[..],
+        @export_syms[..],
+        true,
+        5000u64,
+        @mutable selected_out[..]
+    );
+    require_true(sel_ok.status == |product_mod|::COLLECTION_OK && sel_ok.symbol_count == 41u64);
+    require_true(selected_out[0u64] == 1000u64 && selected_out[39u64] == 1039u64 && selected_out[40u64] == 5000u64);
+
+    // Undersized 40-slot slice fails closed on inspection root instead of dropping it.
+    let sel_short: |product_mod|::SelectedSymbolOutcome = |product_mod|::collect_demanded_selection_into(
+        @base_syms[..],
+        @export_syms[..],
+        true,
+        5000u64,
+        @mutable selected_out[0u64..40u64]
+    );
+    require_true(sel_short.status == |product_mod|::COLLECTION_CAPACITY_EXCEEDED && sel_short.symbol_count == 40u64);
+
+    machine fill_review_supplies(
+        dst: @mutable [|product_mod|::ReviewNativeSupply],
+        idx: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 24u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                let pkg_id: u64 = match idx == 23u64 {
+                    true -> 8u64,
+                    false -> 7u64
+                };
+                dst[idx] = |product_mod|::ReviewNativeSupply {
+                    supply_id: 100u64 + idx,
+                    target_id: 1u64,
+                    supplier_package_id: pkg_id,
+                    slot_id: 500u64,
+                    requirement_id: 600u64
+                };
+                fill_review_supplies(dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_seq(
+        dst: @mutable [u64],
+        idx: u64,
+        base_val: u64
+    )
+        reaches none
+        requires idx <= dst.length
+        requires dst.length <= 24u64
+        requires base_val <= 2000u64
+        terminates by dst.length - idx
+    {
+        match idx == dst.length {
+            true -> {},
+            false -> {
+                dst[idx] = base_val + idx;
+                fill_seq(dst, idx + 1u64, base_val)
+            }
+        }
+    }
+}
