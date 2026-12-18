@@ -233,60 +233,463 @@ public machine validate_callable_catalog_and_envelopes(
         }
     }
 
-    // Stable insertion sort preserving original relative order for last-wins dedup.
+    // Stable bottom-up mergesort preserving original relative order for last-wins dedup:
+    // O(n) non-decreasing fast path, O(n log n) with 64-entry local scratch, and
+    // iterative rotation-based O(n log^2 n) in-place stable merge for larger inputs.
     machine sort_bounds(
         buf: @mutable [BoundaryDeclSpec],
         len: u64
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
+        transition len <= 1u64 {
             true -> {},
-            false -> outer(buf, len, 1u64)
+            false ->
+                match is_bounds_nondecreasing(@buf[..], len, 1u64) {
+                    true -> {},
+                    false ->
+                        match len <= 64u64 {
+                            true -> {
+                                mutable scratch: [BoundaryDeclSpec; 64];
+                                width_loop_scratch(buf, @mutable scratch[..], len, 1u64, 64u64)
+                            },
+                            false -> width_loop_in_place(buf, len, 1u64, 64u64)
+                        }
+                }
         }
 
-        machine outer(
-            buf: @mutable [BoundaryDeclSpec],
-            len: u64,
-            i: u64
-        )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+        machine is_bounds_nondecreasing(
+            arr: @[BoundaryDeclSpec],
+            count: u64,
+            idx: u64
+        ) -> bool
+            requires count <= arr.length && idx >= 1u64 && idx <= count
+            terminates by count - idx
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: BoundaryDeclSpec = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+            transition idx < count {
+                false -> true,
+                true ->
+                    match arr[idx].id < arr[idx - 1u64].id {
+                        true -> false,
+                        false -> is_bounds_nondecreasing(arr, count, idx + 1u64)
+                    }
+            }
+        }
+
+        machine copy_slice(
+            dst: @mutable [BoundaryDeclSpec],
+            src: @[BoundaryDeclSpec],
+            idx: u64,
+            end: u64
+        )
+            requires idx <= end && end <= dst.length && end <= src.length
+            terminates by end - idx
+        {
+            transition idx < end {
+                false -> {},
+                true -> {
+                    dst[idx] = src[idx];
+                    copy_slice(dst, src, idx + 1u64, end)
                 }
             }
         }
 
-        machine shift_down(
-            buf: @mutable [BoundaryDeclSpec],
-            key: BoundaryDeclSpec,
-            j: u64
+        machine merge_runs_scratch(
+            src: @[BoundaryDeclSpec],
+            dst: @mutable [BoundaryDeclSpec],
+            left_idx: u64,
+            mid: u64,
+            right_idx: u64,
+            hi: u64,
+            out_idx: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length
+            requires out_idx <= hi && hi <= dst.length
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 && out_idx < hi {
+                false -> {},
+                true ->
+                    match left_idx < mid {
+                        false ->
+                            match right_idx < hi {
+                                false -> {},
+                                true -> {
+                                    dst[out_idx] = src[right_idx];
+                                    merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                                }
+                            },
+                        true ->
+                            match right_idx < hi {
+                                false -> {
+                                    dst[out_idx] = src[left_idx];
+                                    merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                                },
+                                true -> {
+                                    let l_row: BoundaryDeclSpec = src[left_idx];
+                                    let r_row: BoundaryDeclSpec = src[right_idx];
+                                    // Strict `<` takes left on ties -> stable!
+                                    match r_row.id < l_row.id {
+                                        true -> {
+                                            dst[out_idx] = r_row;
+                                            merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                                        },
+                                        false -> {
+                                            dst[out_idx] = l_row;
+                                            merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+
+        machine merge_pass_scratch(
+            arr: @mutable [BoundaryDeclSpec],
+            scratch: @mutable [BoundaryDeclSpec],
+            count: u64,
+            width: u64,
+            lo: u64,
+            fuel: u64
+        )
+            requires count <= arr.length && count <= scratch.length && lo <= count && width >= 1u64
+            terminates by fuel
+        {
+            let rem: u64 = count - lo;
+            transition fuel > 0u64 && rem > width {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: BoundaryDeclSpec = buf[j - 1u64];
-                    match prev.id > key.id {
+                    let right_rem: u64 = rem - width;
+                    let mid: u64 = count - right_rem;
+                    match lo < mid && mid < count {
+                        false -> {},
+                        true ->
+                            match width < right_rem {
+                                true -> {
+                                    let tail_after: u64 = right_rem - width;
+                                    let hi: u64 = count - tail_after;
+                                    match lo <= hi && mid < hi && hi <= count {
+                                        false -> {},
+                                        true -> {
+                                            match arr[mid].id < arr[mid - 1u64].id {
+                                                false -> {},
+                                                true -> {
+                                                    merge_runs_scratch(@arr[..], scratch, lo, mid, mid, hi, lo, hi - lo);
+                                                    copy_slice(arr, @scratch[..], lo, hi);
+                                                }
+                                            };
+                                            merge_pass_scratch(arr, scratch, count, width, hi, fuel - 1u64)
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match arr[mid].id < arr[mid - 1u64].id {
+                                        false -> {},
+                                        true -> {
+                                            merge_runs_scratch(@arr[..], scratch, lo, mid, mid, count, lo, count - lo);
+                                            copy_slice(arr, @scratch[..], lo, count);
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine width_loop_scratch(
+            arr: @mutable [BoundaryDeclSpec],
+            scratch: @mutable [BoundaryDeclSpec],
+            count: u64,
+            width: u64,
+            fuel: u64
+        )
+            requires count <= arr.length && count <= scratch.length && width >= 1u64
+            terminates by fuel
+        {
+            transition fuel > 0u64 && width < count {
+                false -> {},
+                true -> {
+                    merge_pass_scratch(arr, scratch, count, width, 0u64, count);
+                    let next_width: u64 = match width <= count - width {
+                        true -> width + width,
+                        false -> count
+                    };
+                    width_loop_scratch(arr, scratch, count, next_width, fuel - 1u64)
+                }
+            }
+        }
+
+        machine reverse_range(
+            arr: @mutable [BoundaryDeclSpec],
+            lo: u64,
+            hi: u64
+        )
+            requires lo <= hi && hi <= arr.length
+            terminates by hi - lo
+        {
+            let span: u64 = hi - lo;
+            transition span >= 2u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = hi - 1u64;
+                    match lo < last && last < arr.length {
+                        false -> {},
                         true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
+                            let next_lo: u64 = lo + 1u64;
+                            let tmp: BoundaryDeclSpec = arr[lo];
+                            arr[lo] = arr[last];
+                            arr[last] = tmp;
+                            reverse_range(arr, next_lo, last)
                         }
                     }
+                }
+            }
+        }
+
+        machine rotate_ranges(
+            arr: @mutable [BoundaryDeclSpec],
+            lo: u64,
+            mid: u64,
+            hi: u64
+        )
+            requires lo <= mid && mid <= hi && hi <= arr.length
+        {
+            match lo < mid && mid < hi {
+                true -> {
+                    reverse_range(arr, lo, mid);
+                    reverse_range(arr, mid, hi);
+                    reverse_range(arr, lo, hi)
+                },
+                false -> {}
+            }
+        }
+
+        machine bound_lower(
+            arr: @[BoundaryDeclSpec],
+            lo: u64,
+            hi: u64,
+            key_id: u64,
+            fuel: u64
+        ) -> u64
+            requires lo <= hi && hi <= arr.length
+            ensures result >= lo && result <= hi
+            terminates by fuel
+        {
+            transition fuel > 0u64 && lo < hi {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    match arr[mid].id < key_id {
+                        true -> bound_lower(arr, mid + 1u64, hi, key_id, fuel - 1u64),
+                        false -> bound_lower(arr, lo, mid, key_id, fuel - 1u64)
+                    }
+                }
+            }
+        }
+
+        machine bound_upper(
+            arr: @[BoundaryDeclSpec],
+            lo: u64,
+            hi: u64,
+            key_id: u64,
+            fuel: u64
+        ) -> u64
+            requires lo <= hi && hi <= arr.length
+            ensures result >= lo && result <= hi
+            terminates by fuel
+        {
+            transition fuel > 0u64 && lo < hi {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    match key_id < arr[mid].id {
+                        true -> bound_upper(arr, lo, mid, key_id, fuel - 1u64),
+                        false -> bound_upper(arr, mid + 1u64, hi, key_id, fuel - 1u64)
+                    }
+                }
+            }
+        }
+
+        machine merge_in_place_step(
+            arr: @mutable [BoundaryDeclSpec],
+            lo_stk: @mutable [u64],
+            mid_stk: @mutable [u64],
+            hi_stk: @mutable [u64],
+            sp: u64,
+            fuel: u64
+        )
+            requires sp <= lo_stk.length && lo_stk.length == mid_stk.length && lo_stk.length == hi_stk.length
+            terminates by fuel
+        {
+            transition fuel > 0u64 && sp > 0u64 {
+                false -> {},
+                true -> {
+                    let top: u64 = sp - 1u64;
+                    let lo: u64 = lo_stk[top];
+                    let mid: u64 = mid_stk[top];
+                    let hi: u64 = hi_stk[top];
+                    match lo < mid && mid < hi && hi <= arr.length {
+                        false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                        true ->
+                            match arr[mid].id < arr[mid - 1u64].id {
+                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                true -> {
+                                    let left_len: u64 = mid - lo;
+                                    let right_len: u64 = hi - mid;
+                                    match left_len >= right_len {
+                                        true -> {
+                                            let m1: u64 = lo + left_len / 2u64;
+                                            let pivot_id: u64 = arr[m1].id;
+                                            let m2: u64 = bound_lower(@arr[..], mid, hi, pivot_id, 64u64);
+                                            rotate_ranges(arr, m1, mid, m2);
+                                            let left_gap: u64 = mid - m1;
+                                            match left_gap <= m2 {
+                                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                true -> {
+                                                    let new_mid: u64 = m2 - left_gap;
+                                                    let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                                        true -> {
+                                                            lo_stk[top] = new_mid + 1u64;
+                                                            mid_stk[top] = m2;
+                                                            hi_stk[top] = hi;
+                                                            top + 1u64
+                                                        },
+                                                        false -> top
+                                                    };
+                                                    let final_sp: u64 = match next_sp < lo_stk.length {
+                                                        true -> {
+                                                            lo_stk[next_sp] = lo;
+                                                            mid_stk[next_sp] = m1;
+                                                            hi_stk[next_sp] = new_mid;
+                                                            next_sp + 1u64
+                                                        },
+                                                        false -> next_sp
+                                                    };
+                                                    merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let m2: u64 = mid + right_len / 2u64;
+                                            match m2 < hi {
+                                                false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                true -> {
+                                                    let pivot_id: u64 = arr[m2].id;
+                                                    let m1: u64 = bound_upper(@arr[..], lo, mid, pivot_id, 64u64);
+                                                    let m2_next: u64 = m2 + 1u64;
+                                                    rotate_ranges(arr, m1, mid, m2_next);
+                                                    let left_gap: u64 = mid - m1;
+                                                    match left_gap <= m2 {
+                                                        false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
+                                                        true -> {
+                                                            let new_mid: u64 = m2 - left_gap;
+                                                            let next_sp: u64 = match new_mid < hi && top < lo_stk.length {
+                                                                true -> {
+                                                                    lo_stk[top] = new_mid + 1u64;
+                                                                    mid_stk[top] = m2_next;
+                                                                    hi_stk[top] = hi;
+                                                                    top + 1u64
+                                                                },
+                                                                false -> top
+                                                            };
+                                                            let final_sp: u64 = match next_sp < lo_stk.length {
+                                                                true -> {
+                                                                    lo_stk[next_sp] = lo;
+                                                                    mid_stk[next_sp] = m1;
+                                                                    hi_stk[next_sp] = new_mid;
+                                                                    next_sp + 1u64
+                                                                },
+                                                                false -> next_sp
+                                                            };
+                                                            merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, final_sp, fuel - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine merge_in_place(
+            arr: @mutable [BoundaryDeclSpec],
+            lo: u64,
+            mid: u64,
+            hi: u64
+        )
+            requires lo <= mid && mid <= hi && hi <= arr.length
+        {
+            mutable lo_stk: [u64; 128];
+            mutable mid_stk: [u64; 128];
+            mutable hi_stk: [u64; 128];
+            lo_stk[0u64] = lo;
+            mid_stk[0u64] = mid;
+            hi_stk[0u64] = hi;
+            merge_in_place_step(arr, @mutable lo_stk[..], @mutable mid_stk[..], @mutable hi_stk[..], 1u64, 4294967295u64)
+        }
+
+        machine merge_pass_in_place(
+            arr: @mutable [BoundaryDeclSpec],
+            count: u64,
+            width: u64,
+            lo: u64,
+            fuel: u64
+        )
+            requires count <= arr.length && lo <= count && width >= 1u64
+            terminates by fuel
+        {
+            let rem: u64 = count - lo;
+            transition fuel > 0u64 && rem > width {
+                false -> {},
+                true -> {
+                    let right_rem: u64 = rem - width;
+                    let mid: u64 = count - right_rem;
+                    match lo < mid && mid < count {
+                        false -> {},
+                        true ->
+                            match width < right_rem {
+                                true -> {
+                                    let tail_after: u64 = right_rem - width;
+                                    let hi: u64 = count - tail_after;
+                                    match lo <= hi && mid < hi && hi <= count {
+                                        false -> {},
+                                        true -> {
+                                            merge_in_place(arr, lo, mid, hi);
+                                            merge_pass_in_place(arr, count, width, hi, fuel - 1u64)
+                                        }
+                                    }
+                                },
+                                false -> merge_in_place(arr, lo, mid, count)
+                            }
+                    }
+                }
+            }
+        }
+
+        machine width_loop_in_place(
+            arr: @mutable [BoundaryDeclSpec],
+            count: u64,
+            width: u64,
+            fuel: u64
+        )
+            requires count <= arr.length && width >= 1u64
+            terminates by fuel
+        {
+            transition fuel > 0u64 && width < count {
+                false -> {},
+                true -> {
+                    merge_pass_in_place(arr, count, width, 0u64, count);
+                    let next_width: u64 = match width <= count - width {
+                        true -> width + width,
+                        false -> count
+                    };
+                    width_loop_in_place(arr, count, next_width, fuel - 1u64)
                 }
             }
         }
@@ -612,53 +1015,91 @@ public machine validate_body_decl_contract_disjointness(
     )
         requires len <= buf.length
     {
-        match len <= 1u64 {
-            true -> {},
-            false -> outer(buf, len, 1u64)
+        transition len > 1u64 {
+            false -> {},
+            true -> {
+                heapify_u64(buf, len, len / 2u64);
+                extract_u64(buf, len)
+            }
         }
 
-        machine outer(
-            buf: @mutable [u64],
-            len: u64,
-            i: u64
+        machine sift_down_u64(
+            arr: @mutable [u64],
+            heap_len: u64,
+            root: u64,
+            fuel: u64
         )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i
+            requires heap_len <= arr.length && root < heap_len
+            terminates by fuel
         {
-            match i >= len {
-                true -> {},
-                false -> {
-                    let key: u64 = buf[i];
-                    shift_down(buf, key, i);
-                    outer(buf, len, i + 1u64)
+            transition fuel > 0u64 {
+                false -> {},
+                true -> {
+                    let rem_m1: u64 = (heap_len - root) - 1u64;
+                    match root < rem_m1 {
+                        false -> {},
+                        true -> {
+                            let tail: u64 = rem_m1 - root;
+                            let left: u64 = heap_len - tail;
+                            let best: u64 = match tail > 1u64 {
+                                true -> {
+                                    let right: u64 = heap_len - (tail - 1u64);
+                                    match arr[left] < arr[right] {
+                                        true -> right,
+                                        false -> left
+                                    }
+                                },
+                                false -> left
+                            };
+                            match arr[root] < arr[best] {
+                                false -> {},
+                                true -> {
+                                    let tmp: u64 = arr[root];
+                                    arr[root] = arr[best];
+                                    arr[best] = tmp;
+                                    sift_down_u64(arr, heap_len, best, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        machine shift_down(
-            buf: @mutable [u64],
-            key: u64,
-            j: u64
+        machine heapify_u64(
+            arr: @mutable [u64],
+            count: u64,
+            remaining: u64
         )
-            requires j < buf.length
-            terminates by j
+            requires count <= arr.length && remaining <= count
+            terminates by remaining
         {
-            match j == 0u64 {
+            transition remaining > 0u64 {
+                false -> {},
                 true -> {
-                    buf[0u64] = key;
-                },
-                false -> {
-                    let prev: u64 = buf[j - 1u64];
-                    match prev > key {
-                        true -> {
-                            buf[j] = prev;
-                            shift_down(buf, key, j - 1u64)
-                        },
-                        false -> {
-                            buf[j] = key;
-                        }
-                    }
+                    let root: u64 = remaining - 1u64;
+                    sift_down_u64(arr, count, root, 64u64);
+                    heapify_u64(arr, count, root)
+                }
+            }
+        }
+
+        machine extract_u64(
+            arr: @mutable [u64],
+            heap_len: u64
+        )
+            requires heap_len <= arr.length
+            terminates by heap_len
+        {
+            transition heap_len > 1u64 {
+                false -> {},
+                true -> {
+                    let last: u64 = heap_len - 1u64;
+                    let tmp: u64 = arr[0u64];
+                    arr[0u64] = arr[last];
+                    arr[last] = tmp;
+                    sift_down_u64(arr, last, 0u64, 64u64);
+                    extract_u64(arr, last)
                 }
             }
         }
