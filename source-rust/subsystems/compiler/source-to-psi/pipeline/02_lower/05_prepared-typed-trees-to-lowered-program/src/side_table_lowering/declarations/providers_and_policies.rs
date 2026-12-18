@@ -49,6 +49,50 @@ pub(super) fn index_selected_provider_methods(
     Ok(())
 }
 
+impl SideTableContext<'_> {
+    pub(in crate::side_table_lowering) fn provider_arguments_match(
+        &self,
+        mapped_type_args: &[u32],
+        mapped_const_overrides: &[(usize, u64)],
+        spec_args: &[u32],
+    ) -> bool {
+        if mapped_type_args.len() != spec_args.len() {
+            return false;
+        }
+        mapped_type_args
+            .iter()
+            .zip(spec_args.iter())
+            .enumerate()
+            .all(|(position, (&mapped, &actual))| {
+                // Preparation encodes literal arguments as constant IDs.
+                // Boundary inference can intern the same extent as a type
+                // or retain only its override. Compare the resolved value
+                // before treating an empty type slot as unconstrained.
+                if let Some(&(_, extent)) = mapped_const_overrides
+                    .iter()
+                    .find(|&&(index, _)| index == position)
+                {
+                    return self.resolve_raw_const_arg_u64(actual) == Some(extent);
+                }
+                mapped == 0
+                    || mapped == actual
+                    || prepared_source::side_table::decode_spec_symbol(mapped).is_some_and(
+                        |symbol| {
+                            TypeId::new(actual)
+                                .and_then(|ty| self.typed.type_pool.row(ty))
+                                .is_some_and(|row| {
+                                    matches!(
+                                        row.kind,
+                                        typed_trees::side_table::TypeKind::Data
+                                            | typed_trees::side_table::TypeKind::GenericInstance
+                                    ) && row.data_first == symbol
+                                })
+                        },
+                    )
+            })
+    }
+}
+
 pub(super) fn plan_specialized_provider_conformance_members(
     context: &mut SideTableContext<'_>,
     signatures: &mut IdTable<MachineId, Signature>,
@@ -178,29 +222,11 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     return None;
                 }
                 let spec_args = context.prepared.specialization_type_args(spec_id);
-                if spec_args.len() != mapped_type_args.len() {
-                    return None;
-                }
-                let compatible = mapped_type_args
-                    .iter()
-                    .zip(spec_args.iter())
-                    .all(|(&mapped, &actual)| {
-                        mapped == 0
-                            || mapped == actual
-                            || prepared_source::side_table::decode_spec_symbol(mapped).is_some_and(
-                                |symbol| {
-                                    TypeId::new(actual)
-                                        .and_then(|ty| context.typed.type_pool.row(ty))
-                                        .is_some_and(|row| {
-                                            matches!(
-                                                row.kind,
-                                                typed_trees::side_table::TypeKind::Data
-                                                    | typed_trees::side_table::TypeKind::GenericInstance
-                                            ) && row.data_first == symbol
-                                        })
-                                },
-                            )
-                    });
+                let compatible = context.provider_arguments_match(
+                    &mapped_type_args,
+                    &mapped_const_overrides,
+                    spec_args,
+                );
                 compatible.then_some(spec_id)
             });
             let synth_idx = context.synthetic_conformance_specs.len();
