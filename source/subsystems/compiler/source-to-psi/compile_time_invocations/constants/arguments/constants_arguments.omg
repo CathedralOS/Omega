@@ -663,7 +663,158 @@ public machine infer_array_extent_carrier(
     infer_array_extent_carrier_with_scratch(has_explicit_carrier, explicit_symbol, explicit_domain, exprs, root, @mutable stack[..], @mutable visited[..])
 }
 
-machine insert_sorted_u32(
+machine holders_strictly_sorted(
+    arr: @[u32],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= arr.length && idx >= 1u64 && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match arr[idx - 1u64] < arr[idx] {
+                false -> false,
+                true -> holders_strictly_sorted(arr, idx + 1u64, count)
+            }
+    }
+}
+
+machine holders_sift_down(
+    arr: @mutable [u32],
+    root: u64,
+    heap_len: u64,
+    fuel: u64
+)
+    requires heap_len <= arr.length && root < heap_len
+    reaches none
+    terminates by fuel
+{
+    transition fuel > 0u64 {
+        false -> {},
+        true -> {
+            let rem_m1: u64 = (heap_len - root) - 1u64;
+            match root < rem_m1 {
+                false -> {},
+                true -> {
+                    let tail: u64 = rem_m1 - root;
+                    let left: u64 = heap_len - tail;
+                    let best: u64 = match tail > 1u64 {
+                        true -> {
+                            let right: u64 = heap_len - (tail - 1u64);
+                            match arr[left] < arr[right] {
+                                true -> right,
+                                false -> left
+                            }
+                        },
+                        false -> left
+                    };
+                    match arr[root] < arr[best] {
+                        true -> {
+                            let tmp: u32 = arr[root];
+                            arr[root] = arr[best];
+                            arr[best] = tmp;
+                            holders_sift_down(arr, best, heap_len, fuel - 1u64)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine holders_build_heap(
+    arr: @mutable [u32],
+    count: u64,
+    next_root: u64
+)
+    requires count <= arr.length && next_root <= count
+    reaches none
+    terminates by next_root
+{
+    transition next_root > 0u64 {
+        false -> {},
+        true -> {
+            let root: u64 = next_root - 1u64;
+            holders_sift_down(arr, root, count, 64u64);
+            holders_build_heap(arr, count, root)
+        }
+    }
+}
+
+machine holders_drain_heap(
+    arr: @mutable [u32],
+    end: u64
+)
+    requires end <= arr.length
+    reaches none
+    terminates by end
+{
+    transition end > 1u64 {
+        false -> {},
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: u32 = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = tmp;
+            holders_sift_down(arr, 0u64, last, 64u64);
+            holders_drain_heap(arr, last)
+        }
+    }
+}
+
+machine holders_dedup_sorted(
+    arr: @mutable [u32],
+    read_idx: u64,
+    write_idx: u64,
+    count: u64
+) -> u64
+    requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    ensures result <= count
+    reaches none
+    terminates by count - read_idx
+{
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
+            let cur: u32 = arr[read_idx];
+            match cur == arr[write_idx - 1u64] {
+                true -> holders_dedup_sorted(arr, read_idx + 1u64, write_idx, count),
+                false -> {
+                    arr[write_idx] = cur;
+                    holders_dedup_sorted(arr, read_idx + 1u64, write_idx + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine compact_holders_u32(
+    arr: @mutable [u32],
+    count: u64
+) -> u64
+    requires count <= arr.length
+    ensures result <= count && result <= arr.length
+    reaches none
+{
+    transition count <= 1u64 {
+        true -> count,
+        false ->
+            match holders_strictly_sorted(@arr[..], 1u64, count) {
+                true -> count,
+                false -> {
+                    holders_build_heap(arr, count, count / 2u64);
+                    holders_drain_heap(arr, count);
+                    holders_dedup_sorted(arr, 1u64, 1u64, count)
+                }
+            }
+    }
+}
+
+machine push_holder_u32(
     buf: @mutable [u32],
     len: u64,
     val: u32
@@ -672,65 +823,25 @@ machine insert_sorted_u32(
     ensures result <= buf.length
     reaches none
 {
-    let pos: u64 = lower_bound(buf, 0u64, len, val);
-    match pos < len && buf[pos] == val {
+    match len > 0u64 && buf[len - 1u64] == val {
         true -> len,
         false ->
             match len < buf.length {
-                false -> len,
                 true -> {
-                    shift_right(buf, len, pos);
-                    buf[pos] = val;
+                    buf[len] = val;
                     len + 1u64
+                },
+                false -> {
+                    let compacted: u64 = compact_holders_u32(buf, len);
+                    match compacted < buf.length {
+                        true -> {
+                            buf[compacted] = val;
+                            compacted + 1u64
+                        },
+                        false -> compacted
+                    }
                 }
             }
-    }
-
-    machine lower_bound(
-        arr: @[u32],
-        lo: u64,
-        hi: u64,
-        target: u32
-    ) -> u64
-        requires hi <= arr.length
-        requires lo <= hi
-        ensures result <= hi
-        reaches none
-        terminates by hi - lo
-    {
-        match lo == hi {
-            true -> lo,
-            false -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                    false -> lo,
-                    true ->
-                        match arr[mid] < target {
-                            true -> lower_bound(arr, mid + 1u64, hi, target),
-                            false -> lower_bound(arr, lo, mid, target)
-                        }
-                }
-            }
-        }
-    }
-
-    machine shift_right(
-        arr: @mutable [u32],
-        cur: u64,
-        stop: u64
-    )
-        requires cur < arr.length
-        requires stop <= cur
-        reaches none
-        terminates by cur - stop
-    {
-        match cur == stop {
-            true -> {},
-            false -> {
-                arr[cur] = arr[cur - 1u64];
-                shift_right(arr, cur - 1u64, stop)
-            }
-        }
     }
 }
 
@@ -757,13 +868,20 @@ public machine collect_job_holders_and_owner(
         terminates by rows.length - idx
     {
         match idx == rows.length {
-            true -> OwnerCollectResult { found_owner: found_owner, owner: owner, holder_count: h_len },
+            true -> {
+                let final_h: u64 = compact_holders_u32(out_holders, h_len);
+                OwnerCollectResult {
+                    found_owner: found_owner,
+                    owner: owner,
+                    holder_count: final_h
+                }
+            },
             false -> {
                 let row: OwnerDeclRow = rows[idx];
                 match !row.is_valid {
                     true -> walk(rows, out_holders, idx + 1u64, h_len, found_owner, owner),
                     false -> {
-                        let next_h: u64 = insert_sorted_u32(out_holders, h_len, row.refusal_decl);
+                        let next_h: u64 = push_holder_u32(out_holders, h_len, row.refusal_decl);
                         match !found_owner && row.is_demanded {
                             true -> walk(rows, out_holders, idx + 1u64, next_h, true, row.refusal_decl),
                             false -> walk(rows, out_holders, idx + 1u64, next_h, found_owner, owner)

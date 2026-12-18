@@ -428,3 +428,66 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         }
     }
 }
+
+public machine test_collect_job_holders_heapsort_compaction_and_capacity()
+    satisfies CompileTimeConstantsArgumentsTests::run
+    crashes? Trap
+{
+    // 160 reverse-ordered owner rows (two interleaved waves of 80 distinct holders, 1080..1001)
+    // into an exact-capacity 80-slot `out_holders` slice exercises mid-stream heapsort compaction + dedup.
+    mutable owners: [|ca|::OwnerDeclRow; 161];
+    fill_owner_waves(@mutable owners[..], 0u64, 80u32);
+    mutable out_holders: [u32; 80];
+
+    let ok_res: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owners[..160u64], @mutable out_holders[..]);
+    assert_true(ok_res.found_owner && ok_res.owner == 1042u32 && ok_res.holder_count == 80u64);
+    verify_sorted_holders(@out_holders[..], 0u64, 1u32);
+
+    // Capacity boundary: an 81st distinct holder does not overflow or corrupt the 80 sorted holders.
+    owners[160u64] = |ca|::OwnerDeclRow { is_valid: true, is_demanded: false, refusal_decl: 9999u32 };
+    let cap_res: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owners[..], @mutable out_holders[..]);
+    assert_true(cap_res.found_owner && cap_res.owner == 1042u32 && cap_res.holder_count == 80u64);
+    verify_sorted_holders(@out_holders[..], 0u64, 1u32);
+
+    machine fill_owner_waves(
+        buf: @mutable [|ca|::OwnerDeclRow],
+        idx: u64,
+        desc: u32
+    )
+        requires buf.length >= 160u64 && idx <= 80u64 && desc <= 80u32
+        terminates by 80u64 - idx
+    {
+        transition idx < 80u64 && desc > 0u32 {
+            false -> {},
+            true -> {
+                let decl_id: u32 = 1000u32 + desc;
+                let row: |ca|::OwnerDeclRow = |ca|::OwnerDeclRow {
+                    is_valid: true,
+                    is_demanded: decl_id == 1042u32,
+                    refusal_decl: decl_id
+                };
+                buf[idx] = row;
+                buf[80u64 + idx] = row;
+                fill_owner_waves(buf, idx + 1u64, desc - 1u32)
+            }
+        }
+    }
+
+    machine verify_sorted_holders(
+        holders: @[u32],
+        idx: u64,
+        expected: u32
+    )
+        requires holders.length >= 80u64 && idx <= 80u64 && expected <= 81u32
+        terminates by 80u64 - idx
+        crashes? Trap
+    {
+        transition idx < 80u64 && expected <= 80u32 {
+            false -> {},
+            true -> {
+                assert_eq_u32(holders[idx], 1000u32 + expected);
+                verify_sorted_holders(holders, idx + 1u64, expected + 1u32)
+            }
+        }
+    }
+}
