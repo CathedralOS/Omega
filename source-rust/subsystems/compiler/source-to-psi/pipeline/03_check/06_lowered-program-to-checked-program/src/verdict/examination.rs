@@ -85,6 +85,13 @@ pub(super) fn examine_with_retention(
         )
     });
     if has_target_sum {
+        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+            &elaboration.module.types.structural_types,
+        );
+        let layout_properties = terminal_semantics::StructuralLayoutProperties::precompute(
+            &elaboration.module,
+            &type_index,
+        );
         for machine in &elaboration.module.machines {
             for operation in machine.blocks.iter().flat_map(|block| &block.operations) {
                 let terminal_psi::OperationKind::EstablishReference {
@@ -99,25 +106,20 @@ pub(super) fn examine_with_retention(
                 };
                 let reference = result.structural_type;
                 let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) =
-                    elaboration
-                        .module
-                        .structural_type(reference)
-                        .map(|row| &row.shape)
+                    type_index.find(reference).map(|row| &row.shape)
                 else {
                     continue;
                 };
-                if elaboration
-                    .module
-                    .structural_type(*referent)
-                    .is_some_and(|row| {
-                        matches!(
-                            row.shape,
-                            terminal_psi::StructuralTypeShape::TargetSum { .. }
-                        )
-                    })
-                {
-                    terminal_semantics::validate_reference_view_target(
+                if type_index.find(*referent).is_some_and(|row| {
+                    matches!(
+                        row.shape,
+                        terminal_psi::StructuralTypeShape::TargetSum { .. }
+                    )
+                }) {
+                    terminal_semantics::validate_reference_view_target_with_properties(
                         &elaboration.module,
+                        &type_index,
+                        &layout_properties,
                         reference,
                         storage.stored_scalar,
                     )

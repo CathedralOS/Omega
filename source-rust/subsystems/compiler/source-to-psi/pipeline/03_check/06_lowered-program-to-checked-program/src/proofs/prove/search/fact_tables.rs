@@ -494,6 +494,11 @@ pub(in crate::proofs::prove) struct BoundFacts {
     all_disjunctions: Vec<usize>,
     exact_cast_definitions: Vec<usize>,
     ieee_float_facts: Vec<usize>,
+    /// 1-byte packed IEEE-754 float domain fact bitmasks indexed by dense
+    /// `ValueFamily` slot (`finite`, `non_nan`, `non_zero`, `non_negative`).
+    /// Empty when the fact roster carries no float facts (zero overhead for
+    /// integer-only machines).
+    float_fact_masks: Box<[terminal_semantics::FloatFactMask]>,
     math_equalities: Vec<usize>,
     non_axiom_facts: Vec<usize>,
     pub(in crate::proofs::prove) fallback: Vec<usize>,
@@ -523,6 +528,7 @@ impl BoundFacts {
         let mut all_disjunctions: Vec<usize> = Vec::new();
         let mut exact_cast_definitions: Vec<usize> = Vec::new();
         let mut ieee_float_facts: Vec<usize> = Vec::new();
+        let mut float_accumulators: Vec<terminal_semantics::FloatFactAccumulator> = Vec::new();
         let mut math_equalities: Vec<usize> = Vec::new();
         let mut non_axiom_facts: Vec<usize> = Vec::new();
         let mut fallback = Vec::new();
@@ -544,6 +550,36 @@ impl BoundFacts {
             match fact.proposition() {
                 Proposition::ScalarIeeeFloatComparison { .. } => {
                     ieee_float_facts.push(index);
+                    terminal_semantics::collect_proposition_float_facts(
+                        fact.proposition(),
+                        &mut |value, raw_bits| {
+                            if let Some(slot) = family.index(value) {
+                                if float_accumulators.is_empty() {
+                                    float_accumulators.resize(
+                                        member_count,
+                                        terminal_semantics::FloatFactAccumulator::new(),
+                                    );
+                                }
+                                float_accumulators[slot].record_raw(raw_bits);
+                            }
+                        },
+                    );
+                }
+                Proposition::IeeeFloatIntegerExact { .. } => {
+                    terminal_semantics::collect_proposition_float_facts(
+                        fact.proposition(),
+                        &mut |value, raw_bits| {
+                            if let Some(slot) = family.index(value) {
+                                if float_accumulators.is_empty() {
+                                    float_accumulators.resize(
+                                        member_count,
+                                        terminal_semantics::FloatFactAccumulator::new(),
+                                    );
+                                }
+                                float_accumulators[slot].record_raw(raw_bits);
+                            }
+                        },
+                    );
                 }
                 Proposition::Implication { premise, .. }
                     if matches!(
@@ -669,6 +705,15 @@ impl BoundFacts {
                 fallback.push(index);
             }
         }
+        let float_fact_masks = if float_accumulators.is_empty() {
+            Box::new([])
+        } else {
+            float_accumulators
+                .into_iter()
+                .map(terminal_semantics::FloatFactAccumulator::finalize)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        };
         Self {
             has_mixed_or_shifted_order,
             has_scalar_order,
@@ -687,6 +732,7 @@ impl BoundFacts {
             all_disjunctions,
             exact_cast_definitions,
             ieee_float_facts,
+            float_fact_masks,
             math_equalities,
             non_axiom_facts,
             family,
@@ -729,6 +775,21 @@ impl BoundFacts {
 
     pub(in crate::proofs::prove) fn ieee_float_facts(&self) -> &[usize] {
         &self.ieee_float_facts
+    }
+
+    /// O(1) lookup of the 1-byte packed IEEE-754 float domain fact bitmask for `value`.
+    #[inline]
+    pub(in crate::proofs::prove) fn float_facts(
+        &self,
+        value: ValueId,
+    ) -> terminal_semantics::FloatFactMask {
+        if self.float_fact_masks.is_empty() {
+            return terminal_semantics::FloatFactMask::EMPTY;
+        }
+        self.family
+            .index(value)
+            .and_then(|slot| self.float_fact_masks.get(slot).copied())
+            .unwrap_or(terminal_semantics::FloatFactMask::EMPTY)
     }
 
     pub(in crate::proofs::prove) fn math_equalities(&self) -> &[usize] {
@@ -1374,6 +1435,86 @@ mod csr_tests {
                 .all(|&idx| known.facts[idx].axiom.is_none())
         );
         assert!(bound_facts.non_axiom_facts().len() >= 2);
+        // `v3 < v4` establishes `non_nan` for both endpoints, but not `finite` or `non_negative`.
+        assert!(bound_facts.float_facts(v3).is_non_nan());
+        assert!(bound_facts.float_facts(v4).is_non_nan());
+        assert!(!bound_facts.float_facts(v3).is_finite());
+        assert!(!bound_facts.float_facts(v4).is_non_negative());
+        // Integer values carry an empty float fact mask.
+        assert!(bound_facts.float_facts(v1).is_empty());
+    }
+
+    #[test]
+    fn bound_facts_packs_one_byte_float_fact_bitmasks_with_positive_and_negative_twins() {
+        use super::BoundFacts;
+        use crate::known::Known;
+        use semantic_vocabulary::{
+            IeeeFloatComparisonKind, IeeeFloatFormat, IeeeFloatValue, PropositionContext,
+        };
+
+        assert_eq!(std::mem::size_of::<terminal_semantics::FloatFactMask>(), 1);
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let v1 = ValueId::new(1).unwrap();
+        let v2 = ValueId::new(2).unwrap();
+        let v3 = ValueId::new(3).unwrap();
+        let t1 = ScalarTerm::value(v1, f64_ty);
+        let t2 = ScalarTerm::value(v2, f64_ty);
+        let t3 = ScalarTerm::value(v3, f64_ty);
+        let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0.0_f64.to_bits()));
+        let hundred = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(100.0_f64.to_bits()));
+
+        let context =
+            PropositionContext::from_value_types([(v1, f64_ty), (v2, f64_ty), (v3, f64_ty)])
+                .unwrap();
+        // Positive twin: `0.0 < v1` and `v1 <= 100.0` => finite, non_nan, non_zero, non_negative.
+        // One-sided twin: `0.0 <= v2` => non_nan & non_negative, NOT finite & NOT non_zero.
+        // Negative twin: `v3 != 0.0` => non_zero only, NOT non_nan & NOT finite.
+        let assumptions = [
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::LessThan,
+                format: IeeeFloatFormat::Binary64,
+                left: zero.clone(),
+                right: t1.clone(),
+            },
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::LessOrEqual,
+                format: IeeeFloatFormat::Binary64,
+                left: t1,
+                right: hundred,
+            },
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::LessOrEqual,
+                format: IeeeFloatFormat::Binary64,
+                left: zero.clone(),
+                right: t2,
+            },
+            Proposition::ScalarIeeeFloatComparison {
+                kind: IeeeFloatComparisonKind::NotEqual,
+                format: IeeeFloatFormat::Binary64,
+                left: t3,
+                right: zero,
+            },
+        ];
+        let known = Known::prepare(&context, assumptions.iter(), &[], &RangeValues(1, 3), None);
+        let bound_facts = BoundFacts::new(&known.facts, &known.definitions);
+
+        let m1 = bound_facts.float_facts(v1);
+        assert!(m1.is_finite());
+        assert!(m1.is_non_nan());
+        assert!(m1.is_non_zero());
+        assert!(m1.is_non_negative());
+
+        let m2 = bound_facts.float_facts(v2);
+        assert!(!m2.is_finite());
+        assert!(m2.is_non_nan());
+        assert!(!m2.is_non_zero());
+        assert!(m2.is_non_negative());
+
+        let m3 = bound_facts.float_facts(v3);
+        assert!(!m3.is_finite());
+        assert!(!m3.is_non_nan());
+        assert!(m3.is_non_zero());
+        assert!(!m3.is_non_negative());
     }
 
     #[test]

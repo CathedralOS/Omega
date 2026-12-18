@@ -199,6 +199,7 @@ pub use calls::call_composition::{
 };
 pub(crate) use operations::{OperationSemanticCustody, operation_semantic_row};
 pub use operations::{OperationSemanticError, OperationSemanticTag};
+pub use references::layout_properties::StructuralLayoutProperties;
 pub use references::reference_views::{
     borrowed_field_presentation, descriptor_geometry_matches, descriptor_reborrow_matches,
     descriptor_reborrow_shapes_match, descriptor_source_projection_accessible,
@@ -214,8 +215,13 @@ pub use references::reference_views::{
 pub use references::representation_geometry::{
     all_bit_patterns_are_valid, guaranteed_module_storage_alignment, is_proof_gated_boolean_view,
     reference_byte_window_goal, reference_byte_window_layouts, reference_formation_view_compatible,
-    reference_view_compatible, reference_view_offset_is_zero, validate_reference_view_source,
-    validate_reference_view_target,
+    reference_formation_view_compatible_with_properties, reference_view_compatible,
+    reference_view_offset_is_zero, validate_reference_view_source, validate_reference_view_target,
+    validate_reference_view_target_with_properties,
+};
+pub use scalars::float_facts::{
+    FLOAT_FACT_FINITE, FLOAT_FACT_NON_NAN, FLOAT_FACT_NON_NEGATIVE, FLOAT_FACT_NON_ZERO,
+    FloatFactAccumulator, FloatFactMask, collect_proposition_float_facts,
 };
 pub(crate) use scalars::proof_bearing_scalar::ProofBearingScalarSemanticRow;
 pub use scalars::proof_bearing_scalar::{

@@ -423,6 +423,9 @@ pub(crate) struct Storage<'a> {
     /// The same declarations by identity. Path walks read a declaration at
     /// every step, and a scan of the list costs its whole length each time.
     type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
+    /// Pass-1 precomputed structural layout property bitmasks for O(1) recast
+    /// and borrowed-storage checks when supplied by `ModuleAnalyses`.
+    pub(crate) layout_properties: Option<&'a terminal_semantics::StructuralLayoutProperties>,
     graph: &'a Graph,
     plan: std::sync::Arc<StoragePlan>,
     arrival_offsets: Vec<u32>,
@@ -565,6 +568,7 @@ impl<'a> Storage<'a> {
             nominal_calls,
             graph,
             type_index,
+            layout_properties: None,
             plan,
             formed: None,
             types: &module.types.structural_types,

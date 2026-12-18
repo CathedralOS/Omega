@@ -27,6 +27,7 @@ mod trapping_integer_tests;
 
 #[path = "bytes/bytes.rs"]
 pub(crate) mod bytes;
+pub mod float_facts;
 pub mod float_meaning_sources;
 pub mod numeric_primitives;
 #[path = "conditions/scalar_conditions.rs"]

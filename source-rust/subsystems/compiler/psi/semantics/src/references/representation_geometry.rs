@@ -4,6 +4,7 @@
 
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
+use crate::references::layout_properties::StructuralLayoutProperties;
 use crate::slot_worklist::SlotWorklist;
 use crate::{RecordStorageResolver, ReferenceStorageGeometry, StorageGeometryError};
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId, ValueId};
@@ -119,7 +120,7 @@ pub fn reference_view_compatible(
     stored: Option<ScalarType>,
 ) -> Result<bool, &'static str> {
     let types = StructuralTypeIndex::new(&module.types.structural_types);
-    check_view_layouts(module, &types, source, path, reference, stored, None)
+    check_view_layouts(module, &types, None, source, path, reference, stored, None)
 }
 
 const UNKNOWN_BACKING: &str =
@@ -130,6 +131,44 @@ const UNKNOWN_BACKING: &str =
 /// nor an earlier view's presentation proves the physical scalar footprint.
 pub fn reference_formation_view_compatible(
     module: &TerminalModule,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    let types = StructuralTypeIndex::new(&module.types.structural_types);
+    reference_formation_view_compatible_indexed(
+        module, &types, None, machine, operation, root, path,
+    )
+}
+
+/// Same as [`reference_formation_view_compatible`], reusing the module's
+/// prepared [`StructuralTypeIndex`] and Pass-1 [`StructuralLayoutProperties`]
+/// so `all_bits_valid` checks execute in O(1) without re-walking type graphs.
+pub fn reference_formation_view_compatible_with_properties(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    properties: &StructuralLayoutProperties,
+    machine: &terminal_psi::TerminalMachine,
+    operation: &terminal_psi::Operation,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    reference_formation_view_compatible_indexed(
+        module,
+        types,
+        Some(properties),
+        machine,
+        operation,
+        root,
+        path,
+    )
+}
+
+fn reference_formation_view_compatible_indexed(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    properties: Option<&StructuralLayoutProperties>,
     machine: &terminal_psi::TerminalMachine,
     operation: &terminal_psi::Operation,
     root: StructuralTypeId,
@@ -151,10 +190,11 @@ pub fn reference_formation_view_compatible(
         .structural_type;
     let stored = storage.stored_scalar;
     if path != [StructuralPathSegment::Referent] {
-        return reference_view_compatible(module, root, path, reference, stored);
+        return check_view_layouts(
+            module, types, properties, root, path, reference, stored, None,
+        );
     }
-    let types = StructuralTypeIndex::new(&module.types.structural_types);
-    let mut captures = reference_captures(machine, &types);
+    let mut captures = reference_captures(machine, types);
     let mut lender = root;
     let mut child = reference;
     let mut codec = stored;
@@ -178,7 +218,7 @@ pub fn reference_formation_view_compatible(
         }
         // Each hop must fit its immediate lender. A signed view, for
         // example, has a different source codec from the unsigned original.
-        if !check_view_layouts(module, &types, referent, &[], child, codec, None)? {
+        if !check_view_layouts(module, types, properties, referent, &[], child, codec, None)? {
             return Ok(false);
         }
         let original = machine
@@ -205,7 +245,16 @@ pub fn reference_formation_view_compatible(
         }
         if backing.path != [StructuralPathSegment::Referent] {
             validate_reference_view_source(module, machine, backing.place)?;
-            return check_view_layouts(module, &types, original, &backing.path, child, codec, None);
+            return check_view_layouts(
+                module,
+                types,
+                properties,
+                original,
+                &backing.path,
+                child,
+                codec,
+                None,
+            );
         }
         if prior.is_none()
             && !matches!(types.find(original).map(|ty| &ty.shape),
@@ -364,6 +413,7 @@ pub fn reference_byte_window_layouts(
     if !check_view_layouts(
         module,
         &types,
+        None,
         source,
         path,
         reference,
@@ -449,6 +499,7 @@ pub fn reference_byte_window_goal(
 fn check_view_layouts(
     module: &TerminalModule,
     types: &StructuralTypeIndex<'_>,
+    properties: Option<&StructuralLayoutProperties>,
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
     reference: StructuralTypeId,
@@ -468,9 +519,9 @@ fn check_view_layouts(
     if *access == terminal_psi::StructuralAccess::Owned {
         return Err("a reference view cannot own its backing");
     }
-    validate_reference_view_target_indexed(module, types, reference, stored)?;
+    validate_reference_view_target_indexed(module, types, properties, reference, stored)?;
     if *access != terminal_psi::StructuralAccess::SharedBorrow
-        && !viewed_source_is_total(module, types, source, path)?
+        && !viewed_source_is_total(module, types, properties, source, path)?
     {
         return Err("writable reference view cannot preserve the source's validity");
     }
@@ -551,12 +602,26 @@ pub fn validate_reference_view_target(
     stored: Option<ScalarType>,
 ) -> Result<(), &'static str> {
     let types = StructuralTypeIndex::new(&module.types.structural_types);
-    validate_reference_view_target_indexed(module, &types, reference, stored)
+    validate_reference_view_target_indexed(module, &types, None, reference, stored)
+}
+
+/// Same as [`validate_reference_view_target`], reusing the module's prepared
+/// [`StructuralTypeIndex`] and Pass-1 [`StructuralLayoutProperties`] for O(1)
+/// bit-validity admission checks.
+pub fn validate_reference_view_target_with_properties(
+    module: &TerminalModule,
+    types: &StructuralTypeIndex<'_>,
+    properties: &StructuralLayoutProperties,
+    reference: StructuralTypeId,
+    stored: Option<ScalarType>,
+) -> Result<(), &'static str> {
+    validate_reference_view_target_indexed(module, types, Some(properties), reference, stored)
 }
 
 fn validate_reference_view_target_indexed(
     module: &TerminalModule,
     types: &StructuralTypeIndex<'_>,
+    properties: Option<&StructuralLayoutProperties>,
     reference: StructuralTypeId,
     stored: Option<ScalarType>,
 ) -> Result<(), &'static str> {
@@ -573,14 +638,12 @@ fn validate_reference_view_target_indexed(
             &module.types.scalar_qualifications,
             *referent,
         )?;
-    if !proof_gated_boolean
-        && !deferred_target
-        && !all_bit_patterns_are_valid_indexed(
-            types,
-            &module.types.scalar_qualifications,
-            *referent,
-        )?
-    {
+    let target_all_bits_valid = if let Some(properties) = properties {
+        properties.all_bits_valid(types, *referent)?
+    } else {
+        all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, *referent)?
+    };
+    if !proof_gated_boolean && !deferred_target && !target_all_bits_valid {
         return Err("reference view requires target validity not established by its source bits");
     }
     Ok(())
@@ -758,6 +821,7 @@ impl RecordStorageResolver for RetainedLayout<'_> {
 fn viewed_source_is_total(
     module: &TerminalModule,
     types: &StructuralTypeIndex<'_>,
+    properties: Option<&StructuralLayoutProperties>,
     source: StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<bool, &'static str> {
@@ -769,15 +833,19 @@ fn viewed_source_is_total(
         _ => path,
     };
     if path.is_empty() {
-        return all_bit_patterns_are_valid_indexed(
-            types,
-            &module.types.scalar_qualifications,
-            source,
-        );
+        return if let Some(properties) = properties {
+            properties.all_bits_valid(types, source)
+        } else {
+            all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, source)
+        };
     }
     match crate::runtime_read_projection_tip(types, source, path) {
         Some(crate::Position::Declared(ty)) => {
-            all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, ty)
+            if let Some(properties) = properties {
+                properties.all_bits_valid(types, ty)
+            } else {
+                all_bit_patterns_are_valid_indexed(types, &module.types.scalar_qualifications, ty)
+            }
         }
         Some(crate::Position::ScalarField(scalar)) => {
             if !total_scalar(scalar) {
@@ -1109,7 +1177,7 @@ mod tests {
             &module.types.structural_types,
         );
         assert_eq!(
-            viewed_source_is_total(&module, &types, ty(2), &path),
+            viewed_source_is_total(&module, &types, None, ty(2), &path),
             Ok(true)
         );
         module.types.structural_types[0].shape =
@@ -1118,7 +1186,7 @@ mod tests {
             &module.types.structural_types,
         );
         assert_eq!(
-            viewed_source_is_total(&module, &types, ty(2), &path),
+            viewed_source_is_total(&module, &types, None, ty(2), &path),
             Ok(false)
         );
     }

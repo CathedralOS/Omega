@@ -1,3 +1,4 @@
+pub(crate) mod layout_properties;
 pub(crate) mod representation_geometry;
 
 /*
