@@ -37,6 +37,12 @@ impl SelectedValueRanges {
     }
 
     pub fn register_range(&self, register: VirtualRegisterId) -> Option<ValueRange> {
+        let index = register.0 as usize;
+        if let Some(&(candidate, range)) = self.register_ranges.get(index)
+            && candidate == register
+        {
+            return Some(range);
+        }
         self.register_ranges
             .binary_search_by_key(&register, |(candidate, _)| *candidate)
             .ok()
@@ -112,20 +118,12 @@ impl SelectedValueRanges {
     /// against `function` at Stage-05 selection exit.
     pub fn verify_for_function(&self, function: &SelectedFunction) -> Result<(), &'static str> {
         self.verify_invariants()?;
-        let dense_ids = function.ids_are_positions();
-        let register_count = function.virtual_registers.len();
-        let register_declared = |register: VirtualRegisterId| -> bool {
-            if dense_ids {
-                (register.0 as usize) < register_count
-            } else {
-                function
-                    .virtual_registers
-                    .iter()
-                    .any(|declared| declared.id == register)
-            }
-        };
+        let declared = DeclaredRegisterLookup::new(
+            function,
+            self.register_ranges.len() + self.block_entries.len(),
+        );
         for &(register, _) in self.register_ranges.iter() {
-            if !register_declared(register) {
+            if !declared.contains(register) {
                 return Err("selected value range references undeclared virtual register");
             }
         }
@@ -145,7 +143,7 @@ impl SelectedValueRanges {
             }
         }
         for &(register, _) in self.block_entries.iter() {
-            if !register_declared(register) {
+            if !declared.contains(register) {
                 return Err(
                     "selected value range block entry references undeclared virtual register",
                 );
@@ -155,15 +153,58 @@ impl SelectedValueRanges {
     }
 }
 
+enum DeclaredRegisterLookup<'a> {
+    Dense(usize),
+    SortedRegisters(&'a [crate::VirtualRegister]),
+    SortedIds(Vec<VirtualRegisterId>),
+    Linear(&'a [crate::VirtualRegister]),
+}
+
+impl<'a> DeclaredRegisterLookup<'a> {
+    fn new(function: &'a SelectedFunction, query_count: usize) -> Self {
+        let registers = function.virtual_registers.as_slice();
+        if function.ids_are_positions() {
+            return Self::Dense(registers.len());
+        }
+        if registers.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            return Self::SortedRegisters(registers);
+        }
+        if registers.len() > 16 && query_count > 8 {
+            let mut ids: Vec<VirtualRegisterId> = registers.iter().map(|reg| reg.id).collect();
+            ids.sort_unstable();
+            return Self::SortedIds(ids);
+        }
+        Self::Linear(registers)
+    }
+
+    #[inline]
+    fn contains(&self, register: VirtualRegisterId) -> bool {
+        match self {
+            Self::Dense(count) => (register.0 as usize) < *count,
+            Self::SortedRegisters(registers) => registers
+                .binary_search_by_key(&register, |declared| declared.id)
+                .is_ok(),
+            Self::SortedIds(ids) => ids.binary_search(&register).is_ok(),
+            Self::Linear(registers) => registers.iter().any(|declared| declared.id == register),
+        }
+    }
+}
+
 fn verify_sorted_register_ranges(
     entries: &[(VirtualRegisterId, ValueRange)],
 ) -> Result<(), &'static str> {
-    for &(_, range) in entries {
+    let mut previous: Option<VirtualRegisterId> = None;
+    let mut not_strictly_sorted = false;
+    for &(register, range) in entries {
         if range.min > range.max {
             return Err("selected value range has inverted interval bounds");
         }
+        if previous.is_some_and(|prior| prior >= register) {
+            not_strictly_sorted = true;
+        }
+        previous = Some(register);
     }
-    if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+    if not_strictly_sorted {
         return Err("selected value ranges are not strictly sorted by virtual register ID");
     }
     Ok(())
@@ -343,5 +384,132 @@ mod tests {
         };
         assert!(verify_selected_plan_invariants(&corrupt_plan).is_err());
         assert!(verify_selected_plan_invariants_delta(&corrupt_plan, &plan).is_err());
+    }
+
+    #[test]
+    fn verifies_and_queries_large_dense_sorted_sparse_and_unsorted_register_tables() {
+        let base = sample_function_with_two_registers();
+        let template_vreg = base.contracts.virtual_registers[0].clone();
+        let template_block = base.blocks[0].clone();
+
+        // Build an 80-register, 40-block dense function (> 64 registers, > 32 blocks).
+        let mut dense = base.clone();
+        let mut vregs = Vec::with_capacity(80);
+        for index in 0..80u32 {
+            let mut reg = template_vreg.clone();
+            reg.id = VirtualRegisterId(index);
+            vregs.push(reg);
+        }
+        let mut blocks = Vec::with_capacity(40);
+        for index in 0..40u32 {
+            let mut blk = template_block.clone();
+            blk.id = SelectedBlockId(index);
+            blocks.push(blk);
+        }
+        Arc::make_mut(&mut dense.contracts).virtual_registers = vregs;
+        dense.blocks = SelectedBlocks::from(blocks);
+
+        let reg_ranges: Vec<_> = (0..80u32)
+            .map(|r| {
+                (
+                    VirtualRegisterId(r),
+                    ValueRange::new(0, (r as i128 + 1) * 10).unwrap(),
+                )
+            })
+            .collect();
+        let mut block_offsets = Vec::with_capacity(41);
+        let mut block_entries = Vec::with_capacity(80);
+        for blk in 0..40u32 {
+            block_offsets.push(block_entries.len() as u32);
+            let r_lo = blk * 2;
+            let r_hi = blk * 2 + 1;
+            block_entries.push((VirtualRegisterId(r_lo), ValueRange::new(0, 5).unwrap()));
+            block_entries.push((
+                VirtualRegisterId(r_hi),
+                ValueRange::new(1000, 2000).unwrap(),
+            ));
+        }
+        block_offsets.push(block_entries.len() as u32);
+        let dense_ranges = SelectedValueRanges {
+            register_ranges: Arc::from(reg_ranges),
+            block_offsets: Arc::from(block_offsets),
+            block_entries: Arc::from(block_entries),
+        };
+        assert_eq!(dense_ranges.verify_for_function(&dense), Ok(()));
+        assert_eq!(
+            dense_ranges.register_range(VirtualRegisterId(79)),
+            Some(ValueRange::new(0, 800).unwrap())
+        );
+        assert_eq!(
+            dense_ranges.range_at_block(VirtualRegisterId(78), SelectedBlockId(39)),
+            Some(ValueRange::new(0, 5).unwrap())
+        );
+        // Disjoint refinement falls back to base range.
+        assert_eq!(
+            dense_ranges.range_at_block(VirtualRegisterId(79), SelectedBlockId(39)),
+            Some(ValueRange::new(0, 800).unwrap())
+        );
+
+        // Sorted sparse non-dense virtual register IDs (2*i + 1) exercise SortedRegisters path.
+        let mut sorted_sparse = dense.clone();
+        for (i, reg) in Arc::make_mut(&mut sorted_sparse.contracts)
+            .virtual_registers
+            .iter_mut()
+            .enumerate()
+        {
+            reg.id = VirtualRegisterId((i as u32) * 2 + 1);
+        }
+        let sparse_ranges = SelectedValueRanges {
+            register_ranges: Arc::from(
+                (0..80u32)
+                    .map(|i| {
+                        (
+                            VirtualRegisterId(i * 2 + 1),
+                            ValueRange::new(0, 100).unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert_eq!(sparse_ranges.verify_for_function(&sorted_sparse), Ok(()));
+        assert_eq!(
+            sparse_ranges.register_range(VirtualRegisterId(159)),
+            Some(ValueRange::new(0, 100).unwrap())
+        );
+        assert_eq!(sparse_ranges.register_range(VirtualRegisterId(158)), None);
+
+        // Unsorted sparse IDs (> 16 regs, > 8 queries) exercise SortedIds path.
+        let mut unsorted_sparse = sorted_sparse.clone();
+        Arc::make_mut(&mut unsorted_sparse.contracts)
+            .virtual_registers
+            .reverse();
+        assert_eq!(sparse_ranges.verify_for_function(&unsorted_sparse), Ok(()));
+
+        // Undeclared ID rejected on unsorted sparse table too.
+        let bad_sparse = SelectedValueRanges {
+            register_ranges: Arc::from([
+                (VirtualRegisterId(1), ValueRange::new(0, 10).unwrap()),
+                (VirtualRegisterId(2), ValueRange::new(0, 10).unwrap()),
+            ]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert!(bad_sparse.verify_for_function(&unsorted_sparse).is_err());
+
+        // Single-pass error precedence: inverted bounds beat unsorted keys.
+        let inverted_and_unsorted = SelectedValueRanges {
+            register_ranges: Arc::from([
+                (VirtualRegisterId(5), ValueRange::new(0, 10).unwrap()),
+                (VirtualRegisterId(1), ValueRange { min: 9, max: 2 }),
+            ]),
+            block_offsets: Arc::from([]),
+            block_entries: Arc::from([]),
+        };
+        assert_eq!(
+            inverted_and_unsorted.verify_invariants(),
+            Err("selected value range has inverted interval bounds")
+        );
     }
 }
