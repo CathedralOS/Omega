@@ -755,7 +755,7 @@ fn designated_selection(
     })
 }
 
-fn resolve_build_const_override(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<u64> {
+fn resolve_build_const_arg(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<LoweredBuildType> {
     let syntax = lowerer.context.syntax;
     if let super::context::MachineSource::Item(item_handle) = lowerer.source
         && let syntax_trees::item::Item::Machine(machine_def) = syntax.items.item(item_handle)
@@ -770,17 +770,51 @@ fn resolve_build_const_override(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Op
                 parameter.kind,
                 syntax_trees::item::TypeParameterKind::Const { .. }
             ) && parameter.name.as_str(syntax) == name
-                && let Some(&(_, value)) = lowerer
+            {
+                if let Some(&(_, value)) = lowerer
                     .context
                     .active_const_overrides
                     .iter()
                     .find(|&&(index, _)| index == ordinal)
-            {
-                return Some(value);
+                {
+                    return Some(LoweredBuildType::ConstUnsigned(value));
+                }
+                if let Some(&raw_arg) = lowerer.spec_type_args.get(ordinal) {
+                    if let Some(const_id) =
+                        prepared_source::side_table::decode_spec_const_value(raw_arg)
+                    {
+                        return match lowerer.context.prepared.const_value(const_id)? {
+                            prepared_source::side_table::PreparedConstValue::Uint(bits) => {
+                                Some(LoweredBuildType::ConstUnsigned(bits))
+                            }
+                            prepared_source::side_table::PreparedConstValue::Int(bits)
+                                if bits >= 0 =>
+                            {
+                                Some(LoweredBuildType::ConstUnsigned(bits as u64))
+                            }
+                            prepared_source::side_table::PreparedConstValue::Bool(flag) => {
+                                Some(LoweredBuildType::ConstBool(flag))
+                            }
+                            _ => None,
+                        };
+                    }
+                    if let Some(arg_ty) = typed_trees::side_table::TypeId::new(raw_arg)
+                        && let Some(value) = lowerer.context.resolve_const_type_arg_u64(arg_ty)
+                    {
+                        return Some(LoweredBuildType::ConstUnsigned(value));
+                    }
+                }
             }
         }
     }
     None
+}
+
+fn resolve_build_const_override(lowerer: &BodyLowerer<'_, '_>, name: &str) -> Option<u64> {
+    match resolve_build_const_arg(lowerer, name)? {
+        LoweredBuildType::ConstUnsigned(value) => Some(value),
+        _ => None,
+    }
 }
 
 fn lower_build_type(
@@ -799,8 +833,8 @@ fn lower_build_type(
         TypeReferenceNode::Unit => Some(LoweredBuildType::Unit),
         TypeReferenceNode::Named(identifier) => {
             let text = identifier.as_str(syntax);
-            if let Some(value) = resolve_build_const_override(lowerer, text) {
-                Some(LoweredBuildType::ConstUnsigned(value))
+            if let Some(value) = resolve_build_const_arg(lowerer, text) {
+                Some(value)
             } else {
                 Some(LoweredBuildType::Named(
                     text.to_owned(),
@@ -897,14 +931,22 @@ fn declaration_operand(
     let path_slice = if !argument.path.is_empty() {
         if argument.path.len() == 1
             && argument.application.is_none()
-            && let Some(value) =
-                resolve_build_const_override(lowerer, argument.path[0].as_str(syntax))
+            && let Some(const_arg) =
+                resolve_build_const_arg(lowerer, argument.path[0].as_str(syntax))
         {
-            return Some(LoweredBuildOperand {
-                path: Box::new([]),
-                application: None,
-                structural_type: None,
-                const_unsigned: Some((value, argument.path[0].source_span())),
+            return Some(match const_arg {
+                LoweredBuildType::ConstUnsigned(value) => LoweredBuildOperand {
+                    path: Box::new([]),
+                    application: None,
+                    structural_type: None,
+                    const_unsigned: Some((value, argument.path[0].source_span())),
+                },
+                other => LoweredBuildOperand {
+                    path: Box::new([]),
+                    application: None,
+                    structural_type: Some(Box::new(other)),
+                    const_unsigned: None,
+                },
             });
         }
         Some(argument.path.as_ref())
@@ -915,14 +957,22 @@ fn declaration_operand(
         {
             syntax_trees::types::TypeReferenceNode::Named(identifier) => {
                 if argument.application.is_none()
-                    && let Some(value) =
-                        resolve_build_const_override(lowerer, identifier.as_str(syntax))
+                    && let Some(const_arg) =
+                        resolve_build_const_arg(lowerer, identifier.as_str(syntax))
                 {
-                    return Some(LoweredBuildOperand {
-                        path: Box::new([]),
-                        application: None,
-                        structural_type: None,
-                        const_unsigned: Some((value, identifier.source_span())),
+                    return Some(match const_arg {
+                        LoweredBuildType::ConstUnsigned(value) => LoweredBuildOperand {
+                            path: Box::new([]),
+                            application: None,
+                            structural_type: None,
+                            const_unsigned: Some((value, identifier.source_span())),
+                        },
+                        other => LoweredBuildOperand {
+                            path: Box::new([]),
+                            application: None,
+                            structural_type: Some(Box::new(other)),
+                            const_unsigned: None,
+                        },
                     });
                 }
                 Some(std::slice::from_ref(identifier))
