@@ -128,7 +128,6 @@ pub fn prepare_scalar_applications<'scope>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn complete_scopes(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     primary: Option<&str>,

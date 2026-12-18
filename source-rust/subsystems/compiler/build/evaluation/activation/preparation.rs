@@ -42,7 +42,6 @@ pub struct PreparedBuildExecution {
 }
 
 impl PreparedBuildExecution {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_side_table(
         invocation: source_compiler::SideTableBuildInvocation,
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,

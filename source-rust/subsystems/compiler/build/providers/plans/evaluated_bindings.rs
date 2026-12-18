@@ -50,7 +50,6 @@ pub struct EvaluatedBindingUsage {
 
 impl EvaluatedBindingUsage {
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
     pub fn from_evaluator(
         usage_schema_version: u32,
         step_schedule_marker: u32,
@@ -183,7 +182,6 @@ pub struct EvaluatedBindingReceipt {
 
 impl EvaluatedBindingReceipt {
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
     pub fn from_evaluation(
         producer_package: Option<semantic_vocabulary::PackageKeyIdentity>,
         producer_callable_identity: &str,
@@ -321,7 +319,6 @@ impl EvaluatedBindingReceipt {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn receipt_identity_digest(
     producer_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     producer_callable_identity: &str,

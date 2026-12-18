@@ -432,7 +432,6 @@ impl TerminalBuildHost {
     /// Construct a Build execution host directly from a source-free
     /// [`source_compiler::publication::AcceptedTerminalSummary`] and its
     /// [`ProducedTerminalProgram`] without touching legacy `TypedTrees`.
-    #[allow(clippy::too_many_arguments)]
     pub fn from_accepted_summary(
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
@@ -485,7 +484,6 @@ impl TerminalBuildHost {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_admitted_summary(
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
@@ -524,7 +522,6 @@ impl TerminalBuildHost {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn init_with_owner(
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
