@@ -5168,6 +5168,369 @@ machine jump_facts(
     }
 }
 
+// Every feasible predecessor jumping into a block parameter must pass an
+// incoming value whose type is compatible with the block parameter's type.
+machine check_block_param_types(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @MachineCheckWorkspace,
+    first: u32,
+    expected_ty: u32,
+    edge: u64,
+    end: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires edge <= end && end <= MAX_MACHINE_EDGES
+    terminates by end - edge
+{
+    transition edge < end && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let source: u64 = workspace.pred_sources[edge];
+            match source < MAX_MACHINE_BLOCKS && !(workspace.block_checked[source] && !workspace.normal_entry[source]) {
+                true -> {
+                    let pred_slot: u64 = (first as u64) + source;
+                    match pred_slot < program.blocks.length {
+                        true -> {
+                            let pred_blk: |lpir|::LoweredBlock = program.blocks[pred_slot];
+                            let incoming_id: u32 = pred_blk.term_val_a;
+                            let incoming_slot: u64 = (incoming_id as u64) -| 1u64;
+                            match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
+                                true -> {
+                                    let incoming_ty: u32 = program.insts[incoming_slot].type_id;
+                                    match expected_ty != |tside|::TYPE_NONE && incoming_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(
+                                            @typed.pool,
+                                            expected_ty,
+                                            incoming_ty
+                                        ) {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                incoming_ty
+                                            ),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            check_block_param_types(program, typed, workspace, first, expected_ty, edge + 1u64, end, machine_idx, block_idx, inst_id, verdict)
+        }
+    }
+}
+
+// Check whether every case-specific type equation recorded for `(owner, case_symbol)`
+// holds for the concrete generic data application `data_ty`.
+machine case_type_equations_satisfied(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    data_ty: u32,
+    case_symbol: u32
+) -> bool {
+    let count: u64 = program.case_type_equation_count;
+    transition {
+        count == 0u64 || count > program.case_type_equations.length || case_symbol == 0u32 -> true,
+        |tside|::type_kind(@typed.pool, data_ty) != |tside|::TY_KIND_GENERIC_INSTANCE -> true,
+        _ -> {
+            let owner: u32 = |tside|::type_data_a(@typed.pool, data_ty);
+            let arg_start: u64 = |tside|::type_data_b(@typed.pool, data_ty) as u64;
+            let arg_count: u64 = |tside|::type_data_c(@typed.pool, data_ty) as u64;
+            scan_eqs(program, typed, owner, case_symbol, arg_start, arg_count, 0u64, count)
+        }
+    }
+
+    machine scan_eqs(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        case_symbol: u32,
+        arg_start: u64,
+        arg_count: u64,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= program.case_type_equations.length
+        terminates by limit - index
+    {
+        transition index == limit {
+            true -> true,
+            false -> {
+                let eq: |lpir|::CaseTypeEquation = program.case_type_equations[index];
+                let ok: bool = match eq.owner == owner && eq.case_symbol == case_symbol {
+                    false -> true,
+                    true -> {
+                        let pos: u64 = eq.param_position as u64;
+                        let arg_idx: u64 = arg_start +| pos;
+                        pos < arg_count && arg_start <= typed.pool.args.length && pos < typed.pool.args.length - arg_start && arg_idx < typed.pool.args.length
+                            && |tside|::types_compatible(@typed.pool, eq.required_type, typed.pool.args[arg_idx])
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> scan_eqs(program, typed, owner, case_symbol, arg_start, arg_count, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// True when `case_symbol` satisfies its type equations for `data_ty` and every
+// sibling case of the same data declaration fails its type equations.
+machine only_feasible_case(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    data_ty: u32,
+    case_symbol: u32
+) -> bool {
+    transition {
+        program.case_type_equation_count == 0u64 || |tside|::type_kind(@typed.pool, data_ty) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
+        !case_type_equations_satisfied(program, typed, data_ty, case_symbol) -> false,
+        _ -> {
+            let owner: u32 = |tside|::type_data_a(@typed.pool, data_ty);
+            match |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Cases { first, count } ->
+                    count > 1u32 && (first as u64) <= program.cases.length && (count as u64) <= program.cases.length - (first as u64) && all_siblings_infeasible(
+                        program,
+                        typed,
+                        data_ty,
+                        case_symbol,
+                        first as u64,
+                        0u64,
+                        count as u64
+                    ),
+                _ -> false
+            }
+        }
+    }
+
+    machine all_siblings_infeasible(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        data_ty: u32,
+        case_symbol: u32,
+        base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool
+        requires offset <= count && base <= program.cases.length && count <= program.cases.length - base
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let sibling: u32 = program.cases[base + offset].symbol;
+                transition sibling == case_symbol || !case_type_equations_satisfied(program, typed, data_ty, sibling) {
+                    false -> false,
+                    true -> all_siblings_infeasible(program, typed, data_ty, case_symbol, base, offset + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+// Feed Build-selected boundary provider edges into the inter-procedural call
+// graph so unranked recursion through a selected boundary provider is refused.
+machine record_selected_boundary_provider_calls(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: u32,
+    caller: u32,
+    block_idx: u32,
+    inst_id: u32,
+    index: u64,
+    workspace: @mutable MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires index <= program.boundary_provider_selections.length
+    terminates by program.boundary_provider_selections.length - index
+{
+    let limit: u64 = program.boundary_provider_selection_count;
+    transition index < limit && limit <= program.boundary_provider_selections.length && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let row: |lpir|::BoundaryProviderSelection = program.boundary_provider_selections[index];
+            match row.requirement_member == member && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
+                true -> |call_progress|::record(@mutable workspace.calls, program, typed, caller, row.provider_machine, block_idx, inst_id, verdict),
+                false -> {}
+            };
+            record_selected_boundary_provider_calls(program, typed, member, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
+        }
+    }
+}
+
+// Verify that a reference returned under an explicit caller-chosen lifetime
+// binder originates from a static literal or a parameter carrying that binder.
+machine result_satisfies_lifetime_binder(
+    program: @|lpir|::LoweredProgram,
+    workspace: @MachineCheckWorkspace,
+    machine_idx: u32,
+    block_id: u32,
+    value_id: u32,
+    param_mask: u64,
+    fuel: u32
+) -> bool {
+    let val_slot: u64 = (value_id as u64) -| 1u64;
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    transition {
+        value_id == 0u32 || val_slot >= program.insts.length || machine_idx == 0u32 || machine_slot >= program.machines.length -> false,
+        program.insts[val_slot].op == |lpir|::OP_BLOCK_PARAM -> {
+            let owner: |lpir|::LoweredMachine = program.machines[machine_slot];
+            let first: u64 = owner.block_start as u64;
+            let local_blk: u64 = ((block_id as u64) -| 1u64) -| first;
+            transition block_id > 0u32 && ((block_id as u64) - 1u64) >= first && local_blk < MAX_MACHINE_BLOCKS && local_blk + 1u64 < workspace.pred_offsets.length {
+                false -> false,
+                true -> {
+                    let edge_start: u64 = workspace.pred_offsets[local_blk];
+                    let edge_end: u64 = workspace.pred_offsets[local_blk + 1u64];
+                    edge_start < edge_end && edge_end <= MAX_MACHINE_EDGES && check_phi_preds(
+                        program,
+                        workspace,
+                        machine_idx,
+                        first,
+                        edge_start,
+                        edge_end,
+                        param_mask,
+                        fuel
+                    )
+                }
+            }
+        },
+        _ -> direct_satisfies_binder(program, machine_idx, block_id, value_id, param_mask, fuel)
+    }
+
+    machine direct_satisfies_binder(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        block_id: u32,
+        value_id: u32,
+        param_mask: u64,
+        fuel: u32
+    ) -> bool
+        terminates by fuel
+    {
+        let val_slot: u64 = (value_id as u64) -| 1u64;
+        let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+        transition {
+            fuel == 0u32 || value_id == 0u32 || val_slot >= program.insts.length || machine_idx == 0u32 || machine_slot >= program.machines.length -> false,
+            _ -> {
+                let inst: |lpir|::LoweredInst = program.insts[val_slot];
+                let owner: |lpir|::LoweredMachine = program.machines[machine_slot];
+                let pstart: u64 = owner.param_start as u64;
+                let pcount: u64 = owner.param_count as u64;
+                transition {
+                    inst.op == |lpir|::OP_CONST_BYTES -> true,
+                    inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW ->
+                        direct_satisfies_binder(program, machine_idx, block_id, inst.arg_a, param_mask, fuel - 1u32),
+                    inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL -> {
+                        let local_id: u64 = inst.arg_a as u64;
+                        transition local_id > pstart && local_id <= pstart + pcount {
+                            true -> {
+                                let pos: u64 = (local_id - 1u64) - pstart;
+                                pos < 64u64 && ((param_mask >> pos) & 1u64) != 0u64
+                            },
+                            false -> {
+                                let blk_slot: u64 = (block_id as u64) -| 1u64;
+                                transition block_id > 0u32 && blk_slot < program.blocks.length {
+                                    false -> false,
+                                    true -> {
+                                        let blk_start: u64 = program.blocks[blk_slot].inst_start as u64;
+                                        let stored: u32 = match blk_start <= val_slot {
+                                            true -> find_block_local_store(program, blk_start, val_slot, inst.arg_a),
+                                            false -> 0u32
+                                        };
+                                        match stored != 0u32 {
+                                            true -> direct_satisfies_binder(program, machine_idx, block_id, stored, param_mask, fuel - 1u32),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine find_block_local_store(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32
+    ) -> u32
+        requires start <= cursor && cursor <= program.insts.length
+        terminates by cursor - start
+    {
+        transition cursor == start {
+            true -> 0u32,
+            false -> {
+                let prev: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+                transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
+                    true -> prev.arg_b,
+                    false -> find_block_local_store(program, start, cursor - 1u64, local_id)
+                }
+            }
+        }
+    }
+
+    machine check_phi_preds(
+        program: @|lpir|::LoweredProgram,
+        workspace: @MachineCheckWorkspace,
+        machine_idx: u32,
+        first: u64,
+        edge: u64,
+        end: u64,
+        param_mask: u64,
+        fuel: u32
+    ) -> bool
+        requires edge <= end && end <= MAX_MACHINE_EDGES
+        terminates by end - edge
+    {
+        transition edge == end {
+            true -> true,
+            false -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let ok: bool = match source < MAX_MACHINE_BLOCKS && workspace.block_checked[source] && !workspace.normal_entry[source] {
+                    true -> true,
+                    false -> {
+                        match first <= program.blocks.length && source < program.blocks.length - first {
+                            false -> false,
+                            true -> {
+                                let pred_slot: u64 = first + source;
+                                program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && direct_satisfies_binder(
+                                    program,
+                                    machine_idx,
+                                    (pred_slot + 1u64) as u32,
+                                    program.blocks[pred_slot].term_val_a,
+                                    param_mask,
+                                    fuel
+                                )
+                            }
+                        }
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> check_phi_preds(program, workspace, machine_idx, first, edge + 1u64, end, param_mask, fuel)
+                }
+            }
+        }
+    }
+}
+
 // The lowered jump carries one value for the leading block parameter. In
 // reverse postorder its arguments have already passed the terminator SSA
 // check. An absent or unbounded arrival prevents a proof on the join.
@@ -5758,6 +6121,24 @@ machine check_instruction(
             let block: u64 = block_idx as u64;
             let start: u64 = workspace.pred_offsets[block_local_slot];
             let end: u64 = workspace.pred_offsets[block_local_slot + 1];
+            match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
+                    && inst_slot == program.blocks[block - 1].inst_start as u64 && start < end && end <= MAX_MACHINE_EDGES {
+                true ->
+                    check_block_param_types(
+                        program,
+                        typed,
+                        workspace,
+                        program.machines[machine_slot - 1].block_start,
+                        inst.type_id,
+                        start,
+                        end,
+                        machine_idx,
+                        block_idx,
+                        inst_id,
+                        verdict
+                    ),
+                false -> {}
+            };
             match machine_slot > 0 && machine_slot <= program.machines.length && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_REFERENCE
                     && start < end && end <= MAX_MACHINE_EDGES {
                 true ->
@@ -6804,7 +7185,24 @@ machine check_instruction(
         },
         op == |lpir|::OP_CASE_TEST -> {
             match valid_case_test(program, typed, inst) {
-                true -> check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict),
+                true -> {
+                    check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+                    let subject_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                    match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && subject_slot < program.insts.length && inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS {
+                        true -> {
+                            let scrutinee_ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[subject_slot].type_id);
+                            let case_sym: u32 = inst.imm_u64 as u32;
+                            match {
+                                !case_type_equations_satisfied(program, typed, scrutinee_ty, case_sym) ->
+                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
+                                only_feasible_case(program, typed, scrutinee_ty, case_sym) ->
+                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
+                                _ -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -6812,14 +7210,20 @@ machine check_instruction(
             match valid_case_init(program, typed, inst) {
                 true -> {
                     check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                    match |cverdict|::is_ok(verdict) && !|field_restoration|::payload_established(
+                    let case_eq_ok: bool = inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS && case_type_equations_satisfied(
+                        program,
+                        typed,
+                        inst.type_id,
+                        inst.imm_u64 as u32
+                    );
+                    match |cverdict|::is_ok(verdict) && (!|field_restoration|::payload_established(
                             program,
                             typed,
                             inst,
                             inst_id,
                             verdict,
                             program.field_bound_count
-                        ) {
+                        ) || !case_eq_ok) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.type_id),
                         false -> {}
                     };
@@ -6880,6 +7284,21 @@ machine check_instruction(
                             check_boundary_crash(program, typed, inst, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
                             check_boundary_preconditions(program, typed, workspace, inst, inst_id, machine_idx, block_idx, verdict);
                             let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length {
+                                true ->
+                                    record_selected_boundary_provider_calls(
+                                        program,
+                                        typed,
+                                        typed.boundary_applications[app_slot].symbol,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        0u64,
+                                        workspace,
+                                        verdict
+                                    ),
+                                false -> {}
+                            };
                             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length && carrier.known {
                                 true -> {
                                     let member: u32 = typed.boundary_applications[app_slot].symbol;
@@ -7908,6 +8327,34 @@ machine check_block(
                                                 0u32,
                                                 ret_val_ty
                                             ),
+                                        false -> {}
+                                    };
+                                    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+                                    match |cverdict|::is_ok(verdict) && workspace.normal_path && machine_idx > 0u32 && machine_slot < program.machine_result_lifetime_binder.length
+                                            && program.machine_result_lifetime_binder[machine_slot] {
+                                        true -> {
+                                            let ok_lt: bool = result_satisfies_lifetime_binder(
+                                                program,
+                                                workspace,
+                                                machine_idx,
+                                                block_id,
+                                                blk.term_val_a,
+                                                program.machine_result_lifetime_params[machine_slot],
+                                                16u32
+                                            );
+                                            match ok_lt {
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT,
+                                                        machine_idx,
+                                                        block_id,
+                                                        0u32,
+                                                        blk.term_val_a
+                                                    ),
+                                                true -> {}
+                                            };
+                                        },
                                         false -> {}
                                     };
                                 },

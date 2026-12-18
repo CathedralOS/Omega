@@ -288,6 +288,100 @@ machine common_mutable_lifetime(
     }
 }
 
+// Carry the explicit result lifetime binder and the bitmask of input
+// parameters whose written reference type names that same binder (shared
+// or mutable), so Stage 06 can reject returning an unrelated input borrow.
+machine result_lifetime_deps(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine
+) -> |tside|::ResultLifetimeDeps {
+    let binders: |rel|::PageHandleSpan = declaration.generics.lifetime_parameters;
+    let first: u64 = binders.start.arena_index as u64;
+    let ret_id: u64 = declaration.return_type.arena_index as u64;
+    transition {
+        binders.count == 0 || first == 0 || first > roots.tables.generics.lifetime_count as u64 || first > roots.tables.generics.lifetimes.length ->
+            |tside|::ResultLifetimeDeps { .. },
+        ret_id == 0 || ret_id > roots.tables.type_references.count || ret_id > roots.tables.type_references.nodes.length -> |tside|::ResultLifetimeDeps { .. },
+        _ ->
+            match roots.tables.type_references.nodes[ret_id - 1] {
+                |references|::TypeReferenceNode::Reference { lifetime,.. } ->
+                    match lifetime.kind == |ids|::IDENT_KIND_SOURCE_BACKED && has_binder(source, roots, first, binders.count, lifetime) {
+                        false -> |tside|::ResultLifetimeDeps { .. },
+                        true -> {
+                            let params: |rel|::PageHandleSpan = declaration.parameters;
+                            let mask: u64 = match params.count == 0 || params.start.arena_index == 0 {
+                                true -> 0u64,
+                                false -> param_mask(source, roots, lifetime, params.start.arena_index as u64, 0u64, params.count, 0u64)
+                            };
+                            |tside|::ResultLifetimeDeps { has_binder: true, param_mask: mask }
+                        }
+                    },
+                _ -> |tside|::ResultLifetimeDeps { .. }
+            }
+    }
+
+    machine same_lifetime(
+        source: @[u8],
+        left_id: |ids|::Identifier,
+        right_id: |ids|::Identifier
+    ) -> bool {
+        let left: |rel|::SyntaxSpan = left_id.source_span.span;
+        let right: |rel|::SyntaxSpan = right_id.source_span.span;
+        left_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && right_id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && left_id.source_gen == right_id.source_gen
+            && left.start < left.end && left.end <= source.length && right.start < right.end && right.end <= source.length && |keywords|::lexeme_equals(
+            @source[left.start..left.end],
+            @source[right.start..right.end]
+        )
+    }
+
+    machine has_binder(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        at: u64,
+        remaining: u32,
+        target: |ids|::Identifier
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || at == 0 || at > roots.tables.generics.lifetime_count as u64 || at > roots.tables.generics.lifetimes.length -> false,
+            same_lifetime(source, roots.tables.generics.lifetimes[at - 1], target) -> true,
+            _ -> has_binder(source, roots, at + 1, remaining - 1, target)
+        }
+    }
+
+    machine param_mask(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        target: |ids|::Identifier,
+        at: u64,
+        index: u64,
+        remaining: u32,
+        acc: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> acc,
+            _ -> {
+                let param: |machine_decl|::StateParameterNode = roots.parameters.items[at - 1];
+                let ref_id: u64 = param.type_reference.arena_index as u64;
+                let matches_param: bool = !param.is_const && !param.is_erased && index < 64u64 && ref_id > 0 && ref_id <= roots.tables.type_references.count
+                    && ref_id <= roots.tables.type_references.nodes.length && match roots.tables.type_references.nodes[ref_id - 1] {
+                    |references|::TypeReferenceNode::Reference { lifetime,.. } -> same_lifetime(source, target, lifetime),
+                    _ -> false
+                };
+                let next_acc: u64 = match matches_param && index < 64u64 {
+                    true -> acc | (1u64 << index),
+                    false -> acc
+                };
+                param_mask(source, roots, target, at + 1, index + 1u64, remaining - 1, next_acc)
+            }
+        }
+    }
+}
+
 // A const binder may name a requirement in a later source. Establish
 // member signatures across the selection before binding their users.
 machine type_signatures(
@@ -373,6 +467,12 @@ machine type_signatures(
                                         true -> {
                                             let shared: bool = common_mutable_lifetime(source, roots, declaration, typed);
                                             typed.common_mutable_lifetime[id - 1] = shared;
+                                        },
+                                        false -> {}
+                                    };
+                                    match !headers_only && id > 0 && id <= typed.result_lifetime_deps.length && declaration.generics.lifetime_parameters.count > 0 {
+                                        true -> {
+                                            typed.result_lifetime_deps[id - 1] = result_lifetime_deps(source, roots, declaration);
                                         },
                                         false -> {}
                                     };

@@ -6640,3 +6640,238 @@ public machine test_provider_crash_ceiling_refuses_excess_abort_and_admits_match
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.related_id == |lpir|::CRASH_ABORT);
 }
+
+public machine test_shared_result_lifetime_binder_refuses_unrelated_input_and_admits_bound_or_static()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let shared_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
+
+    // Case 28 negative twin: `machine leak<'name>(text: @[u8]) -> @'name [u8] { text }` (param_mask = 0).
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_text: u32 = |lpir|::append_local(@mutable program, 1u32, shared_slice, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    let load_text: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, shared_slice, p_text, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, load_text, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: shared_slice,
+        entry_block: entry,
+        block_count: 1u32,
+        local_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    |lpir|::record_machine_result_lifetime(@mutable program, 0u32, true, 0u64);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // Positive twin 1: `text: @'name [u8]` (param_mask = 1).
+    program.machine_result_lifetime_params[0] = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // Positive twin 2: static byte literal `"ok"` satisfies any caller-chosen `'name` even with param_mask = 0.
+    |lpir|::init_lowered_program(@mutable program);
+    _ = |lpir|::append_local(@mutable program, 1u32, shared_slice, true, false);
+    let b_lit: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_lit);
+    let lit_val: u32 = |lpir|::append_inst(@mutable program, b_lit, |lpir|::OP_CONST_BYTES, shared_slice, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_lit, |lpir|::TERM_RETURN, lit_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: shared_slice,
+        entry_block: b_lit,
+        block_count: 1u32,
+        local_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    |lpir|::record_machine_result_lifetime(@mutable program, 0u32, true, 0u64);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+}
+
+public machine test_case_type_equations_prune_infeasible_arms_and_refuse_mismatched_join()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let owner: u32 = 20u32;
+    let case_int: u32 = 21u32;
+    let case_bool: u32 = 22u32;
+    let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, owner, 0u32, 0u32);
+    typed.variant_owner[case_int - 1u32] = owner;
+    typed.variant_owner[case_bool - 1u32] = owner;
+    typed.sym_types[case_int - 1u32] = data_ty;
+    typed.sym_types[case_bool - 1u32] = data_ty;
+    let arg_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_I32));
+    let value_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, owner, arg_start, 1u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[(owner - 1u32) as u64] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    program.cases[0] = |lpir|::SourceCase { symbol: case_int, .. };
+    program.cases[1] = |lpir|::SourceCase { symbol: case_bool, .. };
+    program.case_count = 2u64;
+
+    // extract<i32>(v: Value<i32>) -> i32:
+    //   b_entry: test = OP_CASE_TEST(v, case_int); branch(test, b_int, b_bool)
+    //   b_int:   jump b_join(const i32 7)
+    //   b_bool:  jump b_join(const bool true)
+    //   b_join:  phi = OP_BLOCK_PARAM : i32; return phi
+    let p_v: u32 = |lpir|::append_local(@mutable program, 1u32, value_i32, true, false);
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    let b_int: u32 = |lpir|::append_block(@mutable program);
+    let b_bool: u32 = |lpir|::append_block(@mutable program);
+    let b_join: u32 = |lpir|::append_block(@mutable program);
+
+    |lpir|::begin_block_insts(@mutable program, b_entry);
+    let ld_v: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, value_i32, p_v, 0u32, 0u64);
+    let is_int: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, ld_v, 0u32, case_int as u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, is_int, 0u32, b_int, b_bool);
+
+    |lpir|::begin_block_insts(@mutable program, b_int);
+    let c_int: u32 = |lpir|::append_inst(@mutable program, b_int, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 7u64);
+    |lpir|::set_block_terminator(@mutable program, b_int, |lpir|::TERM_JUMP, c_int, 0u32, b_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_bool);
+    let c_bool: u32 = |lpir|::append_inst(@mutable program, b_bool, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_bool, |lpir|::TERM_JUMP, c_bool, 0u32, b_join, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, b_join);
+    let phi: u32 = |lpir|::append_inst(@mutable program, b_join, |lpir|::OP_BLOCK_PARAM, |tside|::TYPE_I32, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_join, |lpir|::TERM_RETURN, phi, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b_entry,
+        block_count: 4u32,
+        local_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Case 31 negative twin: only `Integer` has `T == i32`; `Boolean` has no equation -> both arms feasible -> bool feeding i32 phi refuses!
+    |lpir|::record_case_type_equation(@mutable program, owner, case_int, 0u32, |tside|::TYPE_I32);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Positive twin (case 403): adding `Boolean` -> `T == bool` makes `b_bool` infeasible for `Value<i32>` -> admitted!
+    |lpir|::record_case_type_equation(@mutable program, owner, case_bool, 0u32, |tside|::TYPE_BOOL);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+}
+
+public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_admits_acyclic()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let boundary_req: u32 = 30u32;
+    let sig_start: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let req_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, sig_start, 1u32, |tside|::TYPE_U64);
+    typed.boundary_owner[boundary_req - 1u32] = 29u32;
+    typed.sym_types[boundary_req - 1u32] = req_sig;
+    typed.boundary_applications[0] = |tside|::BoundaryApplication { symbol: boundary_req, signature: req_sig, .. };
+    typed.boundary_count = 1u64;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Machine 1 (WindowsSource::source): calls machine 2 (forwarded).
+    let p_win: u32 = |lpir|::append_local(@mutable program, 1u32, |tside|::TYPE_U64, true, false);
+    let b_win: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_win);
+    let ld_win: u32 = |lpir|::append_inst(@mutable program, b_win, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_win, 0u32, 0u64);
+    let a_win: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, ld_win));
+    let call_fwd: u32 = |lpir|::append_inst(@mutable program, b_win, |lpir|::OP_CALL, |tside|::TYPE_U64, 2u32, a_win, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_win, |lpir|::TERM_RETURN, call_fwd, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_win,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Machine 2 (forwarded): calls OP_BOUNDARY_CALL(boundary_app = 1).
+    let p_fwd: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_U64, true, false);
+    let b_fwd: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_fwd);
+    let ld_fwd: u32 = |lpir|::append_inst(@mutable program, b_fwd, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, p_fwd, 0u32, 0u64);
+    let a_fwd: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, ld_fwd));
+    let call_bnd: u32 = |lpir|::append_inst(@mutable program, b_fwd, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_U64, 1u32, a_fwd, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_fwd, |lpir|::TERM_RETURN, call_bnd, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_fwd,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+
+    // Machine 3 (LinuxSource::source): returns 7 directly (acyclic).
+    _ = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U64, true, false);
+    let b_lin: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_lin);
+    let c_seven: u32 = |lpir|::append_inst(@mutable program, b_lin, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 7u64);
+    |lpir|::set_block_terminator(@mutable program, b_lin, |lpir|::TERM_RETURN, c_seven, 0u32, 0u32, 0u32);
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 2u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_lin,
+        block_start: 2u32,
+        block_count: 1u32,
+        local_start: 2u32,
+        local_count: 1u32
+    };
+    program.machine_count = 3u32;
+
+    // Case 155 negative twin: Build selects WindowsSource (machine 1) -> cycle 1 -> 2 -> 1 refused!
+    |lpir|::record_boundary_provider_selection(@mutable program, boundary_req, 1u32);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+
+    // Positive twin: Build selects LinuxSource (machine 3) -> acyclic -> admitted!
+    program.boundary_provider_selections[0].provider_machine = 3u32;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+}
