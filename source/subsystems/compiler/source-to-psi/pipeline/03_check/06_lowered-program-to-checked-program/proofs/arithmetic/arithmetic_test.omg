@@ -261,3 +261,129 @@ public machine test_wired_all_arithmetic_entrypoints()
     assert_true(|entry|::arithmetic_chain_operand_mode(|rg|::OP_BIT_AND) == |rg|::CHAIN_BOTH_SIDES);
     assert_true(|entry|::arithmetic_flip_direction(|wd|::DIR_UPPER) == |wd|::DIR_LOWER);
 }
+
+machine dirty_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = true;
+            dirty_bool_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine fill_add_chain_loop(
+    nodes: @mutable [|wd|::WidthTermNode],
+    idx: u64,
+    end_idx: u64,
+    rhs_lit: u64
+)
+    requires end_idx <= nodes.length && idx >= 2u64 && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition idx < end_idx {
+        false -> {},
+        true -> {
+            nodes[idx] = mk_bin(|wd|::WT_ADD, idx - 1u64, rhs_lit);
+            fill_add_chain_loop(nodes, idx + 1u64, end_idx, rhs_lit)
+        }
+    }
+}
+
+machine fill_diamond_dag_loop(
+    nodes: @mutable [|wd|::WidthTermNode],
+    idx: u64,
+    end_idx: u64
+)
+    requires end_idx <= nodes.length && idx >= 1u64 && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition idx < end_idx {
+        false -> {},
+        true -> {
+            nodes[idx] = mk_bin(|wd|::WT_ADD, idx - 1u64, idx - 1u64);
+            fill_diamond_dag_loop(nodes, idx + 1u64, end_idx)
+        }
+    }
+}
+
+public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+{
+    // 1. Exact 2^exp lower bound for 16-bit widths (previously clamped to 32 for exp 9..30).
+    let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
+    let i_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_UPPER);
+    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(65535i64), u_max, 16u64));
+    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(65536i64), u_max, 16u64));
+    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(32767i64), i_max, 16u64));
+    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(32768i64), i_max, 16u64));
+
+    // 2. 150-node Add chain (> old 64-stack and 128-visited caps) with dirty visited scratch.
+    mutable wide_nodes: [|wd|::WidthTermNode; 150];
+    wide_nodes[0u64] = mk_lit(1i64);
+    wide_nodes[1u64] = mk_param_val(20u64, false, true, 0u64);
+    fill_add_chain_loop(@mutable wide_nodes[..], 2u64, 150u64, 0u64);
+    let binders: [u64; 1] = [10u64];
+    mutable u64_stack: [u64; 150];
+    mutable visited: [bool; 150];
+    dirty_bool_loop(@mutable visited[..], 0u64);
+
+    assert_true(|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
+    assert_true(|wd|::width_goal_covered_with_scratch(@wide_nodes[..], 150u64, 0u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
+
+    // Negative twin: undersized visited scratch fails closed.
+    assert_true(!|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[0u64..149u64]));
+    // Negative twin: removing the param-width leaf yields false.
+    wide_nodes[1u64] = mk_param_val(20u64, false, false, 64u64);
+    assert_true(!|wd|::mentions_parameter_width_with_scratch(@wide_nodes[..], 150u64, 149u64, @binders[..], @mutable u64_stack[..], @mutable visited[..]));
+
+    // 3. 50-depth Add chain (> old 32-depth cap) isolated via isolate_offset_from_with_scratch.
+    mutable chain_nodes: [|wd|::WidthTermNode; 128];
+    chain_nodes[0u64] = mk_lit(1i64);
+    chain_nodes[1u64] = mk_param_val(1u64, false, false, 64u64);
+    fill_add_chain_loop(@mutable chain_nodes[..], 2u64, 52u64, 0u64);
+    mutable off_stack: [|wd|::FindOffsetFrame; 64];
+    mutable off_steps: [|wd|::OffsetStep; 64];
+    mutable off_visited: [bool; 128];
+    dirty_bool_loop(@mutable off_visited[..], 0u64);
+
+    let iso_deep: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+        @mutable chain_nodes[..],
+        52u64,
+        51u64,
+        1u64,
+        @mutable off_stack[..],
+        @mutable off_steps[..],
+        @mutable off_visited[..]
+    );
+    assert_true(iso_deep.found && !iso_deep.has_zero_offset);
+    assert_true(iso_deep.next_len == 101u64 && iso_deep.offset_root == 100u64);
+
+    // Negative twin: legacy 32-depth isolate_offset_from cannot isolate depth 50.
+    let iso_legacy: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from(@mutable chain_nodes[..], 52u64, 51u64, 1u64);
+    assert_true(!iso_legacy.found);
+
+    // 4. 40-level diamond Add-DAG (2^40 paths without memoization) finishes in O(V) and returns false.
+    mutable dag_nodes: [|wd|::WidthTermNode; 42];
+    dag_nodes[0u64] = mk_lit(7i64);
+    fill_diamond_dag_loop(@mutable dag_nodes[..], 1u64, 41u64);
+    dag_nodes[41u64] = mk_param_val(99u64, false, false, 64u64);
+    let iso_dag: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+        @mutable dag_nodes[..],
+        42u64,
+        40u64,
+        41u64,
+        @mutable off_stack[..],
+        @mutable off_steps[..],
+        @mutable off_visited[..]
+    );
+    assert_true(!iso_dag.found);
+}
+
