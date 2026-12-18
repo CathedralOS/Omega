@@ -534,3 +534,81 @@ public machine ha_exchange_refine_groups_into(
         membership_epoch
     )
 }
+
+public machine ha_build_propagation_csr(
+    domain_count: u64,
+    interference: @[|es|::SolverEdge],
+    early: @[|es|::SolverEdge],
+    prop_offsets: @mutable [u32],
+    prop_edges: @mutable [|es|::PropEdge]
+) -> |es|::CertPropResult {
+    |es|::build_propagation_csr(domain_count, interference, early, prop_offsets, prop_edges)
+}
+
+public machine ha_propagate_singleton_masks_csr(
+    domain_count: u64,
+    view_count: u64,
+    views: @[|es|::ViewSpec],
+    prop_offsets: @[u32],
+    prop_edges: @[|es|::PropEdge],
+    domain_masks: @mutable [u64],
+    processed: @mutable [bool],
+    queue: @mutable [u32]
+) -> bool {
+    |es|::propagate_singleton_masks_csr(domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
+}
+
+public machine ha_saved_bound_bipartite_csr(
+    domain_count: u64,
+    view_count: u64,
+    views: @[|es|::ViewSpec],
+    domain_masks: @[u64],
+    clique_count: u64,
+    clique_offsets: @[u32],
+    clique_entries: @[u32]
+) -> |es|::SavedBoundResult {
+    |es|::saved_bound_bipartite_csr(domain_count, view_count, views, domain_masks, clique_count, clique_offsets, clique_entries)
+}
+
+public machine ha_build_two_address_csr(
+    domain_count: u64,
+    raw_edges: @[|pt|::TwoAddressRawEdge],
+    offsets: @mutable [u32],
+    entries: @mutable [|pt|::TwoAddressHint]
+) -> u64
+    requires offsets.length > domain_count
+{
+    |pt|::build_two_address_csr(domain_count, raw_edges, offsets, entries)
+}
+
+public machine ha_build_domain_conflict_csr(
+    domain_count: u64,
+    edges: @[|pc|::ConflictEdgeDesc],
+    offsets: @mutable [u32],
+    row_ends: @mutable [u32],
+    entries: @mutable [u32]
+)
+    requires offsets.length > domain_count && row_ends.length >= domain_count
+{
+    |pc|::build_domain_conflict_csr(domain_count, edges, offsets, row_ends, entries);
+}
+
+public machine ha_propagate_singleton_domains_csr_worklist(
+    domain_count: u64,
+    offsets: @[u32],
+    row_ends: @[u32],
+    neighbors: @[u32],
+    conflict_masks_flat: @[u64],
+    domain_masks: @mutable [u64],
+    queue: @mutable [u64],
+    processed: @mutable [bool]
+) -> bool
+    requires domain_count <= 256u64
+    requires offsets.length >= domain_count + 1u64
+    requires row_ends.length >= domain_count
+    requires domain_masks.length >= domain_count
+    requires queue.length >= domain_count
+    requires processed.length >= domain_count
+{
+    |pc|::propagate_singleton_domains_csr_worklist(domain_count, offsets, row_ends, neighbors, conflict_masks_flat, domain_masks, queue, processed)
+}
