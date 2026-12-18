@@ -44,3 +44,96 @@ public machine lookup_machine_index(
 ) -> u64 {
     |vm|::lookup_machine_index(table, machine_id)
 }
+
+public machine register_machine_slices(
+    state: |vm|::MachineIndexState,
+    dense: @mutable [u64],
+    overflow: @mutable [|vm|::OverflowMachineEntry],
+    machine_id: u64,
+    machine_index: u64
+) -> |vm|::MachineIndexState {
+    |vm|::register_machine_slices(state, dense, overflow, machine_id, machine_index)
+}
+
+public machine lookup_machine_index_slices(
+    state: |vm|::MachineIndexState,
+    dense: @[u64],
+    overflow: @[|vm|::OverflowMachineEntry],
+    machine_id: u64
+) -> u64 {
+    |vm|::lookup_machine_index_slices(state, dense, overflow, machine_id)
+}
+
+public machine compute_block_retires_structural_slices(
+    blocks: @[|vm|::BlockStructuralSummary],
+    block_count: u64,
+    dominates_matrix: @[bool],
+    struct_indices_scratch: @mutable [u64],
+    out_retires: @mutable [bool]
+) -> |vm|::StructuralRetirementSliceResult {
+    |vm|::compute_block_retires_structural_slices(blocks, block_count, dominates_matrix, struct_indices_scratch, out_retires)
+}
+
+public machine execute_fast_u64_binop_slice(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    operation_kind: u64,
+    destination_slot: u64,
+    left_slot: u64,
+    right_slot: u64,
+    has_obligation: bool
+) -> u64 {
+    |vm|::execute_fast_u64_binop_slice(present, values, operation_kind, destination_slot, left_slot, right_slot, has_obligation)
+}
+
+public machine execute_fast_edge_binding_slices(
+    present: @mutable [bool],
+    values: @mutable [u64],
+    arg_slots: @[u64],
+    param_slots: @[u64],
+    arg_count: u64,
+    has_self_rebind: bool,
+    has_live_frontier_or_claims: bool,
+    staged_values: @mutable [u64]
+) -> u64 {
+    |vm|::execute_fast_edge_binding_slices(present, values, arg_slots, param_slots, arg_count, has_self_rebind, has_live_frontier_or_claims, staged_values)
+}
+
+public machine fast_array_table_set_slices(
+    state: |vm|::FastArrayTableState,
+    descriptors: @mutable [|vm|::FastArraySlotDescriptor],
+    present_pool: @mutable [bool],
+    value_pool: @mutable [u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64,
+    array_length: u64,
+    value: u64
+) -> |vm|::FastArrayTableState {
+    |vm|::fast_array_table_set_slices(
+        state,
+        descriptors,
+        present_pool,
+        value_pool,
+        version,
+        opaque_identity,
+        field_identity,
+        element_index,
+        array_length,
+        value
+    )
+}
+
+public machine fast_array_table_get_slices(
+    state: |vm|::FastArrayTableState,
+    descriptors: @[|vm|::FastArraySlotDescriptor],
+    present_pool: @[bool],
+    value_pool: @[u64],
+    version: u64,
+    opaque_identity: u64,
+    field_identity: u64,
+    element_index: u64
+) -> |vm|::FastArrayLookup {
+    |vm|::fast_array_table_get_slices(state, descriptors, present_pool, value_pool, version, opaque_identity, field_identity, element_index)
+}
