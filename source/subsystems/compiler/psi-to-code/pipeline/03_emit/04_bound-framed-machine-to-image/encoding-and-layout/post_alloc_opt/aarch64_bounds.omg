@@ -1,0 +1,174 @@
+// 1:1 port of `post_alloc_opt/aarch64_bounds.rs`:
+// Unsigned entry-bound decoding (`CMP Xn, #imm12{, lsl #12}`), `MOVZ Xd, #imm16, lsl #shift`
+// bound constant extraction, redundant unsigned register-guard recognition
+// (`CMP Xinput, Xbound` + `B.HS`/`B.HI`), and single-use physical register tracking
+// with immediate early exit on barrier or input overwrite.
+
+use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+
+public const A64_PRED_OTHER: u8 = 0u8;
+public const A64_PRED_U64_LT: u8 = 1u8;
+public const A64_PRED_U64_GE: u8 = 2u8;
+public const A64_PRED_U64_LE: u8 = 3u8;
+public const A64_PRED_U64_GT: u8 = 4u8;
+
+public data A64MovzImm [copy] {
+    matched: bool;
+    register: u32;
+    value: u64;
+}
+
+public data A64EntryBound [copy] {
+    matched: bool;
+    input_register: u32;
+    maximum: u64;
+    accepted_on_taken: bool;
+}
+
+public data A64SingleUseResult [copy] {
+    valid: bool;
+    single_use_mask: u32;
+}
+
+// 1:1 port of the `MOVZ Xd, #imm16, lsl #(hw*16)` decoder in `prune_redundant_bounds`.
+public machine decode_movz_imm64(
+    word: u32
+) -> A64MovzImm {
+    let reg: u32 = word & 31u32;
+    match (word & 0xff80_0000u32) == 0xd280_0000u32 && reg != 31u32 {
+        false -> A64MovzImm { matched: false, register: 0u32, value: 0u64 },
+        true -> {
+            let imm16: u64 = ((word >> 5u32) & 0xffffu32) as u64;
+            let shift: u64 = (((word >> 21u32) & 3u32) as u64) * 16u64;
+            A64MovzImm { matched: true, register: reg, value: imm16 <<% shift }
+        }
+    }
+}
+
+// 1:1 port of `aarch64_bounds::entry_bound` comparison/predicate decoding.
+public machine decode_entry_cmp_bound(
+    word: u32,
+    predicate_tag: u8
+) -> A64EntryBound {
+    let input: u32 = (word >> 5u32) & 31u32;
+    match (word & 0xff80_001fu32) == 0xf100_001fu32 && input != 31u32 {
+        false -> A64EntryBound {
+                matched: false,
+                input_register: 0u32,
+                maximum: 0u64,
+                accepted_on_taken: false
+            },
+        true -> {
+            let imm12: u64 = ((word >> 10u32) & 0xfffu32) as u64;
+            let shift: u64 = (((word >> 22u32) & 1u32) as u64) * 12u64;
+            let immediate: u64 = imm12 <<% shift;
+            match {
+                predicate_tag == A64_PRED_U64_LT && immediate > 0u64 ->
+                    A64EntryBound {
+                        matched: true,
+                        input_register: input,
+                        maximum: immediate - 1u64,
+                        accepted_on_taken: true
+                    },
+                predicate_tag == A64_PRED_U64_GE && immediate > 0u64 ->
+                    A64EntryBound {
+                        matched: true,
+                        input_register: input,
+                        maximum: immediate - 1u64,
+                        accepted_on_taken: false
+                    },
+                predicate_tag == A64_PRED_U64_LE -> A64EntryBound {
+                        matched: true,
+                        input_register: input,
+                        maximum: immediate,
+                        accepted_on_taken: true
+                    },
+                predicate_tag == A64_PRED_U64_GT -> A64EntryBound {
+                        matched: true,
+                        input_register: input,
+                        maximum: immediate,
+                        accepted_on_taken: false
+                    },
+                _ -> A64EntryBound {
+                        matched: false,
+                        input_register: 0u32,
+                        maximum: 0u64,
+                        accepted_on_taken: false
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of the `CMP Xinput, Xbound` + `B.HS`/`B.HI` matcher in `prune_redundant_bounds`.
+public machine is_redundant_unsigned_reg_guard(
+    compare_word: u32,
+    predicate_tag: u8,
+    input_reg: u32,
+    bound_reg: u32
+) -> bool {
+    let pred_ok: bool = predicate_tag == A64_PRED_U64_GE || predicate_tag == A64_PRED_U64_GT;
+    match pred_ok && input_reg < 31u32 && bound_reg < 31u32 {
+        false -> false,
+        true -> {
+            let cmp_ok: bool = (compare_word & 0xffe0_ffffu32) == (0xeb00_001fu32 | (input_reg <<% 5u32));
+            let rm: u32 = (compare_word >> 16u32) & 31u32;
+            cmp_ok && rm == bound_reg
+        }
+    }
+}
+
+// 1:1 port of `aarch64_bounds::single_use_registers` over a slice of AArch64 words.
+// Returns `{ valid: false, single_use_mask: 0 }` immediately if any barrier is seen
+// or if `input_reg` is written anywhere.
+public machine collect_single_use_registers(
+    words: @[u32],
+    input_reg: u32
+) -> A64SingleUseResult {
+    match input_reg < 31u32 {
+        false -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
+        true -> scan(words, 0u64, 1u32 <<% input_reg, 0u32, 0u32, 0u32)
+    }
+
+    machine scan(
+        ws: @[u32],
+        idx: u64,
+        input_bit: u32,
+        reads: u32,
+        writes: u32,
+        repeated: u32
+    ) -> A64SingleUseResult
+        requires idx <= ws.length
+        terminates by ws.length - idx
+    {
+        transition idx < ws.length {
+            false -> A64SingleUseResult {
+                    valid: true,
+                    single_use_mask: reads & writes & (repeated ^ 0xffff_ffffu32)
+                },
+            true -> {
+                let w: u32 = ws[idx];
+                match w == |ldp|::WORD_ELIDED {
+                    true -> scan(ws, idx + 1u64, input_bit, reads, writes, repeated),
+                    false -> {
+                        let d: |ldp|::A64Decoded = |ldp|::decode_aarch64(w);
+                        match d.is_barrier {
+                            true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
+                            false -> {
+                                let srcs: u32 = (d.reads & 0xffff_ffffu64) as u32;
+                                let dsts: u32 = (d.writes & 0xffff_ffffu64) as u32;
+                                match (dsts & input_bit) != 0u32 {
+                                    true -> A64SingleUseResult { valid: false, single_use_mask: 0u32 },
+                                    false -> {
+                                        let next_rep: u32 = repeated | (reads & srcs) | (writes & dsts);
+                                        scan(ws, idx + 1u64, input_bit, reads | srcs, writes | dsts, next_rep)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

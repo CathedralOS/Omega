@@ -31,6 +31,7 @@ pub(super) fn prune_redundant_bounds(
         return false;
     }
     let mut definitions = [None; 31];
+    let mut defined_mask = 0u32;
     // Follow only straight-line entry blocks. A conditional can bypass a
     // subsequent definition even if it happens to be next in physical order.
     for (index, block) in blocks.iter().enumerate().skip(accepted) {
@@ -48,11 +49,15 @@ pub(super) fn prune_redundant_bounds(
             let value = u64::from((word >> 5) & 0xffff) << (16 * ((word >> 21) & 3));
             if value > maximum {
                 definitions[register as usize] = Some((index, position));
+                defined_mask |= 1 << register;
             }
         }
         if !jumps_to_next(blocks, index) {
             break;
         }
+    }
+    if defined_mask == 0 {
+        return false;
     }
     for index in 0..blocks.len().saturating_sub(1) {
         let Some((word, condition)) = guard(&blocks[index]) else {
@@ -177,10 +182,13 @@ fn single_use_registers(blocks: &[Block], input: u32) -> Option<u32> {
             }
             let sources = decoded.reads as u32;
             let destinations = decoded.writes as u32;
+            if destinations & (1 << input) != 0 {
+                return None;
+            }
             repeated |= (reads & sources) | (writes & destinations);
             reads |= sources;
             writes |= destinations;
         }
     }
-    (writes & (1 << input) == 0).then_some(reads & writes & !repeated)
+    Some(reads & writes & !repeated)
 }
