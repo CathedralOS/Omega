@@ -95,13 +95,6 @@ framework or a list of unimplemented features.
 - Cost: A deployment that guarantees only SSE can receive instructions it cannot execute.
 - Reported: 2026-12-17, Codex, while checking SSE4.1 counted loops
 
-### Stage 06 unit tests still depend on the retired cloned-tree pipeline
-- Category: Zombie machinery.
-- Where: [Checker fixture setup](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/lib.rs#L57), [boundary calls](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/tests/calls/boundaries/boundary_calls/boundary_calls.rs#L361) and [storage fixture](source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/observation_tests.rs#L611)
-- Saw: The test harness calls `prepare_typed_trees` and includes fixtures removed in #20204. The production checker consumes side tables. At `18d8fcbbc223`, all-target Clippy also fails on `lowering::Compilation` and the deleted fixture `tests/fixtures/calls/run/operational_contracts/main.omg`.
-- Cost: `mbx test --release -p lowered-program-to-checked-program --lib` fails before running any proof tests. Port the fixtures and harness to the current pipeline while preserving positive and negative assertions.
-- Reported: 2026-12-18, Codex, while verifying inline exact arithmetic and mathematical substitution reuse
-
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
