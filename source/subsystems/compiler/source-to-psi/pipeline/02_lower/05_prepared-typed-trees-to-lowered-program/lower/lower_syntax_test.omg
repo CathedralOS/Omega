@@ -3440,12 +3440,12 @@ public machine test_const_generic_param_value_lowering_twins()
             resolved.expr_syms[1] = data_sym;
             let named: [u32; 1] = [constant];
             |pside|::init_prepared_side_table(@mutable prepared);
-            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_struct(2, resolved.active_module));
+            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_aggregate(2, resolved.active_module));
             require_ok(|pside|::register_parameterized_spec(@mutable prepared, cap_fn_sym, 0, false, 80, @named[..]) != |pside|::SPEC_NONE);
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(|lowerer|::is_ok(@program) && program.inst_count == 1 && program.insts[0].op == |lpir|::OP_STRUCT_INIT);
-            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_struct(2, resolved.active_module +% 1));
+            |pside|::set_sym_const(@mutable prepared, constant, |pside|::const_aggregate(2, resolved.active_module +% 1));
             |lowerer|::init_lowered_program(@mutable program);
             |lowerer|::lower_machine("capacity Capacity", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, cap_fn_sym, @mutable program);
             require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);

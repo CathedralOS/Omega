@@ -3702,24 +3702,32 @@ machine contract_intrinsic(
     }
 }
 
-machine all_record_fields_const(
+// Use the same operand spans as expression expansion. Retain the literal
+// only after every child has a constant value on this page.
+machine constant_children(
     table: @|exprs|::ExpressionTable,
-    fields: |rel|::PageHandleSpan,
+    kind: u8,
+    children: |rel|::PageHandleSpan,
     remaining: u32,
     prepared: @|pside|::PreparedSyntaxSideTable
 ) -> bool
     terminates by remaining
 {
-    let first: u64 = fields.start.arena_index as u64;
+    let first: u64 = children.start.arena_index as u64;
     let end: u64 = first + (remaining as u64);
     transition {
         remaining == 0 -> true,
-        first == 0 || end < 2 || end - 2 >= table.fields.length || end - 2 >= (table.field_count as u64) -> false,
+        first == 0 || end < 2 -> false,
         _ -> {
-            let field_const: |pside|::ConstValue = get_expr_const(prepared, table.fields[end - 2].value);
-            match field_const.kind == |pside|::CONST_NONE {
+            let index: u64 = end - 2;
+            let child: |rel|::PageHandle = match {
+                kind == SPAN_FIELDS && index < table.fields.length && index < (table.field_count as u64) -> table.fields[index].value,
+                kind == SPAN_EXPRESSIONS && index < table.expression_handles.length && index < (table.handle_count as u64) -> table.expression_handles[index],
+                _ -> |rel|::PageHandle { .. }
+            };
+            transition get_expr_const(prepared, child).kind == |pside|::CONST_NONE {
                 true -> false,
-                false -> all_record_fields_const(table, fields, remaining - 1, prepared)
+                false -> constant_children(table, kind, children, remaining - 1, prepared)
             }
         }
     }
@@ -3772,17 +3780,10 @@ machine finish_prep_expr(
                             },
                         |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
                         |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
-                        |exprs|::ExpressionNode::StructLiteral { value } ->
-                            match all_record_fields_const(@tables.expressions, value.fields, value.fields.count, prepared) {
-                                true -> |pside|::const_struct(handle.arena_index, resolved.active_module),
-                                false -> {
-                                    match require_const {
-                                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
-                                        false -> {}
-                                    };
-                                    |pside|::const_none()
-                                }
-                            },
+                        |exprs|::ExpressionNode::StructLiteral { value } if constant_children(@tables.expressions, SPAN_FIELDS, value.fields, value.fields.count, prepared) ->
+                            |pside|::const_aggregate(handle.arena_index, resolved.active_module),
+                        |exprs|::ExpressionNode::ArrayLiteral { elements } if constant_children(@tables.expressions, SPAN_EXPRESSIONS, elements, elements.count, prepared) ->
+                            |pside|::const_aggregate(handle.arena_index, resolved.active_module),
                         |exprs|::ExpressionNode::Name { .. } -> {
                             let sym_id: u32 = resolved.expr_syms[expr_slot];
                             let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
@@ -4013,8 +4014,8 @@ machine finish_prep_expr(
                                         true ->
                                             |pside|::ConstValue {
                                                 kind: |pside|::CONST_DEFERRED_CALL,
-                                                record_expression: handle.arena_index,
-                                                record_module: resolved.active_module,
+                                                source_expression: handle.arena_index,
+                                                source_module: resolved.active_module,
                                                 ..
                                             },
                                         false -> {
