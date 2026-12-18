@@ -1509,3 +1509,176 @@ public machine test_reviewed_services_and_checked_adapter_provider_plans()
         false
     ) == |inventory_and_calling|::PROVIDER_PLAN_ERR_INVALID_ROW);
 }
+
+machine init_domain_chain_defs(
+    defs: @mutable [|preparation_and_structural|::DomainDefinitionEntry],
+    edges: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= defs.length
+    requires count <= edges.length
+    requires count <= 1000000u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            // Coordinates 10, 20, ..., 10*count; each node i > 0 points to node i - 1
+            // so DFS pops coordinates in reverse order, exercising heapsort.
+            // Every 4th node is a transparent alias to verify alias filtering.
+            let is_alias: bool = idx > 0u64 && (idx % 4u64 == 0u64);
+            let child_count: u64 = match idx > 0u64 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            edges[idx] = match idx > 0u64 {
+                true -> idx * 10u64,
+                false -> 0u64
+            };
+            defs[idx] = |preparation_and_structural|::DomainDefinitionEntry {
+                coordinate: (idx + 1u64) * 10u64,
+                is_public: true,
+                package_id: 1u64,
+                is_alias: is_alias,
+                child_start: idx,
+                child_count: child_count
+            };
+            init_domain_chain_defs(defs, edges, count, idx + 1u64)
+        },
+        false -> count
+    }
+}
+
+machine verify_chain_declared_sorted(
+    declared: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= declared.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        true -> {
+            let prev_ok: bool = match idx > 0u64 {
+                true -> declared[idx - 1u64] < declared[idx],
+                false -> true
+            };
+            match prev_ok {
+                true -> verify_chain_declared_sorted(declared, count, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine fill_bool_flags(
+    flags: @mutable [bool],
+    val: bool,
+    idx: u64
+) -> u64
+    requires idx <= flags.length
+    terminates by flags.length - idx
+{
+    match idx < flags.length {
+        true -> {
+            flags[idx] = val;
+            fill_bool_flags(flags, val, idx + 1u64)
+        },
+        false -> flags.length
+    }
+}
+
+public machine test_expand_declared_domains_sorted_and_heapsort()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+{
+    mutable defs: [|preparation_and_structural|::DomainDefinitionEntry; 40];
+    mutable edges: [u64; 40];
+    let _: u64 = init_domain_chain_defs(@mutable defs[..], @mutable edges[..], 40u64, 0u64);
+
+    // Pre-dirty visited_flags with true to verify caller scratch reuse clears stale marks.
+    mutable visited_flags: [bool; 40];
+    let _: u64 = fill_bool_flags(@mutable visited_flags[..], true, 0u64);
+    mutable work_stack: [u64; 64];
+    mutable declared_sorted: [u64; 40];
+    // Duplicate root 400 plus mid-chain root 200 tests deduplication and reverse-order heapsort.
+    let roots: [u64; 3] = [400u64, 200u64, 400u64];
+
+    let out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+        @defs[..],
+        40u64,
+        @edges[..],
+        @roots[..],
+        3u64,
+        false,
+        0u64,
+        @mutable work_stack[..],
+        @mutable visited_flags[..],
+        @mutable declared_sorted[..]
+    );
+    // Out of 40 nodes (idx 0..39), aliases are idx 4,8,12,16,20,24,28,32,36 -> 9 aliases, 31 non-aliases.
+    require_true(out.ok);
+    require_true(out.declared_count == 31u64);
+    require_true(verify_chain_declared_sorted(@declared_sorted[..], 31u64, 0u64));
+    require_true(declared_sorted[0u64] == 10u64);
+    require_true(declared_sorted[30u64] == 400u64);
+
+    // Agreement with legacy expand_declared_domains on the same input.
+    mutable legacy_stack: [u64; 64];
+    mutable legacy_visited: [u64; 40];
+    mutable legacy_declared: [u64; 40];
+    let legacy_out: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        40u64,
+        @edges[..],
+        @roots[..],
+        3u64,
+        false,
+        0u64,
+        @mutable legacy_stack[..],
+        @mutable legacy_visited[..],
+        @mutable legacy_declared[..]
+    );
+    require_true(legacy_out.ok);
+    require_true(legacy_out.declared_count == out.declared_count);
+    require_true(legacy_declared[0u64] == declared_sorted[0u64]);
+    require_true(legacy_declared[30u64] == declared_sorted[30u64]);
+
+    // Negative twin 1: undersized visited_flags fails closed.
+    mutable small_flags: [bool; 16];
+    let small_out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+        @defs[..],
+        40u64,
+        @edges[..],
+        @roots[..],
+        1u64,
+        false,
+        0u64,
+        @mutable work_stack[..],
+        @mutable small_flags[..],
+        @mutable declared_sorted[..]
+    );
+    require_true(!small_out.ok);
+
+    // Negative twin 2: unsorted defs fails closed.
+    let saved0: |preparation_and_structural|::DomainDefinitionEntry = defs[0u64];
+    let saved1: |preparation_and_structural|::DomainDefinitionEntry = defs[1u64];
+    defs[0u64] = saved1;
+    defs[1u64] = saved0;
+    let unsorted_out: |preparation_and_structural|::ExpandDomainsOutcome = |prv_entry|::prv_expand_declared_domains_sorted(
+        @defs[..],
+        40u64,
+        @edges[..],
+        @roots[..],
+        1u64,
+        false,
+        0u64,
+        @mutable work_stack[..],
+        @mutable visited_flags[..],
+        @mutable declared_sorted[..]
+    );
+    require_true(!unsorted_out.ok);
+}
