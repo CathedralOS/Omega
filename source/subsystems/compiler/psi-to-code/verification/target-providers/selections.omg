@@ -904,7 +904,8 @@ machine selected_checked_invocation_rows_loop(
     callables: @[ProofCallableAssociation],
     headers: @[ProofCallableHeader],
     pi: u64,
-    scratch: @mutable SelectionScratch,
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
     out_inv_rows: @mutable [SelectedCheckedInvocationRow],
     out_inv_row_count: @mutable u64,
     out_cands: @mutable [SelectedCheckedInvocationCandidate],
@@ -933,7 +934,8 @@ machine selected_checked_invocation_rows_loop(
                                 callables,
                                 headers,
                                 pi + 1u64,
-                                scratch,
+                                proj_rows_scratch,
+                                proj_positions_scratch,
                                 out_inv_rows,
                                 out_inv_row_count,
                                 out_cands,
@@ -950,15 +952,15 @@ machine selected_checked_invocation_rows_loop(
                                 candidates,
                                 req_groups,
                                 req_instances,
-                                @mutable scratch.proj_rows[..],
+                                proj_rows_scratch,
                                 @mutable proj_row_count,
-                                @mutable scratch.proj_positions[..],
+                                proj_positions_scratch,
                                 @mutable proj_pos_count
                             );
                             transition proj_st != SEL_OK {
                                 true -> proj_st,
                                 _ -> {
-                                    transition proj_row_count > scratch.proj_rows.length {
+                                    transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
                                         _ -> {
                                             let inv_st: u8 = build_invocation_rows_for_proj_loop(
@@ -968,11 +970,11 @@ machine selected_checked_invocation_rows_loop(
                                                 candidates,
                                                 callables,
                                                 headers,
-                                                @scratch.proj_rows[..],
+                                                @proj_rows_scratch[..],
                                                 0u64,
                                                 proj_row_count,
                                                 0u64,
-                                                @scratch.proj_positions[..],
+                                                @proj_positions_scratch[..],
                                                 out_inv_rows,
                                                 out_inv_row_count,
                                                 out_cands,
@@ -992,7 +994,8 @@ machine selected_checked_invocation_rows_loop(
                                                         callables,
                                                         headers,
                                                         pi + 1u64,
-                                                        scratch,
+                                                        proj_rows_scratch,
+                                                        proj_positions_scratch,
                                                         out_inv_rows,
                                                         out_inv_row_count,
                                                         out_cands,
@@ -1012,7 +1015,7 @@ machine selected_checked_invocation_rows_loop(
     }
 }
 
-public machine selected_checked_invocation_rows(
+public machine selected_checked_invocation_rows_slices(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     receivers: @[|si|::ReceiverApplicationSpec],
@@ -1022,7 +1025,8 @@ public machine selected_checked_invocation_rows(
     req_instances: @[RequiredProviderInstance],
     callables: @[ProofCallableAssociation],
     headers: @[ProofCallableHeader],
-    scratch: @mutable SelectionScratch,
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
     out_inv_rows: @mutable [SelectedCheckedInvocationRow],
     out_inv_row_count: @mutable u64,
     out_cands: @mutable [SelectedCheckedInvocationCandidate],
@@ -1041,7 +1045,8 @@ public machine selected_checked_invocation_rows(
         callables,
         headers,
         0u64,
-        scratch,
+        proj_rows_scratch,
+        proj_positions_scratch,
         out_inv_rows,
         out_inv_row_count,
         out_cands,
@@ -1055,6 +1060,41 @@ public machine selected_checked_invocation_rows(
         },
         _ -> st
     }
+}
+
+public machine selected_checked_invocation_rows(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    callables: @[ProofCallableAssociation],
+    headers: @[ProofCallableHeader],
+    scratch: @mutable SelectionScratch,
+    out_inv_rows: @mutable [SelectedCheckedInvocationRow],
+    out_inv_row_count: @mutable u64,
+    out_cands: @mutable [SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8 {
+    selected_checked_invocation_rows_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        callables,
+        headers,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_inv_rows,
+        out_inv_row_count,
+        out_cands,
+        out_cand_count
+    )
 }
 
 public machine installation_eq(
@@ -1446,7 +1486,8 @@ machine collect_roster_plans_loop(
     req_instances: @[RequiredProviderInstance],
     require_non_empty: bool,
     pi: u64,
-    scratch: @mutable SelectionScratch,
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8
@@ -1472,7 +1513,8 @@ machine collect_roster_plans_loop(
                                 req_instances,
                                 require_non_empty,
                                 pi + 1u64,
-                                scratch,
+                                proj_rows_scratch,
+                                proj_positions_scratch,
                                 out_installs,
                                 out_count
                             ),
@@ -1487,24 +1529,24 @@ machine collect_roster_plans_loop(
                                 candidates,
                                 req_groups,
                                 req_instances,
-                                @mutable scratch.proj_rows[..],
+                                proj_rows_scratch,
                                 @mutable proj_row_count,
-                                @mutable scratch.proj_positions[..],
+                                proj_positions_scratch,
                                 @mutable proj_pos_count
                             );
                             transition st != SEL_OK {
                                 true -> st,
                                 _ -> {
-                                    transition proj_row_count > scratch.proj_rows.length {
+                                    transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
                                         _ -> {
                                             let r_st: u8 = roster_proj_rows_loop(
                                                 plan,
                                                 candidates,
-                                                @scratch.proj_rows[..],
+                                                @proj_rows_scratch[..],
                                                 proj_row_count,
                                                 0u64,
-                                                @scratch.proj_positions[..],
+                                                @proj_positions_scratch[..],
                                                 require_non_empty,
                                                 out_installs,
                                                 out_count
@@ -1522,7 +1564,8 @@ machine collect_roster_plans_loop(
                                                         req_instances,
                                                         require_non_empty,
                                                         pi + 1u64,
-                                                        scratch,
+                                                        proj_rows_scratch,
+                                                        proj_positions_scratch,
                                                         out_installs,
                                                         out_count
                                                     )
@@ -1540,7 +1583,7 @@ machine collect_roster_plans_loop(
     }
 }
 
-public machine checked_candidate_roster(
+public machine checked_candidate_roster_slices(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     receivers: @[|si|::ReceiverApplicationSpec],
@@ -1548,7 +1591,8 @@ public machine checked_candidate_roster(
     candidates: @[ProviderCandidateConformance],
     req_groups: @[ProviderInstanceRequirementGroup],
     req_instances: @[RequiredProviderInstance],
-    scratch: @mutable SelectionScratch,
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8 {
@@ -1563,7 +1607,76 @@ public machine checked_candidate_roster(
         req_instances,
         true,
         0u64,
-        scratch,
+        proj_rows_scratch,
+        proj_positions_scratch,
+        out_installs,
+        out_count
+    );
+    transition st != SEL_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> {
+            sort_and_dedup_installations(out_installs, out_count);
+            st
+        }
+    }
+}
+
+public machine checked_candidate_roster(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    scratch: @mutable SelectionScratch,
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8 {
+    checked_candidate_roster_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_installs,
+        out_count
+    )
+}
+
+public machine selected_checked_installations_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
+    out_installs: @mutable [ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8 {
+    $out_count = 0u64;
+    let st: u8 = collect_roster_plans_loop(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        false,
+        0u64,
+        proj_rows_scratch,
+        proj_positions_scratch,
         out_installs,
         out_count
     );
@@ -1591,8 +1704,7 @@ public machine selected_checked_installations(
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8 {
-    $out_count = 0u64;
-    let st: u8 = collect_roster_plans_loop(
+    selected_checked_installations_slices(
         plans,
         rows,
         receivers,
@@ -1600,22 +1712,11 @@ public machine selected_checked_installations(
         candidates,
         req_groups,
         req_instances,
-        false,
-        0u64,
-        scratch,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
         out_installs,
         out_count
-    );
-    transition st != SEL_OK {
-        true -> {
-            $out_count = 0u64;
-            st
-        },
-        _ -> {
-            sort_and_dedup_installations(out_installs, out_count);
-            st
-        }
-    }
+    )
 }
 
 machine close_specs_positions_loop(
@@ -1735,7 +1836,8 @@ machine close_specs_plans_loop(
     req_groups: @[ProviderInstanceRequirementGroup],
     req_instances: @[RequiredProviderInstance],
     pi: u64,
-    scratch: @mutable SelectionScratch,
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
     out_specs: @mutable [SelectedRequirementSpecialization],
     out_count: @mutable u64
 ) -> u8
@@ -1760,7 +1862,8 @@ machine close_specs_plans_loop(
                                 req_groups,
                                 req_instances,
                                 pi + 1u64,
-                                scratch,
+                                proj_rows_scratch,
+                                proj_positions_scratch,
                                 out_specs,
                                 out_count
                             ),
@@ -1775,25 +1878,25 @@ machine close_specs_plans_loop(
                                 candidates,
                                 req_groups,
                                 req_instances,
-                                @mutable scratch.proj_rows[..],
+                                proj_rows_scratch,
                                 @mutable proj_row_count,
-                                @mutable scratch.proj_positions[..],
+                                proj_positions_scratch,
                                 @mutable proj_pos_count
                             );
                             transition st != SEL_OK {
                                 true -> st,
                                 _ -> {
-                                    transition proj_row_count > scratch.proj_rows.length {
+                                    transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
                                         _ -> {
                                             let r_st: u8 = close_specs_proj_rows_loop(
                                                 plan,
                                                 rows,
                                                 candidates,
-                                                @scratch.proj_rows[..],
+                                                @proj_rows_scratch[..],
                                                 proj_row_count,
                                                 0u64,
-                                                @scratch.proj_positions[..],
+                                                @proj_positions_scratch[..],
                                                 out_specs,
                                                 out_count
                                             );
@@ -1809,7 +1912,8 @@ machine close_specs_plans_loop(
                                                         req_groups,
                                                         req_instances,
                                                         pi + 1u64,
-                                                        scratch,
+                                                        proj_rows_scratch,
+                                                        proj_positions_scratch,
                                                         out_specs,
                                                         out_count
                                                     )
@@ -1827,6 +1931,43 @@ machine close_specs_plans_loop(
     }
 }
 
+public machine close_checked_provider_specializations_slices(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[ProviderCandidateConformance],
+    req_groups: @[ProviderInstanceRequirementGroup],
+    req_instances: @[RequiredProviderInstance],
+    proj_rows_scratch: @mutable [ProjectedRowSlice],
+    proj_positions_scratch: @mutable [u64],
+    out_specs: @mutable [SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8 {
+    $out_count = 0u64;
+    let st: u8 = close_specs_plans_loop(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        0u64,
+        proj_rows_scratch,
+        proj_positions_scratch,
+        out_specs,
+        out_count
+    );
+    transition st != SEL_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> st
+    }
+}
+
 public machine close_checked_provider_specializations(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
@@ -1839,13 +1980,17 @@ public machine close_checked_provider_specializations(
     out_specs: @mutable [SelectedRequirementSpecialization],
     out_count: @mutable u64
 ) -> u8 {
-    $out_count = 0u64;
-    let st: u8 = close_specs_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, 0u64, scratch, out_specs, out_count);
-    transition st != SEL_OK {
-        true -> {
-            $out_count = 0u64;
-            st
-        },
-        _ -> st
-    }
+    close_checked_provider_specializations_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_specs,
+        out_count
+    )
 }
