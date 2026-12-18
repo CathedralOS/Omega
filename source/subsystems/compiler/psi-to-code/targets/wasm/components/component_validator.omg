@@ -72,7 +72,6 @@ public const COMP_TYPE_TAG_RESOURCE: u8 = 0x3Fu8;
 public const CORE_TYPE_TAG_FUNC: u8 = 0x60u8;
 public const CORE_TYPE_TAG_MODULE: u8 = 0x50u8;
 
-const MAX_TYPE_NESTING_DEPTH: u64 = 16u64;
 const TYPE_MODE_PARSE_TYPE: u8 = 0u8;
 const TYPE_MODE_PARSE_DECL: u8 = 1u8;
 
@@ -168,7 +167,6 @@ data ImportSectionResult [copy] {
     status: u8;
     next_cursor: u64;
     seen_import_count: u32;
-    seen_allowed_mask: u64;
     spaces: ComponentValidatorSpaces;
 }
 
@@ -179,7 +177,7 @@ data ExportSectionResult [copy] {
     spaces: ComponentValidatorSpaces;
 }
 
-data CompInstanceTypeFrame [copy] {
+public data CompInstanceTypeFrame [copy] {
     remaining_decls: u32;
     local_types: u32;
     outer_comp_types: u32;
@@ -1490,20 +1488,20 @@ machine skip_core_import_desc(
 machine validate_core_type_entry(
     bytes: @[u8],
     start_cursor: u64,
-    end_limit: u64
+    end_limit: u64,
+    decl_stack: @mutable [u32]
 ) -> CursorResult
     requires end_limit <= bytes.length && start_cursor <= end_limit
     ensures result.next_cursor <= end_limit
 {
-    mutable decl_stack: [u32; 16];
-    step_core_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable decl_stack[..], 0u64, TYPE_MODE_PARSE_TYPE)
+    step_core_type(bytes, start_cursor, end_limit, end_limit - start_cursor, decl_stack, 0u64, TYPE_MODE_PARSE_TYPE)
 
     machine pop_done_core_frames(
         stack_buf: @mutable [u32],
         depth: u64
     ) -> u64
-        requires depth <= MAX_TYPE_NESTING_DEPTH && stack_buf.length >= MAX_TYPE_NESTING_DEPTH
-        ensures result <= MAX_TYPE_NESTING_DEPTH
+        requires depth <= stack_buf.length
+        ensures result <= stack_buf.length
         terminates by depth
     {
         transition depth == 0u64 {
@@ -1619,7 +1617,7 @@ machine validate_core_type_entry(
         depth: u64,
         mode: u8
     ) -> CursorResult
-        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH && stack_buf.length >= MAX_TYPE_NESTING_DEPTH
+        requires limit_end <= buffer.length && cursor <= limit_end && depth <= stack_buf.length
         ensures result.next_cursor <= limit_end
         terminates by remaining_budget
     {
@@ -1692,7 +1690,7 @@ machine validate_core_type_entry(
                                                                 }
                                                             },
                                                             _ ->
-                                                                match depth < MAX_TYPE_NESTING_DEPTH {
+                                                                match depth < stack_buf.length {
                                                                     false ->
                                                                         CursorResult {
                                                                             status: COMP_VAL_ERR_NESTING_LIMIT,
@@ -1805,7 +1803,8 @@ machine validate_core_type_section(
     bytes: @[u8],
     start_cursor: u64,
     end_limit: u64,
-    initial_spaces: ComponentValidatorSpaces
+    initial_spaces: ComponentValidatorSpaces,
+    core_decl_stack: @mutable [u32]
 ) -> SpacesStepResult
     requires end_limit <= bytes.length && start_cursor <= end_limit
     ensures result.next_cursor <= end_limit
@@ -1817,7 +1816,7 @@ machine validate_core_type_section(
                 next_cursor: count_res.next_cursor,
                 spaces: initial_spaces
             },
-        _ -> core_type_loop(bytes, count_res.next_cursor, end_limit, count_res.value, initial_spaces)
+        _ -> core_type_loop(bytes, count_res.next_cursor, end_limit, count_res.value, initial_spaces, core_decl_stack)
     }
 
     machine core_type_loop(
@@ -1825,7 +1824,8 @@ machine validate_core_type_section(
         cursor: u64,
         limit_end: u64,
         remaining: u32,
-        spaces: ComponentValidatorSpaces
+        spaces: ComponentValidatorSpaces,
+        decl_stack: @mutable [u32]
     ) -> SpacesStepResult
         requires limit_end <= buffer.length && cursor <= limit_end
         ensures result.next_cursor <= limit_end
@@ -1834,7 +1834,7 @@ machine validate_core_type_section(
         transition remaining == 0u32 {
             true -> SpacesStepResult { status: COMP_VAL_OK, next_cursor: cursor, spaces: spaces },
             _ -> {
-                let entry_res: CursorResult = validate_core_type_entry(buffer, cursor, limit_end);
+                let entry_res: CursorResult = validate_core_type_entry(buffer, cursor, limit_end, decl_stack);
                 match entry_res.status != COMP_VAL_OK {
                     true -> SpacesStepResult {
                             status: entry_res.status,
@@ -1849,7 +1849,7 @@ machine validate_core_type_section(
                                     next_cursor: entry_res.next_cursor,
                                     spaces: spaces
                                 },
-                            _ -> core_type_loop(buffer, entry_res.next_cursor, limit_end, remaining - 1u32, inc_res.spaces)
+                            _ -> core_type_loop(buffer, entry_res.next_cursor, limit_end, remaining - 1u32, inc_res.spaces, decl_stack)
                         }
                     }
                 }
@@ -2688,21 +2688,22 @@ machine validate_comp_type_entry(
     bytes: @[u8],
     start_cursor: u64,
     end_limit: u64,
-    outer_comp_types: u32
+    outer_comp_types: u32,
+    frame_stack: @mutable [CompInstanceTypeFrame],
+    core_decl_stack: @mutable [u32]
 ) -> CursorResult
     requires end_limit <= bytes.length && start_cursor <= end_limit
     ensures result.next_cursor <= end_limit
 {
-    mutable frames: [CompInstanceTypeFrame; 16];
-    step_comp_type(bytes, start_cursor, end_limit, end_limit - start_cursor, @mutable frames[..], 0u64, TYPE_MODE_PARSE_TYPE, outer_comp_types)
+    step_comp_type(bytes, start_cursor, end_limit, end_limit - start_cursor, frame_stack, core_decl_stack, 0u64, TYPE_MODE_PARSE_TYPE, outer_comp_types)
 
     machine unwind_comp_type_frames(
         frame_stack: @mutable [CompInstanceTypeFrame],
         depth: u64,
         completed_type_decl: bool
     ) -> CompTypeUnwindResult
-        requires depth <= MAX_TYPE_NESTING_DEPTH && frame_stack.length >= MAX_TYPE_NESTING_DEPTH
-        ensures result.next_depth <= MAX_TYPE_NESTING_DEPTH
+        requires depth <= frame_stack.length
+        ensures result.next_depth <= frame_stack.length
         terminates by depth
     {
         transition depth == 0u64 {
@@ -2909,11 +2910,12 @@ machine validate_comp_type_entry(
         limit_end: u64,
         remaining_budget: u64,
         frame_stack: @mutable [CompInstanceTypeFrame],
+        core_decl_stack: @mutable [u32],
         depth: u64,
         mode: u8,
         active_comp_types: u32
     ) -> CursorResult
-        requires limit_end <= buffer.length && cursor <= limit_end && depth <= MAX_TYPE_NESTING_DEPTH && frame_stack.length >= MAX_TYPE_NESTING_DEPTH
+        requires limit_end <= buffer.length && cursor <= limit_end && depth <= frame_stack.length
         ensures result.next_cursor <= limit_end
         terminates by remaining_budget
     {
@@ -2953,6 +2955,7 @@ machine validate_comp_type_entry(
                                                                                     limit_end,
                                                                                     remaining_budget - 1u64,
                                                                                     frame_stack,
+                                                                                    core_decl_stack,
                                                                                     unwound.next_depth,
                                                                                     TYPE_MODE_PARSE_DECL,
                                                                                     unwound.active_comp_types
@@ -2963,7 +2966,7 @@ machine validate_comp_type_entry(
                                                         }
                                                     },
                                                     _ ->
-                                                        match depth < MAX_TYPE_NESTING_DEPTH {
+                                                        match depth < frame_stack.length {
                                                             false -> CursorResult {
                                                                     status: COMP_VAL_ERR_NESTING_LIMIT,
                                                                     next_cursor: count_res.next_cursor
@@ -2982,6 +2985,7 @@ machine validate_comp_type_entry(
                                                                             limit_end,
                                                                             remaining_budget - 1u64,
                                                                             frame_stack,
+                                                                            core_decl_stack,
                                                                             depth + 1u64,
                                                                             TYPE_MODE_PARSE_DECL,
                                                                             0u32
@@ -3019,6 +3023,7 @@ machine validate_comp_type_entry(
                                                                             limit_end,
                                                                             remaining_budget - 1u64,
                                                                             frame_stack,
+                                                                            core_decl_stack,
                                                                             unwound.next_depth,
                                                                             TYPE_MODE_PARSE_DECL,
                                                                             unwound.active_comp_types
@@ -3054,7 +3059,12 @@ machine validate_comp_type_entry(
                                             _ ->
                                                 match decl_res.value {
                                                     0x00u8 -> {
-                                                        let core_res: CursorResult = validate_core_type_entry(buffer, decl_res.next_cursor, limit_end);
+                                                        let core_res: CursorResult = validate_core_type_entry(
+                                                            buffer,
+                                                            decl_res.next_cursor,
+                                                            limit_end,
+                                                            core_decl_stack
+                                                        );
                                                         match core_res.status != COMP_VAL_OK {
                                                             true -> core_res,
                                                             _ -> {
@@ -3073,6 +3083,7 @@ machine validate_comp_type_entry(
                                                                                             limit_end,
                                                                                             remaining_budget - 1u64,
                                                                                             frame_stack,
+                                                                                            core_decl_stack,
                                                                                             unwound.next_depth,
                                                                                             TYPE_MODE_PARSE_DECL,
                                                                                             unwound.active_comp_types
@@ -3097,6 +3108,7 @@ machine validate_comp_type_entry(
                                                                     limit_end,
                                                                     remaining_budget - 1u64,
                                                                     frame_stack,
+                                                                    core_decl_stack,
                                                                     depth,
                                                                     TYPE_MODE_PARSE_TYPE,
                                                                     top_frame.local_types
@@ -3129,6 +3141,7 @@ machine validate_comp_type_entry(
                                                                                             limit_end,
                                                                                             remaining_budget - 1u64,
                                                                                             frame_stack,
+                                                                                            core_decl_stack,
                                                                                             unwound.next_depth,
                                                                                             TYPE_MODE_PARSE_DECL,
                                                                                             unwound.active_comp_types
@@ -3203,6 +3216,7 @@ machine validate_comp_type_entry(
                                                                                                             limit_end,
                                                                                                             remaining_budget - 1u64,
                                                                                                             frame_stack,
+                                                                                                            core_decl_stack,
                                                                                                             unwound.next_depth,
                                                                                                             TYPE_MODE_PARSE_DECL,
                                                                                                             unwound.active_comp_types
@@ -3240,7 +3254,9 @@ machine validate_comp_type_section(
     bytes: @[u8],
     start_cursor: u64,
     end_limit: u64,
-    initial_spaces: ComponentValidatorSpaces
+    initial_spaces: ComponentValidatorSpaces,
+    comp_type_frames: @mutable [CompInstanceTypeFrame],
+    core_decl_stack: @mutable [u32]
 ) -> SpacesStepResult
     requires end_limit <= bytes.length && start_cursor <= end_limit
     ensures result.next_cursor <= end_limit
@@ -3252,7 +3268,7 @@ machine validate_comp_type_section(
                 next_cursor: count_res.next_cursor,
                 spaces: initial_spaces
             },
-        _ -> comp_type_loop(bytes, count_res.next_cursor, end_limit, count_res.value, initial_spaces)
+        _ -> comp_type_loop(bytes, count_res.next_cursor, end_limit, count_res.value, initial_spaces, comp_type_frames, core_decl_stack)
     }
 
     machine comp_type_loop(
@@ -3260,7 +3276,9 @@ machine validate_comp_type_section(
         cursor: u64,
         limit_end: u64,
         remaining: u32,
-        spaces: ComponentValidatorSpaces
+        spaces: ComponentValidatorSpaces,
+        frames: @mutable [CompInstanceTypeFrame],
+        core_stack: @mutable [u32]
     ) -> SpacesStepResult
         requires limit_end <= buffer.length && cursor <= limit_end
         ensures result.next_cursor <= limit_end
@@ -3269,7 +3287,7 @@ machine validate_comp_type_section(
         transition remaining == 0u32 {
             true -> SpacesStepResult { status: COMP_VAL_OK, next_cursor: cursor, spaces: spaces },
             _ -> {
-                let entry_res: CursorResult = validate_comp_type_entry(buffer, cursor, limit_end, spaces.comp_types);
+                let entry_res: CursorResult = validate_comp_type_entry(buffer, cursor, limit_end, spaces.comp_types, frames, core_stack);
                 match entry_res.status != COMP_VAL_OK {
                     true -> SpacesStepResult {
                             status: entry_res.status,
@@ -3284,7 +3302,7 @@ machine validate_comp_type_section(
                                     next_cursor: entry_res.next_cursor,
                                     spaces: spaces
                                 },
-                            _ -> comp_type_loop(buffer, entry_res.next_cursor, limit_end, remaining - 1u32, inc_res.spaces)
+                            _ -> comp_type_loop(buffer, entry_res.next_cursor, limit_end, remaining - 1u32, inc_res.spaces, frames, core_stack)
                         }
                     }
                 }
@@ -3851,7 +3869,7 @@ machine validate_import_section(
     end_limit: u64,
     initial_spaces: ComponentValidatorSpaces,
     initial_seen_imports: u32,
-    initial_allowed_mask: u64,
+    seen_allowed: @mutable [bool],
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
     require_exact_imports: bool
@@ -3866,7 +3884,6 @@ machine validate_import_section(
                 status: count_res.status,
                 next_cursor: count_res.next_cursor,
                 seen_import_count: initial_seen_imports,
-                seen_allowed_mask: initial_allowed_mask,
                 spaces: initial_spaces
             },
         _ ->
@@ -3877,7 +3894,7 @@ machine validate_import_section(
                 count_res.value,
                 initial_spaces,
                 initial_seen_imports,
-                initial_allowed_mask,
+                seen_allowed,
                 allowed_names_buf,
                 allowed_name_spans,
                 require_exact_imports
@@ -3891,7 +3908,7 @@ machine validate_import_section(
         remaining: u32,
         spaces: ComponentValidatorSpaces,
         seen_imports: u32,
-        allowed_mask: u64,
+        seen_allowed_buf: @mutable [bool],
         allowed_buf: @[u8],
         allowed_spans: @[ComponentNameSpan],
         require_exact: bool
@@ -3901,12 +3918,10 @@ machine validate_import_section(
         terminates by remaining
     {
         transition remaining == 0u32 {
-            true ->
-                ImportSectionResult {
+            true -> ImportSectionResult {
                     status: COMP_VAL_OK,
                     next_cursor: cursor,
                     seen_import_count: seen_imports,
-                    seen_allowed_mask: allowed_mask,
                     spaces: spaces
                 },
             _ -> {
@@ -3920,7 +3935,6 @@ machine validate_import_section(
                                 _ -> limit_end
                             },
                             seen_import_count: seen_imports,
-                            seen_allowed_mask: allowed_mask,
                             spaces: spaces
                         },
                     _ ->
@@ -3930,7 +3944,6 @@ machine validate_import_section(
                                     status: COMP_VAL_ERR_SECTION_TRUNCATED,
                                     next_cursor: limit_end,
                                     seen_import_count: seen_imports,
-                                    seen_allowed_mask: allowed_mask,
                                     spaces: spaces
                                 },
                             _ -> {
@@ -3945,13 +3958,14 @@ machine validate_import_section(
                                             status: COMP_VAL_ERR_AMBIENT_IMPORT,
                                             next_cursor: ext_name_res.next_cursor,
                                             seen_import_count: seen_imports,
-                                            seen_allowed_mask: allowed_mask,
                                             spaces: spaces
                                         },
                                     _ -> {
-                                        let next_allowed_mask: u64 = match require_exact && (match_index < 64u64) {
-                                            true -> allowed_mask | (1u64 << match_index),
-                                            _ -> allowed_mask
+                                        match require_exact && (match_index < seen_allowed_buf.length) {
+                                            true -> {
+                                                seen_allowed_buf[match_index] = true;
+                                            },
+                                            _ -> {}
                                         };
                                         let desc_res: KindStepResult = validate_extern_desc_no_inc(
                                             buffer,
@@ -3965,7 +3979,6 @@ machine validate_import_section(
                                                     status: desc_res.status,
                                                     next_cursor: desc_res.next_cursor,
                                                     seen_import_count: seen_imports,
-                                                    seen_allowed_mask: next_allowed_mask,
                                                     spaces: spaces
                                                 },
                                             _ -> {
@@ -3976,7 +3989,6 @@ machine validate_import_section(
                                                             status: inc_res.status,
                                                             next_cursor: desc_res.next_cursor,
                                                             seen_import_count: seen_imports,
-                                                            seen_allowed_mask: next_allowed_mask,
                                                             spaces: spaces
                                                         },
                                                     _ -> {
@@ -3991,7 +4003,7 @@ machine validate_import_section(
                                                             remaining - 1u32,
                                                             inc_res.spaces,
                                                             next_seen_imports,
-                                                            next_allowed_mask,
+                                                            seen_allowed_buf,
                                                             allowed_buf,
                                                             allowed_spans,
                                                             require_exact
@@ -4304,7 +4316,7 @@ machine verify_all_allowed_imports_seen(
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    seen_allowed_mask: u64,
+    seen_allowed: @[bool],
     check_index: u64
 ) -> bool
     requires byte_length <= bytes.length && byte_length >= 8u64 && check_index <= allowed_name_spans.length
@@ -4313,13 +4325,13 @@ machine verify_all_allowed_imports_seen(
     transition check_index >= allowed_name_spans.length {
         true -> true,
         _ -> {
-            let was_seen: bool = match check_index < 64u64 {
-                true -> (seen_allowed_mask & (1u64 << check_index)) != 0u64,
+            let was_seen: bool = match check_index < seen_allowed.length {
+                true -> seen_allowed[check_index],
                 _ -> binary_imports_contain_span(bytes, byte_length, allowed_names_buf, allowed_name_spans[check_index])
             };
             match was_seen {
                 false -> false,
-                _ -> verify_all_allowed_imports_seen(bytes, byte_length, allowed_names_buf, allowed_name_spans, seen_allowed_mask, check_index + 1u64)
+                _ -> verify_all_allowed_imports_seen(bytes, byte_length, allowed_names_buf, allowed_name_spans, seen_allowed, check_index + 1u64)
             }
         }
     }
@@ -4870,15 +4882,42 @@ machine checked_add_offset(
     }
 }
 
-// Full 1:1 port of `validate_wasm_component_binary` from `component_validator.rs`.
-public machine validate_component_binary(
+machine zero_seen_allowed_loop(
+    seen_allowed: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= seen_allowed.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> {},
+        true -> {
+            seen_allowed[idx] = false;
+            zero_seen_allowed_loop(seen_allowed, limit, idx + 1u64)
+        }
+    }
+}
+
+// Full 1:1 port of `validate_wasm_component_binary` from `component_validator.rs`
+// parameterized over caller-owned core-type nesting, component-type nesting,
+// and exact-import tracking slices.
+public machine validate_component_binary_into(
     bytes: @[u8],
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    require_exact_component_imports: bool
+    require_exact_component_imports: bool,
+    core_decl_stack: @mutable [u32],
+    comp_type_frames: @mutable [CompInstanceTypeFrame],
+    seen_allowed_imports: @mutable [bool]
 ) -> ComponentValidationFullResult {
     let empty_spaces: ComponentValidatorSpaces = component_validator_spaces_new();
+    let clear_limit: u64 = match allowed_name_spans.length <= seen_allowed_imports.length {
+        true -> allowed_name_spans.length,
+        false -> seen_allowed_imports.length
+    };
+    zero_seen_allowed_loop(seen_allowed_imports, clear_limit, 0u64);
     let header_status: u8 = validate_component_header(bytes, byte_length);
     match header_status != COMP_VAL_OK {
         true -> fail_full_result(header_status, 0u64, 0u64, 0u32, 0u32, 0u32, 0u32, empty_spaces),
@@ -4896,11 +4935,13 @@ public machine validate_component_binary(
                         0u32,
                         0u32,
                         0u32,
-                        0u64,
                         empty_spaces,
                         allowed_names_buf,
                         allowed_name_spans,
-                        require_exact_component_imports
+                        require_exact_component_imports,
+                        seen_allowed_imports,
+                        core_decl_stack,
+                        comp_type_frames
                     )
             }
     }
@@ -4915,11 +4956,13 @@ public machine validate_component_binary(
         custom_sections: u32,
         seen_imports: u32,
         seen_exports: u32,
-        seen_allowed_mask: u64,
         spaces: ComponentValidatorSpaces,
         allowed_buf: @[u8],
         allowed_spans: @[ComponentNameSpan],
-        require_exact: bool
+        require_exact: bool,
+        seen_allowed: @mutable [bool],
+        core_stack: @mutable [u32],
+        comp_frames: @mutable [CompInstanceTypeFrame]
     ) -> ComponentValidationFullResult
         requires end_limit <= buffer.length && end_limit >= 8u64 && cursor <= end_limit
         terminates by remaining_budget
@@ -4943,7 +4986,7 @@ public machine validate_component_binary(
                             true ->
                                 fail_full_result(COMP_VAL_ERR_NO_CORE_MODULE, 0u64, section_count, 0u32, custom_sections, seen_imports, seen_exports, spaces),
                             _ ->
-                                match require_exact && !verify_all_allowed_imports_seen(buffer, end_limit, allowed_buf, allowed_spans, seen_allowed_mask, 0u64) {
+                                match require_exact && !verify_all_allowed_imports_seen(buffer, end_limit, allowed_buf, allowed_spans, @seen_allowed[..], 0u64) {
                                     true ->
                                         fail_full_result(
                                             COMP_VAL_ERR_MISSING_IMPORT,
@@ -5030,11 +5073,13 @@ public machine validate_component_binary(
                                                     next_custom,
                                                     seen_imports,
                                                     seen_exports,
-                                                    seen_allowed_mask,
                                                     spaces,
                                                     allowed_buf,
                                                     allowed_spans,
-                                                    require_exact
+                                                    require_exact,
+                                                    seen_allowed,
+                                                    core_stack,
+                                                    comp_frames
                                                 )
                                             }
                                         }
@@ -5079,11 +5124,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             inc_res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                             }
@@ -5127,17 +5174,19 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
                                     },
                                     3u8 -> {
-                                        let res: SpacesStepResult = validate_core_type_section(buffer, payload_start, sec_end, spaces);
+                                        let res: SpacesStepResult = validate_core_type_section(buffer, payload_start, sec_end, spaces, core_stack);
                                         match res.status != COMP_VAL_OK {
                                             true ->
                                                 fail_full_result(
@@ -5174,11 +5223,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5223,11 +5274,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             inc_res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                             }
@@ -5271,11 +5324,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5318,17 +5373,19 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
                                     },
                                     7u8 -> {
-                                        let res: SpacesStepResult = validate_comp_type_section(buffer, payload_start, sec_end, spaces);
+                                        let res: SpacesStepResult = validate_comp_type_section(buffer, payload_start, sec_end, spaces, comp_frames, core_stack);
                                         match res.status != COMP_VAL_OK {
                                             true ->
                                                 fail_full_result(
@@ -5365,11 +5422,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5412,11 +5471,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5459,11 +5520,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             seen_exports,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5475,7 +5538,7 @@ public machine validate_component_binary(
                                             sec_end,
                                             spaces,
                                             seen_imports,
-                                            seen_allowed_mask,
+                                            seen_allowed,
                                             allowed_buf,
                                             allowed_spans,
                                             require_exact
@@ -5516,11 +5579,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             res.seen_import_count,
                                                             seen_exports,
-                                                            res.seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5563,11 +5628,13 @@ public machine validate_component_binary(
                                                             custom_sections,
                                                             seen_imports,
                                                             res.seen_export_count,
-                                                            seen_allowed_mask,
                                                             res.spaces,
                                                             allowed_buf,
                                                             allowed_spans,
-                                                            require_exact
+                                                            require_exact,
+                                                            seen_allowed,
+                                                            core_stack,
+                                                            comp_frames
                                                         )
                                                 }
                                         }
@@ -5593,13 +5660,47 @@ public machine validate_component_binary(
     }
 }
 
-public machine validate_component_binary_structure(
+public machine validate_component_binary(
     bytes: @[u8],
-    byte_length: u64
+    byte_length: u64,
+    allowed_names_buf: @[u8],
+    allowed_name_spans: @[ComponentNameSpan],
+    require_exact_component_imports: bool
+) -> ComponentValidationFullResult {
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [CompInstanceTypeFrame; 16];
+    mutable seen_allowed_imports: [bool; 64];
+    validate_component_binary_into(
+        bytes,
+        byte_length,
+        allowed_names_buf,
+        allowed_name_spans,
+        require_exact_component_imports,
+        @mutable core_decl_stack[..],
+        @mutable comp_type_frames[..],
+        @mutable seen_allowed_imports[..]
+    )
+}
+
+public machine validate_component_binary_structure_into(
+    bytes: @[u8],
+    byte_length: u64,
+    core_decl_stack: @mutable [u32],
+    comp_type_frames: @mutable [CompInstanceTypeFrame]
 ) -> ComponentValidationResult {
     let empty_buf: [u8; 1] = [0u8];
     let empty_spans: [ComponentNameSpan; 1] = [ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    let full: ComponentValidationFullResult = validate_component_binary(bytes, byte_length, @empty_buf[0..0], @empty_spans[0..0], false);
+    mutable empty_seen: [bool; 1];
+    let full: ComponentValidationFullResult = validate_component_binary_into(
+        bytes,
+        byte_length,
+        @empty_buf[0..0],
+        @empty_spans[0..0],
+        false,
+        core_decl_stack,
+        comp_type_frames,
+        @mutable empty_seen[0..0]
+    );
     ComponentValidationResult {
         status: full.status,
         error_offset: full.error_offset,
@@ -5607,4 +5708,13 @@ public machine validate_component_binary_structure(
         core_module_count: full.core_module_section_count,
         custom_section_count: full.custom_section_count
     }
+}
+
+public machine validate_component_binary_structure(
+    bytes: @[u8],
+    byte_length: u64
+) -> ComponentValidationResult {
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [CompInstanceTypeFrame; 16];
+    validate_component_binary_structure_into(bytes, byte_length, @mutable core_decl_stack[..], @mutable comp_type_frames[..])
 }

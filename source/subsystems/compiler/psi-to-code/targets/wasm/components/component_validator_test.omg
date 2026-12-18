@@ -2,6 +2,7 @@ use components/component_model.omg as cm;
 use components/component_validator.omg as cv;
 use binary/leb128.omg as leb;
 use binary/module_codec.omg as mc;
+use wasm_entrypoints.omg as we;
 
 public data ComponentValidatorTestBufs {
     component_bytes: [u8; 4096];
@@ -997,4 +998,186 @@ public machine test_helper_core_module_detection(
     ];
     let shim_bad_kind_end: u64 = append_section(@mutable bufs.core_module_bytes[..], min_len, 7u8, @shim_bad_kind[..], 12u64);
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], shim_bad_kind_end));
+}
+
+machine append_nested_prefix_loop(
+    out_bytes: @mutable [u8],
+    cursor: u64,
+    outer_tag: u8,
+    decl_tag: u8,
+    remaining: u64
+) -> u64
+    requires remaining <= 64u64
+    terminates by remaining
+    crashes? Trap
+{
+    transition remaining == 0u64 {
+        true -> cursor,
+        false -> {
+            let c1: u64 = append_byte(out_bytes, cursor, outer_tag);
+            let c2: u64 = append_byte(out_bytes, c1, 0x01u8);
+            let c3: u64 = append_byte(out_bytes, c2, decl_tag);
+            append_nested_prefix_loop(out_bytes, c3, outer_tag, decl_tag, remaining - 1u64)
+        }
+    }
+}
+
+machine build_70_imports_loop(
+    import_payload: @mutable [u8],
+    imp_cursor: u64,
+    names_pool: @mutable [u8],
+    name_spans: @mutable [|cv|::ComponentNameSpan],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= name_spans.length && count <= 80u64 && idx <= count
+    terminates by count - idx
+    crashes? Trap
+{
+    transition idx >= count {
+        true -> imp_cursor,
+        false -> {
+            let c0: u8 = (0x61u64 + (idx / 26u64)) as u8;
+            let c1: u8 = (0x61u64 + (idx % 26u64)) as u8;
+            let name_off: u64 = idx * 3u64;
+            let _n0: u64 = append_byte(names_pool, name_off, c0);
+            let _n1: u64 = append_byte(names_pool, name_off + 1u64, c1);
+            let _n2: u64 = append_byte(names_pool, name_off + 2u64, 0x7Au8);
+            name_spans[idx] = |cv|::ComponentNameSpan { start_offset: name_off, byte_length: 3u64 };
+
+            let p0: u64 = append_byte(import_payload, imp_cursor, 0x00u8);
+            let p1: u64 = append_byte(import_payload, p0, 0x03u8);
+            let p2: u64 = append_byte(import_payload, p1, c0);
+            let p3: u64 = append_byte(import_payload, p2, c1);
+            let p4: u64 = append_byte(import_payload, p3, 0x7Au8);
+            let p5: u64 = append_byte(import_payload, p4, 0x01u8);
+            let p6: u64 = append_byte(import_payload, p5, 0x00u8);
+            build_70_imports_loop(import_payload, p6, names_pool, name_spans, idx + 1u64, count)
+        }
+    }
+}
+
+public machine test_unbounded_type_nesting_and_exact_imports_into(
+    bufs: @mutable ComponentValidatorTestBufs
+)
+    satisfies WasmComponentValidatorTests::run
+    crashes? Trap
+{
+    // 1. Component with 24-deep nested core module type AND 24-deep nested component instance type (> legacy 16 depth cap).
+    let hdr_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
+    require_true(hdr_res.status == |leb|::CODEC_OK);
+
+    // Core type section (sec 3): 1 entry with 24 nested module type layers + leaf func () -> ().
+    let ct0: u64 = append_byte(@mutable bufs.section_payload[..], 0u64, 0x01u8);
+    let ct1: u64 = append_nested_prefix_loop(@mutable bufs.section_payload[..], ct0, |cv|::CORE_TYPE_TAG_MODULE, 0x01u8, 24u64);
+    let ct2: u64 = append_byte(@mutable bufs.section_payload[..], ct1, |cv|::CORE_TYPE_TAG_FUNC);
+    let ct3: u64 = append_byte(@mutable bufs.section_payload[..], ct2, 0x00u8);
+    let ct_len: u64 = append_byte(@mutable bufs.section_payload[..], ct3, 0x00u8);
+    let after_core_ty: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        hdr_res.next_cursor,
+        |cm|::COMP_SECTION_CORE_TYPE,
+        @bufs.section_payload[..],
+        ct_len
+    );
+
+    // Component type section (sec 7): 1 entry with 24 nested instance type layers + leaf empty instance type (0x42, 0x00).
+    let pt0: u64 = append_byte(@mutable bufs.section_payload[..], 0u64, 0x01u8);
+    let pt1: u64 = append_nested_prefix_loop(@mutable bufs.section_payload[..], pt0, |cv|::COMP_TYPE_TAG_INSTANCE, 0x01u8, 24u64);
+    let pt2: u64 = append_byte(@mutable bufs.section_payload[..], pt1, |cv|::COMP_TYPE_TAG_INSTANCE);
+    let pt_len: u64 = append_byte(@mutable bufs.section_payload[..], pt2, 0x00u8);
+    let after_comp_ty: u64 = append_section(
+        @mutable bufs.component_bytes[..],
+        after_core_ty,
+        |cm|::COMP_SECTION_COMPONENT_TYPE,
+        @bufs.section_payload[..],
+        pt_len
+    );
+
+    // Import section (sec 10): 70 distinct kebab-case imports (> legacy 64-bit seen mask).
+    mutable allowed_names_pool: [u8; 256];
+    mutable allowed_spans: [|cv|::ComponentNameSpan; 71];
+    let imp_hdr: u64 = append_byte(@mutable bufs.section_payload[..], 0u64, 70u8);
+    let imp_len: u64 = build_70_imports_loop(
+        @mutable bufs.section_payload[..],
+        imp_hdr,
+        @mutable allowed_names_pool[..],
+        @mutable allowed_spans[..],
+        0u64,
+        70u64
+    );
+    // Append a 71st expected import name ("zzq") not present in the component for the missing-import negative twin.
+    let _e0: u64 = append_byte(@mutable allowed_names_pool[..], 210u64, 0x7Au8);
+    let _e1: u64 = append_byte(@mutable allowed_names_pool[..], 211u64, 0x7Au8);
+    let _e2: u64 = append_byte(@mutable allowed_names_pool[..], 212u64, 0x71u8);
+    allowed_spans[70u64] = |cv|::ComponentNameSpan { start_offset: 210u64, byte_length: 3u64 };
+
+    let after_imp: u64 = append_section(@mutable bufs.component_bytes[..], after_comp_ty, |cm|::COMP_SECTION_IMPORT, @bufs.section_payload[..], imp_len);
+
+    // Minimal core module section (sec 1).
+    let core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
+    let mod_res: |leb|::EncodeResult = |cm|::encode_core_module_section(@mutable bufs.component_bytes[..], after_imp, @bufs.core_module_bytes[..], core_len);
+    require_true(mod_res.status == |leb|::CODEC_OK);
+    let total_len: u64 = mod_res.next_cursor;
+
+    mutable core_stack: [u32; 32];
+    mutable comp_frames: [|cv|::CompInstanceTypeFrame; 32];
+    mutable seen_allowed: [bool; 71];
+
+    // Positive 1: structure validation succeeds with 32-deep caller-owned stacks.
+    let struct_ok: |cv|::ComponentValidationResult = |we|::wasm_validate_component_binary_structure_into(
+        @bufs.component_bytes[..],
+        total_len,
+        @mutable core_stack[..],
+        @mutable comp_frames[..]
+    );
+    require_true(struct_ok.status == |cv|::COMP_VAL_OK);
+
+    // Positive 2: full exact-import validation across all 70 imports succeeds in O(1) per import via seen_allowed slice.
+    let full_ok: |cv|::ComponentValidationFullResult = |we|::wasm_validate_component_binary_into(
+        @bufs.component_bytes[..],
+        total_len,
+        @allowed_names_pool[..],
+        @allowed_spans[0u64..70u64],
+        true,
+        @mutable core_stack[..],
+        @mutable comp_frames[..],
+        @mutable seen_allowed[0u64..70u64]
+    );
+    require_true(full_ok.status == |cv|::COMP_VAL_OK && full_ok.seen_import_count == 70u32 && seen_allowed[69u64]);
+
+    // Negative twin 1: undersized core type stack (16 < 24) fails closed with COMP_VAL_ERR_NESTING_LIMIT.
+    let bad_core_depth: |cv|::ComponentValidationResult = |we|::wasm_validate_component_binary_structure_into(
+        @bufs.component_bytes[..],
+        total_len,
+        @mutable core_stack[0u64..16u64],
+        @mutable comp_frames[..]
+    );
+    require_true(bad_core_depth.status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
+
+    // Negative twin 2: undersized component type stack (16 < 24) fails closed with COMP_VAL_ERR_NESTING_LIMIT.
+    let bad_comp_depth: |cv|::ComponentValidationResult = |we|::wasm_validate_component_binary_structure_into(
+        @bufs.component_bytes[..],
+        total_len,
+        @mutable core_stack[..],
+        @mutable comp_frames[0u64..16u64]
+    );
+    require_true(bad_comp_depth.status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
+
+    // Negative twin 3: legacy 16-depth wrapper fails closed with COMP_VAL_ERR_NESTING_LIMIT.
+    let bad_legacy: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.component_bytes[..], total_len);
+    require_true(bad_legacy.status == |cv|::COMP_VAL_ERR_NESTING_LIMIT);
+
+    // Negative twin 4: 71st expected import missing fails closed with COMP_VAL_ERR_MISSING_IMPORT.
+    let bad_missing: |cv|::ComponentValidationFullResult = |we|::wasm_validate_component_binary_into(
+        @bufs.component_bytes[..],
+        total_len,
+        @allowed_names_pool[..],
+        @allowed_spans[0u64..71u64],
+        true,
+        @mutable core_stack[..],
+        @mutable comp_frames[..],
+        @mutable seen_allowed[0u64..71u64]
+    );
+    require_true(bad_missing.status == |cv|::COMP_VAL_ERR_MISSING_IMPORT);
 }
