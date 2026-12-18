@@ -84,7 +84,7 @@ impl ConversionAliasPlan {
             instruction_count.saturating_mul(8).min(DENSE_ALIAS_LIMIT) / VALUES_PER_BYTE;
         let mut plan = Self::default();
         let mut remaining_aliasable: usize = 0;
-        let mut field_read_candidates: Vec<ValueId> = Vec::new();
+        let mut direct_identity_candidates: Vec<ValueId> = Vec::new();
         for block in &source.blocks {
             for row in &block.instructions {
                 if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
@@ -132,8 +132,8 @@ impl ConversionAliasPlan {
                         continue;
                     }
                 }
-                if is_field_read_candidate {
-                    field_read_candidates.push(result.value);
+                if is_direct_alias_candidate {
+                    direct_identity_candidates.push(result.value);
                 }
                 if let Some((byte, shift)) = dense_position(result.value, byte_limit) {
                     if byte >= plan.states.len() {
@@ -149,11 +149,11 @@ impl ConversionAliasPlan {
                 }
             }
         }
-        if !field_read_candidates.is_empty() {
-            if !field_read_candidates.is_sorted() {
-                field_read_candidates.sort_unstable();
+        if !direct_identity_candidates.is_empty() {
+            if !direct_identity_candidates.is_sorted() {
+                direct_identity_candidates.sort_unstable();
             }
-            field_read_candidates.dedup();
+            direct_identity_candidates.dedup();
         }
         if !plan.overflow.is_empty() {
             if !plan.overflow.is_sorted_by_key(|(value, _)| *value) {
@@ -185,17 +185,18 @@ impl ConversionAliasPlan {
                 match &instruction.kind {
                     // Exact arithmetic and backed-fact wrapping div/rem require
                     // operand ValueId identity in fact_transport verification.
-                    // Widenings and view lengths are verified separately, but
-                    // direct fragment field reads must retain their own register
+                    // Direct fragment field reads and subslice/element-view
+                    // lengths (whose view length register may be a temporary
+                    // without a source ValueId) must retain their own register
                     // identity when feeding exact operations.
                     LegalizedScalarInstructionKind::ExactBinary { .. }
                     | LegalizedScalarInstructionKind::ExactShiftLeft { .. }
                     | LegalizedScalarInstructionKind::ExactShiftRight { .. }
                     | LegalizedScalarInstructionKind::WrappingDivide { .. }
                     | LegalizedScalarInstructionKind::WrappingRemainder { .. } => {
-                        if !field_read_candidates.is_empty() {
+                        if !direct_identity_candidates.is_empty() {
                             instruction.visit_scalar_operands(&mut |value| {
-                                if field_read_candidates.binary_search(&value).is_ok()
+                                if direct_identity_candidates.binary_search(&value).is_ok()
                                     && plan.reject_both(value)
                                 {
                                     remaining_aliasable -= 1;
@@ -782,6 +783,9 @@ mod tests {
         let v_exact_sum = ValueId::new(5).unwrap();
         let v_wrap_sum = ValueId::new(6).unwrap();
         let v_final = ValueId::new(7).unwrap();
+        let v_elem_len = ValueId::new(8).unwrap();
+        let v_byte_len = ValueId::new(9).unwrap();
+        let v_len_sum = ValueId::new(10).unwrap();
 
         let def = |value, scalar_type, node| LegalizedValueDefinition {
             value,
@@ -878,10 +882,39 @@ mod tests {
                     ),
                     row(
                         7,
-                        Some(def(v_final, u64_ty, 7)),
+                        Some(def(v_elem_len, u64_ty, 7)),
+                        Kind::ElementViewLength {
+                            source: arg(src_place),
+                            indices: Vec::new(),
+                            length_byte_offset: 8,
+                        },
+                    ),
+                    row(
+                        8,
+                        Some(def(v_byte_len, u64_ty, 8)),
+                        Kind::ByteSequenceLength {
+                            source: arg(src_place),
+                            indices: Vec::new(),
+                            length_byte_offset: 8,
+                        },
+                    ),
+                    row(
+                        9,
+                        Some(def(v_len_sum, u64_ty, 9)),
+                        Kind::ExactBinary {
+                            operator: LegalizedExactIntegerOperator::Add,
+                            left: v_elem_len,
+                            right: v_byte_len,
+                            obligation: ObligationId::new(2).unwrap(),
+                            accepted_fact: AcceptedObligationFactIdentity::from_bytes([2u8; 32]),
+                        },
+                    ),
+                    row(
+                        10,
+                        Some(def(v_final, u64_ty, 10)),
                         Kind::BitwiseXor {
                             left: v_wrap_sum,
-                            right: v_exact_sum,
+                            right: v_len_sum,
                         },
                     ),
                 ],
@@ -905,6 +938,14 @@ mod tests {
         assert!(
             !plan.can_alias_same_type(v_exact_field) && !plan.can_alias(v_exact_field),
             "field read feeding ExactBinary must not alias away its ValueId"
+        );
+        assert!(
+            !plan.can_alias_same_type(v_elem_len) && !plan.can_alias(v_elem_len),
+            "ElementViewLength feeding ExactBinary must not alias away its ValueId"
+        );
+        assert!(
+            !plan.can_alias_same_type(v_byte_len) && !plan.can_alias(v_byte_len),
+            "ByteSequenceLength feeding ExactBinary must not alias away its ValueId"
         );
         assert!(
             plan.can_alias_same_type(v_wrap_field) && plan.can_alias(v_wrap_field),
