@@ -31,6 +31,8 @@ public machine test_package_and_rewrite_exit_policies()
     assert_true(|ccp|::package_audit_exit_status(false, false) == 1i32);
 
     assert_true(|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 3u64));
+    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::Published, 3u64));
+    assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewDiscarded, 3u64));
     assert_true(!|ccp|::should_continue_accept_all(true, |ccp|::PackageCommandStatusKind::ReviewRequired, 4u64));
     assert_true(!|ccp|::should_continue_accept_all(false, |ccp|::PackageCommandStatusKind::ReviewRequired, 0u64));
 
