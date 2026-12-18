@@ -1,6 +1,8 @@
-// Scalar calls retain the encoded predicate span until the declaration and
-// every call site are available. Specialization can leave a closed integer
-// expression in either operand. The proposition reader owns the wire grammar.
+// Decode a machine's ordered predicates once. Caller substitution operates
+// on typed operands and never has to reopen a wire span.
+use codecs/layout/native_record_places.omg as homes;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/proofs/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
@@ -11,7 +13,7 @@ use {wire}/cursor.omg;
 public const LIMIT: u64 = 32;
 
 public data Conditions [copy] {
-    offset: u64;
+    rows: [Comparison; LIMIT];
     count: u64;
 }
 
@@ -59,12 +61,22 @@ public machine read_obligations(
     }
 }
 
-// An ID denotes a formal before substitution and the corresponding
-// actual afterwards. Zero denotes the literal bits of the common carrier.
+// A scalar SSA identity and a structural place are separate namespaces.
+// A field uses the parameter ordinal and its checked scalar position.
 public data Term [copy] {
-    ok: bool;
-    id: u64;
-    bits: u64;
+    case Invalid;
+    case Constant(bits: u64);
+    case Value(id: u64);
+    case Field(place: u64, slot: u64);
+}
+
+public machine value_id(
+    term: Term
+) -> u64 {
+    match term {
+        Term::Value { id } -> id,
+        _ -> 0
+    }
 }
 
 public data Comparison [copy] {
@@ -76,28 +88,51 @@ public data Comparison [copy] {
 }
 
 machine term(
-    bytes: @[u8]
+    bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64,
+    ty: |scalar|::ScalarType
 ) -> Term {
     mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     transition {
-        size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term { .. },
+        size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term::Invalid,
         size.value == 1 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            Term {
-                ok: id.status == |err|::CODEC_OK && id.value != 0,
-                id: id.value,
-                ..
+            match id.status == |err|::CODEC_OK && id.value != 0 {
+                true -> Term::Value { id: id.value },
+                false -> Term::Invalid
+            }
+        },
+        size.value == 1 && tag.value == 35 -> {
+            let root: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let place: u64 = |homes|::local_id(locals, root.value);
+            mutable path: |homes|::FieldPath;
+            let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
+            let depth: u64 = path.len;
+            transition {
+                root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
+                status != |err|::CODEC_OK || depth == 0 || depth > path.segments.length -> Term::Invalid,
+                path.segments[depth - 1].tag != |paths|::SEG_FIELD -> Term::Invalid,
+                _ -> {
+                    path.len = depth - 1;
+                    let slot: u64 = |homes|::parameter_field(locals, place, @path, path.segments[depth - 1].value);
+                    let home: |homes|::Place = locals.slots[place - 1];
+                    let at: u64 = home.first +| slot;
+                    transition slot < home.count && at < locals.scalars.length && |scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[at])) {
+                        true -> Term::Field { place: place, slot: slot },
+                        false -> Term::Invalid
+                    }
+                }
             }
         },
         _ -> {
             mutable none: [|predicates|::Field; 0];
             let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, 0, @none[..]);
-            Term {
-                ok: value.valid && value.lo == value.hi,
-                bits: |ranges|::word(value.lo),
-                ..
+            match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
+                true -> Term::Constant { bits: |ranges|::word(value.lo) },
+                false -> Term::Invalid
             }
         }
     }
@@ -133,16 +168,20 @@ public machine before(
 
 public machine read(
     bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64,
     pos: @mutable |cursor|::Cursor
 ) -> Comparison {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let row: |proposition|::Statement = |proposition|::read(@mutable reader, bytes);
     pos.offset = reader.offset;
-    comparison(bytes, row)
+    comparison(bytes, locals, formals, row)
 }
 
 public machine comparison(
     bytes: @[u8],
+    locals: @|homes|::Locals,
+    formals: u64,
     row: |proposition|::Statement
 ) -> Comparison {
     let ty: u32 = row.operands.carrier >> 16;
@@ -152,11 +191,15 @@ public machine comparison(
         (ty != 1 && ty != 2) || width == 0 || width > 64 -> Comparison { .. },
         row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         _ -> {
-            let left: Term = term(@bytes[row.operands.left..row.operands.right]);
-            let right: Term = term(@bytes[row.operands.right..row.end]);
+            let carrier: |scalar|::ScalarType = match ty == 1 {
+                true -> |scalar|::signed_type(width),
+                false -> |scalar|::unsigned_type(width)
+            };
+            let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, carrier);
+            let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, carrier);
             transition {
-                !left.ok || !right.ok -> Comparison { .. },
-                row.tag == |proposition|::EQUAL && (left.id != right.id || left.id == 0) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
+                left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
+                row.tag == |proposition|::EQUAL && (value_id(left) == 0 || value_id(left) != value_id(right)) && !before(bytes, row.operands.left, row.operands.right, row.end) ->
                     Comparison { .. },
                 _ -> Comparison {
                         relation: row.tag,
@@ -170,18 +213,28 @@ public machine comparison(
     }
 }
 
-machine same(
+public machine same(
     a: Term,
     b: Term
 ) -> bool {
-    a.id == b.id && (a.id != 0 || a.bits == b.bits)
+    transition a {
+        Term::Invalid -> false,
+        Term::Value { id } -> id != 0 && id == value_id(b),
+        Term::Constant { bits } ->
+            match b {
+                Term::Constant { bits as other } -> bits == other,
+                _ -> false
+            },
+        Term::Field { place, slot } ->
+            match b {
+                Term::Field { place as p, slot as f } -> place == p && slot == f,
+                _ -> false
+            }
+    }
 }
 
-// Sign-extended signed words compare in unsigned order with the sign bit
-// flipped. A forwarded formal may also use an identical caller assumption.
 public machine proved(
-    bytes: @[u8],
-    caller: Conditions,
+    caller: @Conditions,
     goal: Comparison
 ) -> bool {
     let flip: u64 = match goal.signed {
@@ -189,32 +242,37 @@ public machine proved(
         false -> 0
     };
     transition {
-        !goal.left.ok || !goal.right.ok || goal.relation == 0 -> false,
+        goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
         same(goal.left, goal.right) -> goal.relation != |proposition|::LESS,
-        goal.left.id == 0 && goal.right.id == 0 -> goal.relation != |proposition|::EQUAL && (goal.left.bits ^ flip) < (goal.right.bits ^ flip),
-        _ -> implied(bytes, caller.offset, caller.count, goal)
+        _ ->
+            match goal.left {
+                Term::Constant { bits } ->
+                    match goal.right {
+                        Term::Constant { bits as other } -> goal.relation != |proposition|::EQUAL && (bits ^ flip) < (other ^ flip),
+                        _ -> implied(caller, caller.count, goal)
+                    },
+                _ -> implied(caller, caller.count, goal)
+            }
     }
 
     machine implied(
-        bytes: @[u8],
-        offset: u64,
+        caller: @Conditions,
         remaining: u64,
         goal: Comparison
     ) -> bool
         terminates by remaining
     {
-        transition remaining == 0 {
-            true -> false,
-            false -> {
-                mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
-                let fact: Comparison = read(bytes, @mutable pos);
+        transition {
+            remaining == 0 || remaining > caller.rows.length -> false,
+            _ -> {
+                let fact: Comparison = caller.rows[remaining - 1];
                 let ordered: bool = same(fact.left, goal.left) && same(fact.right, goal.right);
                 let reversed: bool = fact.relation == |proposition|::EQUAL && same(fact.left, goal.right) && same(fact.right, goal.left);
                 transition {
                     fact.relation == 0 -> false,
                     goal.width == fact.width && goal.signed == fact.signed && (fact.relation == goal.relation || goal.relation == |proposition|::LESS_OR_EQUAL) && (ordered || reversed) ->
                         true,
-                    _ -> implied(bytes, pos.offset, remaining - 1, goal)
+                    _ -> implied(caller, remaining - 1, goal)
                 }
             }
         }
