@@ -3433,12 +3433,86 @@ machine OmegaScalarCompiler::active_scope_proves(
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> eq_side(row.left, row.right, want)
             OmegaBinaryOperatorKind::NotEqual -> eq_side(row.left, row.right, 1 - want)
-            OmegaBinaryOperatorKind::GreaterEqual -> diff_pos(row.left, row.right, 1)
-            OmegaBinaryOperatorKind::Greater -> diff_pos(row.left, row.right, 0)
-            OmegaBinaryOperatorKind::LessEqual -> diff_pos(row.right, row.left, 1)
-            OmegaBinaryOperatorKind::Less -> diff_pos(row.right, row.left, 0)
+            OmegaBinaryOperatorKind::GreaterEqual -> order_cmp(row.right, row.left, 0, row.left, row.right, 1)
+            OmegaBinaryOperatorKind::Greater -> order_cmp(row.right, row.left, 1, row.left, row.right, 0)
+            OmegaBinaryOperatorKind::LessEqual -> order_cmp(row.left, row.right, 0, row.right, row.left, 1)
+            OmegaBinaryOperatorKind::Less -> order_cmp(row.left, row.right, 1, row.right, row.left, 0)
             OmegaBinaryOperatorKind::And -> both_conj(row)
             OmegaBinaryOperatorKind::Or -> both_disj(row)
+            _ -> return 0
+        }
+    }
+    machine order_cmp(small: i32, big: i32, strict: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition want {
+            1 -> order_try_true(small, big, strict, sub_expr, lit_expr, need_lit)
+            _ -> order_lo_kind(big, small, 1 - strict, 0, -1, -1, 0)
+        }
+    }
+    machine order_try_true(small: i32, big: i32, strict: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition true { true -> order_lo_kind(small, big, strict, 1, sub_expr, lit_expr, need_lit) }
+    }
+    machine order_lo_kind(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition self.value_kinds[lo] {
+            OmegaCheckedValueKind::Place -> order_hi_kind(lo, hi, is_strict, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_lo(lo, hi, is_strict, self.interval_literal(lo), fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_hi_kind(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::Place -> order_both_places(lo, hi, is_strict, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_lit_hi(lo, hi, is_strict, self.interval_literal(hi), fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_both_places(lo: i32, hi: i32, is_strict: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (omega_unsigned_width(self.place_types[lo]) > 0) &&
+            (omega_unsigned_width(self.place_types[hi]) > 0) &&
+            (self.place_fields[lo] < 0) && (self.place_fields[hi] < 0) &&
+            (self.place_indirect[lo] == 0) && (self.place_indirect[hi] == 0) &&
+            ((self.place_offsets[lo] == 0) || (self.place_offsets[lo] == 8)) &&
+            ((self.place_offsets[hi] == 0) || (self.place_offsets[hi] == 8)) &&
+            (self.active_scope_goal(expr, OmegaGuardGoal::OrderedCells(
+                self.place_roots[lo], self.place_offsets[lo],
+                self.place_roots[hi], self.place_offsets[hi], is_strict), stable_only) == 1) {
+            true -> return 1
+            _ -> order_lit_hi(lo, hi, is_strict, self.interval_literal(hi), fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_lit_hi(lo: i32, hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (k >= is_strict) &&
+            (omega_unsigned_width(self.place_types[lo]) > 0) &&
+            (self.place_fields[lo] < 0) && (self.place_indirect[lo] == 0) &&
+            ((self.place_offsets[lo] == 0) || (self.place_offsets[lo] == 8)) &&
+            (self.active_scope_goal(expr, OmegaGuardGoal::WordCeiling(
+                self.place_roots[lo], self.place_offsets[lo], k - is_strict, 0), stable_only) == 1) {
+            true -> return 1
+            _ -> order_lit_lo(lo, hi, is_strict, self.interval_literal(lo), fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_lit_lo(lo: i32, hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (k >= 0) && (k <= 2147483647 - is_strict) {
+            true -> order_lit_lo_place(hi, is_strict, k, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_fallback(fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_lit_lo_place(hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition self.value_kinds[hi] {
+            OmegaCheckedValueKind::Place -> order_lit_lo_check(hi, is_strict, k, fallback_diff, sub_expr, lit_expr, need_lit)
+            _ -> order_fallback(fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_lit_lo_check(hi: i32, is_strict: i32, k: i32, fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition (omega_unsigned_width(self.place_types[hi]) > 0) &&
+            (self.place_fields[hi] < 0) && (self.place_indirect[hi] == 0) &&
+            ((self.place_offsets[hi] == 0) || (self.place_offsets[hi] == 8)) &&
+            (self.active_scope_goal(expr, OmegaGuardGoal::WordFloor(
+                self.place_roots[hi], self.place_offsets[hi], k + is_strict, 0), stable_only) == 1) {
+            true -> return 1
+            _ -> order_fallback(fallback_diff, sub_expr, lit_expr, need_lit)
+        }
+    }
+    machine order_fallback(fallback_diff: i32, sub_expr: i32, lit_expr: i32, need_lit: i32) {
+        transition fallback_diff {
+            1 -> diff_pos(sub_expr, lit_expr, need_lit)
             _ -> return 0
         }
     }

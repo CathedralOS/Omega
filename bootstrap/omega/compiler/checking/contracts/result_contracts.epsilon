@@ -5459,7 +5459,8 @@ machine OmegaScalarCompiler::prove_result_field_flag_or_upper(
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+        transition (row.payload2 < 0) &&
+            ((self.pure_value(choice.condition) == 1) || (self.read_only_value(choice.condition, 16) == 1)) {
             true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
             _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
         }

@@ -501,8 +501,8 @@ machine OmegaScalarCompiler::prove_word_place(
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
-            OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row)
-            OmegaEntryBoundKind::StrictOrder -> check_order(index, row)
+            OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row, 0)
+            OmegaEntryBoundKind::StrictOrder -> check_order(index, row, 1)
             OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
             _ -> next(index + 1)
         }
@@ -514,9 +514,27 @@ machine OmegaScalarCompiler::prove_word_place(
             _ -> next(index + 1)
         }
     }
-    machine check_order(index: i32, row: OmegaEntryBound) {
-        transition (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
-            (self.entry_word_ceiling(state_index, before, row.right, row.right_offset, maximum, cap_high) == 1) {
+    machine check_order(index: i32, row: OmegaEntryBound, is_strict: i32) {
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) {
+            true -> check_order_bound(index, row, is_strict)
+            _ -> next(index + 1)
+        }
+    }
+    machine check_order_bound(index: i32, row: OmegaEntryBound, is_strict: i32) {
+        transition self.entry_word_ceiling(state_index, before, row.right, row.right_offset, maximum, cap_high) {
+            1 -> return 1
+            _ -> check_order_strict(index, row, is_strict)
+        }
+    }
+    machine check_order_strict(index: i32, row: OmegaEntryBound, is_strict: i32) {
+        transition ((maximum != -1) || (cap_high != -1)) &&
+            ((is_strict == 1) ||
+             ((guard >= 0) &&
+              (self.guard_implies(OmegaGuardGoal::CellsNotEqual(root, offset, row.right, row.right_offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+              OmegaGuardGoal::CellsNotEqual(root, offset, row.right, row.right_offset)) == 1)) &&
+            (self.entry_word_ceiling(state_index, before, row.right, row.right_offset,
+                omega_next_limb(maximum), omega_next_high(maximum, cap_high)) == 1) {
             true -> return 1
             _ -> next(index + 1)
         }
@@ -594,6 +612,69 @@ machine OmegaScalarCompiler::prove_word_floor(
             OmegaCheckedValueKind::RepresentationCast -> cast(self.value_payloads[expression])
             OmegaCheckedValueKind::Call -> call_floor(self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::ExactAddition -> add_floor(self.parser.binary_expressions[self.value_payloads[expression]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> arith_floor(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> arith_floor(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+            _ -> return 0
+        }
+    }
+    machine arith_floor(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_floor(row)
+            OmegaBinaryOperatorKind::Multiply -> mul_floor(row)
+            _ -> return 0
+        }
+    }
+    machine add_floor(row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            ((self.prove_word_floor(source, state_index, before, row.left, minimum, floor_high, guard, truth) == 1) ||
+             (self.prove_word_floor(source, state_index, before, row.right, minimum, floor_high, guard, truth) == 1)) {
+            true -> return 1
+            _ -> add_floor_lit_right(row, self.interval_literal(row.right))
+        }
+    }
+    machine add_floor_lit_right(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (floor_high == 0) && (minimum >= 0) && (k >= 0) && (k <= minimum) &&
+            (self.prove_word_floor(source, state_index, before, row.left, minimum - k, 0, guard, truth) == 1) {
+            true -> return 1
+            _ -> add_floor_lit_left(row, self.interval_literal(row.left))
+        }
+    }
+    machine add_floor_lit_left(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (floor_high == 0) && (minimum >= 0) && (k >= 0) && (k <= minimum) &&
+            (self.prove_word_floor(source, state_index, before, row.right, minimum - k, 0, guard, truth) == 1) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine mul_floor(row: OmegaBinaryExpressionSyntax) {
+        transition (omega_unsigned_width(self.cell_types[98304 + expression]) > 0) &&
+            (floor_high == 0) && (minimum >= 1) {
+            true -> mul_floor_right(row, self.interval_literal(row.right))
+            _ -> return 0
+        }
+    }
+    machine mul_floor_right(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (k >= 1) &&
+            (self.prove_word_floor(source, state_index, before, row.left, (minimum - 1) / k + 1, 0, guard, truth) == 1) {
+            true -> return 1
+            _ -> mul_floor_left(row, self.interval_literal(row.left))
+        }
+    }
+    machine mul_floor_left(row: OmegaBinaryExpressionSyntax, k: i32) {
+        transition (k >= 1) &&
+            (self.prove_word_floor(source, state_index, before, row.right, (minimum - 1) / k + 1, 0, guard, truth) == 1) {
+            true -> return 1
+            _ -> mul_floor_both(row)
+        }
+    }
+    machine mul_floor_both(row: OmegaBinaryExpressionSyntax) {
+        transition (minimum == 1) &&
+            (self.prove_word_floor(source, state_index, before, row.left, 1, 0, guard, truth) == 1) &&
+            (self.prove_word_floor(source, state_index, before, row.right, 1, 0, guard, truth) == 1) {
+            true -> return 1
             _ -> return 0
         }
     }

@@ -1013,7 +1013,7 @@ machine OmegaScalarCompiler::check_call_bounds(
 ) -> i32 {
     transition self.bound_count[target] == 0 { true -> return 1 _ -> arguments() }
     machine arguments() {
-        transition self.pure_arguments(first_argument, count) {
+        transition self.non_mutating_arguments(first_argument, count) {
             1 -> condition()
             _ -> effectful()
         }
