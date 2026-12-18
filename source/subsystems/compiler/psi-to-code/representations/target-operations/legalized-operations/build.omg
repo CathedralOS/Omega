@@ -8,5 +8,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-vocabulary" }));
-    _ = builder.tests.group::<|test|::LegalizedOperationsTests::run>();
+    _ = builder.tests.group::<|test|::LegalizedOperationsTests::run, |test|::run_legalized_operations_test>();
 }

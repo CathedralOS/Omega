@@ -9,6 +9,14 @@ public trait PublishedObjectTests {
         crashes? Trap;
 }
 
+public data PublishedObjectTestFn = machine() crashes? Trap;
+
+public machine run_published_object_test<const Test: PublishedObjectTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

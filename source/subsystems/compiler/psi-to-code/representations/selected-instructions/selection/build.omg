@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_selected_instruction_body" };
-    _ = builder.tests.group::<|selection_tests|::SelectedInstructionBodyTests::run>();
+    _ = builder.tests.group::<|selection_tests|::SelectedInstructionBodyTests::run, |selection_tests|::run_selected_instruction_body_test>();
 }

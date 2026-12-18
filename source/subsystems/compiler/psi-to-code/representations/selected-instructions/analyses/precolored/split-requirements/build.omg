@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "precolored_split_requirements" };
-    _ = builder.tests.group::<|test|::PrecoloredSplitTests::run>();
+    _ = builder.tests.group::<|test|::PrecoloredSplitTests::run, |test|::run_precolored_split_test>();
 }

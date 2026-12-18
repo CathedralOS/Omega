@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoded_scalar_plan" };
-    _ = builder.tests.group::<|setest|::EncodedScalarPlanTests::run>();
+    _ = builder.tests.group::<|setest|::EncodedScalarPlanTests::run, |setest|::run_encoded_scalar_plan_test>();
 }

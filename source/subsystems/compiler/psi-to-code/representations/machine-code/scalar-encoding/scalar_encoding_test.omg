@@ -7,6 +7,14 @@ public trait EncodedScalarPlanTests {
         crashes? Trap;
 }
 
+public data EncodedScalarPlanTestFn = machine() crashes? Trap;
+
+public machine run_encoded_scalar_plan_test<const Test: EncodedScalarPlanTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_true(
     cond: bool
 )

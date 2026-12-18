@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_liveness_flow" };
-    _ = builder.tests.group::<|test|::LivenessFlowTests::run>();
+    _ = builder.tests.group::<|test|::LivenessFlowTests::run, |test|::run_liveness_flow_test>();
 }
