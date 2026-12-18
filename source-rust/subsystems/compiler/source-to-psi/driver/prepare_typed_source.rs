@@ -116,13 +116,19 @@ pub(crate) fn settle_stage04_side_table_constants(
             .iter()
             .enumerate()
             .map(|(index, refusal)| {
-                if let Some(detail) = prepared.refusal_detail(index) {
-                    return Diagnostic::error(detail.to_owned());
+                let message = prepared.refusal_detail(index).map_or_else(
+                    || format!("side-table preparation refused ({:?})", refusal.kind),
+                    str::to_owned,
+                );
+                let diagnostic = Diagnostic::error(message);
+                // A known overflow disproves the same operation safety obligation
+                // whether it is found at integer landing or in the range checker.
+                match refusal.kind {
+                    PrepareRefusalKind::ConstOverflow => diagnostic.with_refusal_kind(
+                        diagnostics::CheckingRefusalKind::UnprovedOperationSafety,
+                    ),
+                    _ => diagnostic,
                 }
-                Diagnostic::error(format!(
-                    "side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
             })
             .collect();
         return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
