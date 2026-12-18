@@ -288,43 +288,36 @@ public machine validate_contiguous_pieces_with_scratch(
 
     machine sift_down_piece(
         arr: @mutable [ValuePiece],
-        root: u64,
-        end: u64,
-        steps_remaining: u64
+        root_index: u64,
+        heap_end: u64
     )
-        requires end <= arr.length && end <= 1073741824u64 && root < end
-        terminates by steps_remaining
+        requires heap_end <= arr.length && root_index < heap_end
+        terminates by heap_end - root_index
     {
-        transition steps_remaining > 0u64 {
+        let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
+        transition root_index < remaining_after_root {
             false -> {},
             true -> {
-                let left: u64 = root * 2u64 + 1u64;
-                match left < end {
-                    false -> {},
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_end - tail_count;
+                let best_child: u64 = match tail_count > 1u64 {
                     true -> {
-                        let right: u64 = left + 1u64;
-                        let best: u64 = match arr[root].value_byte_offset < arr[left].value_byte_offset {
-                            true -> left,
-                            false -> root
-                        };
-                        let best2: u64 = match right < end {
-                            true ->
-                                match arr[best].value_byte_offset < arr[right].value_byte_offset {
-                                    true -> right,
-                                    false -> best
-                                },
-                            false -> best
-                        };
-                        match best2 == root {
-                            true -> {},
-                            false -> {
-                                let tmp: ValuePiece = arr[root];
-                                arr[root] = arr[best2];
-                                arr[best2] = tmp;
-                                sift_down_piece(arr, best2, end, steps_remaining - 1u64)
-                            }
+                        let right_child: u64 = heap_end - (tail_count - 1u64);
+                        match arr[left_child].value_byte_offset < arr[right_child].value_byte_offset {
+                            true -> right_child,
+                            false -> left_child
                         }
-                    }
+                    },
+                    false -> left_child
+                };
+                transition heap_end - best_child < heap_end - root_index && arr[root_index].value_byte_offset < arr[best_child].value_byte_offset {
+                    true -> {
+                        let tmp: ValuePiece = arr[root_index];
+                        arr[root_index] = arr[best_child];
+                        arr[best_child] = tmp;
+                        sift_down_piece(arr, best_child, heap_end)
+                    },
+                    false -> {}
                 }
             }
         }
@@ -335,14 +328,14 @@ public machine validate_contiguous_pieces_with_scratch(
         count: u64,
         rem: u64
     )
-        requires count <= arr.length && count <= 1073741824u64 && rem <= count
+        requires count <= arr.length && rem <= count
         terminates by rem
     {
         transition rem > 0u64 {
             false -> {},
             true -> {
                 let idx: u64 = rem - 1u64;
-                sift_down_piece(arr, idx, count, 64u64);
+                sift_down_piece(arr, idx, count);
                 heapify_pieces(arr, count, idx)
             }
         }
@@ -352,7 +345,7 @@ public machine validate_contiguous_pieces_with_scratch(
         arr: @mutable [ValuePiece],
         end: u64
     )
-        requires end <= arr.length && end <= 1073741824u64
+        requires end <= arr.length
         terminates by end
     {
         transition end > 1u64 {
@@ -362,7 +355,7 @@ public machine validate_contiguous_pieces_with_scratch(
                 let top_p: ValuePiece = arr[0u64];
                 arr[0u64] = arr[last];
                 arr[last] = top_p;
-                sift_down_piece(arr, 0u64, last, 64u64);
+                sift_down_piece(arr, 0u64, last);
                 extract_sorted_pieces(arr, last)
             }
         }
@@ -372,7 +365,7 @@ public machine validate_contiguous_pieces_with_scratch(
         arr: @mutable [ValuePiece],
         count: u64
     )
-        requires count <= arr.length && count <= 1073741824u64
+        requires count <= arr.length
     {
         match count > 1u64 {
             false -> {},

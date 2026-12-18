@@ -354,38 +354,35 @@ machine pieces_sorted_step(
 machine sift_down_pieces(
     pieces: @mutable [ValuePiece],
     heap_count: u64,
-    root: u64,
-    fuel: u64
+    root_index: u64
 )
-    requires heap_count <= pieces.length
-    terminates by fuel
+    requires heap_count <= pieces.length && root_index < heap_count
+    terminates by heap_count - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < pieces.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_count - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < pieces.length {
-                        true ->
-                            match (pieces[left].value_byte_offset as u64) < (pieces[right].value_byte_offset as u64) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < pieces.length && (pieces[root].value_byte_offset as u64) < (pieces[best].value_byte_offset as u64) {
-                        true -> {
-                            let tmp: ValuePiece = pieces[root];
-                            pieces[root] = pieces[best];
-                            pieces[best] = tmp;
-                            sift_down_pieces(pieces, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
+                    let right_child: u64 = heap_count - (tail_count - 1u64);
+                    match (pieces[left_child].value_byte_offset as u64) < (pieces[right_child].value_byte_offset as u64) {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_count - best_child < heap_count - root_index && (pieces[root_index].value_byte_offset as u64) < (pieces[best_child].value_byte_offset as u64) {
+                true -> {
+                    let tmp: ValuePiece = pieces[root_index];
+                    pieces[root_index] = pieces[best_child];
+                    pieces[best_child] = tmp;
+                    sift_down_pieces(pieces, heap_count, best_child)
+                },
+                false -> {}
             }
         }
     }
@@ -404,7 +401,7 @@ machine build_pieces_heap(
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_pieces(pieces, heap_count, root, 64u64);
+            sift_down_pieces(pieces, heap_count, root);
             build_pieces_heap(pieces, heap_count, root)
         }
     }
@@ -424,7 +421,7 @@ machine drain_pieces_heap(
             let top: ValuePiece = pieces[0u64];
             pieces[0u64] = pieces[last];
             pieces[last] = top;
-            sift_down_pieces(pieces, last, 0u64, 64u64);
+            sift_down_pieces(pieces, last, 0u64);
             drain_pieces_heap(pieces, last)
         }
     }

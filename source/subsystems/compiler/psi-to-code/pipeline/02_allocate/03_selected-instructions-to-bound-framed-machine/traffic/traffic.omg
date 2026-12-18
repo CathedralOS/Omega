@@ -319,42 +319,35 @@ machine u32_is_sorted_range(
 machine u32_range_sift_down(
     ids: @mutable [u32],
     heap_len: u64,
-    root: u64,
-    steps_remaining: u64
+    root_index: u64
 )
-    requires heap_len <= ids.length && root < heap_len
-    terminates by steps_remaining
+    requires heap_len <= ids.length && root_index < heap_len
+    terminates by heap_len - root_index
 {
-    match steps_remaining > 0u64 && root < 4611686018427387903u64 {
+    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = root * 2u64 + 1u64;
-            match left < heap_len && left < ids.length {
-                false -> {},
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_len - tail_count;
+            let best_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best_left: u64 = match ids[root] < ids[left] {
-                        true -> left,
-                        false -> root
-                    };
-                    let best: u64 = match right < heap_len && right < ids.length {
-                        true ->
-                            match ids[best_left] < ids[right] {
-                                true -> right,
-                                false -> best_left
-                            },
-                        false -> best_left
-                    };
-                    match best == root {
-                        true -> {},
-                        false -> {
-                            let saved: u32 = ids[root];
-                            ids[root] = ids[best];
-                            ids[best] = saved;
-                            u32_range_sift_down(ids, heap_len, best, steps_remaining - 1u64)
-                        }
+                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    match ids[left_child] < ids[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
-                }
+                },
+                false -> left_child
+            };
+            transition heap_len - best_child < heap_len - root_index && ids[root_index] < ids[best_child] {
+                true -> {
+                    let saved: u32 = ids[root_index];
+                    ids[root_index] = ids[best_child];
+                    ids[best_child] = saved;
+                    u32_range_sift_down(ids, heap_len, best_child)
+                },
+                false -> {}
             }
         }
     }
@@ -372,7 +365,7 @@ machine u32_range_heapify_loop(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            u32_range_sift_down(ids, heap_len, root, 64u64);
+            u32_range_sift_down(ids, heap_len, root);
             u32_range_heapify_loop(ids, heap_len, root)
         }
     }
@@ -392,7 +385,7 @@ machine u32_range_extract_loop(
             let top: u32 = ids[0u64];
             ids[0u64] = ids[last];
             ids[last] = top;
-            u32_range_sift_down(ids, last, 0u64, 64u64);
+            u32_range_sift_down(ids, last, 0u64);
             u32_range_extract_loop(ids, last)
         }
     }
