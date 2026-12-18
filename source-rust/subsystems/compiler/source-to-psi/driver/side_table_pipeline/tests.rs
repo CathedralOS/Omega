@@ -5502,6 +5502,27 @@ public machine main(cursor: Cursor in Cursor::Open) -> u64 {
     assert_eq!(plan.readers.len(), 1);
     assert_eq!(plan.writers.len(), 2);
 
+    let module = artifact.view().module();
+    for (_, callers) in plan.readers.iter().chain(&plan.writers) {
+        for (_, route) in callers {
+            let terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration,
+                requirement_identity,
+            } = route
+            else {
+                panic!("Store access must be granted through a boundary requirement");
+            };
+            let method = module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .find(|method| method.identity == *requirement_identity)
+                .and_then(|method| method.declaration.as_ref())
+                .expect("a Store method must carry its declaration");
+            assert_eq!(declaration, &method.source.state);
+        }
+    }
+
     let negative_unauthorized_read = positive_cursor.replace("cursor.offset", "cursor.handle");
     let read_errors = publish_inline("negative_read", &negative_unauthorized_read)
         .expect_err("unauthorized read of sealed Cursor::handle must be refused");

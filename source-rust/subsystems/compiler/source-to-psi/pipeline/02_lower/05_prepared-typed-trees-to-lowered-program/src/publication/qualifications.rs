@@ -566,6 +566,21 @@ impl Qualifications {
         structural_types: &mut [terminal_psi::StructuralTypeDeclaration],
     ) -> Checked<()> {
         use crate::side_table_lowering::access::{AccessRule, Issuer, PolicyRegion, RouteKind};
+        // An access grant must name the same entry as an issuance grant for
+        // that requirement, including its declaring source owner.
+        let boundary_route = |identities: &mut TerminalIdentityTableBuilder,
+                              issuer: &Issuer,
+                              requirement_identity| {
+            let state = issuer
+                .declaration
+                .as_deref()
+                .map(|text| identities.intern(text))
+                .unwrap_or_else(|| identities.intern(&format!("{}::entry", issuer.name)));
+            StructuralEstablishmentRoute::BoundaryRequirement {
+                declaration: NominalDeclarationIdentity::new(state),
+                requirement_identity,
+            }
+        };
         let foreign = |detail| identity(diagnostic, detail);
         let unsupported = || {
             refuse(
@@ -626,18 +641,8 @@ impl Qualifications {
                         }
                     }
                     RouteKind::Requirement { boundary: true } => {
-                        let state_identity = issuer
-                            .declaration
-                            .as_deref()
-                            .map(|text| self.identities.intern(text))
-                            .unwrap_or_else(|| {
-                                self.identities.intern(&format!("{}::entry", issuer.name))
-                            });
                         ordered.push((
-                            StructuralEstablishmentRoute::BoundaryRequirement {
-                                declaration: NominalDeclarationIdentity::new(state_identity),
-                                requirement_identity: name,
-                            },
+                            boundary_route(&mut self.identities, issuer, name),
                             issuer.bodies.clone(),
                         ));
                     }
@@ -686,12 +691,7 @@ impl Qualifications {
                                     b"side-table-v1".to_vec(),
                                 ],
                             ),
-                            StructuralEstablishmentRoute::BoundaryRequirement {
-                                declaration: NominalDeclarationIdentity::new(
-                                    identities.intern(&format!("{}::entry", caller.name)),
-                                ),
-                                requirement_identity: name,
-                            },
+                            boundary_route(identities, caller, name),
                         ),
                         RouteKind::Requirement { boundary: false } => (
                             (
