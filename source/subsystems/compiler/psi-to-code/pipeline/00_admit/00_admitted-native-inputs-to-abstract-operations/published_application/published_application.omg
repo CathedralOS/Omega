@@ -600,7 +600,7 @@ machine sort_u64_slice(
         requires parent_index < heap_size
         terminates by parent_index
     {
-        sift_u64_heap_down(heap, heap_size, parent_index, 64u64);
+        sift_u64_heap_down(heap, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
             false -> build_u64_max_heap(heap, heap_size, parent_index - 1u64)
@@ -621,7 +621,7 @@ machine sort_u64_slice(
                 let largest_value: u64 = heap[0u64];
                 heap[0u64] = heap[swap_index];
                 heap[swap_index] = largest_value;
-                sift_u64_heap_down(heap, swap_index, 0u64, 64u64);
+                sift_u64_heap_down(heap, swap_index, 0u64);
                 drain_u64_max_heap(heap, swap_index)
             }
         }
@@ -630,41 +630,35 @@ machine sort_u64_slice(
     machine sift_u64_heap_down(
         heap: @mutable [u64],
         heap_size: u64,
-        root_index: u64,
-        remaining_depth: u64
+        root_index: u64
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by remaining_depth
+        terminates by heap_size - root_index
     {
-        transition remaining_depth == 0u64 {
-            true -> {},
-            false -> {
-                let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                transition root_index < remaining_after_root {
+        let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+        transition root_index < remaining_after_root {
+            false -> {},
+            true -> {
+                let tail_count: u64 = remaining_after_root - root_index;
+                let left_child: u64 = heap_size - tail_count;
+                let largest_child: u64 = match tail_count > 1u64 {
+                    true -> {
+                        let right_child: u64 = heap_size - (tail_count - 1u64);
+                        match heap[left_child] < heap[right_child] {
+                            true -> right_child,
+                            false -> left_child
+                        }
+                    },
+                    false -> left_child
+                };
+                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
                     false -> {},
                     true -> {
-                        let tail_count: u64 = remaining_after_root - root_index;
-                        let left_child: u64 = heap_size - tail_count;
-                        let largest_child: u64 = match tail_count > 1u64 {
-                            true -> {
-                                let right_child: u64 = heap_size - (tail_count - 1u64);
-                                match heap[left_child] < heap[right_child] {
-                                    true -> right_child,
-                                    false -> left_child
-                                }
-                            },
-                            false -> left_child
-                        };
-                        transition heap[root_index] < heap[largest_child] {
-                            false -> {},
-                            true -> {
-                                let root_value: u64 = heap[root_index];
-                                heap[root_index] = heap[largest_child];
-                                heap[largest_child] = root_value;
-                                sift_u64_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                            }
-                        }
+                        let root_value: u64 = heap[root_index];
+                        heap[root_index] = heap[largest_child];
+                        heap[largest_child] = root_value;
+                        sift_u64_heap_down(heap, heap_size, largest_child)
                     }
                 }
             }
@@ -1463,7 +1457,7 @@ public machine merge_inbound_calling_applications(
             requires parent_index < heap_size
             terminates by parent_index
         {
-            sift_positions_heap_down(heap, heap_size, parent_index, 64u64);
+            sift_positions_heap_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
                 false -> build_positions_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1484,7 +1478,7 @@ public machine merge_inbound_calling_applications(
                     let largest_entry: CommitmentPosition = heap[0u64];
                     heap[0u64] = heap[swap_index];
                     heap[swap_index] = largest_entry;
-                    sift_positions_heap_down(heap, swap_index, 0u64, 64u64);
+                    sift_positions_heap_down(heap, swap_index, 0u64);
                     drain_positions_max_heap(heap, swap_index)
                 }
             }
@@ -1493,41 +1487,38 @@ public machine merge_inbound_calling_applications(
         machine sift_positions_heap_down(
             heap: @mutable [CommitmentPosition],
             heap_size: u64,
-            root_index: u64,
-            remaining_depth: u64
+            root_index: u64
         )
             requires heap_size <= heap.length
             requires root_index < heap_size
-            terminates by remaining_depth
+            terminates by heap_size - root_index
         {
-            transition remaining_depth == 0u64 {
-                true -> {},
-                false -> {
-                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                    transition root_index < remaining_after_root {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match position_less(heap[left_child], heap[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && position_less(
+                            heap[root_index],
+                            heap[largest_child]
+                        ) {
                         false -> {},
                         true -> {
-                            let tail_count: u64 = remaining_after_root - root_index;
-                            let left_child: u64 = heap_size - tail_count;
-                            let largest_child: u64 = match tail_count > 1u64 {
-                                true -> {
-                                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                                    match position_less(heap[left_child], heap[right_child]) {
-                                        true -> right_child,
-                                        false -> left_child
-                                    }
-                                },
-                                false -> left_child
-                            };
-                            transition position_less(heap[root_index], heap[largest_child]) {
-                                false -> {},
-                                true -> {
-                                    let root_entry: CommitmentPosition = heap[root_index];
-                                    heap[root_index] = heap[largest_child];
-                                    heap[largest_child] = root_entry;
-                                    sift_positions_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                                }
-                            }
+                            let root_entry: CommitmentPosition = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = root_entry;
+                            sift_positions_heap_down(heap, heap_size, largest_child)
                         }
                     }
                 }
@@ -1541,21 +1532,27 @@ public machine merge_inbound_calling_applications(
         commitment_lo: u64,
         commitment_hi: u64,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> u64
-        requires count <= positions.length && lo <= hi && hi <= count
+        requires count <= positions.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by remaining
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             false -> lo,
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let entry: CommitmentPosition = positions[mid];
-                match commitment_less(entry.commitment_lo, entry.commitment_hi, commitment_lo, commitment_hi) {
-                    true -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, mid + 1u64, hi, remaining - 1u64),
-                    false -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < count - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let entry: CommitmentPosition = positions[mid];
+                        match commitment_less(entry.commitment_lo, entry.commitment_hi, commitment_lo, commitment_hi) {
+                            true -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, mid + 1u64, span_m1 - half),
+                            false -> commitment_lower_bound(positions, count, commitment_lo, commitment_hi, lo, half)
+                        }
+                    }
                 }
             }
         }
@@ -1648,15 +1645,7 @@ public machine merge_inbound_calling_applications(
                             },
                             false -> {}
                         };
-                        let first: u64 = commitment_lower_bound(
-                            positions,
-                            calling_count,
-                            cb.commitment_lo,
-                            cb.commitment_hi,
-                            0u64,
-                            calling_count,
-                            calling_count
-                        );
+                        let first: u64 = commitment_lower_bound(positions, calling_count, cb.commitment_lo, cb.commitment_hi, 0u64, calling_count);
                         let exists: bool = match first < calling_count {
                             false -> false,
                             true ->
@@ -1811,7 +1800,7 @@ public machine resolve_provider_provenance_schemas(
             requires parent_index < heap_size
             terminates by parent_index
         {
-            sift_leaf_order_heap_down(heap, heap_size, parent_index, 64u64);
+            sift_leaf_order_heap_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
                 false -> build_leaf_order_max_heap(heap, heap_size, parent_index - 1u64)
@@ -1832,7 +1821,7 @@ public machine resolve_provider_provenance_schemas(
                     let largest_entry: NamePosition = heap[0u64];
                     heap[0u64] = heap[swap_index];
                     heap[swap_index] = largest_entry;
-                    sift_leaf_order_heap_down(heap, swap_index, 0u64, 64u64);
+                    sift_leaf_order_heap_down(heap, swap_index, 0u64);
                     drain_leaf_order_max_heap(heap, swap_index)
                 }
             }
@@ -1841,41 +1830,38 @@ public machine resolve_provider_provenance_schemas(
         machine sift_leaf_order_heap_down(
             heap: @mutable [NamePosition],
             heap_size: u64,
-            root_index: u64,
-            remaining_depth: u64
+            root_index: u64
         )
             requires heap_size <= heap.length
             requires root_index < heap_size
-            terminates by remaining_depth
+            terminates by heap_size - root_index
         {
-            transition remaining_depth == 0u64 {
-                true -> {},
-                false -> {
-                    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-                    transition root_index < remaining_after_root {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match leaf_order_less(heap[left_child], heap[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && leaf_order_less(
+                            heap[root_index],
+                            heap[largest_child]
+                        ) {
                         false -> {},
                         true -> {
-                            let tail_count: u64 = remaining_after_root - root_index;
-                            let left_child: u64 = heap_size - tail_count;
-                            let largest_child: u64 = match tail_count > 1u64 {
-                                true -> {
-                                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                                    match leaf_order_less(heap[left_child], heap[right_child]) {
-                                        true -> right_child,
-                                        false -> left_child
-                                    }
-                                },
-                                false -> left_child
-                            };
-                            transition leaf_order_less(heap[root_index], heap[largest_child]) {
-                                false -> {},
-                                true -> {
-                                    let root_entry: NamePosition = heap[root_index];
-                                    heap[root_index] = heap[largest_child];
-                                    heap[largest_child] = root_entry;
-                                    sift_leaf_order_heap_down(heap, heap_size, largest_child, remaining_depth - 1u64)
-                                }
-                            }
+                            let root_entry: NamePosition = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = root_entry;
+                            sift_leaf_order_heap_down(heap, heap_size, largest_child)
                         }
                     }
                 }
@@ -1888,20 +1874,26 @@ public machine resolve_provider_provenance_schemas(
         count: u64,
         name_hash: u64,
         lo: u64,
-        hi: u64,
-        remaining: u64
+        span: u64
     ) -> u64
-        requires count <= order.length && lo <= hi && hi <= count
+        requires count <= order.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by remaining
+        terminates by span
     {
-        transition lo < hi && remaining > 0u64 {
+        transition span > 0u64 {
             false -> lo,
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                match order[mid].name_hash < name_hash {
-                    true -> name_lower_bound(order, count, name_hash, mid + 1u64, hi, remaining - 1u64),
-                    false -> name_lower_bound(order, count, name_hash, lo, mid, remaining - 1u64)
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < count - lo {
+                    false -> lo,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match order[mid].name_hash < name_hash {
+                            true -> name_lower_bound(order, count, name_hash, mid + 1u64, span_m1 - half),
+                            false -> name_lower_bound(order, count, name_hash, lo, half)
+                        }
+                    }
                 }
             }
         }
@@ -1954,7 +1946,7 @@ public machine resolve_provider_provenance_schemas(
             false -> {},
             true -> {
                 let decl: ProviderDeclarationEntry = declarations[index];
-                let first: u64 = name_lower_bound(order, leaf_count, decl.name_hash, 0u64, leaf_count, leaf_count);
+                let first: u64 = name_lower_bound(order, leaf_count, decl.name_hash, 0u64, leaf_count);
                 out_schema_hashes[index] = match first < leaf_count {
                     false -> decl.default_schema_hash,
                     true -> find_matching_leaf_schema(order, leaf_count, leaves, leaf_count, decl, first)
