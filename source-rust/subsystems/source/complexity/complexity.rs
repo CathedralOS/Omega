@@ -1,4 +1,56 @@
-//! Advisory work only. No compiler requests, source access or execution.
+// Advisory logical work analysis over published `TerminalModule` artifacts.
+//
+// Given a published entry (or a named published helper via `analyze_helper`), we
+// walk its executable control-flow graph (`paths.rs`) and charge every operation
+// and terminator according to `WorkSchedule::CURRENT`. Work accumulates across
+// three disjoint exit channels (`Paths { normal, stopped, back }` in `work.rs`),
+// each holding a symbolic `Bound` (`expr + offset`, optional numeric `maximum`,
+// and `resolved` provenance flag). Unsigned scalar facts (`inputs.rs`) and
+// byte/element/array view lengths (`views.rs`) flow forward along each path;
+// entry scalar maxima come strictly from unconditional conjuncts in
+// `machine.requires`.
+//
+// Each machine may contain at most one control cycle. When the walk enters a
+// cycle header, we check that the header is a simple guard block, recognize a
+// countdown or count-up `Traversal`, walk the body while verifying that every
+// backedge steps the counter by 1 and preserves all other unsigned scalars and
+// view lengths, and finally multiply the backedge cost by the traversal count.
+// Successful, attribution-free callee walks are memoized in a 1024-slot
+// direct-mapped table (`summaries.rs`).
+//
+// Every analysis runs under a bounded exploration budget (`Fuel`, default
+// 250_000 steps, capped at 2_000_000). If the initial pass exhausts
+// `INLINE_DEPTH` (80), we retry once on a scoped worker thread with a 64 MiB
+// stack up to `MAX_DEPTH` (512), spending only the remaining fuel. If the entry
+// walk still fails, we salvage partial evidence by analyzing up to 64 other
+// published machines independently with equal shares of whatever fuel remains,
+// without inferring reachability or call counts.
+
+// Scope boundary: this module is strictly advisory and read-only over already
+// published Psi. We never request compilation, touch source files, execute Psi,
+// admit new roots, or weaken checked entry requirements. We also do not attempt
+// general termination proofs or arbitrary loop bounds: multiple control cycles
+// in one machine, recursion without a quantitative summary, indirect
+// `CallMachine` calls, compound loop headers, and unverified counter transfers
+// all fail closed to `Incomplete`. External boundaries that may block or suspend
+// report no finite response guarantee; other foreign boundaries report a missing
+// summary. When the work algebra cannot close a nested scan, `estimate.rs` may
+// attach a best-effort prose estimate to `RenderDetails`, which never builds a
+// `Bound` or enters `Evidence`.
+
+// Why `Report` keeps structured `Evidence` separate from `RenderDetails`:
+// `Report::review_against` has to ignore presentation tweaks and exploration
+// step counts while catching any change to the schedule, entry identity, budget,
+// work ceiling, symbolic expression, input provenance, or attributions—and must
+// refuse to clear review whenever either report is incomplete or carries an
+// unresolved input origin.
+//
+// Why we retry `Failure::Depth` on a dedicated 64 MiB worker thread instead of
+// always spawning one or raising `INLINE_DEPTH`: most published modules finish
+// within 80 frames on the caller's stack with no thread-spawn overhead; only
+// deep call/CFG chains pay for the scoped thread, and restarting from fresh
+// state keeps the retry bounded by the same overall fuel budget.
+
 mod estimate;
 mod inputs;
 mod paths;
@@ -16,13 +68,13 @@ use terminal_work::WorkSchedule;
 use work::{Bound, InputOrigin, Paths};
 
 const SCHEDULE: WorkSchedule = WorkSchedule::CURRENT;
-const DEFAULT_LIMIT: u64 = 250_000;
-const INLINE_DEPTH: usize = 80;
-const MAX_DEPTH: usize = 512;
+const DEFAULT_LIMIT: u64 = 250_000; // Default exploration fuel; `analyze_entry` hard-caps at 2_000_000.
+const INLINE_DEPTH: usize = 80; // First-pass recursion ceiling on the caller's thread stack.
+const MAX_DEPTH: usize = 512; // Retry recursion ceiling on the dedicated 64 MiB worker thread.
 const DEEP_STACK_BYTES: usize = 64 * 1024 * 1024;
-const MAX_ATTRIBUTIONS: usize = 64;
-const MAX_PARTIAL_HELPERS: usize = 64;
-const MAX_ATTRIBUTION_ANCESTOR_NODES: usize = 2048;
+const MAX_ATTRIBUTIONS: usize = 64; // Cap per report; exceeding sets `attribution_truncated`.
+const MAX_PARTIAL_HELPERS: usize = 64; // Cap on independent helper fallbacks after entry failure.
+const MAX_ATTRIBUTION_ANCESTOR_NODES: usize = 2048; // Bounds ancestor AST cloning in nested loops.
 
 /// Resolved identity of the published entry or helper machine analyzed by a report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,9 +335,9 @@ struct Evidence {
     budget: Option<u64>,
     completeness: Completeness,
     work_bound: Option<Bound>,
-    input_provenance: Vec<InputOrigin>,
+    input_provenance: Vec<InputOrigin>, // Sorted, deduplicated origins across `work_bound` and `attributions`.
     attributions: Vec<Attribution>,
-    attribution_truncated: bool,
+    attribution_truncated: bool, // Forces `is_complete()` false so truncated reports cannot clear review.
 }
 
 impl Evidence {
@@ -384,26 +436,31 @@ struct Analysis<'module> {
     module: &'module TerminalModule,
     fuel: Fuel,
     depth_limit: usize,
-    stack: Vec<MachineId>,
+    stack: Vec<MachineId>, // Active call chain; any repeat fails closed as unannotated recursion.
     summaries: summaries::Summaries,
     entry_identity: EntryIdentity,
     call_steps: Vec<CallStep>,
     attributions: Vec<Attribution>,
     attribution_truncated: bool,
     estimate: Option<String>,
+    // :TraversalSerial — Monotonic counter incremented whenever we enter a
+    // recognized traversal or reuse a cached callee summary that traversed a
+    // loop. `paths.rs` compares `serial` before and after walking a block so
+    // any suffix that depended on loop bindings is kept out of the
+    // context-free `Frame::suffixes` table.
     serial: usize,
-    loops: Vec<(usize, Bound)>,
-    unresolved_input: bool,
+    loops: Vec<(usize, Bound)>, // Enclosing `(serial, count)` stack for nested/triangular attribution.
+    unresolved_input: bool, // Sticky flag; any unresolved traversal extent marks the report incomplete.
 }
 
 struct Frame<'module> {
     machine: &'module TerminalMachine,
-    cycle: Vec<BlockId>,
-    header: Option<BlockId>,
+    cycle: Vec<BlockId>, // Members of this machine's single control cycle, or empty if acyclic.
+    header: Option<BlockId>, // Active cycle header while walking its body; `None` outside the cycle.
     // Acyclic suffixes with no traversal cannot depend on scalar bindings.
-    suffixes: Vec<Option<Paths>>,
-    traversal: Option<Traversal>,
-    header_lengths: Vec<(semantic_vocabulary::PlaceId, views::Length)>,
+    suffixes: Vec<Option<Paths>>, // Indexed by `BlockId - 1`; populated only when `:TraversalSerial` is unchanged.
+    traversal: Option<Traversal>, // Recognized loop counter/bound for the active `header`.
+    header_lengths: Vec<(semantic_vocabulary::PlaceId, views::Length)>, // View lengths captured on header entry; backedges must match.
 }
 
 impl Analysis<'_> {
@@ -451,8 +508,9 @@ impl Analysis<'_> {
         };
         if let Some((paths, traversed)) = self.summaries.get(context, arguments, lengths) {
             self.fuel.pay(1)?;
-            // A path through a traversal still depends on the incoming facts.
-            // Keep it out of the context-free block suffix table.
+            // :TraversalSerial — a cached callee that traversed a loop still
+            // depended on incoming facts, so keep callers from caching its
+            // enclosing block in the context-free suffix table.
             if traversed {
                 self.serial += 1;
             }

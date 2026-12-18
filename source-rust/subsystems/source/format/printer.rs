@@ -1,8 +1,4 @@
-//! Structured lossless formatter for Omega source files.
-//!
-//! Operates on a `FormatterTokenStream` produced from a parser-validated `TokenStream`
-//! so every code token and comment is emitted verbatim from the original
-//! source slice while enforcing `FormatRules`.
+// Single-pass lossless printer that renders a `FormatterTokenStream` under `FormatRules` while preserving every comment.
 
 use super::rules::{BraceStyle, FormatRules, ParameterLayout, RedundantImportAlias, TrailingComma};
 use super::stream::{CodeToken, Comment, FormatterTokenStream};
@@ -47,23 +43,25 @@ enum BlockKind {
 }
 
 struct Printer<'a> {
+    // Immutable inputs and formatting policy.
     formatter_tokens: &'a FormatterTokenStream<'a>,
     tokens: &'a [CodeToken<'a>],
     rules: FormatRules,
+
+    // Output buffer state (width checks are byte-based from `output_line_start_byte_offset`).
     output: String,
     output_line_start_byte_offset: usize,
-    /// For each `(`, `[`, `{` (and its matching `)`, `]`, `}`), 1-based index of the
-    /// matching delimiter (`0` = unmatched / not a delimiter).
-    matching_delimiter_indexes: Vec<u32>,
-    /// For each token index `i`: if `tokens[i]` is `<` that opens a generic
-    /// parameter/argument list, `matching_generic_bracket_indexes[i] == close_idx + 1`; if
-    /// `tokens[i]` is that closing `>`, `matching_generic_bracket_indexes[i] == open_idx + 1`;
-    /// otherwise `0`.
-    matching_generic_bracket_indexes: Vec<u32>,
-    /// Reusable stack for `split_comma_list` and `split_transition_arms`.
-    scratch_item_token_ranges: Vec<(usize, usize, Option<usize>)>,
-    /// Reusable stack for `split_header_clauses` and `split_decl_clauses`.
-    scratch_clause_token_ranges: Vec<(usize, usize)>,
+
+    // Precomputed O(1) partner tables (1-based indices; `0` = unmatched or not a delimiter).
+    matching_delimiter_indexes: Vec<u32>, // `( )`, `[ ]`, `{ }` partners.
+    matching_generic_bracket_indexes: Vec<u32>, // Generic `< >` partners; empty if no generic lists exist.
+
+    // :ScratchStackRestore
+    // Callers snapshot `len()` before pushing ranges into these shared stacks and `truncate`
+    // back to that mark before returning, so nested recursive formatting reuses one backing
+    // allocation without clobbering outer frames.
+    scratch_item_token_ranges: Vec<(usize, usize, Option<usize>)>, // Comma lists and transition arms.
+    scratch_clause_token_ranges: Vec<(usize, usize)>, // Machine and declaration header clauses.
 }
 
 impl<'a> Printer<'a> {
@@ -79,6 +77,8 @@ impl<'a> Printer<'a> {
         self.output.len() - self.output_line_start_byte_offset
     }
 
+    // Trim trailing spaces before pushing `\n` so blank lines and flushed comments never leave
+    // trailing whitespace.
     fn push_newline(&mut self) {
         let trimmed_len = self.output.trim_end_matches(' ').len();
         self.output.truncate(trimmed_len);
@@ -300,6 +300,8 @@ impl<'a> Printer<'a> {
             && self.tokens[item_start_index].kind == TokenKind::Keyword(KeywordKind::Use)
     }
 
+    // @Volatile: must stay in sync with `verify::index_after_redundant_import_alias` and the
+    // parser's implicit default alias rule in `parse_use_item`.
     fn find_redundant_import_alias_keyword(
         &self,
         import_start_index: usize,
@@ -557,7 +559,7 @@ impl<'a> Printer<'a> {
             first_clause_token_index = return_type_end_index;
         }
 
-        // Split remaining header tokens into individual clauses.
+        // :ScratchStackRestore
         let first_scratch_clause_index = self.scratch_clause_token_ranges.len();
         self.collect_machine_clause_ranges(first_clause_token_index, header_limit_token_index);
         let scratch_clause_limit_index = self.scratch_clause_token_ranges.len();
@@ -737,6 +739,7 @@ impl<'a> Printer<'a> {
         indent: usize,
         has_immediate_return_type: bool,
     ) {
+        // :ScratchStackRestore
         let first_scratch_parameter_index = self.scratch_item_token_ranges.len();
         self.collect_comma_separated_item_ranges(
             parameter_open_paren_index + 1,
@@ -1022,6 +1025,7 @@ impl<'a> Printer<'a> {
         arm_token_limit_index: usize,
         indent: usize,
     ) {
+        // :ScratchStackRestore
         let first_scratch_arm_index = self.scratch_item_token_ranges.len();
         self.collect_transition_arm_ranges(first_arm_token_index, arm_token_limit_index);
         let scratch_arm_limit_index = self.scratch_item_token_ranges.len();
@@ -2091,7 +2095,8 @@ impl<'a> Printer<'a> {
 
         // Never glue two punctuation tokens that did not originally touch if
         // their concatenation forms a longer lexeme or comment opener (e.g.
-        // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`).
+        // `-` + `|` -> `-|`, `+` + `|` -> `+|`, `/` + `*` -> `/*`), which would
+        // re-lex differently and trip `verify.rs`.
         if !current_token.touches_previous_token()
             && punctuation_tokens_would_join(previous_token.kind, current_token.kind)
         {
@@ -3112,10 +3117,9 @@ fn compute_matching_delimiter_indexes(tokens: &[CodeToken<'_>]) -> (Vec<u32>, Ve
     (delimiter_partner_indexes, candidate_generic_less_indexes)
 }
 
-/// Precompute matching `<` / `>` pairs that represent generic parameter or
-/// argument lists (as opposed to comparison operators `<` / `>` or shifts `>>`).
-/// Stored as dense 1-based `u32` indices (`0` = none), or empty when no generic
-/// bracket pairs are present.
+// Precompute matching `<` / `>` pairs that represent generic parameter or argument lists
+// (as opposed to comparisons or `>>` shifts). We allocate the partner table lazily only once
+// a real generic pair is confirmed, so files with no generics pay zero allocation.
 fn compute_matching_generic_bracket_indexes(
     tokens: &[CodeToken<'_>],
     matching_delimiter_indexes: &[u32],

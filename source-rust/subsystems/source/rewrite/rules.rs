@@ -1,4 +1,4 @@
-//! Registered exact rewrite rules for `omega source rewrite`.
+// Closed registry of exact semantic rewrite rules accepted by `omega source rewrite`.
 
 use std::fmt;
 
@@ -51,6 +51,7 @@ impl RewriteRule {
         }
     }
 
+    // Rejects wildcards like `"all"` so callers must name each semantic rewrite explicitly.
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "redundant-call-markers" => Some(Self::RedundantCallMarkers),

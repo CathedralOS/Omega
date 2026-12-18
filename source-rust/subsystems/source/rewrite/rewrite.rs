@@ -1,9 +1,21 @@
-//! Lossless span-based source rewriting primitives for `omega source rewrite`.
-//!
-//! Semantic applicability analysis belongs to the compiler (`source-to-psi`).
-//! This module owns the exact rule registry, token-accurate comment-preserving
-//! span planning, overlap/conflict rejection, and durable transactional file
-//! commits with concurrent-edit detection and rollback recovery.
+// Lossless span-based source rewriting primitives for `omega source rewrite`.
+//
+// The module splits rewriting into three layers:
+// - `rules.rs` defines the closed registry of named rewrite rules.
+// - `plan.rs` re-parses one file's token stream to turn compiler-reported `RewriteCandidate`
+//   anchors into exact, sorted, non-overlapping byte-span `PlannedEdit`s while preserving
+//   every comment and untouched byte, then applies them in one O(N) forward pass.
+// - `transaction.rs` commits a multi-file batch atomically through a synced
+//   `.omega-rewrite-recovery/` backup journal, checking every file for concurrent external
+//   edits before writing and rolling back on failure.
+
+// Scope boundary: proving that a call marker, `terminates?`, effect opt-out, or `invokes`
+// clause is semantically redundant belongs to `source-to-psi`, not here. This module only
+// maps already-verified findings onto exact token spans and refuses ambiguous, missing,
+// bare-guaranteed, or overlapping edits rather than guessing.
+
+// Unit tests for the rule registry, span planner, and crash-recovery transaction journal
+// live in `rewrite/tests.rs`.
 
 mod plan;
 mod rules;

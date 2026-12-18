@@ -1,3 +1,5 @@
+// Unit and corpus idempotence tests for the Omega source formatter.
+
 use super::{FormatOutcome, format_file, format_paths, format_text};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

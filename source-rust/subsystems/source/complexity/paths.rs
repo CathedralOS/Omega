@@ -1,5 +1,6 @@
-//! Follow only executable edges. Cut a supported cycle at its header and
-//! validate the scalar transfer on every path that comes back to it.
+// Executable control-flow walker for `Analysis` that charges schedule units,
+// cuts each machine's single cycle at its header, and validates backedge transfers.
+
 use super::{
     Analysis, Attribution, Bound, CallStep, Facts, Failure, Frame, InputOrigin, Number, Paths,
     SCHEDULE, Traversal, inputs,
@@ -86,6 +87,9 @@ impl Analysis<'_> {
             .block(&id)
             .ok_or(Failure::Unsupported("missing block"))?;
         if frame.header == Some(id) {
+            // Re-entering the active header is valid only along the guard's
+            // continuing branch, and only if every unsigned scalar and tracked
+            // view length satisfies its loop-transfer invariant.
             let cycle = frame
                 .traversal
                 .as_ref()
@@ -127,8 +131,9 @@ impl Analysis<'_> {
                 facts.set(parameter.id, Some(number), &mut self.fuel)?;
             }
         }
-        // Do not evaluate header calls or derived expressions with a first-pass
-        // value for a changing index. Only recognize simple guard blocks.
+        // We refuse compound headers because evaluating calls or arbitrary
+        // derived expressions with first-pass bindings would mischarge later
+        // iterations; attach a best-effort nested estimate before failing.
         if starts_cycle
             && !block.operations.iter().all(|operation| {
                 matches!(
@@ -208,6 +213,9 @@ impl Analysis<'_> {
                     "no quantitative iteration bound (termination alone is insufficient)",
                 ))?;
             if traversal.step == 1 {
+                // On a count-up loop (`counter < extent`), the initial header
+                // value does not bound later iterations; clear it here and
+                // tighten to `extent - 1` only on the continuing branch below.
                 let mut index = Number::new(Bound::unresolved(
                     InputOrigin::UnresolvedBlockValue {
                         machine: machine.id,
@@ -288,8 +296,8 @@ impl Analysis<'_> {
                 .ok_or(Failure::Unsupported("missing traversal"))?;
             paths = paths.finish(&traversal.count)?;
         }
-        // Never reuse a suffix that derived a count from this path's
-        // bindings, even if another path happens to have the same maximum.
+        // :TraversalSerial — never reuse a suffix that derived a count from
+        // this path's bindings, even if another path happens to share a maximum.
         if frame.cycle.is_empty()
             && self.serial == initial_serial
             && let Some(slot) = frame.suffixes.get_mut(slot)
@@ -337,6 +345,8 @@ impl Analysis<'_> {
             {
                 continuing = (edge == when_true.edge) == cycle.repeat_on_true;
                 if continuing {
+                    // A zero-iteration bound proves the continuing branch is
+                    // unreachable, so skip walking the body instead of charging it.
                     if cycle.count.maximum == Some(0) {
                         continue;
                     }

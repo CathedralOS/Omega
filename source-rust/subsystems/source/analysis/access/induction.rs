@@ -1,4 +1,4 @@
-//! Identify a possible unit-step recurrence without inferring any trip count.
+// Backward unit-step induction search over intra-cycle scalar transfers for `access::findings`.
 use super::super::timings::bytes;
 use semantic_vocabulary::{BlockId, IntegerValue, ValueId};
 use terminal_psi::{OperationKind, TerminalMachine};
@@ -6,7 +6,7 @@ use terminal_psi::{OperationKind, TerminalMachine};
 struct Transfer {
     result: ValueId,
     source: ValueId,
-    unit_step: bool,
+    unit_step: bool, // True only for `left +/- 1`; false for block-parameter forwarding.
 }
 
 pub(super) struct Transfers(Vec<Transfer>);
@@ -44,6 +44,7 @@ impl Transfers {
                 }
             }
             for target in block.terminator.successor_target_iter() {
+                // `cycle` is sorted by BlockId (:CycleKey), so binary search keeps edge filtering O(log N).
                 if cycle.binary_search(&target).is_err() {
                     continue;
                 }
@@ -66,8 +67,10 @@ impl Transfers {
         Self(edges)
     }
 
-    // Walk backwards through forwarded arguments. A path must return to
-    // this index through exactly one +/- 1, excluding unchanged arguments.
+    // Walk backwards through forwarded arguments and +/- 1 steps. `seen[start]`
+    // tracks two states per value (`stepped = false | true`) and we never take
+    // a second `unit_step`, so a path succeeds iff it returns to `index`
+    // through exactly one +/- 1 step (excluding loop-invariant forwards).
     pub(super) fn steps(&self, index: ValueId, peak: &mut usize) -> bool {
         let mut pending = vec![(index, false)];
         let mut seen = vec![[false; 2]; self.0.len()];

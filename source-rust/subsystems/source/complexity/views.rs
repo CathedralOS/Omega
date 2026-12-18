@@ -1,6 +1,6 @@
-//! Exact byte counts survive only whole shared borrows and whole leaf copies.
-//! A block parameter gets fresh facts on each incoming edge. A backedge
-//! must preserve every length used while analyzing the first pass.
+// Path-sensitive byte-sequence and element-view length tracker ensuring lengths
+// survive only whole shared borrows and whole leaf copies.
+
 use super::{Failure, Fuel};
 use semantic_vocabulary::PlaceId;
 use terminal_psi::{
@@ -12,8 +12,8 @@ use terminal_psi::{
 /// An unknown projection must never inherit the length of its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Length {
-    Exact(u64),
-    Input(usize),
+    Exact(u64),   // Known literal byte length (e.g., `EstablishByteSequenceLiteral`).
+    Input(usize), // 1-based entry structural parameter index; survives only whole shared borrows.
 }
 
 pub(super) enum Bindings<'a> {
@@ -21,9 +21,10 @@ pub(super) enum Bindings<'a> {
     Transfer(&'a [Option<Length>]),
 }
 
+// Sparse sorted table keyed by `PlaceId` rather than a dense array: place IDs
+// span mutually exclusive arms, only a few lengths are live on any one path,
+// and every branch forks this table and pays fuel per live slot.
 #[derive(Clone, Default)]
-// Place IDs span mutually exclusive arms. Only a few literals may be
-// available on any one path, and each successor forks this table.
 pub(super) struct Lengths(Vec<(PlaceId, Length)>);
 
 impl Lengths {

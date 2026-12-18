@@ -1,3 +1,4 @@
+// Round-trip, byte-layout pinning, truncation, and negative-validation tests for the analysis wire codec.
 use super::*;
 use ::wire::codec_bytes::u32_at;
 

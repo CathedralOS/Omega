@@ -1,14 +1,4 @@
-//! Post-format soundness verification gate.
-//!
-//! Every formatted buffer is re-lexed and re-parsed before leaving `format_text`.
-//! We verify that:
-//! 1. The formatted output parses cleanly under the compiler's real parser.
-//! 2. Every comment token (`//` and `/* */`) is preserved verbatim in exact order.
-//! 3. Every non-trivia code token is preserved verbatim in exact order, allowing
-//!    only:
-//!    - trailing commas removed immediately before a closing `)`, `]`, or `}`, and
-//!    - redundant default `as <stem>` import aliases removed from
-//!      `use .../<stem>.omg as <stem>;` (or `use <stem>.omg as <stem>;`).
+// Post-format verification gate that re-parses formatted output and checks that every comment and code token survived verbatim.
 
 use source_syntax::tokens::{KeywordKind, PunctuationKind, TokenKind};
 
@@ -22,9 +12,10 @@ pub(crate) fn verify_tokens_and_comments_preserved(
         format!("internal formatter error: formatted output failed to re-parse: {error:?}")
     })?;
 
-    // Single pass over the reparsed stream verifies both comments and code tokens
-    // directly against the pre-split `FormatterTokenStream` slices (zero scans over
-    // the original raw token stream and zero intermediate Vecs).
+    // We stream once over the re-parsed token stream and match directly against the
+    // already-split `original.comments` and `original.code_tokens` slices, avoiding a
+    // second split or intermediate `Vec`s. Only trailing commas before closing delimiters
+    // and redundant default `as <stem>` import aliases may be skipped in `original_code`.
     let original_comments = &original.comments;
     let original_code = &original.code_tokens;
     let formatted_stream = &reparsed_source.tokens;
@@ -136,8 +127,9 @@ fn is_trailing_comma(tokens: &[CodeToken<'_>], comma_index: usize) -> bool {
         })
 }
 
-/// If `as_keyword_index` starts a redundant default `as <stem>` inside `use .../<stem>.omg as <stem>;`,
-/// returns the next code token index after `<stem>` (i.e., the `;` token).
+// @Volatile: must stay in sync with `printer::find_redundant_import_alias_keyword`.
+// If `as_keyword_index` starts a redundant default `as <stem>` inside
+// `use .../<stem>.omg as <stem>;`, returns the index of the `;` token.
 fn index_after_redundant_import_alias(
     tokens: &[CodeToken<'_>],
     as_keyword_index: usize,

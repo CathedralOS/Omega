@@ -1,4 +1,21 @@
-//! Advisory, opt-in queries over a checked Psi module. All scratch is per invocation.
+// Advisory, opt-in analysis queries over a checked Psi module.
+// `analyze` and `analyze_timed` run up to three independent rules in one pass
+// with per-invocation scratch: `layout.padding` (wasted record bytes),
+// `access.sparse_fields` (cycles touching a small fraction of a record), and
+// `allocation.in_loop` (storage requests inside cyclic blocks). Shared work is
+// computed once per call: native record layouts are built once for both
+// padding and sparse-access, and each machine's control-flow cycles
+// (`control_cycle_members`) are extracted once for both loop rules. Findings
+// are then sorted by rule, byte savings, and source location, and deduplicated
+// when a mutually recursive family publishes the same cycle under several entry
+// machines.
+
+// Scope boundary: everything here is strictly advisory. We never reject a
+// module or mutate `Psi`, and every rule must still work from semantic
+// identities alone when callers pass `&()` for `Origins` (for example, on a
+// standalone decoded Psi artifact without source locations or checked-ranking
+// metadata).
+
 #![forbid(unsafe_code)]
 #[path = "access/access.rs"]
 mod access;
@@ -216,9 +233,17 @@ fn run(
     Ok((report, times))
 }
 
-// A mutually recursive family can publish the same cycle under several
-// entry machines. Keep one representative only when the complete observation
-// agrees, including the site, inferred visit bound and lifetime.
+// A mutually recursive family can publish the same cycle under several entry
+// machines. We collapse two findings only when the complete observation agrees
+// (location, evidence, observation/advice confidence) AND we can prove they
+// refer to the same underlying entity:
+//   - Padding: same non-absent `declaration_identity` across specializations.
+//   - Cycle rules with source info: a unique logical source path plus equal
+//     evidence (including the semantic element ID for sparse accesses) is
+//     enough even when entry bindings differ.
+//   - Standalone Psi without unique source paths: equal local operation IDs
+//     alone are not enough, so we require identical block bodies after the
+//     entry jump into the family.
 fn duplicate(module: &Psi, origins: &dyn Origins, first: &Finding, later: &Finding) -> bool {
     if first == later {
         return true;
@@ -239,9 +264,6 @@ fn duplicate(module: &Psi, origins: &dyn Origins, first: &Finding, later: &Findi
         return owner(first.subject_id)
             .is_some_and(|id| !id.is_absent() && Some(id) == owner(later.subject_id));
     }
-    // A source cycle can be duplicated with different entry bindings. A
-    // matching site and equal evidence (including the semantic element ID
-    // for sparse projections) suffice even when those bindings differ.
     if first
         .location
         .as_ref()
@@ -253,8 +275,6 @@ fn duplicate(module: &Psi, origins: &dyn Origins, first: &Finding, later: &Findi
     let (Some(left), Some(right)) = (machine(first.subject_id), machine(later.subject_id)) else {
         return false;
     };
-    // Equal local operation numbers alone do not identify a repeated site.
-    // Require identical bodies apart from the initial jump into the family.
     let body = |machine: &TerminalMachine| {
         let entry = machine.blocks.first()?;
         if entry.id != machine.entry || !entry.operations.is_empty() {

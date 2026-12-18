@@ -1,5 +1,22 @@
-//! Versioned analysis reports. See [the encoding](wire.md) for the byte contract.
-//! This codec has no dependency on Psi serialization.
+// Versioned binary codec (`OMANALY\0`, v1) for analysis reports, independent of Psi serialization.
+// Each encoded report consists of a magic/version header, two sorted and
+// deduplicated interning tables (UTF-8 strings and `(kind, id, name)`
+// identities referenced by `u32` ordinals), the report's target, `Config`, and
+// summary counts, and a sequence of length-prefixed finding frames in display
+// order. Both `encode` and `decode` share the enum tag tables and `validate`
+// checks below so malformed configs, zero IDs, impossible allocation states,
+// and overlapping padding fields are rejected symmetrically.
+
+// Scope boundary: we deliberately refuse unknown wire versions, unknown rule
+// tags, unsorted or duplicate intern tables, and trailing bytes rather than
+// skipping over them. String expansion into the owned `Report` is capped by
+// `TEXT_LIMIT` so a small payload cannot amplify a single interned string into
+// gigabytes of memory.
+
+// Provenance: the byte-level wire specification lives in `wire.md`; round-trip,
+// layout pinning, truncation, and negative-validation tests live in
+// `wire/tests.rs`.
+
 use super::model::*;
 
 mod decode;
@@ -10,13 +27,16 @@ mod tests;
 pub use decode::decode;
 pub use encode::encode;
 
+// @Volatile: magic, version, subject kind tags, and `tags!` values below must
+// stay in sync with `wire.md`, `encode.rs`, and `decode.rs`.
 const MAGIC: &[u8; 8] = b"OMANALY\0";
 const VERSION: u32 = 1;
 const RECORD: u8 = 1;
 const MACHINE: u8 = 2;
 
-// Bound the total text copied from interned strings into the owned report.
-// A short input can otherwise repeat a long string reference billions of times.
+// :WireTextLimit — cap total text copied from interned strings into the owned
+// `Report`. Without this bound, a small input can repeat one long string index
+// billions of times. Both `encode` and `decode` enforce the same ceiling.
 const TEXT_LIMIT: usize = 64 * 1024 * 1024;
 type Identity<'a> = (u8, u64, &'a str);
 
@@ -106,6 +126,12 @@ fn validate(finding: &Finding, config: &Config) -> Result<(), WireError> {
     Ok(())
 }
 
+// Cross-field invariants for `Allocation`:
+// - Library allocations (`!= Activation`) have no static `bound`, always name
+//   the library callee in `via`, and only carry `Unknown` or `Carried` lifetime.
+// - `Activation` claims always have a non-zero `bound >= requested`; `Call`
+//   requires `via` (the callee), `Activation`/`Iteration` are direct so `via`
+//   must be `None`, and `Carried` is impossible for stack activations.
 fn valid_allocation(row: &Allocation) -> bool {
     if row.cycle == 0
         || row.block == 0

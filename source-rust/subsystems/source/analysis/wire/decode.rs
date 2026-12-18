@@ -1,10 +1,11 @@
+// Validating binary decoder for versioned analysis reports (`OMANALY\0` v1).
 use super::*;
 use ::wire::{codec_bytes::decode_header, cursor::Cursor};
 
 struct Tables<'a> {
     strings: Vec<&'a str>,
     identities: Vec<Identity<'a>>,
-    remaining_text: usize,
+    remaining_text: usize, // Remaining byte budget for owned string copies (:WireTextLimit).
 }
 
 fn flag(input: &mut Cursor<'_>) -> Result<bool, WireError> {
@@ -26,6 +27,9 @@ fn reference<Row: Copy>(input: &mut Cursor<'_>, table: &[Row]) -> Result<Row, Wi
         .ok_or(WireError::InvalidReference)
 }
 
+// Read a length-prefixed canonical table. `input.counted(width)` ensures enough
+// remaining bytes exist for `count` minimal rows before looping, and rejecting
+// `*previous >= row` enforces strictly increasing, duplicate-free entries.
 fn table<'a, Row: Ord>(
     input: &mut Cursor<'a>,
     width: usize,
@@ -203,6 +207,8 @@ pub fn decode(bytes: &[u8]) -> Result<Report, WireError> {
     let mut findings = Vec::new();
     for _ in 0..input.counted(12)? {
         let length = input.u32()? as usize;
+        // Slice each finding to its declared frame length and require exact
+        // consumption so malformed or padded frames never silently slip past.
         let mut record = Cursor::new(input.take(length)?);
         let finding = tables.finding(&mut record)?;
         validate(&finding, &config)?;

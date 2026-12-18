@@ -1,5 +1,4 @@
-//! Shared extraction of literal unsigned scalar upper bounds from published
-//! `requires` clauses. Strictly advisory and outside the compiler TCB.
+// Shared advisory extractor that pulls literal unsigned upper bounds from published `requires` clauses for `analysis` and `complexity`.
 use semantic_vocabulary::{IntegerValue, Proposition, ScalarTerm, ValueId};
 
 fn unsigned_literal(term: &ScalarTerm) -> Option<u64> {
@@ -12,8 +11,11 @@ fn unsigned_literal(term: &ScalarTerm) -> Option<u64> {
     }
 }
 
-/// Read only unconditional conjuncts. An implication or one disjunct is
-/// never evidence for a maximum.
+// We walk nested conjunctions iteratively with an explicit worklist so deeply nested
+// clauses cannot blow the stack and callers can meter each slice via `pay_steps`. Only
+// unconditional conjuncts count: an implication or one branch of a disjunction never
+// establishes a global maximum. For `subject < upper`, `checked_sub(1)` turns `< 0` on
+// unsigned into `None` rather than wrapping to `u64::MAX`.
 pub(crate) fn literal_scalar_upper_bound_with<Error>(
     clauses: &[Proposition],
     subject_id: ValueId,

@@ -1,4 +1,19 @@
-//! Source operations on authored Omega files.
+// Entry point for source-level tooling over authored Omega (`.omg`) files.
+//
+// Always exposes syntax checking (`parse_file`, re-exported `parse_text`), the lossless
+// formatter (`format`), and the transactional span rewriter (`rewrite`). The optional
+// `analysis` and `complexity` submodules are feature-gated and share `requires` for
+// advisory bound extraction over published `requires` clauses.
+//
+// `parse_file` reads raw bytes, validates UTF-8, and runs `source_syntax::parse_text`,
+// turning any UTF-8, lex, or parse byte span into a `path:line:column: message (bytes
+// start..end)` diagnostic.
+
+// Scope boundary: this crate works on authored source text and (when feature-gated)
+// advisory queries over already-published semantic products outside the compiler TCB.
+// Import resolution, type checking, proof checking, and Psi lowering belong to
+// `source-to-psi`, not here.
+
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "analysis")]

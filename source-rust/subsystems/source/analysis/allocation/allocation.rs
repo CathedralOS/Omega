@@ -1,4 +1,25 @@
-//! Report storage requests in cyclic blocks, never the mere presence of locals.
+// Loop-allocation analysis (`allocation.in_loop`) over published Psi control cycles.
+// We report actual storage requests executed inside cyclic blocks — never the
+// mere presence of stack locals. `AllocationIndex::new` pre-scans every
+// machine once for `EstablishActivationClaim` operations and sorts them by
+// `(machine, operation)`. When `findings` inspects a cycle, it checks three
+// request sources:
+//   1. Direct `EstablishActivationClaim` operations inside the cycle, whose
+//      lifetime (`Iteration` vs `Activation`) comes from `ModuleActivationFlow`.
+//   2. Calls to recognized bundled library allocators (`bump`, `vec`,
+//      `container`, `virtual_memory`), whose escape is probed by `lifetime::library`.
+//   3. Direct calls to another module machine that owns indexed activation
+//      claims; those always get `Lifetime::Call` because a callee's activation
+//      cannot outlive a normal return.
+// Visit upper bounds (`visits::upper_bound`) and activation-flow analysis are
+// lazily computed per cycle and gated on `origins.checked_rankings()`.
+
+// Scope boundary: we deliberately stop at one call hop for callee activation
+// claims instead of expanding the transitive call graph. Recognized library
+// allocators have no dedicated Psi opcode, so matching them by declaration path
+// and operand arity remains `Confidence::Heuristic` — another package could
+// define an identically shaped operation.
+
 mod lifetime;
 mod visits;
 
@@ -20,15 +41,15 @@ use terminal_semantics::{MachineScalarIndex, scalar_operation_literal};
 struct Claim {
     machine: MachineId,
     operation: OperationId,
-    bound: u64,
-    requested: Option<u64>,
-    parameter: Option<usize>,
+    bound: u64,               // Upper bound from `EstablishActivationClaim`.
+    requested: Option<u64>,   // Known literal `committed` byte count, if constant in the callee.
+    parameter: Option<usize>, // Callee formal index when `committed` is forwarded from a parameter.
 }
 
 pub(crate) struct AllocationIndex<'module> {
     module: &'module Psi,
-    claims: Vec<Claim>,
-    activation_flow: OnceCell<Option<ModuleActivationFlow<'module>>>,
+    claims: Vec<Claim>, // Sorted by `(machine, operation)` for binary search per call site.
+    activation_flow: OnceCell<Option<ModuleActivationFlow<'module>>>, // Built lazily on checked modules.
 }
 
 impl<'module> AllocationIndex<'module> {
@@ -199,8 +220,9 @@ impl<'module> AllocationIndex<'module> {
     }
 }
 
-// A positive minimum requires evidence of that many requested bytes, not just
-// an upper bound. Oversized activation requests necessarily take rejection.
+// A positive `minimum` requires proof of that many requested bytes, not just
+// an upper `bound`. When `bytes > limit`, the activation claim is guaranteed to
+// take the rejection path so we do not report it as a live allocation.
 fn eligible(requested: Option<u64>, bound: Option<u64>, minimum: u64) -> bool {
     match requested {
         Some(bytes) => bytes > 0 && bytes >= minimum && bound.is_none_or(|limit| bytes <= limit),
@@ -261,6 +283,8 @@ fn library_request<'machine>(
     Some((kind, path, requested))
 }
 
+// @Volatile: bundled library declaration paths, scalar/structural operand
+// counts, and per-slot byte widths must stay in sync with `source/library/`.
 fn library_kind(path: &str, scalars: usize, structures: usize) -> Option<(AllocationKind, u64)> {
     match (path, scalars, structures) {
         ("bump/bump.omg::allocate", 2, 1) | ("bump/bump.omg::try_allocate", 1, 1) => {

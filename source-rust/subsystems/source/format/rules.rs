@@ -1,7 +1,4 @@
-//! Internal formatting ruleset for `omega source format`.
-//!
-//! Kept crate-private for now so the default formatting policy can evolve
-//! freely without committing to a public configuration file schema yet.
+// Crate-private formatting policy knobs consumed by the formatter printer.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BraceStyle {
@@ -33,11 +30,14 @@ pub(crate) enum RedundantImportAlias {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormatRules {
-    pub indent_width: usize,
-    pub max_width: usize,
-    pub array_width: usize,
-    pub chain_wrap_width: usize,
-    pub max_blank_lines: usize,
+    // Indentation and byte-column wrapping thresholds.
+    pub indent_width: usize, // Spaces per block/continuation nesting level.
+    pub max_width: usize,    // Soft byte-column limit before clauses, chains, and lists wrap.
+    pub array_width: usize, // Max inline byte width for `[...]` and `{...}` literals before stacking.
+    pub chain_wrap_width: usize, // Byte column past indent where `.method(...)` call chains start breaking.
+    pub max_blank_lines: usize, // Consecutive blank lines allowed (`0` suppresses all blank lines).
+
+    // Brace placement, parameter stacking, and lossless token-stripping policy.
     pub machine_brace_style: BraceStyle,
     pub control_flow_brace_style: BraceStyle,
     pub declaration_brace_style: BraceStyle,
@@ -46,7 +46,7 @@ pub(crate) struct FormatRules {
     /// (`machine f(\n) -> bool {`), keeping `machine f() {` compact when
     /// neither parameters nor a return type are present.
     pub break_empty_parameters_before_return_type: bool,
-    pub clause_indent_width: usize,
+    pub clause_indent_width: usize, // Extra indent for machine/declaration header clauses (`requires`, etc.).
     pub trailing_comma: TrailingComma,
     pub redundant_import_alias: RedundantImportAlias,
 }

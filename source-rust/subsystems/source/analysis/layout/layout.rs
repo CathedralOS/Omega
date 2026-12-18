@@ -1,5 +1,24 @@
-//! Shared physical facts for ordinary records. Only the native geometry owner
-//! decides field footprint, offset and record size. Unresolved shapes stay absent.
+// Native record layout measurement and padding analysis (`layout.padding`).
+// `Layouts::new` queries `calling_conventions::terminal_layout::NativeGeometry`
+// once per module so both `layout.padding` and `access.sparse_fields` share the
+// exact same field footprints, offsets, and record sizes. Measured records are
+// stored in a flat `records` table indexed by `owner.get() - first` (relying on
+// dense `StructuralTypeId`s), with all field placements packed into a single
+// contiguous `fields` vector sliced by `Range<usize>`. Only
+// `StructuralRecordStorage::Packed` records without per-field storage overrides
+// are measured; non-packed or unresolved shapes remain `None`. `findings` then
+// filters out declarations whose layout is fixed by external or ABI contracts
+// (`constraints::declarations`) and checks each remaining packed record against
+// the theoretical lower bound `align_up(storage, alignment)` before asking
+// `ordering::candidate` for a concrete field permutation.
+
+// Scope boundary: record analysis requires a hosted native target (`Linux`,
+// `Macos`, or `Windows`); Wasm and non-hosted targets return an error from
+// `Layouts::new`. We never guess layouts for non-packed, overridden, or
+// externally constrained records.
+
+// Provenance: ordering optimality tests (including the `u24` gap
+// counterexample) and standalone-Psi padding tests live in `layout/tests.rs`.
 
 use std::ops::Range;
 
@@ -21,21 +40,21 @@ mod constraints;
 mod ordering;
 
 pub(super) struct Layouts<'module> {
-    first: u64,
-    records: Vec<Option<Record<'module>>>,
-    fields: Vec<Placement>,
+    first: u64, // Lowest StructuralTypeId in `module`; offsets `records`.
+    records: Vec<Option<Record<'module>>>, // Dense by `id - first`; `None` for non-packed/unmeasured types.
+    fields: Vec<Placement>,                // Contiguous field table indexed by `Record::fields`.
 }
 
 struct Record<'module> {
     declaration: &'module StructuralTypeDeclaration,
     size: u32,
     alignment: u32,
-    fields: Range<usize>,
+    fields: Range<usize>, // Slice into `Layouts::fields` covering live fields in declaration order.
 }
 
 struct Placement {
     id: StructuralFieldId,
-    ordinal: usize,
+    ordinal: usize, // Index in the declaration's full field list (for display-name lookup).
     offset: u32,
     size: u32,
     alignment: u32,
@@ -202,8 +221,11 @@ fn padding(
         let savings = size.saturating_sub(candidate);
         savings > 0
             && savings >= config.min_padding
+            // Cross-multiply in u64 to avoid integer-division truncation.
             && 100 * u64::from(savings) >= u64::from(config.min_padding_percent) * u64::from(size)
     };
+    // Short-circuit before running `ordering::candidate`: no field permutation
+    // can beat `align_up(sum(field.size), record.alignment)`.
     let lower_bound = checked_align_up_u32(storage, alignment)?;
     if !meets_threshold(lower_bound) {
         return None;

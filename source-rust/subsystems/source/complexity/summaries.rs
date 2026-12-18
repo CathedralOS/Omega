@@ -1,13 +1,13 @@
-//! Successful, attribution-free calls within one report. The module, contracts
-//! and schedule are fixed for the lifetime of this table. A collision evicts
-//! only an optimization. Never allocate by a supplied machine ID.
+// Bounded, direct-mapped intra-report memoization cache for successful,
+// attribution-free callee analyses (module, contracts, and schedule stay fixed).
+
 use super::{MachineId, Number, Paths, views::Length};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Context {
-    pub id: MachineId,
-    pub depth: usize,
-    pub enclosing: Option<usize>,
+    pub id: MachineId, // Hashed modulo 1024 for the direct-mapped slot; never indexes raw IDs.
+    pub depth: usize, // Included so a shallow cache hit cannot mask a `Failure::Depth` hit deeper down.
+    pub enclosing: Option<usize>, // Innermost enclosing loop serial; isolates loop-scoped results.
 }
 
 struct Summary {
@@ -15,9 +15,11 @@ struct Summary {
     arguments: Vec<Option<Number>>,
     lengths: Vec<Option<Length>>,
     paths: Paths,
-    traversed: bool,
+    traversed: bool, // :TraversalSerial — true if the callee walked or hit a traversal.
 }
 
+// Direct-mapped table capped at 1024 slots; collisions simply evict an
+// optimization, and modulo indexing avoids unbounded allocation from sparse IDs.
 #[derive(Default)]
 pub(super) struct Summaries(Vec<Option<Box<Summary>>>);
 

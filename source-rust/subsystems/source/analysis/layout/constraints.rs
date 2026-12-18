@@ -1,6 +1,10 @@
-//! A change to a declaration affects all its specializations. Retain the
-//! declaration itself and follow the full shape of visible external contracts,
-//! including through references, arrays, view descriptors and opaque carriers.
+// Marks record declarations whose field order is fixed by ABI, native-layout, access-view, opaque-carrier, or toolchain contracts.
+//
+// Constraints are recorded by `declaration_identity` because reordering fields
+// on a source declaration changes all of its specializations. Starting from
+// every externally visible contract root, we walk transitively through
+// references, fixed arrays, element views, and structural fields so nested
+// records inside an ABI-visible carrier are also protected.
 
 use terminal_psi::{BoundaryMachineResult, Psi, StructuralRecordStorage, StructuralTypeShape};
 

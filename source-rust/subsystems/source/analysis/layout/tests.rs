@@ -1,3 +1,4 @@
+// Unit tests for field-ordering optimality, `u24` gap packing, and standalone-Psi padding findings.
 use super::*;
 use semantic_vocabulary::{AuthoredRecordStorage, IntegerSign, IntegerType, ScalarType};
 use terminal_psi::{BindingRelevance, StructuralFieldDeclaration, StructuralMultiplicity};
