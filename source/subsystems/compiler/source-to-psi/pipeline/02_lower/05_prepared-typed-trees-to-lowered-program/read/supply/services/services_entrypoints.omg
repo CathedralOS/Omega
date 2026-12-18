@@ -1,6 +1,7 @@
 // Package facade wiring all sibling Stage 05 `read/supply/services` modules.
 use envelopes.omg as env;
 use policies.omg as pol;
+use service_memberships.omg as mem;
 
 // envelopes.omg
 
@@ -169,4 +170,15 @@ public machine union_sorted_u64(
     ensures result.count <= destination.length
 {
     |pol|::union_sorted_u64(destination, count, source, source_count)
+}
+
+// service_memberships.omg
+
+public machine collect_authored_service_memberships(
+    clauses: @[|mem|::AuthoredMembershipClauseRow],
+    out_memberships: @mutable [|mem|::ServiceDomainMembershipRow]
+) -> |mem|::CollectMembershipsResult
+    ensures result.count <= out_memberships.length
+{
+    |mem|::collect_authored_service_memberships(clauses, out_memberships)
 }

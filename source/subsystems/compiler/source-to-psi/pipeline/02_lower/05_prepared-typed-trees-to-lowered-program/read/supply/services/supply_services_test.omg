@@ -3,6 +3,7 @@
 // flat-CSR Tarjan SCC unranked-cycle reachability, and callback downgrades.
 use envelopes.omg as env;
 use policies.omg as pol;
+use service_memberships.omg as mem;
 use services_entrypoints.omg as ep;
 
 public data Trap {}
@@ -629,4 +630,97 @@ public machine test_wired_all_services_entrypoints()
     expect_true(|ep|::axes_is_complete(all_axes));
     let partial: |pol|::KnownAxes = |ep|::axes_of_policy(|pol|::PolicyAxes { has_reach: true, has_invokes: false, has_suspends: false, has_blocks: false });
     expect_true(!|ep|::axes_is_complete(partial));
+}
+
+public machine test_boundary_service_fact_authored_domain_memberships_twins()
+    satisfies Stage05SupplyServicesTests::run
+    crashes? Trap
+{
+    // Positive: collects access-policy and Content::project memberships for Input, NormalInput,
+    // and NormalResult (with field projection), skips plain predicate-only domains and
+    // ProgressProfile requires premises, and returns sorted unique rows.
+    let clauses: [|mem|::AuthoredMembershipClauseRow; 6] = [
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: true,
+            has_access_policy: true,
+            has_content_projection: false,
+            is_progress_profile: false,
+            matches_result: true,
+            has_formal_match: false,
+            formal_position: 0u32,
+            projection_path_hash: 77u64,
+            domain_identity: 10u64
+        },
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: false,
+            has_access_policy: true,
+            has_content_projection: false,
+            is_progress_profile: false,
+            matches_result: false,
+            has_formal_match: true,
+            formal_position: 0u32,
+            projection_path_hash: 0u64,
+            domain_identity: 10u64
+        },
+        // Plain predicate-only domain must be excluded.
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: false,
+            has_access_policy: false,
+            has_content_projection: false,
+            is_progress_profile: false,
+            matches_result: false,
+            has_formal_match: true,
+            formal_position: 0u32,
+            projection_path_hash: 0u64,
+            domain_identity: 20u64
+        },
+        // ProgressProfile in requires must be excluded.
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: false,
+            has_access_policy: true,
+            has_content_projection: false,
+            is_progress_profile: true,
+            matches_result: false,
+            has_formal_match: true,
+            formal_position: 1u32,
+            projection_path_hash: 0u64,
+            domain_identity: 30u64
+        },
+        // Content::project governed NormalInput(1)
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: true,
+            has_access_policy: false,
+            has_content_projection: true,
+            is_progress_profile: false,
+            matches_result: false,
+            has_formal_match: true,
+            formal_position: 1u32,
+            projection_path_hash: 0u64,
+            domain_identity: 10u64
+        },
+        // Duplicate of Input(0) must be deduplicated.
+        |mem|::AuthoredMembershipClauseRow {
+            is_ensures: false,
+            has_access_policy: true,
+            has_content_projection: false,
+            is_progress_profile: false,
+            matches_result: false,
+            has_formal_match: true,
+            formal_position: 0u32,
+            projection_path_hash: 0u64,
+            domain_identity: 10u64
+        }
+    ];
+    mutable out_rows: [|mem|::ServiceDomainMembershipRow; 6];
+    let ok_res: |mem|::CollectMembershipsResult = |ep|::collect_authored_service_memberships(@clauses[..], @mutable out_rows[..]);
+    expect_true(ok_res.status == |mem|::MEMBERSHIP_OK && ok_res.count == 3u64);
+    expect_true(out_rows[0u64].subject_kind == |mem|::MEMBERSHIP_SUBJECT_INPUT && out_rows[0u64].formal_position == 0u32);
+    expect_true(out_rows[1u64].subject_kind == |mem|::MEMBERSHIP_SUBJECT_NORMAL_INPUT && out_rows[1u64].formal_position == 1u32);
+    expect_true(out_rows[2u64].subject_kind == |mem|::MEMBERSHIP_SUBJECT_NORMAL_RESULT && out_rows[2u64].projection_path_hash == 77u64);
+
+    // Negative twin: routed membership with no matching input or normal result fails closed
+    // (e.g., `requires` mentioning `result` without a formal parameter named `result`).
+    let bad_clauses: [|mem|::AuthoredMembershipClauseRow; 1] = [|mem|::AuthoredMembershipClauseRow { is_ensures: false, has_access_policy: true, has_content_projection: false, is_progress_profile: false, matches_result: true, has_formal_match: false, formal_position: 0u32, projection_path_hash: 0u64, domain_identity: 10u64 }];
+    let bad_res: |mem|::CollectMembershipsResult = |ep|::collect_authored_service_memberships(@bad_clauses[..], @mutable out_rows[..]);
+    expect_true(bad_res.status == |mem|::MEMBERSHIP_ERR_UNMATCHED_SUBJECT);
 }

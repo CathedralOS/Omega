@@ -1,0 +1,204 @@
+// Stage 05 authored domain membership collection for `BoundaryServiceFact`
+// (mirrors PR #21284 `side_table_lowering/native_services.rs::collect_method_domain_memberships`).
+//
+// Collects `ServiceDomainMembership` rows from boundary trait method `requires` / `ensures`
+// clauses governed by an access policy or `Content::project` conformance, excluding
+// `ProgressProfile` termination premises and plain predicate-only domains, then sorts
+// and deduplicates the result so Build capture and Product lowering share identical
+// service commitments.
+
+public const MEMBERSHIP_OK: u64 = 0u64;
+public const MEMBERSHIP_ERR_UNMATCHED_SUBJECT: u64 = 1u64;
+public const MEMBERSHIP_ERR_CAPACITY: u64 = 2u64;
+
+public const MEMBERSHIP_SUBJECT_INPUT: u64 = 0u64;
+public const MEMBERSHIP_SUBJECT_NORMAL_INPUT: u64 = 1u64;
+public const MEMBERSHIP_SUBJECT_NORMAL_RESULT: u64 = 2u64;
+
+public data AuthoredMembershipClauseRow [copy] {
+    is_ensures: bool;
+    has_access_policy: bool;
+    has_content_projection: bool;
+    is_progress_profile: bool;
+    matches_result: bool;
+    has_formal_match: bool;
+    formal_position: u32;
+    projection_path_hash: u64;
+    domain_identity: u64;
+}
+
+public data ServiceDomainMembershipRow [copy] {
+    subject_kind: u64;
+    formal_position: u32;
+    projection_path_hash: u64;
+    domain_identity: u64;
+}
+
+public data CollectMembershipsResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public machine membership_lt(
+    left: ServiceDomainMembershipRow,
+    right: ServiceDomainMembershipRow
+) -> bool {
+    match left.subject_kind < right.subject_kind {
+        true -> true,
+        false ->
+            match left.subject_kind > right.subject_kind {
+                true -> false,
+                false ->
+                    match left.formal_position < right.formal_position {
+                        true -> true,
+                        false ->
+                            match left.formal_position > right.formal_position {
+                                true -> false,
+                                false ->
+                                    match left.projection_path_hash < right.projection_path_hash {
+                                        true -> true,
+                                        false ->
+                                            match left.projection_path_hash > right.projection_path_hash {
+                                                true -> false,
+                                                false -> left.domain_identity < right.domain_identity
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine membership_eq(
+    left: ServiceDomainMembershipRow,
+    right: ServiceDomainMembershipRow
+) -> bool {
+    left.subject_kind == right.subject_kind && left.formal_position == right.formal_position && left.projection_path_hash == right.projection_path_hash
+        && left.domain_identity == right.domain_identity
+}
+
+machine find_membership_insert_pos(
+    rows: @[ServiceDomainMembershipRow],
+    count: u64,
+    candidate: ServiceDomainMembershipRow,
+    scan_index: u64
+) -> u64
+    requires count <= rows.length
+    requires scan_index <= count
+    ensures result <= count
+    terminates by count - scan_index
+{
+    transition scan_index < count {
+        false -> count,
+        true ->
+            match membership_lt(rows[scan_index], candidate) {
+                true -> find_membership_insert_pos(rows, count, candidate, scan_index + 1u64),
+                false -> scan_index
+            }
+    }
+}
+
+machine shift_memberships_right(
+    rows: @mutable [ServiceDomainMembershipRow],
+    insert_position: u64,
+    cursor: u64
+)
+    requires insert_position <= cursor && cursor < rows.length
+    terminates by cursor - insert_position
+{
+    transition cursor > insert_position {
+        false -> {},
+        true -> {
+            rows[cursor] = rows[cursor - 1u64];
+            shift_memberships_right(rows, insert_position, cursor - 1u64)
+        }
+    }
+}
+
+machine insert_sorted_unique_membership(
+    rows: @mutable [ServiceDomainMembershipRow],
+    count: u64,
+    candidate: ServiceDomainMembershipRow
+) -> CollectMembershipsResult
+    requires count <= rows.length
+    ensures result.count <= rows.length
+{
+    let position: u64 = find_membership_insert_pos(@rows[..], count, candidate, 0u64);
+    transition {
+        position < count && membership_eq(rows[position], candidate) -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: count },
+        count == rows.length -> CollectMembershipsResult { status: MEMBERSHIP_ERR_CAPACITY, count: count },
+        _ -> {
+            shift_memberships_right(rows, position, count);
+            rows[position] = candidate;
+            CollectMembershipsResult { status: MEMBERSHIP_OK, count: count + 1u64 }
+        }
+    }
+}
+
+machine collect_clauses_loop(
+    clauses: @[AuthoredMembershipClauseRow],
+    clause_index: u64,
+    out_memberships: @mutable [ServiceDomainMembershipRow],
+    written_count: u64
+) -> CollectMembershipsResult
+    requires clause_index <= clauses.length
+    requires written_count <= out_memberships.length
+    ensures result.count <= out_memberships.length
+    terminates by clauses.length - clause_index
+{
+    transition clause_index < clauses.length {
+        false -> CollectMembershipsResult { status: MEMBERSHIP_OK, count: written_count },
+        true -> {
+            let clause: AuthoredMembershipClauseRow = clauses[clause_index];
+            let governed: bool = clause.has_access_policy || clause.has_content_projection;
+            let skip_progress: bool = !clause.is_ensures && clause.is_progress_profile;
+            match !governed || skip_progress {
+                true -> collect_clauses_loop(clauses, clause_index + 1u64, out_memberships, written_count),
+                false -> {
+                    let is_normal_result: bool = clause.is_ensures && clause.matches_result;
+                    let is_formal: bool = !is_normal_result && clause.has_formal_match;
+                    match !is_normal_result && !is_formal {
+                        true -> CollectMembershipsResult {
+                                status: MEMBERSHIP_ERR_UNMATCHED_SUBJECT,
+                                count: written_count
+                            },
+                        false -> {
+                            let subject_kind: u64 = match is_normal_result {
+                                true -> MEMBERSHIP_SUBJECT_NORMAL_RESULT,
+                                false ->
+                                    match clause.is_ensures {
+                                        true -> MEMBERSHIP_SUBJECT_NORMAL_INPUT,
+                                        false -> MEMBERSHIP_SUBJECT_INPUT
+                                    }
+                            };
+                            let formal_position: u32 = match is_normal_result {
+                                true -> 0u32,
+                                false -> clause.formal_position
+                            };
+                            let row: ServiceDomainMembershipRow = ServiceDomainMembershipRow {
+                                subject_kind: subject_kind,
+                                formal_position: formal_position,
+                                projection_path_hash: clause.projection_path_hash,
+                                domain_identity: clause.domain_identity
+                            };
+                            let inserted: CollectMembershipsResult = insert_sorted_unique_membership(out_memberships, written_count, row);
+                            match inserted.status != MEMBERSHIP_OK {
+                                true -> inserted,
+                                false -> collect_clauses_loop(clauses, clause_index + 1u64, out_memberships, inserted.count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_authored_service_memberships(
+    clauses: @[AuthoredMembershipClauseRow],
+    out_memberships: @mutable [ServiceDomainMembershipRow]
+) -> CollectMembershipsResult
+    ensures result.count <= out_memberships.length
+{
+    collect_clauses_loop(clauses, 0u64, out_memberships, 0u64)
+}

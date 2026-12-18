@@ -304,3 +304,307 @@ public machine publish_boundary_calling_signatures(
     let skipped_identities: bool = declaration_count == 0u64;
     publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
 }
+
+// PR #21339 parity: `Calling<Policy>` ABI/policy publication, generic CallingPolicy
+// argument validation, unselected conformance queueing, and inherited boundary trait
+// receiver applications.
+
+public const CALLING_POLICY_ERR_MISSING_ARGS: u64 = 10u64;
+public const CALLING_POLICY_ERR_ARITY_MISMATCH: u64 = 11u64;
+public const CALLING_POLICY_ERR_UNEVALUATED_CONST: u64 = 12u64;
+public const CALLING_POLICY_ERR_UNSUPPORTED_PARAM: u64 = 13u64;
+public const CALLING_POLICY_ERR_MISSING_PROOF_DECL: u64 = 14u64;
+
+public data CallingPolicySelectionRow [copy] {
+    is_selected: bool;
+    has_target_name: bool;
+    has_schema_name: bool;
+    has_provider_name: bool;
+    schema_declaration_id: u64;
+    has_calling_policy: bool;
+    policy_has_proof_declaration: bool;
+    first_method_index: u64;
+    method_count: u64;
+}
+
+public data InheritedMethodOwnerRow [copy] {
+    method_requirement_id: u64;
+    requirement_owner_id: u64;
+    boundary_id: u64;
+    has_boundary_id: bool;
+    is_calling_trait_parent: bool;
+}
+
+public data CallingPolicyPublishResult [copy] {
+    status: u64;
+    published_service_schemas: u64;
+    published_provider_selections: u64;
+    published_calling_abi_signatures: u64;
+    published_calling_policy_requests: u64;
+    published_default_eligible_count: u64;
+    queued_selected_conformances: u64;
+    queued_unselected_conformances: u64;
+}
+
+public data CollectReceiversResult [copy] {
+    status: u64;
+    receiver_count: u64;
+}
+
+// Mirrors `plan_specialized_calling_policy_members` in `side_table_lowering/declarations.rs`.
+public machine validate_generic_calling_policy_args(
+    conformance_param_count: u64,
+    has_generic_type_ref: bool,
+    explicit_arg_count: u64,
+    all_const_args_evaluated: bool,
+    has_unsupported_param_kind: bool
+) -> u64 {
+    match conformance_param_count == 0u64 {
+        true -> ABI_OK,
+        false ->
+            match !has_generic_type_ref {
+                true -> CALLING_POLICY_ERR_MISSING_ARGS,
+                false ->
+                    match explicit_arg_count != conformance_param_count {
+                        true -> CALLING_POLICY_ERR_ARITY_MISMATCH,
+                        false ->
+                            match has_unsupported_param_kind {
+                                true -> CALLING_POLICY_ERR_UNSUPPORTED_PARAM,
+                                false ->
+                                    match !all_const_args_evaluated {
+                                        true -> CALLING_POLICY_ERR_UNEVALUATED_CONST,
+                                        false -> ABI_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine count_selection_method_boundaries(
+    methods: @[InheritedMethodOwnerRow],
+    method_index: u64,
+    method_end: u64,
+    boundary_count: u64
+) -> u64
+    requires method_index <= method_end && method_end <= methods.length
+    terminates by method_end - method_index
+{
+    transition method_index < method_end {
+        false -> boundary_count,
+        true -> {
+            let next_count: u64 = match methods[method_index].has_boundary_id && boundary_count < 18446744073709551615u64 {
+                true -> boundary_count + 1u64,
+                false -> boundary_count
+            };
+            count_selection_method_boundaries(methods, method_index + 1u64, method_end, next_count)
+        }
+    }
+}
+
+machine publish_calling_selections_loop(
+    selections: @[CallingPolicySelectionRow],
+    methods: @[InheritedMethodOwnerRow],
+    selection_index: u64,
+    published_schemas: u64,
+    published_providers: u64,
+    published_abis: u64,
+    published_requests: u64,
+    queued_selected: u64,
+    queued_unselected: u64
+) -> CallingPolicyPublishResult
+    requires selection_index <= selections.length
+    terminates by selections.length - selection_index
+{
+    transition selection_index < selections.length {
+        false ->
+            CallingPolicyPublishResult {
+                status: ABI_OK,
+                published_service_schemas: published_schemas,
+                published_provider_selections: published_providers,
+                published_calling_abi_signatures: published_abis,
+                published_calling_policy_requests: published_requests,
+                published_default_eligible_count: 0u64,
+                queued_selected_conformances: queued_selected,
+                queued_unselected_conformances: queued_unselected
+            },
+        true -> {
+            let row: CallingPolicySelectionRow = selections[selection_index];
+            let invalid_row: bool = !row.has_schema_name || !row.has_provider_name || row.method_count == 0u64 || (row.is_selected && !row.has_target_name)
+                || row.first_method_index > methods.length || row.method_count > methods.length - row.first_method_index;
+            match invalid_row {
+                true ->
+                    publish_calling_selections_loop(
+                        selections,
+                        methods,
+                        selection_index + 1u64,
+                        published_schemas,
+                        published_providers,
+                        published_abis,
+                        published_requests,
+                        queued_selected,
+                        queued_unselected
+                    ),
+                false ->
+                    match row.is_selected && row.has_calling_policy && !row.policy_has_proof_declaration {
+                        true ->
+                            CallingPolicyPublishResult {
+                                status: CALLING_POLICY_ERR_MISSING_PROOF_DECL,
+                                published_service_schemas: published_schemas,
+                                published_provider_selections: published_providers,
+                                published_calling_abi_signatures: published_abis,
+                                published_calling_policy_requests: published_requests,
+                                published_default_eligible_count: 0u64,
+                                queued_selected_conformances: queued_selected,
+                                queued_unselected_conformances: queued_unselected
+                            },
+                        false -> {
+                            let method_end: u64 = row.first_method_index + row.method_count;
+                            let lowered_boundaries: u64 = count_selection_method_boundaries(methods, row.first_method_index, method_end, 0u64);
+                            let next_schemas: u64 = match row.is_selected && published_schemas < 18446744073709551615u64 {
+                                true -> published_schemas + 1u64,
+                                false -> published_schemas
+                            };
+                            let next_providers: u64 = match row.is_selected && published_providers < 18446744073709551615u64 {
+                                true -> published_providers + 1u64,
+                                false -> published_providers
+                            };
+                            let emit_policy: bool = row.is_selected && row.has_calling_policy && lowered_boundaries > 0u64;
+                            let next_abis: u64 = match emit_policy && lowered_boundaries <= 18446744073709551615u64 - published_abis {
+                                true -> published_abis + lowered_boundaries,
+                                false -> published_abis
+                            };
+                            let next_requests: u64 = match emit_policy && published_requests < 18446744073709551615u64 {
+                                true -> published_requests + 1u64,
+                                false -> published_requests
+                            };
+                            let next_queued_selected: u64 = match row.is_selected && lowered_boundaries <= 18446744073709551615u64 - queued_selected {
+                                true -> queued_selected + lowered_boundaries,
+                                false -> queued_selected
+                            };
+                            let next_queued_unselected: u64 = match !row.is_selected && lowered_boundaries <= 18446744073709551615u64 - queued_unselected {
+                                true -> queued_unselected + lowered_boundaries,
+                                false -> queued_unselected
+                            };
+                            publish_calling_selections_loop(
+                                selections,
+                                methods,
+                                selection_index + 1u64,
+                                next_schemas,
+                                next_providers,
+                                next_abis,
+                                next_requests,
+                                next_queued_selected,
+                                next_queued_unselected
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `attach_side_table_provider_selections` in PR #21339:
+// - Custom `Calling<Policy>` emits canonical `CallingAbiDeclaration` (`default_eligible: false`)
+//   and `CallingPolicyRequest` rows for selected providers.
+// - Unselected user conformances (`is_selected: false`) do not publish `service_schemas` or
+//   `provider_selections`, yet still queue Stage 06 `StaticConformanceQuestion` checks.
+public machine publish_calling_policy_and_conformances(
+    selections: @[CallingPolicySelectionRow],
+    methods: @[InheritedMethodOwnerRow]
+) -> CallingPolicyPublishResult {
+    publish_calling_selections_loop(selections, methods, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+}
+
+machine find_receiver_insert_pos(
+    owners: @[u64],
+    start_index: u64,
+    count: u64,
+    candidate_owner: u64
+) -> u64
+    requires start_index <= count && count <= owners.length
+    ensures result >= start_index && result <= count
+    terminates by count - start_index
+{
+    transition start_index < count {
+        false -> count,
+        true ->
+            match owners[start_index] < candidate_owner {
+                true -> find_receiver_insert_pos(owners, start_index + 1u64, count, candidate_owner),
+                false -> start_index
+            }
+    }
+}
+
+machine shift_u64_right(
+    values: @mutable [u64],
+    insert_position: u64,
+    cursor: u64
+)
+    requires insert_position <= cursor && cursor < values.length
+    terminates by cursor - insert_position
+{
+    transition cursor > insert_position {
+        false -> {},
+        true -> {
+            values[cursor] = values[cursor - 1u64];
+            shift_u64_right(values, insert_position, cursor - 1u64)
+        }
+    }
+}
+
+machine collect_parent_receivers_loop(
+    trait_owner_id: u64,
+    methods: @[InheritedMethodOwnerRow],
+    method_index: u64,
+    out_receiver_owners: @mutable [u64],
+    receiver_count: u64
+) -> CollectReceiversResult
+    requires method_index <= methods.length
+    requires receiver_count >= 1u64 && receiver_count <= out_receiver_owners.length
+    ensures result.receiver_count <= out_receiver_owners.length
+    terminates by methods.length - method_index
+{
+    transition method_index < methods.length {
+        false -> CollectReceiversResult { status: ABI_OK, receiver_count: receiver_count },
+        true -> {
+            let method: InheritedMethodOwnerRow = methods[method_index];
+            let owner_id: u64 = method.requirement_owner_id;
+            match owner_id == 0u64 || owner_id == trait_owner_id || method.is_calling_trait_parent {
+                true -> collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
+                false -> {
+                    let position: u64 = find_receiver_insert_pos(@out_receiver_owners[..], 1u64, receiver_count, owner_id);
+                    transition {
+                        position < receiver_count && out_receiver_owners[position] == owner_id ->
+                            collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count),
+                        receiver_count == out_receiver_owners.length -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: receiver_count },
+                        _ -> {
+                            shift_u64_right(out_receiver_owners, position, receiver_count);
+                            out_receiver_owners[position] = owner_id;
+                            collect_parent_receivers_loop(trait_owner_id, methods, method_index + 1u64, out_receiver_owners, receiver_count + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `complete_receiver` and `DeclaredBoundaryMethod::for_trait_with_parents` in PR #21339:
+// emits the child `trait_owner_id` receiver application first, followed by sorted, deduplicated
+// inherited parent boundary trait receiver owners (excluding `Calling`).
+public machine collect_inherited_receiver_owners(
+    trait_owner_id: u64,
+    methods: @[InheritedMethodOwnerRow],
+    out_receiver_owners: @mutable [u64]
+) -> CollectReceiversResult
+    ensures result.receiver_count <= out_receiver_owners.length
+{
+    match trait_owner_id == 0u64 || out_receiver_owners.length == 0u64 {
+        true -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: 0u64 },
+        false -> {
+            out_receiver_owners[0u64] = trait_owner_id;
+            collect_parent_receivers_loop(trait_owner_id, methods, 0u64, out_receiver_owners, 1u64)
+        }
+    }
+}

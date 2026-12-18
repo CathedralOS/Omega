@@ -1128,3 +1128,28 @@ public machine test_qualifications_entrypoints_wiring()
     };
     assert_true(|entry|::route_lt(a, b) && |entry|::route_eq(a, a));
 }
+
+public machine test_boundary_route_kind_and_canonical_identity_twins()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap
+{
+    // Positive: boundary/bodyless machines classify as ROUTE_KIND_BOUNDARY;
+    // requirement routes classify as checked or boundary requirements and permit bound providers.
+    let boundary_route: u64 = |entry|::classify_issuer_route_kind(false, false, true, false);
+    let bodyless_route: u64 = |entry|::classify_issuer_route_kind(false, false, false, true);
+    let exact_route: u64 = |entry|::classify_issuer_route_kind(false, false, false, false);
+    let req_boundary_route: u64 = |entry|::classify_issuer_route_kind(true, true, false, false);
+    assert_eq_u64(boundary_route, |r|::ROUTE_KIND_BOUNDARY);
+    assert_eq_u64(bodyless_route, |r|::ROUTE_KIND_BOUNDARY);
+    assert_eq_u64(exact_route, |r|::ROUTE_KIND_EXACT_MACHINE);
+    assert_eq_u64(req_boundary_route, |r|::ROUTE_KIND_BOUNDARY_REQUIREMENT);
+    assert_true(|entry|::issuer_route_permits_bound_provider(req_boundary_route));
+
+    // Negative twin: Exact and Boundary routes fail closed for bound provider routes.
+    assert_true(!|entry|::issuer_route_permits_bound_provider(boundary_route));
+    assert_true(!|entry|::issuer_route_permits_bound_provider(exact_route));
+
+    // Canonical toolchain declaration identity prefers stamped carrier identity over fallback.
+    assert_eq_u64(|entry|::resolve_canonical_declaration_identity(42u64, 9u64), 42u64);
+    assert_eq_u64(|entry|::resolve_canonical_declaration_identity(0u64, 9u64), 9u64);
+}

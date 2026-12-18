@@ -460,3 +460,355 @@ public machine validate_run_custody_placement(
             }
     }
 }
+
+// Generic Run::* boundary primitives and sealed Core intrinsics (mirrors PR #21433:
+// `declare/boundaries.rs` and `side_table_lowering/declarations.rs`).
+
+public const SEALED_INTRINSIC_NONE: u64 = 0u64;
+public const SEALED_INTRINSIC_EMPTY_RUN_RELEASE: u64 = 1u64;
+public const SEALED_INTRINSIC_RUN_PARTITION_SPLIT: u64 = 2u64;
+public const SEALED_INTRINSIC_RUN_PARTITION_MERGE: u64 = 3u64;
+public const SEALED_INTRINSIC_RUN_SLICE_SHARED: u64 = 4u64;
+public const SEALED_INTRINSIC_RUN_SLICE_MUTABLE: u64 = 5u64;
+public const SEALED_INTRINSIC_BYTE_RUN_INIT_ZEROED_BYTES: u64 = 6u64;
+public const SEALED_INTRINSIC_BYTE_RUN_RETIRE_BYTE_RUN: u64 = 7u64;
+public const SEALED_INTRINSIC_BYTE_RUN_RETIRE_PLAIN_RUN: u64 = 8u64;
+public const SEALED_INTRINSIC_ZEROED_RUN: u64 = 9u64;
+public const SEALED_INTRINSIC_LAYOUT_TARGET_FACTS: u64 = 10u64;
+public const SEALED_INTRINSIC_STATIC_INTERRUPT_INSTALL: u64 = 11u64;
+public const SEALED_INTRINSIC_STATIC_INTERRUPT_CONTEXT: u64 = 12u64;
+public const SEALED_INTRINSIC_STATIC_INTERRUPT_BEGIN_COMPLETION: u64 = 13u64;
+public const SEALED_INTRINSIC_STATIC_INTERRUPT_FINISH_COMPLETION: u64 = 14u64;
+public const SEALED_INTRINSIC_STATIC_INTERRUPT_ARRIVAL_FRAME: u64 = 15u64;
+public const SEALED_INTRINSIC_ACCESS_INITIALIZE: u64 = 16u64;
+public const SEALED_INTRINSIC_ACCESS_MOVE_OUT: u64 = 17u64;
+public const SEALED_INTRINSIC_ACCESS_RELOCATE: u64 = 18u64;
+public const SEALED_INTRINSIC_ACCESS_VIEW: u64 = 19u64;
+public const SEALED_INTRINSIC_NUMERIC_PRIMITIVE: u64 = 20u64;
+
+public const BOUNDARY_EXEC_NONE: u64 = 0u64;
+public const BOUNDARY_EXEC_PROVIDER: u64 = 1u64;
+public const BOUNDARY_EXEC_EMPTY_RUN_RELEASE: u64 = 2u64;
+public const BOUNDARY_EXEC_RUN_PARTITION_SPLIT: u64 = 3u64;
+public const BOUNDARY_EXEC_RUN_PARTITION_MERGE: u64 = 4u64;
+public const BOUNDARY_EXEC_RUN_SLICE_SHARED: u64 = 5u64;
+public const BOUNDARY_EXEC_RUN_SLICE_MUTABLE: u64 = 6u64;
+public const BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES: u64 = 7u64;
+public const BOUNDARY_EXEC_BYTE_RUN_RETIRE_BYTE_RUN: u64 = 8u64;
+public const BOUNDARY_EXEC_BYTE_RUN_RETIRE_PLAIN_RUN: u64 = 9u64;
+public const BOUNDARY_EXEC_ZEROED_RUN: u64 = 10u64;
+public const BOUNDARY_EXEC_LAYOUT_TARGET_FACTS: u64 = 11u64;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL: u64 = 12u64;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_CONTEXT: u64 = 13u64;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION: u64 = 14u64;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION: u64 = 15u64;
+public const BOUNDARY_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME: u64 = 16u64;
+public const BOUNDARY_EXEC_ACCESS_INITIALIZE: u64 = 17u64;
+public const BOUNDARY_EXEC_ACCESS_MOVE_OUT: u64 = 18u64;
+public const BOUNDARY_EXEC_ACCESS_RELOCATE: u64 = 19u64;
+public const BOUNDARY_EXEC_ACCESS_VIEW: u64 = 20u64;
+public const BOUNDARY_EXEC_OWNED_ACTIVATION_LEASE_GET_MUTABLE: u64 = 21u64;
+
+public const ERR_RUN_UNRESOLVED_GENERIC: u64 = 40u64;
+public const ERR_RUN_MISSING_ELEMENT_TYPE: u64 = 41u64;
+public const ERR_RUN_ELEMENT_NOT_STRUCTURAL: u64 = 42u64;
+public const ERR_RUN_ELEMENT_HAS_DOMAINS: u64 = 43u64;
+public const ERR_RUN_ELEMENT_NEEDS_DISPOSAL: u64 = 44u64;
+public const ERR_RUN_ELEMENT_ERASED_OR_REQUIRES: u64 = 45u64;
+public const ERR_RUN_BYTE_PLACEMENT_NOT_U8: u64 = 46u64;
+
+public data BoundaryExecutionResult [copy] {
+    present: bool;
+    execution_kind: u64;
+    zeroed_element_id: u64;
+}
+
+public data SpecializedRunBoundaryInput [copy] {
+    intrinsic_kind: u64;
+    all_generic_params_resolved: bool;
+    has_element_type: bool;
+    element_is_structural: bool;
+    element_domain_count: u64;
+    element_requires_explicit_disposal: bool;
+    element_has_erased_lifetimes: bool;
+    element_requires_count: u64;
+    placement_is_u8: bool;
+}
+
+public data RecordDisposalNode [copy] {
+    is_linear: bool;
+    has_cleanup: bool;
+    first_child_edge: u64;
+    child_edge_count: u64;
+}
+
+// Mirrors `checked_boundary_execution_from_intrinsic` in `side_table_lowering/declarations.rs`.
+// Fails closed (returns `present: false`) when `ZeroedRun` lacks a closed element type
+// or when classifying `NumericPrimitive` / unknown intrinsics.
+public machine classify_sealed_boundary_execution(
+    intrinsic_kind: u64,
+    has_zeroed_element: bool,
+    zeroed_element_id: u64
+) -> BoundaryExecutionResult {
+    let absent: BoundaryExecutionResult = BoundaryExecutionResult {
+        present: false,
+        execution_kind: BOUNDARY_EXEC_NONE,
+        zeroed_element_id: 0u64
+    };
+    match intrinsic_kind {
+        1u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_EMPTY_RUN_RELEASE,
+                zeroed_element_id: 0u64
+            },
+        2u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_RUN_PARTITION_SPLIT,
+                zeroed_element_id: 0u64
+            },
+        3u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_RUN_PARTITION_MERGE,
+                zeroed_element_id: 0u64
+            },
+        4u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_RUN_SLICE_SHARED,
+                zeroed_element_id: 0u64
+            },
+        5u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_RUN_SLICE_MUTABLE,
+                zeroed_element_id: 0u64
+            },
+        6u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES,
+                zeroed_element_id: 0u64
+            },
+        7u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_BYTE_RUN_RETIRE_BYTE_RUN,
+                zeroed_element_id: 0u64
+            },
+        8u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_BYTE_RUN_RETIRE_PLAIN_RUN,
+                zeroed_element_id: 0u64
+            },
+        9u64 ->
+            match has_zeroed_element && zeroed_element_id != 0u64 {
+                true -> BoundaryExecutionResult {
+                        present: true,
+                        execution_kind: BOUNDARY_EXEC_ZEROED_RUN,
+                        zeroed_element_id: zeroed_element_id
+                    },
+                false -> absent
+            },
+        10u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_LAYOUT_TARGET_FACTS,
+                zeroed_element_id: 0u64
+            },
+        11u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL,
+                zeroed_element_id: 0u64
+            },
+        12u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_CONTEXT,
+                zeroed_element_id: 0u64
+            },
+        13u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION,
+                zeroed_element_id: 0u64
+            },
+        14u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_FINISH_COMPLETION,
+                zeroed_element_id: 0u64
+            },
+        15u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_ARRIVAL_FRAME,
+                zeroed_element_id: 0u64
+            },
+        16u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_ACCESS_INITIALIZE,
+                zeroed_element_id: 0u64
+            },
+        17u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_ACCESS_MOVE_OUT,
+                zeroed_element_id: 0u64
+            },
+        18u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_ACCESS_RELOCATE,
+                zeroed_element_id: 0u64
+            },
+        19u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_ACCESS_VIEW,
+                zeroed_element_id: 0u64
+            },
+        _ -> absent
+    }
+}
+
+// Mirrors `declare/boundaries.rs`: read-only compiler-owned Run/Access/Activation
+// primitives publish empty `reference_outputs` instead of synthetic reference writes.
+public machine boundary_execution_suppresses_reference_outputs(
+    execution_kind: u64
+) -> bool {
+    execution_kind == BOUNDARY_EXEC_OWNED_ACTIVATION_LEASE_GET_MUTABLE || execution_kind == BOUNDARY_EXEC_RUN_SLICE_SHARED || execution_kind == BOUNDARY_EXEC_RUN_SLICE_MUTABLE
+        || execution_kind == BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_BYTE_RUN || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_PLAIN_RUN
+        || execution_kind == BOUNDARY_EXEC_ZEROED_RUN || execution_kind == BOUNDARY_EXEC_EMPTY_RUN_RELEASE || execution_kind == BOUNDARY_EXEC_RUN_PARTITION_SPLIT
+        || execution_kind == BOUNDARY_EXEC_RUN_PARTITION_MERGE || execution_kind == BOUNDARY_EXEC_ACCESS_VIEW || execution_kind == BOUNDARY_EXEC_ACCESS_INITIALIZE
+        || execution_kind == BOUNDARY_EXEC_ACCESS_MOVE_OUT || execution_kind == BOUNDARY_EXEC_ACCESS_RELOCATE
+}
+
+// Mirrors `register_specialized_generic_boundary_machines` Run custody soundness checks
+// in `side_table_lowering/declarations.rs`.
+public machine validate_specialized_run_boundary(
+    input: @SpecializedRunBoundaryInput
+) -> u64 {
+    match !input.all_generic_params_resolved {
+        true -> ERR_RUN_UNRESOLVED_GENERIC,
+        false ->
+            match input.intrinsic_kind == SEALED_INTRINSIC_ZEROED_RUN {
+                true ->
+                    match !input.has_element_type {
+                        true -> ERR_RUN_MISSING_ELEMENT_TYPE,
+                        false ->
+                            match !input.element_is_structural {
+                                true -> ERR_RUN_ELEMENT_NOT_STRUCTURAL,
+                                false ->
+                                    match input.element_domain_count != 0u64 {
+                                        true -> ERR_RUN_ELEMENT_HAS_DOMAINS,
+                                        false ->
+                                            match input.element_requires_explicit_disposal {
+                                                true -> ERR_RUN_ELEMENT_NEEDS_DISPOSAL,
+                                                false ->
+                                                    match input.element_has_erased_lifetimes || input.element_requires_count != 0u64 {
+                                                        true -> ERR_RUN_ELEMENT_ERASED_OR_REQUIRES,
+                                                        false -> bnd_ok()
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match input.intrinsic_kind == SEALED_INTRINSIC_BYTE_RUN_RETIRE_PLAIN_RUN {
+                        true ->
+                            match input.has_element_type && input.element_is_structural && input.element_requires_explicit_disposal {
+                                true -> ERR_RUN_ELEMENT_NEEDS_DISPOSAL,
+                                false -> bnd_ok()
+                            },
+                        false ->
+                            match input.intrinsic_kind == SEALED_INTRINSIC_BYTE_RUN_INIT_ZEROED_BYTES || input.intrinsic_kind == SEALED_INTRINSIC_BYTE_RUN_RETIRE_BYTE_RUN {
+                                true ->
+                                    match !input.placement_is_u8 {
+                                        true -> ERR_RUN_BYTE_PLACEMENT_NOT_U8,
+                                        false -> bnd_ok()
+                                    },
+                                false -> bnd_ok()
+                            }
+                    }
+            }
+    }
+}
+
+// Cycle-safe recursive check mirroring `record_requires_explicit_disposal` in
+// `side_table_lowering/declarations.rs`. Returns `true` when the target record
+// is linear, carries cleanup, or transitively contains a child record/sum/array
+// element requiring explicit disposal.
+machine scan_disposal_children(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    edge_index: u64,
+    edge_end: u64,
+    visiting: @mutable [bool],
+    fuel: u64
+) -> bool
+    requires records.length <= visiting.length
+    requires edge_index <= edge_end && edge_end <= child_edges.length
+    terminates by fuel
+{
+    transition fuel > 0u64 && edge_index < edge_end {
+        false -> false,
+        true -> {
+            let child_record_index: u64 = child_edges[edge_index];
+            let child_needs_disposal: bool = match child_record_index < records.length {
+                true -> record_disposal_dfs(records, child_edges, child_record_index, visiting, fuel - 1u64),
+                false -> false
+            };
+            match child_needs_disposal {
+                true -> true,
+                false -> scan_disposal_children(records, child_edges, edge_index + 1u64, edge_end, visiting, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine record_disposal_dfs(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    record_index: u64,
+    visiting: @mutable [bool],
+    fuel: u64
+) -> bool
+    requires record_index < records.length
+    requires records.length <= visiting.length
+    terminates by fuel
+{
+    match fuel == 0u64 || visiting[record_index] {
+        true -> false,
+        false -> {
+            let node: RecordDisposalNode = records[record_index];
+            match node.is_linear || node.has_cleanup {
+                true -> true,
+                false ->
+                    match node.child_edge_count == 0u64 {
+                        true -> false,
+                        false -> {
+                            let edge_start: u64 = node.first_child_edge;
+                            match edge_start <= child_edges.length && node.child_edge_count <= child_edges.length - edge_start {
+                                false -> false,
+                                true -> {
+                                    visiting[record_index] = true;
+                                    let needs_disposal: bool = scan_disposal_children(
+                                        records,
+                                        child_edges,
+                                        edge_start,
+                                        edge_start + node.child_edge_count,
+                                        visiting,
+                                        fuel - 1u64
+                                    );
+                                    visiting[record_index] = false;
+                                    needs_disposal
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine record_requires_explicit_disposal(
+    records: @[RecordDisposalNode],
+    child_edges: @[u64],
+    target_record_index: u64,
+    visiting: @mutable [bool]
+) -> bool
+    requires records.length <= visiting.length
+{
+    match target_record_index < records.length {
+        false -> false,
+        true -> record_disposal_dfs(records, child_edges, target_record_index, visiting, 1048576u64)
+    }
+}

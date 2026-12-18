@@ -46,3 +46,36 @@ public machine keeps_witness_body(
 {
     |abi|::keeps_witness_body(bodies, count, body_id)
 }
+
+public machine validate_generic_calling_policy_args(
+    conformance_param_count: u64,
+    has_generic_type_ref: bool,
+    explicit_arg_count: u64,
+    all_const_args_evaluated: bool,
+    has_unsupported_param_kind: bool
+) -> u64 {
+    |abi|::validate_generic_calling_policy_args(
+        conformance_param_count,
+        has_generic_type_ref,
+        explicit_arg_count,
+        all_const_args_evaluated,
+        has_unsupported_param_kind
+    )
+}
+
+public machine publish_calling_policy_and_conformances(
+    selections: @[|abi|::CallingPolicySelectionRow],
+    methods: @[|abi|::InheritedMethodOwnerRow]
+) -> |abi|::CallingPolicyPublishResult {
+    |abi|::publish_calling_policy_and_conformances(selections, methods)
+}
+
+public machine collect_inherited_receiver_owners(
+    trait_owner_id: u64,
+    methods: @[|abi|::InheritedMethodOwnerRow],
+    out_receiver_owners: @mutable [u64]
+) -> |abi|::CollectReceiversResult
+    ensures result.receiver_count <= out_receiver_owners.length
+{
+    |abi|::collect_inherited_receiver_owners(trait_owner_id, methods, out_receiver_owners)
+}

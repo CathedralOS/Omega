@@ -348,6 +348,87 @@ public machine test_calling_policy_retention_and_boundary_publish()
     assert_true(|abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_unknown[..], @mutable published[..], p_ok.published_count).status == |abi|::ABI_FOREIGN);
 }
 
+public machine test_calling_policy_publish_inherited_receivers_and_unselected_twins()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+{
+    // Positive & negative twins for generic CallingPolicy specialization arguments.
+    assert_true(|entry|::validate_generic_calling_policy_args(2u64, true, 2u64, true, false) == |abi|::ABI_OK);
+    assert_true(|entry|::validate_generic_calling_policy_args(2u64, false, 0u64, true, false) == |abi|::CALLING_POLICY_ERR_MISSING_ARGS);
+    assert_true(|entry|::validate_generic_calling_policy_args(2u64, true, 1u64, true, false) == |abi|::CALLING_POLICY_ERR_ARITY_MISMATCH);
+    assert_true(|entry|::validate_generic_calling_policy_args(2u64, true, 2u64, false, false) == |abi|::CALLING_POLICY_ERR_UNEVALUATED_CONST);
+
+    // Positive: selected provider with Calling<Policy> publishes 1 schema, 1 provider selection,
+    // 1 non-default-eligible CallingAbiDeclaration, and 1 CallingPolicyRequest; unselected user
+    // conformance does not publish a selection but still queues Stage 06 conformance checking.
+    let methods: [|abi|::InheritedMethodOwnerRow; 3] = [
+        |abi|::InheritedMethodOwnerRow {
+            method_requirement_id: 1u64,
+            requirement_owner_id: 200u64,
+            boundary_id: 10u64,
+            has_boundary_id: true,
+            is_calling_trait_parent: false
+        },
+        |abi|::InheritedMethodOwnerRow {
+            method_requirement_id: 2u64,
+            requirement_owner_id: 100u64,
+            boundary_id: 11u64,
+            has_boundary_id: true,
+            is_calling_trait_parent: false
+        },
+        |abi|::InheritedMethodOwnerRow {
+            method_requirement_id: 3u64,
+            requirement_owner_id: 999u64,
+            boundary_id: 12u64,
+            has_boundary_id: false,
+            is_calling_trait_parent: true
+        }
+    ];
+    let selections: [|abi|::CallingPolicySelectionRow; 2] = [
+        |abi|::CallingPolicySelectionRow {
+            is_selected: true,
+            has_target_name: true,
+            has_schema_name: true,
+            has_provider_name: true,
+            schema_declaration_id: 50u64,
+            has_calling_policy: true,
+            policy_has_proof_declaration: true,
+            first_method_index: 0u64,
+            method_count: 1u64
+        },
+        |abi|::CallingPolicySelectionRow {
+            is_selected: false,
+            has_target_name: false,
+            has_schema_name: true,
+            has_provider_name: true,
+            schema_declaration_id: 50u64,
+            has_calling_policy: false,
+            policy_has_proof_declaration: false,
+            first_method_index: 0u64,
+            method_count: 1u64
+        }
+    ];
+    let pub_res: |abi|::CallingPolicyPublishResult = |entry|::publish_calling_policy_and_conformances(@selections[..], @methods[..]);
+    assert_true(pub_res.status == |abi|::ABI_OK);
+    assert_true(pub_res.published_service_schemas == 1u64 && pub_res.published_provider_selections == 1u64);
+    assert_true(pub_res.published_calling_abi_signatures == 1u64 && pub_res.published_calling_policy_requests == 1u64);
+    assert_true(pub_res.published_default_eligible_count == 0u64);
+    assert_true(pub_res.queued_selected_conformances == 1u64 && pub_res.queued_unselected_conformances == 1u64);
+
+    // Negative twin: selected Calling<Policy> missing its plan proof declaration fails closed.
+    let bad_policy: [|abi|::CallingPolicySelectionRow; 1] = [|abi|::CallingPolicySelectionRow { is_selected: true, has_target_name: true, has_schema_name: true, has_provider_name: true, schema_declaration_id: 50u64, has_calling_policy: true, policy_has_proof_declaration: false, first_method_index: 0u64, method_count: 1u64 }];
+    assert_true(|entry|::publish_calling_policy_and_conformances(@bad_policy[..], @methods[..]).status == |abi|::CALLING_POLICY_ERR_MISSING_PROOF_DECL);
+
+    // Inherited boundary trait receivers: child first, then sorted unique parent owners (excluding Calling).
+    mutable receivers: [u64; 4];
+    let rec_res: |abi|::CollectReceiversResult = |entry|::collect_inherited_receiver_owners(300u64, @methods[..], @mutable receivers[..]);
+    assert_true(rec_res.status == |abi|::ABI_OK && rec_res.receiver_count == 3u64);
+    assert_true(receivers[0u64] == 300u64 && receivers[1u64] == 100u64 && receivers[2u64] == 200u64);
+
+    // Negative twin: zero trait owner fails closed.
+    assert_true(|entry|::collect_inherited_receiver_owners(0u64, @methods[..], @mutable receivers[..]).status == |abi|::ABI_UNSERVED);
+}
+
 public machine test_callables_and_abis_entrypoints_wiring()
     satisfies Stage05CallablesAndAbisTests::run
     crashes? Trap
