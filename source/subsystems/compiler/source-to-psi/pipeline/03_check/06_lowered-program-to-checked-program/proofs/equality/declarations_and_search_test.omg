@@ -1900,3 +1900,388 @@ public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     );
     assert_true(!rewritten_legacy_fail.ok);
 }
+
+machine init_constant_chain_nodes_step(
+    nodes: @mutable [|abstraction|::TermNode],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 512u64
+    requires count <= nodes.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            nodes[idx] = make_constant_node(1000u64 + idx);
+            init_constant_chain_nodes_step(nodes, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_constant_chain_rules_step(
+    rules: @mutable [|equality_core|::EqualityRule],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= 512u64
+    requires count <= rules.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {},
+        false -> {
+            rules[idx] = |equality_core|::EqualityRule {
+                carrier: 0u64,
+                from_term: idx,
+                to_term: idx + 1u64,
+                proof_id: idx + 1u64
+            };
+            init_constant_chain_rules_step(rules, count, idx + 1u64)
+        }
+    }
+}
+
+machine init_deep_product_chain_step(
+    records: @mutable [|equality_core|::ProductRecordSpec],
+    fields: @mutable [|equality_core|::ProductFieldSpec],
+    leaf_carrier: |equality_core|::FieldCarrierSpec,
+    depth: u64,
+    idx: u64
+)
+    requires idx <= depth
+    requires depth <= 64u64
+    requires depth <= records.length
+    requires depth <= fields.length
+    terminates by depth - idx
+{
+    match idx == depth {
+        true -> {},
+        false -> {
+            let is_leaf: bool = idx + 1u64 == depth;
+            records[idx] = |equality_core|::ProductRecordSpec {
+                record_type_id: 2000u64 + idx,
+                has_quotient_carrier: false,
+                has_scalar_restriction: false,
+                field_start: idx,
+                field_count: 1u64
+            };
+            match is_leaf {
+                true -> {
+                    fields[idx] = |equality_core|::ProductFieldSpec {
+                        field_id: 1u64,
+                        field_identity: 9000u64 + idx,
+                        carrier: leaf_carrier
+                    };
+                },
+                false -> {
+                    fields[idx] = |equality_core|::ProductFieldSpec {
+                        field_id: 1u64,
+                        field_identity: 9000u64 + idx,
+                        carrier: make_structural_carrier(2001u64 + idx)
+                    };
+                }
+            };
+            init_deep_product_chain_step(records, fields, leaf_carrier, depth, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_search_equality()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    // 70-step equality chain (c0 = c1 = ... = c70), exceeding legacy 64-rule and 64-reached caps.
+    mutable nodes: [|abstraction|::TermNode; 256];
+    init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 0u64);
+    mutable chain_rules: [|equality_core|::EqualityRule; 70];
+    init_constant_chain_rules_step(@mutable chain_rules[..], 70u64, 0u64);
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+
+    mutable usable_rules: [|equality_core|::EqualityRule; 160];
+    mutable left_reached: [|equality_core|::ReachedEntry; 80];
+    mutable right_reached: [|equality_core|::ReachedEntry; 80];
+    mutable waiting: [|equality_core|::WaitingEntry; 160];
+    mutable subterm_stack: [|equality_core|::SubtermWalkFrame; 32];
+    mutable path: [|equality_core|::SurroundingFrame; 32];
+    mutable operands_buffer: [u64; 32];
+
+    let searched_70: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        32768u64,
+        @mutable usable_rules[..],
+        @mutable left_reached[..],
+        @mutable right_reached[..],
+        @mutable waiting[..],
+        @mutable subterm_stack[..],
+        @mutable path[..],
+        @mutable operands_buffer[..],
+        256u64
+    );
+    assert_true(searched_70.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    // Fail-closed negative twins: waiting slice of length 1 (< 2) and legacy 64-rule cap return NO_PROOF.
+    mutable tiny_waiting: [|equality_core|::WaitingEntry; 1];
+    let searched_fail: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        32768u64,
+        @mutable usable_rules[..],
+        @mutable left_reached[..],
+        @mutable right_reached[..],
+        @mutable tiny_waiting[..],
+        @mutable subterm_stack[..],
+        @mutable path[..],
+        @mutable operands_buffer[..],
+        256u64
+    );
+    assert_true(searched_fail.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+
+    let searched_legacy_cap: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        32768u64
+    );
+    assert_true(searched_legacy_cap.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+}
+
+public machine test_unbounded_slice_settle_and_completion()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 256];
+    init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 0u64);
+    mutable chain_rules: [|equality_core|::EqualityRule; 70];
+    init_constant_chain_rules_step(@mutable chain_rules[..], 70u64, 0u64);
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+
+    mutable slots_buffer: [u8; 32];
+    mutable rw_stack: [|equality_core|::RewriteWalkFrame; 32];
+    mutable path: [|equality_core|::SurroundingFrame; 32];
+    mutable order_stack: [|equality_core|::OrderPair; 32];
+    mutable operands_buffer: [u64; 32];
+
+    let settled_70: |equality_core|::EqualitySearchResult = |equality_core|::settle_term_with_rules_slice(
+        @mutable nodes[..],
+        71u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        0u64,
+        256u64,
+        200u64,
+        @mutable slots_buffer[..],
+        @mutable rw_stack[..],
+        @mutable path[..],
+        @mutable operands_buffer[..]
+    );
+    assert_true(settled_70.status == |equality_core|::SEARCH_STATUS_PROVED);
+    assert_true(settled_70.met_term == 70u64);
+
+    mutable kb_queue: [|equality_core|::EqualityRule; 160];
+    mutable kb_rules: [|equality_core|::EqualityRule; 80];
+    let completed_70: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded_slice(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        16384u64,
+        @mutable kb_queue[..],
+        @mutable kb_rules[..],
+        @mutable slots_buffer[..],
+        @mutable rw_stack[..],
+        @mutable path[..],
+        @mutable order_stack[..],
+        @mutable operands_buffer[..]
+    );
+    assert_true(completed_70.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    // Fail-closed negative twin: undersized queue (60 < 70) returns SEARCH_STATUS_NO_PROOF instead of dropping rules.
+    mutable small_queue: [|equality_core|::EqualityRule; 60];
+    let completed_fail: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded_slice(
+        @mutable nodes[..],
+        71u64,
+        0u64,
+        0u64,
+        70u64,
+        @chain_rules[..],
+        70u64,
+        @empty_licenses[..],
+        0u64,
+        16384u64,
+        @mutable small_queue[..],
+        @mutable kb_rules[..],
+        @mutable slots_buffer[..],
+        @mutable rw_stack[..],
+        @mutable path[..],
+        @mutable order_stack[..],
+        @mutable operands_buffer[..]
+    );
+    assert_true(completed_fail.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+}
+
+public machine test_unbounded_slice_licensed_equality()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    mutable nodes: [|abstraction|::TermNode; 16];
+    init_constant_chain_nodes_step(@mutable nodes[..], 4u64, 0u64);
+    mutable chain_rules: [|equality_core|::EqualityRule; 2];
+    init_constant_chain_rules_step(@mutable chain_rules[..], 2u64, 0u64);
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+
+    let single_dist: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 999u64, inner_op: 998u64, from_left: true, product_first: true }];
+    mutable offsets: [u64; 64];
+    mutable entries: [u64; 256];
+    mutable one_way: [u64; 40];
+    mutable dirs: [u64; 40];
+    let licensed_ok: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        4u64,
+        0u64,
+        0u64,
+        1u64,
+        @chain_rules[..],
+        1u64,
+        @empty_licenses[..],
+        0u64,
+        @single_dist[..],
+        1u64,
+        8u64,
+        1024u64,
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way[..],
+        @mutable dirs[..]
+    );
+    assert_true(licensed_ok.status == |equality_core|::SEARCH_STATUS_PROVED);
+
+    mutable tiny_offsets: [u64; 1];
+    let licensed_fail: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+        @mutable nodes[..],
+        4u64,
+        0u64,
+        0u64,
+        1u64,
+        @chain_rules[..],
+        1u64,
+        @empty_licenses[..],
+        0u64,
+        @single_dist[..],
+        1u64,
+        8u64,
+        1024u64,
+        @mutable tiny_offsets[..],
+        @mutable entries[..],
+        @mutable one_way[..],
+        @mutable dirs[..]
+    );
+    assert_true(licensed_fail.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+}
+
+public machine test_unbounded_slice_product_decomposition()
+    satisfies DeclarationsAndSearchTests::run
+    crashes? Trap
+{
+    // prove_identity_with_decomposition_slice descends 18 nested product levels (> legacy 16-frame cap).
+    mutable deep_nodes: [|abstraction|::TermNode; 256];
+    deep_nodes[0u64] = make_constant_node(11u64);
+    deep_nodes[1u64] = make_constant_node(12u64);
+    let leaf_i32: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(true, 32u64, false));
+    mutable deep_records: [|equality_core|::ProductRecordSpec; 18];
+    mutable deep_fields: [|equality_core|::ProductFieldSpec; 18];
+    init_deep_product_chain_step(@mutable deep_records[..], @mutable deep_fields[..], leaf_i32, 18u64, 0u64);
+    mutable empty_rules: [|equality_core|::EqualityRule; 1];
+    mutable empty_licenses: [|equality_core|::OperationLicense; 1];
+    mutable empty_sums: [|equality_core|::FiniteSumSpec; 1];
+    mutable empty_cases: [|equality_core|::FiniteSumCaseSpec; 1];
+    mutable unproved_path: [u64; 24];
+    mutable decomp_stack: [|equality_core|::ProductDecomposeFrame; 24];
+    let outer_carrier: |equality_core|::FieldCarrierSpec = make_structural_carrier(2000u64);
+
+    let decomp_18: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_decomposition_slice(
+        @mutable deep_nodes[..],
+        2u64,
+        outer_carrier,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        @empty_rules[..],
+        0u64,
+        @empty_licenses[..],
+        0u64,
+        @deep_records[..],
+        18u64,
+        @deep_fields[..],
+        18u64,
+        @empty_sums[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        1024u64,
+        @mutable unproved_path[..],
+        @mutable decomp_stack[..],
+        256u64
+    );
+    assert_true(decomp_18.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+    assert_true(decomp_18.unproved_field_depth == 18u64);
+    assert_true(unproved_path[0u64] == 9000u64 && unproved_path[17u64] == 9017u64);
+
+    // Negative twin: legacy 16-frame wrapper stops at depth 16 on the same 18-level product chain.
+    let decomp_legacy_cap: |equality_core|::IdentityProveResult = |equality_core|::prove_identity_with_decomposition(
+        @mutable deep_nodes[..],
+        2u64,
+        outer_carrier,
+        0u64,
+        0u64,
+        0u64,
+        1u64,
+        @empty_rules[..],
+        0u64,
+        @empty_licenses[..],
+        0u64,
+        @deep_records[..],
+        18u64,
+        @deep_fields[..],
+        18u64,
+        @empty_sums[..],
+        0u64,
+        @empty_cases[..],
+        0u64,
+        1024u64,
+        @mutable unproved_path[..]
+    );
+    assert_true(decomp_legacy_cap.status == |equality_core|::SEARCH_STATUS_NO_PROOF);
+    assert_true(decomp_legacy_cap.unproved_field_depth == 16u64);
+}
