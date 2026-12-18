@@ -634,7 +634,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     mutable in_queue: [bool; 4];
     mutable worklist: [u64; 4];
     mutable dist_spfa: [i64; 4];
-    let ok_spfa: bool = |ce|::solve_spfa_csr(
+    let ok_spfa: bool = |ep|::ordering_solve_spfa_csr(
         @edges[..],
         e5.edge_count,
         4u64,
@@ -659,7 +659,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
 
     // Reverse CSR SPFA lower bound: a >= 10, b >= 15, c >= 18.
     mutable lower_spfa: [i64; 4];
-    let lo_c: |po|::OptI64 = |ce|::lower_endpoint_spfa_csr(
+    let lo_c: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
         @edges[..],
         e5.edge_count,
         @carriers[..],
@@ -691,7 +691,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     );
     assert_true(e_bad.ok);
     assert_true(e_bad.edge_count <= 16u64);
-    assert_true(!|ce|::solve_spfa_csr(
+    assert_true(!|ep|::ordering_solve_spfa_csr(
         @edges[..],
         e_bad.edge_count,
         4u64,
@@ -703,7 +703,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         @mutable worklist[..],
         @mutable dist_spfa[..]
     ));
-    let lo_bad: |po|::OptI64 = |ce|::lower_endpoint_spfa_csr(
+    let lo_bad: |po|::OptI64 = |ep|::ordering_lower_endpoint_spfa_csr(
         @edges[..],
         e_bad.edge_count,
         @carriers[..],
@@ -730,7 +730,7 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
     mutable single_in_q: [bool; 1];
     mutable single_q: [u64; 1];
     mutable single_dist: [i64; 1];
-    assert_true(!|ce|::solve_spfa_csr(
+    assert_true(!|ep|::ordering_solve_spfa_csr(
         @self_loop[..],
         1u64,
         1u64,
@@ -810,7 +810,16 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     mutable overflow_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable overflow_edges: [|po|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
 
-    let summary: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr(
+    let empty_summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr(
+        @mutable rows[..],
+        0u64,
+        @mutable overflow_keys[..],
+        @mutable overflow_offsets[..],
+        @mutable overflow_edges[..]
+    );
+    assert_true(empty_summary.key_count == 0u64 && empty_summary.edge_count == 0u64 && overflow_offsets[0u64] == 0u64);
+
+    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr(
         @mutable rows[..],
         4u64,
         @mutable overflow_keys[..],
@@ -958,31 +967,73 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     mutable rows: [|po|::OverflowDirEdgeRow; 7] = [
         |po|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge { neighbor: 1u64, weight: 10i64, fact_index: 101u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 1u64,
+                weight: 10i64,
+                fact_index: 101u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge { neighbor: 2u64, weight: 20i64, fact_index: 102u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 2u64,
+                weight: 20i64,
+                fact_index: 102u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge { neighbor: 3u64, weight: 30i64, fact_index: 103u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 3u64,
+                weight: 30i64,
+                fact_index: 103u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 100u64,
-            edge: |po|::DirEdge { neighbor: 4u64, weight: 40i64, fact_index: 104u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 4u64,
+                weight: 40i64,
+                fact_index: 104u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge { neighbor: 5u64, weight: 50i64, fact_index: 105u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 5u64,
+                weight: 50i64,
+                fact_index: 105u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 500u64,
-            edge: |po|::DirEdge { neighbor: 6u64, weight: 60i64, fact_index: 106u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 6u64,
+                weight: 60i64,
+                fact_index: 106u64,
+                reverse: false,
+                ordinary: true
+            }
         },
         |po|::OverflowDirEdgeRow {
             value_id: 300u64,
-            edge: |po|::DirEdge { neighbor: 7u64, weight: 70i64, fact_index: 107u64, reverse: false, ordinary: true }
+            edge: |po|::DirEdge {
+                neighbor: 7u64,
+                weight: 70i64,
+                fact_index: 107u64,
+                reverse: false,
+                ordinary: true
+            }
         }
     ];
     mutable scratch: [|po|::OverflowDirEdgeRow; 7] = [z_row, z_row, z_row, z_row, z_row, z_row, z_row];
@@ -990,7 +1041,17 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     mutable offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable edges: [|po|::DirEdge; 7] = [z_edge, z_edge, z_edge, z_edge, z_edge, z_edge, z_edge];
 
-    let summary: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr_with_scratch(
+    let summary_empty: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
+        @mutable rows[..],
+        0u64,
+        @mutable scratch[..],
+        @mutable keys[..],
+        @mutable offsets[..],
+        @mutable edges[..]
+    );
+    assert_true(summary_empty.key_count == 0u64 && summary_empty.edge_count == 0u64 && offsets[0u64] == 0u64);
+
+    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],
@@ -1014,7 +1075,7 @@ public machine test_overflow_dir_edges_csr_with_scratch_stable()
     assert_true(edges[4u64].fact_index == 101u64 && edges[5u64].fact_index == 103u64 && edges[6u64].fact_index == 106u64);
 
     // Re-running on already-sorted rows hits the O(N) fast path and yields identical CSR.
-    let summary_sorted: |po|::OverflowDirEdgeSummary = |po|::build_overflow_dir_edges_csr_with_scratch(
+    let summary_sorted: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         7u64,
         @mutable scratch[..],

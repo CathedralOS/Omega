@@ -22,3 +22,105 @@ public machine ordering_carrier_max_i64(
 ) -> |po|::OptI64 {
     |ce|::carrier_max_i64(carrier)
 }
+
+public machine ordering_solve_spfa_csr(
+    edges: @[|ce|::DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    out_offsets: @mutable [u64],
+    out_cursor: @mutable [u64],
+    out_edge_indices: @mutable [u64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    dist: @mutable [i64]
+) -> bool
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires edge_count <= edges.length
+    requires edge_count <= out_edge_indices.length
+    requires node_count + 1u64 <= out_offsets.length
+    requires node_count <= out_cursor.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires node_count <= dist.length
+{
+    |ce|::solve_spfa_csr(edges, edge_count, node_count, out_offsets, out_cursor, out_edge_indices, path_lengths, in_queue, worklist, dist)
+}
+
+public machine ordering_lower_endpoint_spfa_csr(
+    edges: @[|ce|::DiffEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    target_node: u64,
+    in_offsets: @mutable [u64],
+    in_cursor: @mutable [u64],
+    in_edge_indices: @mutable [u64],
+    path_lengths: @mutable [u64],
+    in_queue: @mutable [bool],
+    worklist: @mutable [u64],
+    lower: @mutable [i64]
+) -> |po|::OptI64
+    requires node_count >= 1u64
+    requires node_count <= 256u64
+    requires edge_count <= edges.length
+    requires edge_count <= in_edge_indices.length
+    requires node_count <= carriers.length
+    requires node_count + 1u64 <= in_offsets.length
+    requires node_count <= in_cursor.length
+    requires node_count <= path_lengths.length
+    requires node_count <= in_queue.length
+    requires node_count <= worklist.length
+    requires node_count <= lower.length
+{
+    |ce|::lower_endpoint_spfa_csr(
+        edges,
+        edge_count,
+        carriers,
+        node_count,
+        target_node,
+        in_offsets,
+        in_cursor,
+        in_edge_indices,
+        path_lengths,
+        in_queue,
+        worklist,
+        lower
+    )
+}
+
+public machine ordering_build_overflow_dir_edges_csr(
+    rows: @mutable [|po|::OverflowDirEdgeRow],
+    row_count: u64,
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_edges: @mutable [|po|::DirEdge]
+) -> |po|::OverflowDirEdgeSummary
+    requires row_count <= rows.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.edge_count <= overflow_edges.length
+{
+    |po|::build_overflow_dir_edges_csr(rows, row_count, overflow_keys, overflow_offsets, overflow_edges)
+}
+
+public machine ordering_build_overflow_dir_edges_csr_with_scratch(
+    rows: @mutable [|po|::OverflowDirEdgeRow],
+    row_count: u64,
+    scratch: @mutable [|po|::OverflowDirEdgeRow],
+    overflow_keys: @mutable [u64],
+    overflow_offsets: @mutable [u64],
+    overflow_edges: @mutable [|po|::DirEdge]
+) -> |po|::OverflowDirEdgeSummary
+    requires row_count <= rows.length
+    requires row_count <= scratch.length
+    requires overflow_offsets.length > 0u64
+    ensures result.key_count <= overflow_keys.length
+    ensures result.key_count < overflow_offsets.length
+    ensures result.edge_count <= overflow_edges.length
+{
+    |po|::build_overflow_dir_edges_csr_with_scratch(rows, row_count, scratch, overflow_keys, overflow_offsets, overflow_edges)
+}
