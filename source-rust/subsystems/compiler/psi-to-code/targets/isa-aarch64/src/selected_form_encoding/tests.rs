@@ -1297,6 +1297,42 @@ fn u8x16_byte_compare_bit_and_movemask_neon_words_match_golden() {
             &[0x4e22_3420],
         ),
         (
+            Kind::PackedAddI16x8Reg,
+            Fam::PackedAddI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_8420],
+        ),
+        (
+            Kind::PackedSubI16x8Reg,
+            Fam::PackedSubI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e62_8420],
+        ),
+        (
+            Kind::PackedMulI16x8Reg,
+            Fam::PackedMulI16x8Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e62_9c20],
+        ),
+        (
+            Kind::PackedAddU8x16Reg,
+            Fam::PackedAddU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4e22_8420],
+        ),
+        (
+            Kind::PackedBitXorU64x2Reg,
+            Fam::PackedBitXorU64x2Reg,
+            &["q1", "q2", "q0"],
+            &[0x6e22_1c20],
+        ),
+        (
+            Kind::PackedBitOrU8x16Reg,
+            Fam::PackedBitOrU8x16Reg,
+            &["q1", "q2", "q0"],
+            &[0x4ea2_1c20],
+        ),
+        (
             Kind::PackedBitAndU8x16Reg,
             Fam::PackedBitAndU8x16Reg,
             &["q1", "q2", "q0"],

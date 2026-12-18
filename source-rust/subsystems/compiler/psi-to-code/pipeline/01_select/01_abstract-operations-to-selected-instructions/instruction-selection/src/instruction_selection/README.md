@@ -10,7 +10,7 @@ When multiple cleanups run on one edge, each call records the claims transferred
 
 With `AutoVectorize` enabled, the [loop matcher](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize.rs)
 first proves the input and output ranges disjoint and checks the loop body.
-For an independent halfword or word map with a shared byte counter, the
+For an independent byte, halfword or word map with a shared byte counter, the
 [loop selector](../../../../../../representations/selected-instructions/analyses/src/auto_vectorize/unroll.rs)
 compares one, two and four vectors per iteration. Pair forms require both
 target rows. The cost model counts two transfers per pair and charges for

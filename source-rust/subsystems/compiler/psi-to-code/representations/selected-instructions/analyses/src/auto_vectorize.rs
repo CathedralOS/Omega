@@ -2695,13 +2695,14 @@ fn transform_loop(
         !group_index && matches!(lp.limit, LoopLimit::Constant(end) if end < 2 * vl);
     // AArch64's Q-register addressing can scale an index by 1 or 16, never
     // by 2 or 4. Keep the offset in bytes so every address is base + offset.
-    // Even the final increment must fit before we can recover the tail index.
+    // Byte lanes already use that unit, including on both scalar edges.
+    // Only wider lanes need a scale guard and a conversion back on exit.
     let byte_index = !group_index
         && memory.indexed
-        && shift != 0
         && !matches!(lp.limit, LoopLimit::Constant(end) if end > u64::MAX >> shift);
     let advance_bytes = byte_index && !single_vector;
-    let guard_scale = needs_remaining && advance_bytes;
+    let scaled_counter = advance_bytes && shift != 0;
+    let guard_scale = needs_remaining && scaled_counter;
     let scalar_header_id = SelectedBlockId(
         function
             .blocks
@@ -2713,7 +2714,7 @@ fn transform_loop(
     let scale_guard_id = SelectedBlockId(vec_guard_id.0 + u32::from(needs_remaining));
     let vec_preheader_id = SelectedBlockId(scale_guard_id.0 + u32::from(guard_scale));
     let vec_body_id = SelectedBlockId(vec_preheader_id.0 + 1);
-    let vector_exit = if advance_bytes || group_index {
+    let vector_exit = if scaled_counter || group_index {
         SelectedBlockId(vec_body_id.0 + 1)
     } else {
         scalar_header_id
@@ -2904,6 +2905,9 @@ fn transform_loop(
                     index,
                     next_inst_id: &mut u32|
      -> Result<VirtualRegisterId, VectorizationError> {
+        if shift == 0 {
+            return Ok(index);
+        }
         let instruction = alloc_inst(next_inst_id);
         let offset = push_vreg(function, gpr_class, u64_ty, instruction, 1)?;
         instructions.push(build_inst(
@@ -2978,6 +2982,7 @@ fn transform_loop(
         LoopLimit::Register(groups)
     } else if advance_bytes {
         match lp.limit {
+            LoopLimit::Constant(_) if shift == 0 => cutoff,
             LoopLimit::Constant(end) => constant_limit(
                 function,
                 &mut preheader_insts,
@@ -3634,7 +3639,7 @@ fn transform_loop(
         instructions: body_insts,
         terminator,
     });
-    if advance_bytes || group_index {
+    if scaled_counter || group_index {
         // Recover the first unprocessed element only on the vector exit.
         // Skip edges still carry the original index, even for huge starts.
         let recover = if group_index {

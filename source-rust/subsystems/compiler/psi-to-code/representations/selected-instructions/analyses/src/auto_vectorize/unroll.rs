@@ -32,7 +32,12 @@ struct Demand {
 impl Demand {
     fn for_loop(group: &GroupLoop<'_>) -> Option<Self> {
         let candidate = group.candidate;
-        if !matches!(candidate.domain, ElementDomain::Int { elem_size: 2 | 4 }) {
+        if !matches!(
+            candidate.domain,
+            ElementDomain::Int {
+                elem_size: 1 | 2 | 4
+            }
+        ) {
             return None;
         }
         // Last uses, not total DAG size, determine simultaneous results.
@@ -70,12 +75,15 @@ impl Demand {
                         VectorBinaryOp::MulI16x8 | VectorBinaryOp::MulI32x4 => {
                             OpCost::M4_VECTOR_MUL
                         }
-                        VectorBinaryOp::AddI16x8
+                        VectorBinaryOp::AddU8x16
+                        | VectorBinaryOp::AddI16x8
                         | VectorBinaryOp::AddU32x4
+                        | VectorBinaryOp::SubU8x16
                         | VectorBinaryOp::SubI16x8
                         | VectorBinaryOp::SubI32x4
                         | VectorBinaryOp::BitAndU8x16
                         | VectorBinaryOp::BitOrU8x16
+                        | VectorBinaryOp::BitXorU8x16
                         | VectorBinaryOp::BitAndU32x4
                         | VectorBinaryOp::BitOrU32x4
                         | VectorBinaryOp::BitXorU32x4 => OpCost::M4_VECTOR_ALU,
