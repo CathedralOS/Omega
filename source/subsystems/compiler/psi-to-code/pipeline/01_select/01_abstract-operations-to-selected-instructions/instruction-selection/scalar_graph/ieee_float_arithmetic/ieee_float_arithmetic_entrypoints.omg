@@ -15,3 +15,19 @@ public machine ieee_float_status_is_ok(
 ) -> bool {
     |ifl|::float_status_is_ok(status)
 }
+
+public machine ieee_float_pack_intra_block_with_order(
+    intervals: @[|ifa|::IntraBlockFloatInterval],
+    block_inst_count: u64,
+    pressure_cap: u64,
+    order_scratch: @mutable [u64],
+    pressure_scratch: @mutable [u64],
+    selected_out: @mutable [u32]
+) -> u64
+    requires intervals.length <= order_scratch.length
+    requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
+    requires intervals.length <= selected_out.length
+    ensures result <= selected_out.length
+{
+    |ifa|::pack_intra_block_float_candidates_with_order(intervals, block_inst_count, pressure_cap, order_scratch, pressure_scratch, selected_out)
+}

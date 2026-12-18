@@ -45,6 +45,7 @@ public const ORIGIN_ENTRY_PARAM: u8 = 1u8;
 public const ORIGIN_INTRA_BLOCK: u8 = 2u8;
 
 public const BARRIER_ERR_INVALID_CFG: u64 = 18446744073709551615u64;
+const IFA_HEAPSORT_MAX_ROOT: u64 = 4611686018427387903u64;
 
 public data FloatResidencyCaps [copy] {
     max_pure_vec_live: u64;
@@ -434,7 +435,8 @@ public machine propagate_barrier_to_block_entries(
 
 // 1:1 port of the greedy ascending-`def_index` interval pressure packer used in
 // `ScalarFloatPlan::analyze` and `analyze_float64_values`.
-// Keeps a 64-interval stack wrapper over `pack_intra_block_float_candidates_with_scratch`.
+// Keeps a 64-interval stack wrapper over the O(N log N) heapsort-backed
+// `pack_intra_block_float_candidates_with_order`.
 public machine pack_intra_block_float_candidates(
     intervals: @[IntraBlockFloatInterval],
     block_inst_count: u64,
@@ -446,8 +448,391 @@ public machine pack_intra_block_float_candidates(
     requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
     requires intervals.length <= selected_out.length
 {
-    mutable visited: [bool; 64];
-    pack_intra_block_float_candidates_with_scratch(intervals, block_inst_count, pressure_cap, @mutable visited[..], pressure_scratch, selected_out)
+    mutable order_scratch: [u64; 64];
+    pack_intra_block_float_candidates_with_order(intervals, block_inst_count, pressure_cap, @mutable order_scratch[..], pressure_scratch, selected_out)
+}
+
+// Unbounded O(N log N) heapsort-backed greedy ascending-`def_index` interval
+// pressure packer with O(N) already-sorted and `eligible_count <= pressure_cap`
+// zero-pressure-scan fast paths. Tie-breaks equal `def_index` by original index
+// to match `pack_intra_block_float_candidates_with_scratch` 1:1.
+public machine pack_intra_block_float_candidates_with_order(
+    intervals: @[IntraBlockFloatInterval],
+    block_inst_count: u64,
+    pressure_cap: u64,
+    order_scratch: @mutable [u64],
+    pressure_scratch: @mutable [u64],
+    selected_out: @mutable [u32]
+) -> u64
+    requires intervals.length <= order_scratch.length
+    requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
+    requires intervals.length <= selected_out.length
+    ensures result <= selected_out.length
+{
+    match pressure_cap == 0u64 || block_inst_count == 0u64 || intervals.length == 0u64 {
+        true -> 0u64,
+        false -> {
+            let eligible_count: u64 = collect_eligible(intervals, order_scratch, 0u64, 0u64);
+            match eligible_count == 0u64 {
+                true -> 0u64,
+                false -> {
+                    match order_is_sorted(intervals, @order_scratch[..], eligible_count, 0u64) {
+                        true -> {},
+                        false -> {
+                            heapsort_order(intervals, order_scratch, eligible_count);
+                        }
+                    };
+                    let max_selected: u64 = selected_out.length;
+                    match eligible_count <= pressure_cap {
+                        true -> emit_all_valid_ordered(intervals, @order_scratch[..], eligible_count, block_inst_count, selected_out, max_selected, 0u64, 0u64),
+                        false -> {
+                            zero_pressure_order(pressure_scratch, block_inst_count, 0u64);
+                            pack_ordered_loop(
+                                intervals,
+                                @order_scratch[..],
+                                eligible_count,
+                                block_inst_count,
+                                pressure_cap,
+                                pressure_scratch,
+                                selected_out,
+                                max_selected,
+                                0u64,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_eligible(
+        intervals: @[IntraBlockFloatInterval],
+        order_scratch: @mutable [u64],
+        scan_index: u64,
+        write_count: u64
+    ) -> u64
+        requires intervals.length <= order_scratch.length
+        requires scan_index <= intervals.length && write_count <= scan_index
+        ensures result <= intervals.length
+        terminates by intervals.length - scan_index
+    {
+        transition (scan_index < intervals.length) {
+            false -> write_count,
+            true ->
+                match intervals[scan_index].eligible {
+                    true -> {
+                        order_scratch[write_count] = scan_index;
+                        collect_eligible(intervals, order_scratch, scan_index + 1u64, write_count + 1u64)
+                    },
+                    false -> collect_eligible(intervals, order_scratch, scan_index + 1u64, write_count)
+                }
+        }
+    }
+
+    machine index_less_than(
+        intervals: @[IntraBlockFloatInterval],
+        a_idx: u64,
+        b_idx: u64
+    ) -> bool
+        requires a_idx < intervals.length && b_idx < intervals.length
+    {
+        let a_def: u32 = intervals[a_idx].def_index;
+        let b_def: u32 = intervals[b_idx].def_index;
+        a_def < b_def || (a_def == b_def && a_idx < b_idx)
+    }
+
+    machine order_is_sorted(
+        intervals: @[IntraBlockFloatInterval],
+        order: @[u64],
+        count: u64,
+        pos: u64
+    ) -> bool
+        requires count <= order.length && pos <= count
+        terminates by count - pos
+    {
+        transition (pos < count) {
+            false -> true,
+            true -> {
+                let next_pos: u64 = pos + 1u64;
+                transition (next_pos < count) {
+                    false -> true,
+                    true -> {
+                        let a_idx: u64 = order[pos];
+                        let b_idx: u64 = order[next_pos];
+                        match a_idx < intervals.length && b_idx < intervals.length {
+                            false -> false,
+                            true ->
+                                match index_less_than(intervals, b_idx, a_idx) {
+                                    true -> false,
+                                    false -> order_is_sorted(intervals, order, count, next_pos)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sift_down_order(
+        intervals: @[IntraBlockFloatInterval],
+        order: @mutable [u64],
+        heap_len: u64,
+        root: u64,
+        fuel: u64
+    )
+        requires heap_len <= order.length && root < heap_len
+        terminates by fuel
+    {
+        transition (fuel == 0u64) {
+            true -> {},
+            false ->
+                match root <= IFA_HEAPSORT_MAX_ROOT {
+                    false -> {},
+                    true -> {
+                        let doubled: u64 = root + root;
+                        let left: u64 = doubled + 1u64;
+                        transition (left < heap_len) {
+                            false -> {},
+                            true -> {
+                                let right: u64 = left + 1u64;
+                                let root_val: u64 = order[root];
+                                let left_val: u64 = order[left];
+                                let largest_after_left: u64 = match root_val < intervals.length && left_val < intervals.length && index_less_than(
+                                        intervals,
+                                        root_val,
+                                        left_val
+                                    ) {
+                                    true -> left,
+                                    false -> root
+                                };
+                                let largest: u64 = match right < heap_len {
+                                    false -> largest_after_left,
+                                    true -> {
+                                        let cur_val: u64 = order[largest_after_left];
+                                        let right_val: u64 = order[right];
+                                        match cur_val < intervals.length && right_val < intervals.length && index_less_than(intervals, cur_val, right_val) {
+                                            true -> right,
+                                            false -> largest_after_left
+                                        }
+                                    }
+                                };
+                                match largest == root {
+                                    true -> {},
+                                    false -> {
+                                        let tmp: u64 = order[root];
+                                        order[root] = order[largest];
+                                        order[largest] = tmp;
+                                        sift_down_order(intervals, order, heap_len, largest, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine heapify_loop(
+        intervals: @[IntraBlockFloatInterval],
+        order: @mutable [u64],
+        count: u64,
+        remaining: u64
+    )
+        requires count <= order.length && remaining <= count
+        terminates by remaining
+    {
+        transition (remaining == 0u64) {
+            true -> {},
+            false -> {
+                let root: u64 = remaining - 1u64;
+                sift_down_order(intervals, order, count, root, 64u64);
+                heapify_loop(intervals, order, count, root)
+            }
+        }
+    }
+
+    machine drain_heap_loop(
+        intervals: @[IntraBlockFloatInterval],
+        order: @mutable [u64],
+        heap_len: u64
+    )
+        requires heap_len <= order.length
+        terminates by heap_len
+    {
+        transition (heap_len <= 1u64) {
+            true -> {},
+            false -> {
+                let last: u64 = heap_len - 1u64;
+                let tmp: u64 = order[0u64];
+                order[0u64] = order[last];
+                order[last] = tmp;
+                sift_down_order(intervals, order, last, 0u64, 64u64);
+                drain_heap_loop(intervals, order, last)
+            }
+        }
+    }
+
+    machine heapsort_order(
+        intervals: @[IntraBlockFloatInterval],
+        order: @mutable [u64],
+        count: u64
+    )
+        requires count <= order.length
+    {
+        transition (count <= 1u64) {
+            true -> {},
+            false -> {
+                heapify_loop(intervals, order, count, count / 2u64);
+                drain_heap_loop(intervals, order, count)
+            }
+        }
+    }
+
+    machine zero_pressure_order(
+        pressure: @mutable [u64],
+        count: u64,
+        inst_index: u64
+    )
+        requires count <= pressure.length && inst_index <= count
+        terminates by count - inst_index
+    {
+        transition (inst_index < count) {
+            false -> {},
+            true -> {
+                pressure[inst_index] = 0u64;
+                zero_pressure_order(pressure, count, inst_index + 1u64)
+            }
+        }
+    }
+
+    machine range_fits_order(
+        pressure: @[u64],
+        cap: u64,
+        cursor: u64,
+        end_exclusive: u64
+    ) -> bool
+        requires cursor <= end_exclusive && end_exclusive <= pressure.length
+        terminates by end_exclusive - cursor
+    {
+        transition (cursor < end_exclusive) {
+            false -> true,
+            true ->
+                match pressure[cursor] < cap {
+                    false -> false,
+                    true -> range_fits_order(pressure, cap, cursor + 1u64, end_exclusive)
+                }
+        }
+    }
+
+    machine bump_range_order(
+        pressure: @mutable [u64],
+        cursor: u64,
+        end_exclusive: u64
+    )
+        requires cursor <= end_exclusive && end_exclusive <= pressure.length
+        terminates by end_exclusive - cursor
+    {
+        transition (cursor < end_exclusive) {
+            false -> {},
+            true -> {
+                let current: u64 = pressure[cursor];
+                let next_val: u64 = match current < 18446744073709551615u64 {
+                    true -> current + 1u64,
+                    false -> current
+                };
+                pressure[cursor] = next_val;
+                bump_range_order(pressure, cursor + 1u64, end_exclusive)
+            }
+        }
+    }
+
+    machine emit_all_valid_ordered(
+        intervals: @[IntraBlockFloatInterval],
+        order: @[u64],
+        eligible_count: u64,
+        block_inst_count: u64,
+        selected_out: @mutable [u32],
+        max_selected: u64,
+        pos: u64,
+        selected_count: u64
+    ) -> u64
+        requires eligible_count <= order.length && pos <= eligible_count
+        requires max_selected == selected_out.length && selected_count <= max_selected
+        ensures result <= max_selected
+        terminates by eligible_count - pos
+    {
+        transition (pos < eligible_count) {
+            false -> selected_count,
+            true -> {
+                let idx: u64 = order[pos];
+                let next_selected: u64 = match idx < intervals.length {
+                    false -> selected_count,
+                    true -> {
+                        let item: IntraBlockFloatInterval = intervals[idx];
+                        let start: u64 = item.def_index as u64;
+                        let end: u64 = item.last_use_index as u64;
+                        match start <= end && end < block_inst_count && selected_count < max_selected {
+                            false -> selected_count,
+                            true -> {
+                                selected_out[selected_count] = item.value_id;
+                                selected_count + 1u64
+                            }
+                        }
+                    }
+                };
+                emit_all_valid_ordered(intervals, order, eligible_count, block_inst_count, selected_out, max_selected, pos + 1u64, next_selected)
+            }
+        }
+    }
+
+    machine pack_ordered_loop(
+        intervals: @[IntraBlockFloatInterval],
+        order: @[u64],
+        eligible_count: u64,
+        block_inst_count: u64,
+        cap: u64,
+        pressure: @mutable [u64],
+        selected_out: @mutable [u32],
+        max_selected: u64,
+        pos: u64,
+        selected_count: u64
+    ) -> u64
+        requires eligible_count <= order.length && pos <= eligible_count
+        requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
+        requires max_selected == selected_out.length && selected_count <= max_selected
+        ensures result <= max_selected
+        terminates by eligible_count - pos
+    {
+        transition (pos < eligible_count) {
+            false -> selected_count,
+            true -> {
+                let idx: u64 = order[pos];
+                let next_selected: u64 = match idx < intervals.length {
+                    false -> selected_count,
+                    true -> {
+                        let item: IntraBlockFloatInterval = intervals[idx];
+                        let start: u64 = item.def_index as u64;
+                        let end: u64 = item.last_use_index as u64;
+                        let range_valid: bool = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        match range_valid {
+                            false -> selected_count,
+                            true ->
+                                match range_fits_order(@pressure[..], cap, start, end + 1u64) && selected_count < max_selected {
+                                    false -> selected_count,
+                                    true -> {
+                                        bump_range_order(pressure, start, end + 1u64);
+                                        selected_out[selected_count] = item.value_id;
+                                        selected_count + 1u64
+                                    }
+                                }
+                        }
+                    }
+                };
+                pack_ordered_loop(intervals, order, eligible_count, block_inst_count, cap, pressure, selected_out, max_selected, pos + 1u64, next_selected)
+            }
+        }
+    }
 }
 
 // Unbounded scratch-backed greedy ascending-`def_index` interval pressure packer,
@@ -468,9 +853,83 @@ public machine pack_intra_block_float_candidates_with_scratch(
         true -> 0u64,
         false -> {
             zero_pressure(pressure_scratch, block_inst_count, 0u64);
-            init_visited(visited, intervals.length, 0u64);
             let max_selected: u64 = selected_out.length;
-            pack_loop(intervals, block_inst_count, pressure_cap, visited, pressure_scratch, selected_out, max_selected, 0u64, intervals.length)
+            match intervals_in_def_order(intervals, 0u64, false, 0u32) {
+                true -> pack_sorted_direct(intervals, block_inst_count, pressure_cap, pressure_scratch, selected_out, max_selected, 0u64, 0u64),
+                false -> {
+                    init_visited(visited, intervals.length, 0u64);
+                    pack_loop(intervals, block_inst_count, pressure_cap, visited, pressure_scratch, selected_out, max_selected, 0u64, intervals.length)
+                }
+            }
+        }
+    }
+
+    machine intervals_in_def_order(
+        intervals: @[IntraBlockFloatInterval],
+        scan_index: u64,
+        has_prev: bool,
+        prev_def: u32
+    ) -> bool
+        requires scan_index <= intervals.length
+        terminates by intervals.length - scan_index
+    {
+        transition (scan_index < intervals.length) {
+            false -> true,
+            true -> {
+                let row: IntraBlockFloatInterval = intervals[scan_index];
+                match row.eligible {
+                    false -> intervals_in_def_order(intervals, scan_index + 1u64, has_prev, prev_def),
+                    true ->
+                        match has_prev && row.def_index < prev_def {
+                            true -> false,
+                            false -> intervals_in_def_order(intervals, scan_index + 1u64, true, row.def_index)
+                        }
+                }
+            }
+        }
+    }
+
+    machine pack_sorted_direct(
+        intervals: @[IntraBlockFloatInterval],
+        block_inst_count: u64,
+        cap: u64,
+        pressure: @mutable [u64],
+        selected_out: @mutable [u32],
+        max_selected: u64,
+        scan_index: u64,
+        selected_count: u64
+    ) -> u64
+        requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
+        requires max_selected == selected_out.length && selected_count <= max_selected
+        requires scan_index <= intervals.length
+        terminates by intervals.length - scan_index
+    {
+        transition (scan_index < intervals.length) {
+            false -> selected_count,
+            true -> {
+                let item: IntraBlockFloatInterval = intervals[scan_index];
+                let next_selected: u64 = match item.eligible {
+                    false -> selected_count,
+                    true -> {
+                        let start: u64 = item.def_index as u64;
+                        let end: u64 = item.last_use_index as u64;
+                        let range_valid: bool = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        match range_valid {
+                            false -> selected_count,
+                            true ->
+                                match range_fits(@pressure[..], cap, start, end + 1u64) && selected_count < max_selected {
+                                    false -> selected_count,
+                                    true -> {
+                                        bump_range(pressure, start, end + 1u64);
+                                        selected_out[selected_count] = item.value_id;
+                                        selected_count + 1u64
+                                    }
+                                }
+                        }
+                    }
+                };
+                pack_sorted_direct(intervals, block_inst_count, cap, pressure, selected_out, max_selected, scan_index + 1u64, next_selected)
+            }
         }
     }
 
