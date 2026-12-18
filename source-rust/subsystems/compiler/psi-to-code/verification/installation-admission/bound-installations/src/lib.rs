@@ -130,7 +130,17 @@ impl BoundInterruptInstallation {
 /// Returns whether x86-64 architectural delivery pushes an error code for `vector`.
 #[inline]
 pub const fn x86_vector_has_error_code(vector: u32) -> bool {
-    matches!(vector, 8 | 10 | 11 | 12 | 13 | 14 | 17 | 21 | 29 | 30)
+    const ERROR_CODE_MASK: u32 = (1 << 8)
+        | (1 << 10)
+        | (1 << 11)
+        | (1 << 12)
+        | (1 << 13)
+        | (1 << 14)
+        | (1 << 17)
+        | (1 << 21)
+        | (1 << 29)
+        | (1 << 30);
+    vector < 32 && ((ERROR_CODE_MASK >> vector) & 1) != 0
 }
 
 /// Acknowledgement-bearing handler entry accepted by an installation and its gate offset.
@@ -296,15 +306,42 @@ impl BoundInstallations {
         &self,
         operation: (MachineId, OperationId),
     ) -> impl Iterator<Item = &BoundInterruptEntry> + '_ {
-        let mut entries: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|entry| (entry.machine, entry.operation) == operation)
-            .collect();
-        if entries.len() > 1 && !entries.is_sorted_by_key(|entry| entry.application) {
-            entries.sort_by_key(|entry| entry.application);
+        let mut first: Option<&BoundInterruptEntry> = None;
+        let mut entries: Vec<&BoundInterruptEntry> = Vec::new();
+        let mut already_sorted = true;
+        let mut last_application = 0u32;
+        for entry in &self.entries {
+            if (entry.machine, entry.operation) != operation {
+                continue;
+            }
+            if entries.is_empty() {
+                if let Some(prior) = first {
+                    entries.push(prior);
+                    entries.push(entry);
+                    already_sorted = prior.application <= entry.application;
+                    last_application = entry.application;
+                } else {
+                    first = Some(entry);
+                }
+            } else {
+                if already_sorted && entry.application < last_application {
+                    already_sorted = false;
+                }
+                last_application = entry.application;
+                entries.push(entry);
+            }
         }
-        entries.into_iter()
+        if entries.is_empty() {
+            match first {
+                None => InstallationEntriesIter::Empty,
+                Some(entry) => InstallationEntriesIter::Single(Some(entry)),
+            }
+        } else {
+            if !already_sorted {
+                entries.sort_by_key(|entry| entry.application);
+            }
+            InstallationEntriesIter::Many(entries.into_iter())
+        }
     }
 
     /// Accepts `operation` as an arrival-token helper only if verified as `kind`.
@@ -344,6 +381,25 @@ impl BoundInstallations {
         match (rows.next(), rows.next()) {
             (Some(row), None) => Some(row),
             _ => None,
+        }
+    }
+}
+
+enum InstallationEntriesIter<'a> {
+    Empty,
+    Single(Option<&'a BoundInterruptEntry>),
+    Many(std::vec::IntoIter<&'a BoundInterruptEntry>),
+}
+
+impl<'a> Iterator for InstallationEntriesIter<'a> {
+    type Item = &'a BoundInterruptEntry;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Empty => None,
+            Self::Single(slot) => slot.take(),
+            Self::Many(iter) => iter.next(),
         }
     }
 }
@@ -415,5 +471,19 @@ mod tests {
             ),
             Err("refused by admission")
         );
+    }
+
+    #[test]
+    fn x86_error_code_bitmask_matches_architectural_vectors() {
+        let expected = [8u32, 10, 11, 12, 13, 14, 17, 21, 29, 30];
+        let mut count = 0usize;
+        for vector in 0u32..256 {
+            let actual = x86_vector_has_error_code(vector);
+            assert_eq!(actual, expected.contains(&vector), "vector {vector}");
+            if actual {
+                count += 1;
+            }
+        }
+        assert_eq!(count, expected.len());
     }
 }

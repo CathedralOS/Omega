@@ -80,21 +80,18 @@ public data StackRequirementKey [copy] {
     required_bytes: u64;
 }
 
+// Bitmask of x86-64 vectors that push an architectural error code:
+// 8, 10, 11, 12, 13, 14, 17, 21, 29, 30.
+const X86_ERROR_CODE_VECTOR_MASK: u32 = 1612872960u32;
+const INSERTION_SORT_LIMIT: u64 = 16u64;
+const INLINE_MERGE_SCRATCH_CAP: u64 = 64u64;
+
 // Mirrors `x86_vector_has_error_code`: whether x86-64 hardware delivery pushes an error code.
 public machine x86_vector_has_error_code(
     vector: u32
 ) -> bool {
-    match vector {
-        8u32 -> true,
-        10u32 -> true,
-        11u32 -> true,
-        12u32 -> true,
-        13u32 -> true,
-        14u32 -> true,
-        17u32 -> true,
-        21u32 -> true,
-        29u32 -> true,
-        30u32 -> true,
+    match vector < 32u32 {
+        true -> ((X86_ERROR_CODE_VECTOR_MASK >> vector) & 1u32) != 0u32,
         _ -> false
     }
 }
@@ -169,8 +166,289 @@ public machine find_unique_installation(
 
 public const COLLECT_ENTRIES_OVERFLOW: u64 = 18446744073709551615u64;
 
+data GatherEntriesResult [copy] {
+    count: u64;
+    already_sorted: bool;
+    overflow: bool;
+}
+
+machine gather_matching_entries(
+    src: @[BoundInterruptEntry],
+    m: u64,
+    op: u64,
+    dst: @mutable [BoundInterruptEntry],
+    i: u64,
+    w: u64,
+    last_app: u32,
+    already_sorted: bool
+) -> GatherEntriesResult
+    requires i <= src.length
+    requires w <= dst.length
+    ensures result.count <= dst.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true ->
+            match src[i].machine_id == m && src[i].operation_id == op {
+                true ->
+                    match w < dst.length {
+                        true -> {
+                            let entry: BoundInterruptEntry = src[i];
+                            let next_sorted: bool = already_sorted && (w == 0u64 || last_app <= entry.application);
+                            dst[w] = entry;
+                            gather_matching_entries(src, m, op, dst, i + 1u64, w + 1u64, entry.application, next_sorted)
+                        },
+                        _ -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: true }
+                    },
+                _ -> gather_matching_entries(src, m, op, dst, i + 1u64, w, last_app, already_sorted)
+            },
+        _ -> GatherEntriesResult { count: w, already_sorted: already_sorted, overflow: false }
+    }
+}
+
+machine insertion_sort_entries_by_app(
+    xs: @mutable [BoundInterruptEntry],
+    entry_index: u64
+)
+    requires entry_index <= xs.length
+    terminates by xs.length - entry_index
+{
+    transition entry_index < xs.length {
+        true -> {
+            let candidate: BoundInterruptEntry = xs[entry_index];
+            match entry_index > 0u64 && xs[entry_index - 1u64].application > candidate.application {
+                true -> {
+                    let hole_index: u64 = shift_down(xs, entry_index, candidate);
+                    xs[hole_index] = candidate;
+                },
+                _ -> {}
+            };
+            insertion_sort_entries_by_app(xs, entry_index + 1u64)
+        },
+        _ -> {}
+    }
+
+    machine shift_down(
+        arr: @mutable [BoundInterruptEntry],
+        hole_index: u64,
+        candidate: BoundInterruptEntry
+    ) -> u64
+        requires hole_index < arr.length
+        ensures result <= hole_index
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_entry: BoundInterruptEntry = arr[hole_index - 1u64];
+                match previous_entry.application > candidate.application {
+                    true -> {
+                        arr[hole_index] = previous_entry;
+                        shift_down(arr, hole_index - 1u64, candidate)
+                    },
+                    _ -> hole_index
+                }
+            },
+            _ -> 0u64
+        }
+    }
+}
+
+machine copy_entry_range(
+    dst: @mutable [BoundInterruptEntry],
+    src: @[BoundInterruptEntry],
+    idx: u64,
+    end: u64
+)
+    requires idx <= end && end <= dst.length && end <= src.length
+    terminates by end - idx
+{
+    transition idx < end {
+        true -> {
+            dst[idx] = src[idx];
+            copy_entry_range(dst, src, idx + 1u64, end)
+        },
+        _ -> {}
+    }
+}
+
+machine merge_entry_runs(
+    xs: @mutable [BoundInterruptEntry],
+    scratch: @mutable [BoundInterruptEntry],
+    lo: u64,
+    mid: u64,
+    hi: u64
+)
+    requires lo <= mid && mid <= hi && hi <= xs.length && hi <= scratch.length
+{
+    merge_loop(@xs[..], scratch, lo, mid, mid, hi, lo);
+    copy_entry_range(xs, @scratch[..], lo, hi);
+
+    machine merge_loop(
+        src: @[BoundInterruptEntry],
+        dst: @mutable [BoundInterruptEntry],
+        left: u64,
+        mid_bound: u64,
+        right: u64,
+        hi_bound: u64,
+        out_i: u64
+    )
+        requires left <= mid_bound && mid_bound <= right && right <= hi_bound && hi_bound <= src.length && hi_bound <= dst.length
+        requires out_i <= hi_bound
+        terminates by hi_bound - out_i
+    {
+        transition out_i < hi_bound {
+            true ->
+                match left < mid_bound {
+                    true ->
+                        match right < hi_bound {
+                            true ->
+                                // `<=` preserves original order on equal `application` keys (stable).
+                                match src[left].application <= src[right].application {
+                                    true -> {
+                                        dst[out_i] = src[left];
+                                        merge_loop(src, dst, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
+                                    },
+                                    _ -> {
+                                        dst[out_i] = src[right];
+                                        merge_loop(src, dst, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
+                                    }
+                                },
+                            _ -> {
+                                dst[out_i] = src[left];
+                                merge_loop(src, dst, left + 1u64, mid_bound, right, hi_bound, out_i + 1u64)
+                            }
+                        },
+                    _ ->
+                        match right < hi_bound {
+                            true -> {
+                                dst[out_i] = src[right];
+                                merge_loop(src, dst, left, mid_bound, right + 1u64, hi_bound, out_i + 1u64)
+                            },
+                            _ -> {}
+                        }
+                },
+            _ -> {}
+        }
+    }
+}
+
+machine stable_merge_sort_entries(
+    xs: @mutable [BoundInterruptEntry],
+    scratch: @mutable [BoundInterruptEntry],
+    n: u64
+)
+    requires n <= xs.length && n <= scratch.length
+{
+    match n <= 1u64 || n > 4611686018427387903u64 {
+        true -> {},
+        _ -> merge_sort_pass(xs, scratch, n, 1u64, 64u64)
+    }
+
+    machine merge_all_pairs(
+        arr: @mutable [BoundInterruptEntry],
+        buf: @mutable [BoundInterruptEntry],
+        len: u64,
+        width: u64,
+        lo: u64
+    )
+        requires len <= arr.length && len <= buf.length && len <= 4611686018427387903u64 && width >= 1u64 && width < len && lo <= len
+        terminates by len - lo
+    {
+        transition lo < len {
+            true ->
+                match width < len - lo {
+                    true -> {
+                        let mid: u64 = lo + width;
+                        match mid > lo && mid < len {
+                            true ->
+                                match width < len - mid {
+                                    true -> {
+                                        let hi: u64 = mid + width;
+                                        match hi >= mid && hi <= len && (len - hi) < (len - lo) {
+                                            true -> {
+                                                merge_entry_runs(arr, buf, lo, mid, hi);
+                                                merge_all_pairs(arr, buf, len, width, hi)
+                                            },
+                                            _ -> {}
+                                        }
+                                    },
+                                    _ -> {
+                                        merge_entry_runs(arr, buf, lo, mid, len);
+                                    }
+                                },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                },
+            _ -> {}
+        }
+    }
+
+    machine merge_sort_pass(
+        arr: @mutable [BoundInterruptEntry],
+        buf: @mutable [BoundInterruptEntry],
+        len: u64,
+        width: u64,
+        fuel: u64
+    )
+        requires len <= arr.length && len <= buf.length && len <= 4611686018427387903u64 && width >= 1u64
+        terminates by fuel
+    {
+        transition width < len && fuel > 0u64 {
+            true -> {
+                merge_all_pairs(arr, buf, len, width, 0u64);
+                merge_sort_pass(arr, buf, len, width + width, fuel - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Unbounded O(n log n) stable variant of `collect_installation_entries_sorted`.
+// Tracks sortedness during gather (skipping sort with zero scratch when already
+// ordered or <= 16 entries) and uses caller-provided `scratch` for larger unsorted
+// sets, failing closed with `COLLECT_ENTRIES_OVERFLOW` if `out` or `scratch` is too small.
+public machine collect_installation_entries_sorted_into(
+    entries: @[BoundInterruptEntry],
+    machine_id: u64,
+    operation_id: u64,
+    scratch: @mutable [BoundInterruptEntry],
+    out: @mutable [BoundInterruptEntry]
+) -> u64 {
+    match out.length >= COLLECT_ENTRIES_OVERFLOW {
+        true -> COLLECT_ENTRIES_OVERFLOW,
+        false -> {
+            let res: GatherEntriesResult = gather_matching_entries(entries, machine_id, operation_id, out, 0u64, 0u64, 0u32, true);
+            match res.overflow || res.count > out.length {
+                true -> COLLECT_ENTRIES_OVERFLOW,
+                false ->
+                    match res.already_sorted || res.count <= 1u64 {
+                        true -> res.count,
+                        _ ->
+                            match res.count <= INSERTION_SORT_LIMIT {
+                                true -> {
+                                    insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
+                                    res.count
+                                },
+                                _ ->
+                                    match res.count > scratch.length {
+                                        true -> COLLECT_ENTRIES_OVERFLOW,
+                                        _ -> {
+                                            stable_merge_sort_entries(out, scratch, res.count);
+                                            res.count
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `BoundInstallations::installation_entries`: collects matching entries sorted by `application`
 // (preserving original order for equal application indices, skipping sort when already sorted).
+// Uses O(n log n) stable merge sort up to 64 unsorted entries without caller scratch.
 // Returns `COLLECT_ENTRIES_OVERFLOW` if `out` cannot hold all matching entries.
 public machine collect_installation_entries_sorted(
     entries: @[BoundInterruptEntry],
@@ -181,94 +459,33 @@ public machine collect_installation_entries_sorted(
     match out.length >= COLLECT_ENTRIES_OVERFLOW {
         true -> COLLECT_ENTRIES_OVERFLOW,
         false -> {
-            let count: u64 = gather(entries, machine_id, operation_id, out, 0u64, 0u64);
-            match count == COLLECT_ENTRIES_OVERFLOW || count > out.length {
+            let res: GatherEntriesResult = gather_matching_entries(entries, machine_id, operation_id, out, 0u64, 0u64, 0u32, true);
+            match res.overflow || res.count > out.length {
                 true -> COLLECT_ENTRIES_OVERFLOW,
                 false ->
-                    match count <= 1u64 {
-                        true -> count,
-                        _ -> {
-                            insertion_sort_by_app(@mutable out[0u64..count], 1u64);
-                            count
-                        }
+                    match res.already_sorted || res.count <= 1u64 {
+                        true -> res.count,
+                        _ ->
+                            match res.count <= INSERTION_SORT_LIMIT {
+                                true -> {
+                                    insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
+                                    res.count
+                                },
+                                _ ->
+                                    match res.count <= INLINE_MERGE_SCRATCH_CAP {
+                                        true -> {
+                                            mutable local_scratch: [BoundInterruptEntry; 64];
+                                            stable_merge_sort_entries(out, @mutable local_scratch[..], res.count);
+                                            res.count
+                                        },
+                                        _ -> {
+                                            insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
+                                            res.count
+                                        }
+                                    }
+                            }
                     }
             }
-        }
-    }
-
-    machine gather(
-        src: @[BoundInterruptEntry],
-        m: u64,
-        op: u64,
-        dst: @mutable [BoundInterruptEntry],
-        i: u64,
-        w: u64
-    ) -> u64
-        requires i <= src.length
-        requires w <= dst.length
-        terminates by src.length - i
-    {
-        transition i < src.length {
-            true ->
-                match src[i].machine_id == m && src[i].operation_id == op {
-                    true ->
-                        match w < dst.length {
-                            true -> {
-                                dst[w] = src[i];
-                                gather(src, m, op, dst, i + 1u64, w + 1u64)
-                            },
-                            _ -> COLLECT_ENTRIES_OVERFLOW
-                        },
-                    _ -> gather(src, m, op, dst, i + 1u64, w)
-                },
-            _ -> w
-        }
-    }
-
-    machine insertion_sort_by_app(
-        xs: @mutable [BoundInterruptEntry],
-        entry_index: u64
-    )
-        requires entry_index <= xs.length
-        terminates by xs.length - entry_index
-    {
-        transition entry_index < xs.length {
-            true -> {
-                let candidate: BoundInterruptEntry = xs[entry_index];
-                match entry_index > 0u64 && xs[entry_index - 1u64].application > candidate.application {
-                    true -> {
-                        let hole_index: u64 = shift_down(xs, entry_index, candidate);
-                        xs[hole_index] = candidate;
-                    },
-                    _ -> {}
-                };
-                insertion_sort_by_app(xs, entry_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
-    machine shift_down(
-        xs: @mutable [BoundInterruptEntry],
-        hole_index: u64,
-        candidate: BoundInterruptEntry
-    ) -> u64
-        requires hole_index < xs.length
-        ensures result <= hole_index
-        terminates by hole_index
-    {
-        transition hole_index > 0u64 {
-            true -> {
-                let previous_entry: BoundInterruptEntry = xs[hole_index - 1u64];
-                match previous_entry.application > candidate.application {
-                    true -> {
-                        xs[hole_index] = previous_entry;
-                        shift_down(xs, hole_index - 1u64, candidate)
-                    },
-                    _ -> hole_index
-                }
-            },
-            _ -> 0u64
         }
     }
 }
