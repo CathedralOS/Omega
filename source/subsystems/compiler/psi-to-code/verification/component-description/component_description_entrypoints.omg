@@ -17,6 +17,43 @@ public machine cd_perm_key_cmp(
     |pai|::perm_key_cmp(a_schema, a_req, b_schema, b_req)
 }
 
+public machine cd_digest_pair_cmp(
+    a_hi: u64,
+    a_lo: u64,
+    b_hi: u64,
+    b_lo: u64
+) -> i8 {
+    |pai|::digest_pair_cmp(a_hi, a_lo, b_hi, b_lo)
+}
+
+public machine cd_realized_permissions_strictly_sorted(
+    rows: @[|pai|::RealizedPermissionRow]
+) -> bool {
+    |pai|::realized_permissions_strictly_sorted(rows)
+}
+
+public machine cd_lookup_realized_permission(
+    rows: @[|pai|::RealizedPermissionRow],
+    schema_tag: u64,
+    requirement_tag: u64
+) -> |pai|::OptDisposition {
+    |pai|::lookup_realized_permission(rows, schema_tag, requirement_tag)
+}
+
+public machine cd_record_assumption_binding(
+    slots: @mutable [|pai|::AssumptionBindingSlot],
+    digest_hi: u64,
+    digest_lo: u64
+) -> bool {
+    |pai|::record_assumption_binding(slots, digest_hi, digest_lo)
+}
+
+public machine cd_all_assumptions_have_bound_rows(
+    slots: @[|pai|::AssumptionBindingSlot]
+) -> bool {
+    |pai|::all_assumptions_have_bound_rows(slots)
+}
+
 // 2. records.omg
 public machine cd_frontier_tag_valid(
     tag: u8
@@ -39,6 +76,115 @@ public machine cd_digest32_is_zero(
     |ver|::digest32_is_zero(d)
 }
 
+public machine cd_require_bound_assumption_slices(
+    assumptions: @[[u8; 32]],
+    assumption_count: u64,
+    digest: @[u8]
+) -> u8
+    requires digest.length == 32u64
+{
+    |ver|::require_bound_assumption_slices(assumptions, assumption_count, digest)
+}
+
+public machine cd_verify_entries_slices(
+    described_entries: @[|r|::ComponentEntry],
+    described_entry_count: u64,
+    described_text_pool: @[u8],
+    described_assumptions: @[[u8; 32]],
+    described_assumption_count: u64,
+    derived_entries: @[|r|::ComponentEntry],
+    derived_entry_count: u64,
+    derived_text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_entries_slices(
+        described_entries,
+        described_entry_count,
+        described_text_pool,
+        described_assumptions,
+        described_assumption_count,
+        derived_entries,
+        derived_entry_count,
+        derived_text_pool
+    )
+}
+
+public machine cd_verify_exports_slices(
+    described_exports: @[|r|::ExportSurface],
+    described_export_count: u64,
+    described_text_pool: @[u8],
+    derived_exports: @[|r|::ExportSurface],
+    derived_export_count: u64,
+    derived_text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_exports_slices(described_exports, described_export_count, described_text_pool, derived_exports, derived_export_count, derived_text_pool)
+}
+
+public machine cd_verify_imports_slices(
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    outgoing: @[|r|::OutgoingAuthority],
+    outgoing_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_imports_slices(imports, import_count, outgoing, outgoing_count, text_pool)
+}
+
+public machine cd_verify_obligations_slices(
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    custody: @[|r|::CustodyConstraint],
+    custody_count: u64,
+    obligations: @[|r|::InstallationObligation],
+    obligation_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_obligations_slices(imports, import_count, custody, custody_count, obligations, obligation_count, text_pool)
+}
+
+public machine cd_verify_provider_roster_invariants_slices(
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    provider_closure_digest: @[u8]
+) -> u8
+    requires provider_closure_digest.length == 32u64
+{
+    |ver|::verify_provider_roster_invariants_slices(providers, provider_count, provider_closure_digest)
+}
+
+public machine cd_verify_provider_claims_disjoint_slices(
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    req_spans: @[|r|::ByteSpan],
+    req_span_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_provider_claims_disjoint_slices(providers, provider_count, req_spans, req_span_count, text_pool)
+}
+
+public machine cd_verify_outgoing_boundary_evidence_slices(
+    outgoing: @[|r|::OutgoingAuthority],
+    outgoing_count: u64,
+    providers: @[|r|::RetainedProvider],
+    provider_count: u64,
+    imports: @[|r|::ImportSlot],
+    import_count: u64,
+    req_spans: @[|r|::ByteSpan],
+    req_span_count: u64,
+    text_pool: @[u8]
+) -> u8 {
+    |ver|::verify_outgoing_boundary_evidence_slices(
+        outgoing,
+        outgoing_count,
+        providers,
+        provider_count,
+        imports,
+        import_count,
+        req_spans,
+        req_span_count,
+        text_pool
+    )
+}
+
 public machine cd_verify_retained_provider_plan_closure_unbounded(
     plan: @|rp|::ProviderPlanSummary,
     plan_rows: @[|rp|::RetainedPlanRow],
@@ -58,6 +204,70 @@ public machine cd_verify_retained_provider_plan_closure_unbounded(
         called_sealed,
         checked_exports,
         plan_req_scratch
+    )
+}
+
+public machine cd_verify_retained_provider_plan_input_unbounded(
+    header: |rp|::ProviderPlanHeader,
+    methods: @[|rp|::MethodSchema],
+    method_count: u64,
+    entry_claims: @[|rp|::EntryClaim],
+    entry_claim_total: u64,
+    result_claims: @[|rp|::ResultClaim],
+    result_claim_total: u64,
+    memberships: @[|rp|::DomainMembership],
+    membership_total: u64,
+    invocations: @[|rp|::SyncInvocation],
+    invocation_total: u64,
+    premises: @[|rp|::ProgressPremise],
+    premise_total: u64,
+    calling_apps: @[|rp|::CallingApplication],
+    calling_app_total: u64,
+    raw_rows: @[|rp|::RawProviderRow],
+    row_count: u64,
+    provider_plan_digest: @[u8],
+    claimed_requirements: @[u64],
+    called_sealed: @[|ver|::SealedRequirementRow],
+    checked_exports: @[|ver|::CheckedExportCandidate],
+    out_rows_scratch: @mutable [|rp|::RetainedPlanRow],
+    covered_scratch: @mutable [u8],
+    req_slots_scratch: @mutable [u64]
+) -> u8
+    requires method_count <= methods.length
+        && entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
+        && row_count <= raw_rows.length
+        && provider_plan_digest.length == 32u64
+{
+    |ver|::verify_retained_provider_plan_input_unbounded(
+        header,
+        methods,
+        method_count,
+        entry_claims,
+        entry_claim_total,
+        result_claims,
+        result_claim_total,
+        memberships,
+        membership_total,
+        invocations,
+        invocation_total,
+        premises,
+        premise_total,
+        calling_apps,
+        calling_app_total,
+        raw_rows,
+        row_count,
+        provider_plan_digest,
+        claimed_requirements,
+        called_sealed,
+        checked_exports,
+        out_rows_scratch,
+        covered_scratch,
+        req_slots_scratch
     )
 }
 

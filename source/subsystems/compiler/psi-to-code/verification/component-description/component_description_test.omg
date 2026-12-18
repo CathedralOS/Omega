@@ -506,14 +506,14 @@ public machine test_realized_permissions_and_assumption_binding_index(
         |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 1u8 },
         |pai|::RealizedPermissionRow { schema_tag: 10u64, requirement_tag: 5u64, disposition: 2u8 }
     ];
-    require_true(|pai|::realized_permissions_strictly_sorted(@perms[..]));
-    require_true(!|pai|::realized_permissions_strictly_sorted(@dup_perms[..]));
+    require_true(|cde|::cd_realized_permissions_strictly_sorted(@perms[..]));
+    require_true(!|cde|::cd_realized_permissions_strictly_sorted(@dup_perms[..]));
 
-    let hit: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 10u64, 5u64);
+    let hit: |pai|::OptDisposition = |cde|::cd_lookup_realized_permission(@perms[..], 10u64, 5u64);
     require_true(hit.found && hit.disposition == 1u8);
-    let hit_last: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 20u64, 2u64);
+    let hit_last: |pai|::OptDisposition = |cde|::cd_lookup_realized_permission(@perms[..], 20u64, 2u64);
     require_true(hit_last.found && hit_last.disposition == 3u8);
-    let miss: |pai|::OptDisposition = |pai|::lookup_realized_permission(@perms[..], 10u64, 3u64);
+    let miss: |pai|::OptDisposition = |cde|::cd_lookup_realized_permission(@perms[..], 10u64, 3u64);
     require_true(!miss.found);
 
     // 2. Sorted assumption-row binding refuses undeclared assumptions and unbound slots.
@@ -521,13 +521,13 @@ public machine test_realized_permissions_and_assumption_binding_index(
         |pai|::AssumptionBindingSlot { digest_hi: 1u64, digest_lo: 100u64, bound_count: 0u32 },
         |pai|::AssumptionBindingSlot { digest_hi: 2u64, digest_lo: 200u64, bound_count: 0u32 }
     ];
-    require_true(!|pai|::all_assumptions_have_bound_rows(@slots[..]));
-    require_true(|pai|::record_assumption_binding(@mutable slots[..], 2u64, 200u64));
-    require_true(!|pai|::all_assumptions_have_bound_rows(@slots[..]));
-    require_true(!|pai|::record_assumption_binding(@mutable slots[..], 9u64, 999u64));
-    require_true(|pai|::record_assumption_binding(@mutable slots[..], 1u64, 100u64));
-    require_true(|pai|::record_assumption_binding(@mutable slots[..], 1u64, 100u64));
-    require_true(|pai|::all_assumptions_have_bound_rows(@slots[..]));
+    require_true(!|cde|::cd_all_assumptions_have_bound_rows(@slots[..]));
+    require_true(|cde|::cd_record_assumption_binding(@mutable slots[..], 2u64, 200u64));
+    require_true(!|cde|::cd_all_assumptions_have_bound_rows(@slots[..]));
+    require_true(!|cde|::cd_record_assumption_binding(@mutable slots[..], 9u64, 999u64));
+    require_true(|cde|::cd_record_assumption_binding(@mutable slots[..], 1u64, 100u64));
+    require_true(|cde|::cd_record_assumption_binding(@mutable slots[..], 1u64, 100u64));
+    require_true(|cde|::cd_all_assumptions_have_bound_rows(@slots[..]));
     require_true(slots[0u64].bound_count == 2u32 && slots[1u64].bound_count == 1u32);
 }
 
@@ -971,6 +971,9 @@ public machine test_wired_all_component_description_entrypoints(
     require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
     require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 2u64) == 0i8);
     require_true(|cde|::cd_perm_key_cmp(2u64, 0u64, 1u64, 9u64) > 0i8);
+    require_true(|cde|::cd_digest_pair_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
+    require_true(|cde|::cd_digest_pair_cmp(2u64, 0u64, 2u64, 0u64) == 0i8);
+    require_true(|cde|::cd_digest_pair_cmp(3u64, 0u64, 2u64, 9u64) > 0i8);
 
     // 2. records.omg
     require_true(|cde|::cd_frontier_tag_valid(|r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE));
@@ -1191,7 +1194,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
         false,
         0u64
     );
-    let ok_sorted: u8 = |ver|::verify_retained_provider_plan_input_unbounded(
+    let ok_sorted: u8 = |cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1264,7 +1267,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
         true,
         0u64
     );
-    let ok_unsorted: u8 = |ver|::verify_retained_provider_plan_input_unbounded(
+    let ok_unsorted: u8 = |cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1294,7 +1297,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
 
     // 4. Fail-closed twins
     // 4a. Zero digest -> VER_INCONSISTENT_PROVIDER
-    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+    require_true(|cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1326,7 +1329,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
     let tmp_c: u64 = bad_claimed[10u64];
     bad_claimed[10u64] = bad_claimed[11u64];
     bad_claimed[11u64] = tmp_c;
-    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+    require_true(|cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1356,7 +1359,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
     // 4c. Called requirement sealed to wrong digest -> VER_UNSEALED_PROVIDER
     mutable bad_sealed: [|ver|::SealedRequirementRow; 24] = sealed;
     bad_sealed[12u64].plan_digest = wrong_digest;
-    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+    require_true(|cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1386,7 +1389,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
     // 4d. Duplicate matching checked export (non-unique) -> VER_SMUGGLED_PROVIDER_REQUIREMENT
     mutable dup_exports: [|ver|::CheckedExportCandidate; 24] = exports;
     dup_exports[0u64] = dup_exports[1u64];
-    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+    require_true(|cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1415,7 +1418,7 @@ public machine test_retained_provider_plan_closure_unbounded_48(
 
     // 4e. Undersized out_rows -> VER_CAPACITY_EXCEEDED
     mutable small_out: [|rp|::RetainedPlanRow; 47];
-    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
+    require_true(|cde|::cd_verify_retained_provider_plan_input_unbounded(
         header,
         @methods[..],
         48u64,
@@ -1777,7 +1780,7 @@ public machine test_unbounded_component_description_slices(
 
     // Verify all 8 slice verification machines on the decoded >16-entry / >64-span / >2048-byte description.
     let empty_entries: [|r|::ComponentEntry; 0] = [];
-    require_true(|ver|::verify_entries_slices(
+    require_true(|cde|::cd_verify_entries_slices(
         @dst_entries[..],
         dst_header.entry_count,
         @dst_text_pool[..],
@@ -1787,7 +1790,7 @@ public machine test_unbounded_component_description_slices(
         0u64,
         @dst_text_pool[..]
     ) == |ver|::VER_OK);
-    require_true(|ver|::verify_exports_slices(
+    require_true(|cde|::cd_verify_exports_slices(
         @dst_exports[..],
         dst_header.export_count,
         @dst_text_pool[..],
@@ -1795,8 +1798,8 @@ public machine test_unbounded_component_description_slices(
         src_header.export_count,
         @src_text_pool[..]
     ) == |ver|::VER_OK);
-    require_true(|ver|::verify_imports_slices(@dst_imports[..], dst_header.import_count, @dst_outgoing[..], dst_header.outgoing_count, @dst_text_pool[..]) == |ver|::VER_OK);
-    require_true(|ver|::verify_obligations_slices(
+    require_true(|cde|::cd_verify_imports_slices(@dst_imports[..], dst_header.import_count, @dst_outgoing[..], dst_header.outgoing_count, @dst_text_pool[..]) == |ver|::VER_OK);
+    require_true(|cde|::cd_verify_obligations_slices(
         @dst_imports[..],
         dst_header.import_count,
         @dst_custody[..],
@@ -1805,15 +1808,15 @@ public machine test_unbounded_component_description_slices(
         dst_header.obligation_count,
         @dst_text_pool[..]
     ) == |ver|::VER_OK);
-    require_true(|ver|::verify_provider_roster_invariants_slices(@dst_providers[..], dst_header.provider_count, @dst_header.provider_closure_digest[..]) == |ver|::VER_OK);
-    require_true(|ver|::verify_provider_claims_disjoint_slices(
+    require_true(|cde|::cd_verify_provider_roster_invariants_slices(@dst_providers[..], dst_header.provider_count, @dst_header.provider_closure_digest[..]) == |ver|::VER_OK);
+    require_true(|cde|::cd_verify_provider_claims_disjoint_slices(
         @dst_providers[..],
         dst_header.provider_count,
         @dst_req_spans[..],
         dst_header.req_span_count,
         @dst_text_pool[..]
     ) == |ver|::VER_OK);
-    require_true(|ver|::verify_outgoing_boundary_evidence_slices(
+    require_true(|cde|::cd_verify_outgoing_boundary_evidence_slices(
         @dst_outgoing[..],
         dst_header.outgoing_count,
         @dst_providers[..],
@@ -1824,5 +1827,5 @@ public machine test_unbounded_component_description_slices(
         dst_header.req_span_count,
         @dst_text_pool[..]
     ) == |ver|::VER_OK);
-    require_true(|ver|::require_bound_assumption_slices(@dst_assumptions[..], dst_header.assumption_count, @dst_assumptions[23u64][..]) == |ver|::VER_OK);
+    require_true(|cde|::cd_require_bound_assumption_slices(@dst_assumptions[..], dst_header.assumption_count, @dst_assumptions[23u64][..]) == |ver|::VER_OK);
 }
