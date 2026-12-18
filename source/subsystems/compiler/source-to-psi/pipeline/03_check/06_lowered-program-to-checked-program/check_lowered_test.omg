@@ -6923,3 +6923,73 @@ public machine test_selected_boundary_provider_edge_refuses_unranked_cycle_and_a
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
 }
+
+public machine test_sparse_definitions_across_shrinking_and_growing_machines()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Interleave instruction storage while keeping each block's span disjoint.
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let first: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 42);
+    let exit: u32 = |lpir|::append_block(@mutable program);
+    let middle: u32 = |lpir|::append_block(@mutable program);
+    let own: u32 = |lpir|::append_inst(@mutable program, middle, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    program.blocks[1].inst_start = program.inst_count;
+    let last: u32 = |lpir|::append_inst(@mutable program, exit, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 2);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_JUMP, 0, 0, exit, 0);
+    |lpir|::set_block_terminator(@mutable program, exit, |lpir|::TERM_RETURN, last, 0, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, middle, |lpir|::TERM_RETURN, own, 0, 0, 0);
+
+    let start: u32 = |lpir|::append_block(@mutable program);
+    let numerator: u32 = |lpir|::append_inst(@mutable program, start, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 20);
+    let finish: u32 = |lpir|::append_block(@mutable program);
+    let divisor: u32 = |lpir|::append_inst(@mutable program, finish, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 4);
+    let quotient: u32 = |lpir|::append_inst(@mutable program, finish, |lpir|::OP_DIV, |tside|::TYPE_U64, numerator, divisor, 0);
+    |lpir|::set_block_terminator(@mutable program, start, |lpir|::TERM_JUMP, 0, 0, finish, 0);
+    |lpir|::set_block_terminator(@mutable program, finish, |lpir|::TERM_RETURN, quotient, 0, 0, 0);
+    require_ok(first == 1 && own == 2 && last == 3 && quotient == 6);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: |tside|::TYPE_U64,
+        entry_block: entry,
+        block_count: 2,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2,
+        spec_id: 2,
+        return_type: |tside|::TYPE_U64,
+        entry_block: middle,
+        block_start: 2,
+        block_count: 1,
+        ..
+    };
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3,
+        spec_id: 3,
+        return_type: |tside|::TYPE_U64,
+        entry_block: start,
+        block_start: 3,
+        block_count: 2,
+        ..
+    };
+    program.machine_count = 3;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.checked_machine_count == 3);
+
+    // Both stale definitions would have the right machine-relative block tag.
+    program.blocks[2].term_val_a = first;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.machine_index == 2 && verdict.refusal.related_id == first);
+    program.blocks[2].term_val_a = own;
+    program.insts[5].arg_b = last;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.machine_index == 3 && verdict.refusal.related_id == last);
+}
