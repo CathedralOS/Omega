@@ -2065,6 +2065,35 @@ public machine test_emit_macho_and_imports_fail_closed(
     assert_true(!|mplan|::plan_macho_container(plan_bad_rebase).ok);
 }
 
+public machine test_x64_code_signature_page_hashes(
+    bufs: @mutable MachoTestBufs
+)
+    crashes? Trap
+{
+    // A sparse page, a full zero page and a one-byte zero tail must each
+    // occupy one CodeDirectory slot, hashed over exactly the signed bytes.
+    bufs.arm64_code[4032] = 0x80;
+    let ident: @[u8] = "omega-x64";
+    let layout: |cs|::CodeSignatureLayout = |cs|::code_signature_layout(8193u64, ident.length, |misa|::MACHO_ISA_X86_64);
+    let written: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.arm64_code[0..8193],
+        8193u64,
+        ident,
+        |misa|::MACHO_ISA_X86_64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(written > 0u64 && written == layout.blob_length && layout.page_count == 3u64 && layout.hash_offset <= 380u64);
+    let first: u64 = |cs|::SUPER_BLOB_HEADER_SIZE + layout.hash_offset;
+    let sparse: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[0..4096]);
+    let zero: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[4096..8192]);
+    let tail: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[8192..8193]);
+    assert_true(bytes_eq(@bufs.sig_blob[first..first + 32u64], @sparse[..]));
+    assert_true(bytes_eq(@bufs.sig_blob[first + 32u64..first + 64u64], @zero[..]));
+    assert_true(bytes_eq(@bufs.sig_blob[first + 64u64..first + 96u64], @tail[..]));
+}
+
 public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
     bufs: @mutable MachoTestBufs
 )
@@ -2329,6 +2358,7 @@ public machine test_image_macho_cases(
     with_macho_bufs::<test_macho_export_trie_large_capacity_and_cap_refusal>();
     with_macho_bufs::<test_macho_shared_component_and_loader_mapping_fail_closed>();
     with_macho_bufs::<test_emit_macho_and_imports_fail_closed>();
+    with_macho_bufs::<test_x64_code_signature_page_hashes>();
     with_macho_bufs::<test_zero_page_sha256_fast_path_and_non_zero_fallback>();
     with_macho_bufs::<test_wired_all_image_macho_entrypoints>();
 }
