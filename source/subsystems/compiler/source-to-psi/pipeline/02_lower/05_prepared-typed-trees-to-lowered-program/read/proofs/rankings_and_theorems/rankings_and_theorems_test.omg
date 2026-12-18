@@ -958,3 +958,97 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     let peel_short: |thm|::EvidencePeelResult = |ep|::peel_evidence_field_arrows(@nodes[..], 0u64, @mutable out_premises[0u64..64u64]);
     assert_true(peel_short.status == |thm|::THM_FOREIGN);
 }
+
+machine init_300_deep_rank_expr_tree(
+    src: @mutable [|rk|::RankExprNode],
+    idx: u64
+)
+    requires src.length == 302u64 && idx <= 300u64
+    terminates by 300u64 - idx
+{
+    transition idx < 300u64 {
+        false -> {},
+        true -> {
+            // 300 nested EXPR_INDEX nodes: child0 = idx + 1, child1 = 301 (EXPR_INT 7).
+            // Node 300 is EXPR_SLOT(0) -> replaced with subject_id (requires stack depth 301 > 256).
+            src[idx] = |rk|::RankExprNode {
+                kind: |rk|::EXPR_INDEX,
+                value: idx,
+                child0: idx + 1u64,
+                child1: 301u64,
+                call_is_plain_machine: false
+            };
+            init_300_deep_rank_expr_tree(src, idx + 1u64)
+        }
+    }
+}
+
+public machine test_substitute_measure_slot_above_256_frames()
+    satisfies Stage05RankingsAndTheoremsTests::run
+    crashes? Trap
+{
+    mutable src: [|rk|::RankExprNode; 302];
+    init_300_deep_rank_expr_tree(@mutable src[..], 0u64);
+    src[300u64] = |rk|::RankExprNode {
+        kind: |rk|::EXPR_SLOT,
+        value: 0u64,
+        child0: 0u64,
+        child1: 0u64,
+        call_is_plain_machine: false
+    };
+    src[301u64] = |rk|::RankExprNode {
+        kind: |rk|::EXPR_INT,
+        value: 7u64,
+        child0: 0u64,
+        child1: 0u64,
+        call_is_plain_machine: false
+    };
+
+    // Each of the 300 binary nodes emits 1 EXPR_INT (child1) + 1 EXPR_INDEX = 600 output nodes.
+    mutable out_600: [|rk|::RankExprNode; 600];
+    mutable frame_node: [u64; 320];
+    mutable frame_phase: [u64; 320];
+    mutable frame_child0: [u64; 320];
+    mutable val_stack: [u64; 320];
+
+    let ok_res: |rk|::SubstResult = |ep|::substitute_measure_slot(
+        @src[..],
+        0u64,
+        4242u64,
+        @mutable out_600[..],
+        @mutable frame_node[..],
+        @mutable frame_phase[..],
+        @mutable frame_child0[..],
+        @mutable val_stack[..]
+    );
+    assert_true(ok_res.ok && ok_res.node_count == 600u64 && ok_res.root_id == 599u64);
+    // Deepest substituted node (out[1]) has child0 = subject_id (4242) and child1 = out[0] (EXPR_INT 7).
+    assert_true(out_600[0u64].kind == |rk|::EXPR_INT && out_600[0u64].value == 7u64);
+    assert_true(out_600[1u64].kind == |rk|::EXPR_INDEX && out_600[1u64].child0 == 4242u64 && out_600[1u64].child1 == 0u64);
+
+    // Negative twin 1: 256-frame stack overflows on 300-deep tree and fails closed.
+    let short_frames: |rk|::SubstResult = |ep|::substitute_measure_slot(
+        @src[..],
+        0u64,
+        4242u64,
+        @mutable out_600[..],
+        @mutable frame_node[0u64..256u64],
+        @mutable frame_phase[0u64..256u64],
+        @mutable frame_child0[0u64..256u64],
+        @mutable val_stack[..]
+    );
+    assert_true(!short_frames.ok);
+
+    // Negative twin 2: undersized out buffer (599 < 600) fails closed.
+    let short_out: |rk|::SubstResult = |ep|::substitute_measure_slot(
+        @src[..],
+        0u64,
+        4242u64,
+        @mutable out_600[0u64..599u64],
+        @mutable frame_node[..],
+        @mutable frame_phase[..],
+        @mutable frame_child0[..],
+        @mutable val_stack[..]
+    );
+    assert_true(!short_out.ok);
+}
