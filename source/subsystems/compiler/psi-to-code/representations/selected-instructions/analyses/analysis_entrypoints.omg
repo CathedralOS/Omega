@@ -312,6 +312,31 @@ public machine an_widening_select_into(
     |avw|::widening_select_into(dag, dag_len, root, width, caps, allow_fused, live_scratch, pos_scratch)
 }
 
+public machine an_widening_load_into(
+    dag: @mutable [|avw|::WideningDagNode],
+    dag_len: u64,
+    signed_load: bool,
+    bytes: u8,
+    has_destination: bool,
+    destination_width: u8
+) -> |avw|::WideningAppendResult
+    requires dag_len >= 1u64 && dag_len <= dag.length
+{
+    |avw|::widening_load_into(dag, dag_len, signed_load, bytes, has_destination, destination_width)
+}
+
+public machine an_widening_normalize_into(
+    dag: @mutable [|avw|::WideningDagNode],
+    dag_len: u64,
+    input: u64,
+    bits: u8,
+    signed: bool
+) -> |avw|::WideningAppendResult
+    requires dag_len <= dag.length && input < dag_len
+{
+    |avw|::widening_normalize_into(dag, dag_len, input, bits, signed)
+}
+
 public machine an_saturating_scale_parse(
     input_vreg: u32,
     add_inst: @|avs|::ScaleInstSpec,
@@ -359,6 +384,27 @@ public machine an_mixed_width_parameter(
     |avm|::mixed_width_parameter(origins, entry_insts, params, base_kind, root_vreg)
 }
 
+public machine an_build_pointer_origins_into(
+    vreg_inits: @[|avm|::VregParamInitSpec],
+    def_insts: @[|avm|::PointerDefInstSpec],
+    edge_bound_vregs: @[u32],
+    origins_out: @mutable [|avm|::PointerOriginEntry]
+)
+    requires vreg_inits.length <= origins_out.length
+{
+    |avm|::build_pointer_origins_into(vreg_inits, def_insts, edge_bound_vregs, origins_out);
+}
+
+public machine an_build_access_by_inst_into(
+    table_len: u64,
+    rows: @[|avm|::AccessRowInstSpec],
+    table_out: @mutable [u32]
+)
+    requires table_len <= table_out.length
+{
+    |avm|::build_access_by_inst_into(table_len, rows, table_out);
+}
+
 public machine an_recognize_reduction_recurrence_with_scratch(
     has_boundary_settlement: bool,
     bindings: @[|avr|::EdgeRegBinding],
@@ -399,6 +445,15 @@ public machine an_finish_reduction_into(
     requires dag_len <= dag.length && root < dag_len
 {
     |avr|::finish_reduction_into(dag, dag_len, root, caps, header_defs, reloads, accumulator)
+}
+
+public machine an_parse_forwarded_bases_into(
+    pairs: @[|avr|::ForwardedHeaderPair],
+    out_slots: @mutable [|avr|::ForwardedBaseSlot]
+) -> |avr|::ForwardedParseResult
+    requires pairs.length <= 1073741824u64
+{
+    |avr|::parse_forwarded_bases_into(pairs, out_slots)
 }
 
 public machine an_abs_diff_operation_new(
