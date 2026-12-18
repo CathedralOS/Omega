@@ -1,0 +1,15 @@
+trait Read { machine read() -> u64 reaches none; }
+First satisfies Read {
+    machine read() -> u64 reaches none { 17 }
+}
+Second satisfies Read {
+    machine read() -> u64 reaches none { 23 }
+}
+machine main() crashes? Trap {
+    transition First::read() == 17 && Second::read() == 23 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
