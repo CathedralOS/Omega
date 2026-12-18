@@ -14,6 +14,7 @@ use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use publication/program_interfaces.omg as interfaces;
 use publication/provider_selections.omg as selections;
+use publication/provider_candidates.omg as candidates;
 use publication/recursive_calls.omg;
 use publication/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
@@ -594,6 +595,8 @@ public machine push_contract_ensure(
 }
 
 public data CanonicalPublishInput {
+    candidate_count: u64;
+    candidates: [|candidates|::Candidate; |candidates|::CAPACITY];
     recursion: |recursive_calls|::Scope;
     guarantees: [|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES];
     interfaces: |interfaces|::ProgramInterfaces;
@@ -2023,6 +2026,7 @@ machine record_call(
 public data CanonicalPublishScratch {
     behavior: BehaviorCalls;
     schema_keys: |interfaces|::SchemaKeys;
+    candidate_keys: [|candidates|::Keys; |candidates|::CAPACITY];
     calling_keys: |policies|::IdentityKeys;
     identity_count: u64;
     identity_slots: [|prefix|::IdentitySlot; CANONICAL_MAX_IDENTITIES];
@@ -2109,6 +2113,7 @@ public machine reset_publish_input(
     input.interfaces.schema_count = 0;
     input.interfaces.entry_count = 0;
     input.interfaces.provider_count = 0;
+    input.candidate_count = 0;
     input.guarantees = zero_value::<[|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES]>();
     input.machine_count = 0u64;
     |scalar|::reset_blocks(@mutable input.blocks);
@@ -6489,6 +6494,79 @@ machine intern_providers(
     }
 }
 
+// Static conformance rows arrive in portable order. Compare the interned
+// text, because identity coordinates depend on declaration traversal.
+machine candidate_before(
+    scratch: @CanonicalPublishScratch,
+    left: |candidates|::Candidate,
+    right: |candidates|::Candidate,
+    a: |candidates|::Keys,
+    b: |candidates|::Keys
+) -> bool {
+    transition {
+        left.boundary != right.boundary -> left.boundary < right.boundary,
+        a.provider != b.provider -> earlier(scratch, a.provider, b.provider),
+        a.declaration != b.declaration -> earlier(scratch, a.declaration, b.declaration),
+        a.callable != b.callable -> earlier(scratch, a.callable, b.callable),
+        _ -> left.candidate < right.candidate
+    }
+
+    machine earlier(
+        scratch: @CanonicalPublishScratch,
+        left: u32,
+        right: u32
+    ) -> bool {
+        let a: |prefix|::IdentitySlot = identity_slot(scratch, left);
+        let b: |prefix|::IdentitySlot = identity_slot(scratch, right);
+        transition {
+            a.start >= a.end || a.end > scratch.identity_text.length || b.start >= b.end || b.end > scratch.identity_text.length -> false,
+            _ -> bytes_less_than(@scratch.identity_text[a.start..a.end], @scratch.identity_text[b.start..b.end], 0)
+        }
+    }
+}
+
+machine intern_candidates(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    index: u64
+) -> bool
+    requires index <= input.candidate_count
+    terminates by input.candidate_count - index
+{
+    transition {
+        index == input.candidate_count -> true,
+        index >= input.candidates.length || index >= scratch.candidate_keys.length || input.name_len > input.name_pool.length -> false,
+        _ -> {
+            let row: |candidates|::Candidate = input.candidates[index];
+            let boundary: u64 = row.boundary;
+            let candidate: u64 = row.candidate;
+            transition {
+                boundary == 0 || boundary > input.boundary_machine_count || boundary > scratch.boundary_id_idx.length -> false,
+                candidate == 0 || candidate > input.machine_count || candidate > scratch.callable_id_idx.length -> false,
+                _ -> {
+                    let pool: @[u8] = @input.name_pool[..input.name_len];
+                    let keys: |candidates|::Keys = |candidates|::Keys {
+                        requirement: scratch.boundary_id_idx[boundary - 1],
+                        source_requirement: intern_span(pool, scratch, row.source_requirement),
+                        application: intern_span(pool, scratch, row.application),
+                        provider: intern_span(pool, scratch, row.provider),
+                        declaration: intern_span(pool, scratch, row.declaration),
+                        callable: scratch.callable_id_idx[candidate - 1],
+                        source_candidate: intern_span(pool, scratch, row.source_candidate)
+                    };
+                    transition {
+                        index != 0 && !candidate_before(scratch, input.candidates[index - 1], row, scratch.candidate_keys[index - 1], keys) -> false,
+                        _ -> {
+                            scratch.candidate_keys[index] = keys;
+                            intern_candidates(input, scratch, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine build_identities(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
@@ -6511,7 +6589,7 @@ machine build_identities(
             match walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && walk_structural_referents(input, scratch, 0u64, 0u64) {
                 true ->
                     build_domain_and_service_identities(input, scratch) && intern_calling_policies(input, scratch) && input.interfaces.schema_count <= input.interfaces.schemas.length
-                        && intern_schemas(input, scratch, 0) && intern_providers(input, scratch, 0),
+                        && intern_schemas(input, scratch, 0) && intern_providers(input, scratch, 0) && intern_candidates(input, scratch, 0),
                 false -> false
             },
         _ -> false
@@ -11504,8 +11582,8 @@ machine encode_semantic_module(
             _ -> w10
         };
         let w12: |codec_bytes|::WriteResult = match w11.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w11.next_pos, 5u64),
-            _ -> w11
+            true -> write_provider_catalog(input, scratch, w11.next_pos),
+            false -> w11
         };
         let w13: |codec_bytes|::WriteResult = match w12.ok {
             true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w12.next_pos, input.machine_count as u32),
@@ -12069,6 +12147,130 @@ machine encode_semantic_module(
         }
     }
 
+    machine collect_boundary_struct_params(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64,
+        out: @mutable [|acall|::BoundaryStructuralParamWire]
+    )
+        requires offset <= count, count <= out.length, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> {},
+            _ -> {
+                let p: PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
+                out[offset] = |acall|::BoundaryStructuralParamWire {
+                    place_id: p.place_id,
+                    position: p.position,
+                    structural_type: p.structural_type,
+                    multiplicity: p.multiplicity,
+                    access: p.access
+                };
+                collect_boundary_struct_params(input, first, count, offset + 1u64, out)
+            }
+        }
+    }
+
+    machine collect_boundary_requires(
+        input: @CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64,
+        out: @mutable [|acall|::BoundaryDomainReqWire]
+    )
+        requires offset <= count, count <= out.length, first <= input.boundary_require_count, count <= input.boundary_require_count - first, input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES
+        terminates by count - offset
+    {
+        transition offset == count {
+            true -> {},
+            _ -> {
+                let r: PublishedBoundaryDomainReq = input.boundary_requires[first + offset];
+                out[offset] = |acall|::BoundaryDomainReqWire { argument_index: r.argument_index, domain: r.domain };
+                collect_boundary_requires(input, first, count, offset + 1u64, out)
+            }
+        }
+    }
+
+    // External providers precede static conformances. Instance requirements,
+    // callable contracts and descriptors follow them.
+    machine write_provider_catalog(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        offset: u64
+    ) -> |codec_bytes|::WriteResult {
+        mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+        writer.offset = offset;
+        transition {
+            |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], 0) != |decl_err|::CODEC_OK -> |codec_bytes|::WriteResult { .. },
+            |decl_wire|::write_len(@mutable writer, @mutable scratch.semantic_bytes[..], input.candidate_count) != |decl_err|::CODEC_OK ->
+                |codec_bytes|::WriteResult { .. },
+            !write_candidates(input, scratch, @mutable writer, 0) -> |codec_bytes|::WriteResult { .. },
+            _ -> write_zero_u32s(@mutable scratch.semantic_bytes[..], writer.offset, 3)
+        }
+    }
+
+    machine write_candidates(
+        input: @CanonicalPublishInput,
+        scratch: @mutable CanonicalPublishScratch,
+        writer: @mutable |decl_wire|::WireWriter,
+        index: u64
+    ) -> bool
+        requires index <= input.candidate_count
+        terminates by input.candidate_count - index
+    {
+        transition {
+            index == input.candidate_count -> true,
+            index >= input.candidates.length || index >= scratch.candidate_keys.length -> false,
+            _ -> {
+                let row: |candidates|::Candidate = input.candidates[index];
+                let keys: |candidates|::Keys = scratch.candidate_keys[index];
+                transition {
+                    row.boundary == 0 || row.boundary > input.boundary_machines.length || row.candidate == 0 || row.candidate > input.machines.length -> false,
+                    _ -> {
+                        let boundary: PublishedBoundaryMachineSpec = input.boundary_machines[row.boundary - 1];
+                        let body: PublishedMachineSpec = input.machines[row.candidate - 1];
+                        let p: u64 = boundary.first_struct_param;
+                        let n: u64 = boundary.struct_param_count;
+                        let d: u64 = boundary.first_require;
+                        let m: u64 = boundary.require_count;
+                        let s: u64 = body.first_service_reach;
+                        let k: u64 = body.service_reach_count;
+                        mutable parameters: [|acall|::BoundaryStructuralParamWire; CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS];
+                        mutable domains: [|acall|::BoundaryDomainReqWire; CANONICAL_MAX_BOUNDARY_REQUIRES];
+                        transition {
+                            boundary.id != row.boundary || body.id != row.candidate -> false,
+                            input.boundary_struct_param_count > CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS || p > input.boundary_struct_param_count || n > input.boundary_struct_param_count - p || n > parameters.length ->
+                                false,
+                            input.boundary_require_count > CANONICAL_MAX_BOUNDARY_REQUIRES || d > input.boundary_require_count || m > input.boundary_require_count - d || m > domains.length ->
+                                false,
+                            input.machine_service_id_count > input.machine_service_ids.length || s > input.machine_service_id_count || k > input.machine_service_id_count - s ->
+                                false,
+                            _ -> {
+                                collect_boundary_struct_params(input, p, n, 0, @mutable parameters[..]);
+                                collect_boundary_requires(input, d, m, 0, @mutable domains[..]);
+                                transition |candidates|::write(
+                                        writer,
+                                        @mutable scratch.semantic_bytes[..],
+                                        row,
+                                        keys,
+                                        @body.package_key,
+                                        @parameters[..n],
+                                        @domains[..m],
+                                        @input.machine_service_ids[s..s + k]
+                                    ) {
+                                    false -> false,
+                                    true -> write_candidates(input, scratch, writer, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine write_boundary_machines(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
@@ -12094,52 +12296,6 @@ machine encode_semantic_module(
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         }
                     }
-                }
-            }
-        }
-
-        machine collect_boundary_struct_params(
-            input: @CanonicalPublishInput,
-            first: u64,
-            count: u64,
-            offset: u64,
-            out: @mutable [|acall|::BoundaryStructuralParamWire]
-        )
-            requires offset <= count, count <= out.length, first <= input.boundary_struct_param_count, count <= input.boundary_struct_param_count - first, input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
-            terminates by count - offset
-        {
-            transition offset == count {
-                true -> {},
-                _ -> {
-                    let p: PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
-                    out[offset] = |acall|::BoundaryStructuralParamWire {
-                        place_id: p.place_id,
-                        position: p.position,
-                        structural_type: p.structural_type,
-                        multiplicity: p.multiplicity,
-                        access: p.access
-                    };
-                    collect_boundary_struct_params(input, first, count, offset + 1u64, out)
-                }
-            }
-        }
-
-        machine collect_boundary_requires(
-            input: @CanonicalPublishInput,
-            first: u64,
-            count: u64,
-            offset: u64,
-            out: @mutable [|acall|::BoundaryDomainReqWire]
-        )
-            requires offset <= count, count <= out.length, first <= input.boundary_require_count, count <= input.boundary_require_count - first, input.boundary_require_count <= CANONICAL_MAX_BOUNDARY_REQUIRES
-            terminates by count - offset
-        {
-            transition offset == count {
-                true -> {},
-                _ -> {
-                    let r: PublishedBoundaryDomainReq = input.boundary_requires[first + offset];
-                    out[offset] = |acall|::BoundaryDomainReqWire { argument_index: r.argument_index, domain: r.domain };
-                    collect_boundary_requires(input, first, count, offset + 1u64, out)
                 }
             }
         }
@@ -15249,6 +15405,24 @@ machine display_start(
     }
 }
 
+machine collect_edges(
+    input: @CanonicalPublishInput,
+    edges: @mutable [|provenance|::ProviderCandidateEdge],
+    index: u64
+)
+    requires index <= input.candidate_count, input.candidate_count <= edges.length, input.candidate_count <= input.candidates.length
+    terminates by input.candidate_count - index
+{
+    transition index < input.candidate_count {
+        false -> {},
+        true -> {
+            let row: |candidates|::Candidate = input.candidates[index];
+            edges[index] = |provenance|::ProviderCandidateEdge { boundary: row.boundary, candidate: row.candidate };
+            collect_edges(input, edges, index + 1)
+        }
+    }
+}
+
 machine publish_provenance(
     input: @CanonicalPublishInput,
     graph: @BehaviorCalls,
@@ -15257,20 +15431,20 @@ machine publish_provenance(
     requires input.machine_count <= CANONICAL_MAX_MACHINES
 {
     transition {
+        input.candidate_count > |candidates|::CAPACITY -> false,
         graph.count > graph.edges.length || !populate_provenance(input, metadata, 0) -> false,
         _ -> {
             transition input.entry {
                 |prefix|::CallableEntry::Machine { id } -> {
-                    // This writer has no provider candidates. Boundary calls
-                    // cannot contribute a caller without a selected provider.
-                    mutable providers: [|provenance|::ProviderCandidateEdge; 0];
+                    mutable providers: [|provenance|::ProviderCandidateEdge; |candidates|::CAPACITY];
+                    collect_edges(input, @mutable providers[..], 0);
                     mutable walk: |provenance|::ProvBfsScratch;
                     mutable rooted: |provenance|::TerminalMachineProvenance;
                     mutable span: |source_text|::SourceSpan;
                     transition |provenance|::prov_for_root(
                             @metadata.provenance,
                             @graph.edges[..graph.count],
-                            @providers[..],
+                            @providers[..input.candidate_count],
                             id,
                             false,
                             "",
