@@ -49,6 +49,11 @@ public data RefinementResult [copy] {
     domains: DomainSet4;
 }
 
+public data DomainSliceResult [copy] {
+    status: u64;
+    count: u64;
+}
+
 public machine core_policy_of_vocab(
     vocab_kind: u64
 ) -> u64 {
@@ -79,6 +84,58 @@ public machine resolve_domain_theory(
             match meta.has_prepared_definition {
                 true -> STATUS_OK,
                 false -> STATUS_FOREIGN_IDENTITY
+            }
+    }
+}
+
+public machine domain_set_contains_slice(
+    domains: @[u64],
+    domain_count: u64,
+    domain_id: u64
+) -> bool {
+    match domain_count > domains.length {
+        true -> false,
+        false -> scan(domains, domain_count, domain_id, 0u64)
+    }
+
+    machine scan(
+        domains: @[u64],
+        domain_count: u64,
+        domain_id: u64,
+        domain_index: u64
+    ) -> bool
+        requires domain_count <= domains.length && domain_index <= domain_count
+        terminates by domain_count - domain_index
+    {
+        transition domain_index < domain_count {
+            false -> false,
+            true ->
+                match domains[domain_index] == domain_id {
+                    true -> true,
+                    false -> scan(domains, domain_count, domain_id, domain_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine domain_set_insert_into(
+    domains: @mutable [u64],
+    domain_count: u64,
+    domain_id: u64
+) -> DomainSliceResult {
+    match domain_count > domains.length {
+        true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: domain_count },
+        false ->
+            match domain_set_contains_slice(@domains[..], domain_count, domain_id) {
+                true -> DomainSliceResult { status: STATUS_OK, count: domain_count },
+                false ->
+                    match domain_count >= domains.length {
+                        true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: domain_count },
+                        false -> {
+                            domains[domain_count] = domain_id;
+                            DomainSliceResult { status: STATUS_OK, count: domain_count + 1u64 }
+                        }
+                    }
             }
     }
 }
@@ -131,41 +188,61 @@ public machine domain_set_insert(
     }
 }
 
-machine add_refinement_loop(
+public machine add_refinement_chain_into(
     nodes: @[DomainTheoryNode],
-    cur_idx: u64,
-    domains: DomainSet4,
-    steps: u64
-) -> RefinementResult
-    terminates by steps
-{
-    match steps == 0u64 {
-        true -> RefinementResult { status: STATUS_UNSUPPORTED, domains: domains },
-        false ->
-            match cur_idx >= nodes.length {
-                true -> RefinementResult { status: STATUS_FOREIGN_IDENTITY, domains: domains },
-                false -> {
-                    let node: DomainTheoryNode = nodes[cur_idx];
-                    match domain_set_contains(domains, node.domain_id) {
-                        true -> RefinementResult { status: STATUS_OK, domains: domains },
-                        false ->
-                            match !node.has_theory {
-                                true -> RefinementResult { status: STATUS_FOREIGN_IDENTITY, domains: domains },
-                                false -> {
-                                    let inserted: RefinementResult = domain_set_insert(domains, node.domain_id);
-                                    match inserted.status != STATUS_OK {
-                                        true -> inserted,
-                                        false ->
-                                            match node.parent_index == NO_PARENT {
-                                                true -> inserted,
-                                                false -> add_refinement_loop(nodes, node.parent_index, inserted.domains, steps - 1u64)
-                                            }
+    start_index: u64,
+    domains: @mutable [u64],
+    initial_count: u64
+) -> DomainSliceResult {
+    match initial_count > domains.length {
+        true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: initial_count },
+        false -> {
+            let max_steps: u64 = match nodes.length < 18446744073709551615u64 {
+                true -> nodes.length + 1u64,
+                false -> nodes.length
+            };
+            walk_chain(nodes, start_index, domains, initial_count, max_steps)
+        }
+    }
+
+    machine walk_chain(
+        nodes: @[DomainTheoryNode],
+        current_index: u64,
+        domains: @mutable [u64],
+        domain_count: u64,
+        remaining_steps: u64
+    ) -> DomainSliceResult
+        requires domain_count <= domains.length
+        terminates by remaining_steps
+    {
+        match remaining_steps == 0u64 {
+            true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: domain_count },
+            false ->
+                match current_index >= nodes.length {
+                    true -> DomainSliceResult { status: STATUS_FOREIGN_IDENTITY, count: domain_count },
+                    false -> {
+                        let node: DomainTheoryNode = nodes[current_index];
+                        match domain_set_contains_slice(@domains[..], domain_count, node.domain_id) {
+                            true -> DomainSliceResult { status: STATUS_OK, count: domain_count },
+                            false ->
+                                match !node.has_theory {
+                                    true -> DomainSliceResult { status: STATUS_FOREIGN_IDENTITY, count: domain_count },
+                                    false -> {
+                                        let inserted: DomainSliceResult = domain_set_insert_into(domains, domain_count, node.domain_id);
+                                        match inserted.status != STATUS_OK || inserted.count > domains.length {
+                                            true -> DomainSliceResult { status: STATUS_UNSUPPORTED, count: domain_count },
+                                            false ->
+                                                match node.parent_index == NO_PARENT {
+                                                    true -> inserted,
+                                                    false -> walk_chain(nodes, node.parent_index, domains, inserted.count, remaining_steps - 1u64)
+                                                }
+                                        }
                                     }
                                 }
-                            }
+                        }
                     }
                 }
-            }
+        }
     }
 }
 
@@ -174,26 +251,52 @@ public machine add_refinement_chain(
     start_idx: u64,
     initial: DomainSet4
 ) -> RefinementResult {
-    add_refinement_loop(nodes, start_idx, initial, MAX_DECLARED_DOMAINS + 1u64)
+    mutable domain_buffer: [u64; 4] = [initial.d0, initial.d1, initial.d2, initial.d3];
+    let outcome: DomainSliceResult = add_refinement_chain_into(nodes, start_idx, @mutable domain_buffer[..], initial.len);
+    RefinementResult {
+        status: outcome.status,
+        domains: DomainSet4 {
+            len: outcome.count,
+            d0: domain_buffer[0u64],
+            d1: domain_buffer[1u64],
+            d2: domain_buffer[2u64],
+            d3: domain_buffer[3u64]
+        }
+    }
 }
 
-machine check_added_clause_domains_loop(
-    before: DomainSet4,
+public machine check_scalar_domain_cast_slice(
+    before_carrier: u64,
+    after_carrier: u64,
+    before_domains: @[u64],
+    before_count: u64,
     after_ids: @[u64],
-    after_is_policy: @[bool],
-    pos: u64
-) -> u64
-    requires pos <= after_ids.length
-    requires after_ids.length == after_is_policy.length
-    terminates by after_ids.length - pos
-{
-    match pos >= after_ids.length {
-        true -> STATUS_OK,
-        false ->
-            match !domain_set_contains(before, after_ids[pos]) && !after_is_policy[pos] {
-                true -> STATUS_VIOLATION,
-                false -> check_added_clause_domains_loop(before, after_ids, after_is_policy, pos + 1u64)
-            }
+    after_is_policy: @[bool]
+) -> u64 {
+    match before_carrier != after_carrier || before_count > before_domains.length || after_ids.length != after_is_policy.length {
+        true -> STATUS_VIOLATION,
+        false -> check_added_loop(before_domains, before_count, after_ids, after_is_policy, 0u64)
+    }
+
+    machine check_added_loop(
+        before_domains: @[u64],
+        before_count: u64,
+        after_ids: @[u64],
+        after_is_policy: @[bool],
+        domain_index: u64
+    ) -> u64
+        requires domain_index <= after_ids.length
+        requires after_ids.length == after_is_policy.length
+        terminates by after_ids.length - domain_index
+    {
+        match domain_index >= after_ids.length {
+            true -> STATUS_OK,
+            false ->
+                match !domain_set_contains_slice(before_domains, before_count, after_ids[domain_index]) && !after_is_policy[domain_index] {
+                    true -> STATUS_VIOLATION,
+                    false -> check_added_loop(before_domains, before_count, after_ids, after_is_policy, domain_index + 1u64)
+                }
+        }
     }
 }
 
@@ -204,8 +307,11 @@ public machine check_scalar_domain_cast(
     after_ids: @[u64],
     after_is_policy: @[bool]
 ) -> u64 {
-    match before_carrier != after_carrier || after_ids.length != after_is_policy.length {
-        true -> STATUS_VIOLATION,
-        false -> check_added_clause_domains_loop(before_domains, after_ids, after_is_policy, 0u64)
-    }
+    let before_buffer: [u64; 4] = [
+        before_domains.d0,
+        before_domains.d1,
+        before_domains.d2,
+        before_domains.d3
+    ];
+    check_scalar_domain_cast_slice(before_carrier, after_carrier, @before_buffer[..], before_domains.len, after_ids, after_is_policy)
 }
