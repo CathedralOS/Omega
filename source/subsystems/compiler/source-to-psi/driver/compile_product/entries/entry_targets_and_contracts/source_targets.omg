@@ -123,42 +123,63 @@ public machine entry_contract_owns_file(
     }
 }
 
+public machine target_entry_slot_named_in_slice(
+    primary_slot: SourceEntrySlotDescriptor,
+    alternate_slots: @[SourceEntrySlotDescriptor],
+    slot_name_id: u64
+) -> SlotLookupResult
+    reaches none
+{
+    match primary_slot.slot_name_id == slot_name_id {
+        true -> SlotLookupResult { found: true, slot: primary_slot },
+        false -> scan_alternates(primary_slot, alternate_slots, slot_name_id, 0u64)
+    }
+
+    machine scan_alternates(
+        primary_slot: SourceEntrySlotDescriptor,
+        alternate_slots: @[SourceEntrySlotDescriptor],
+        slot_name_id: u64,
+        slot_index: u64
+    ) -> SlotLookupResult
+        reaches none
+        requires slot_index <= alternate_slots.length
+        terminates by alternate_slots.length - slot_index
+    {
+        match slot_index == alternate_slots.length {
+            true -> SlotLookupResult { found: false, slot: primary_slot },
+            false ->
+                match alternate_slots[slot_index].slot_name_id == slot_name_id {
+                    true -> SlotLookupResult { found: true, slot: alternate_slots[slot_index] },
+                    false -> scan_alternates(primary_slot, alternate_slots, slot_name_id, slot_index + 1u64)
+                }
+        }
+    }
+}
+
 public machine target_entry_slot_named(
     profile: SourceTargetProfile,
     slot_name_id: u64
 ) -> SlotLookupResult
     reaches none
 {
-    match profile.primary_slot.slot_name_id == slot_name_id {
-        true -> SlotLookupResult { found: true, slot: profile.primary_slot },
-        false -> {
-            let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
-                true -> profile.alternate_slot_count,
-                false -> MAX_ALTERNATE_SLOTS
-            };
-            scan_alternates(profile, slot_name_id, 0u64, bounded_count)
-        }
-    }
+    let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
+        true -> profile.alternate_slot_count,
+        false -> MAX_ALTERNATE_SLOTS
+    };
+    target_entry_slot_named_in_slice(profile.primary_slot, profile.alternate_slots[0u64..bounded_count], slot_name_id)
+}
 
-    machine scan_alternates(
-        profile: SourceTargetProfile,
-        slot_name_id: u64,
-        slot_index: u64,
-        bounded_count: u64
-    ) -> SlotLookupResult
-        reaches none
-        requires bounded_count <= MAX_ALTERNATE_SLOTS
-        requires slot_index <= bounded_count
-        terminates by bounded_count - slot_index
-    {
-        match slot_index == bounded_count {
-            true -> SlotLookupResult { found: false, slot: profile.primary_slot },
-            false ->
-                match profile.alternate_slots[slot_index].slot_name_id == slot_name_id {
-                    true -> SlotLookupResult { found: true, slot: profile.alternate_slots[slot_index] },
-                    false -> scan_alternates(profile, slot_name_id, slot_index + 1u64, bounded_count)
-                }
-        }
+public machine target_entry_slot_for_binding_in_slice(
+    primary_slot: SourceEntrySlotDescriptor,
+    alternate_slots: @[SourceEntrySlotDescriptor],
+    binding_owner_id: u64,
+    binding_slot_name_id: u64
+) -> SlotLookupResult
+    reaches none
+{
+    match binding_owner_id == primary_slot.owner_id {
+        true -> target_entry_slot_named_in_slice(primary_slot, alternate_slots, binding_slot_name_id),
+        false -> SlotLookupResult { found: false, slot: primary_slot }
     }
 }
 
@@ -175,45 +196,51 @@ public machine target_entry_slot_for_binding(
     }
 }
 
+public machine target_owns_boundary_schema_in_slice(
+    primary_slot: SourceEntrySlotDescriptor,
+    alternate_slots: @[SourceEntrySlotDescriptor],
+    schema_id: u64
+) -> bool
+    reaches none
+{
+    match primary_slot.has_boundary_schema && primary_slot.boundary_schema_id == schema_id {
+        true -> true,
+        false -> scan_schemas(alternate_slots, schema_id, 0u64)
+    }
+
+    machine scan_schemas(
+        alternate_slots: @[SourceEntrySlotDescriptor],
+        schema_id: u64,
+        slot_index: u64
+    ) -> bool
+        reaches none
+        requires slot_index <= alternate_slots.length
+        terminates by alternate_slots.length - slot_index
+    {
+        match slot_index == alternate_slots.length {
+            true -> false,
+            false -> {
+                let alternate: SourceEntrySlotDescriptor = alternate_slots[slot_index];
+                match alternate.has_boundary_schema && alternate.boundary_schema_id == schema_id {
+                    true -> true,
+                    false -> scan_schemas(alternate_slots, schema_id, slot_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine target_owns_boundary_schema(
     profile: SourceTargetProfile,
     schema_id: u64
 ) -> bool
     reaches none
 {
-    match profile.primary_slot.has_boundary_schema && profile.primary_slot.boundary_schema_id == schema_id {
-        true -> true,
-        false -> {
-            let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
-                true -> profile.alternate_slot_count,
-                false -> MAX_ALTERNATE_SLOTS
-            };
-            scan_schemas(profile, schema_id, 0u64, bounded_count)
-        }
-    }
-
-    machine scan_schemas(
-        profile: SourceTargetProfile,
-        schema_id: u64,
-        slot_index: u64,
-        bounded_count: u64
-    ) -> bool
-        reaches none
-        requires bounded_count <= MAX_ALTERNATE_SLOTS
-        requires slot_index <= bounded_count
-        terminates by bounded_count - slot_index
-    {
-        match slot_index == bounded_count {
-            true -> false,
-            false -> {
-                let alternate: SourceEntrySlotDescriptor = profile.alternate_slots[slot_index];
-                match alternate.has_boundary_schema && alternate.boundary_schema_id == schema_id {
-                    true -> true,
-                    false -> scan_schemas(profile, schema_id, slot_index + 1u64, bounded_count)
-                }
-            }
-        }
-    }
+    let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
+        true -> profile.alternate_slot_count,
+        false -> MAX_ALTERNATE_SLOTS
+    };
+    target_owns_boundary_schema_in_slice(profile.primary_slot, profile.alternate_slots[0u64..bounded_count], schema_id)
 }
 
 public machine find_target_by_name(
