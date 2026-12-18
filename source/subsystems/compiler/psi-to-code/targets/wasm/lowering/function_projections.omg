@@ -1,0 +1,438 @@
+// 1:1 Omega port of Wasm structural projection path lowering (with MemArg
+// offset folding on indirect views & references and power-of-two shift stride
+// scaling), cleanup action calls, and merged 64-bit coroutine return
+// terminators mirroring
+// `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/function.rs`
+// with zero heap allocation and proved totality.
+
+use lowering/atomics_and_memory64.omg as am;
+use lowering/lower_activation.omg as lact;
+use lowering/ops_views_and_refs.omg as ovr;
+
+public const PROJ_FIELD: u8 = 0u8;
+public const PROJ_FIXED_INDEX: u8 = 1u8;
+public const PROJ_RUNTIME_INDEX: u8 = 2u8;
+public const PROJ_REFERENT: u8 = 3u8;
+
+public const RET_SCALAR: u8 = 0u8;
+public const RET_UNIT: u8 = 1u8;
+public const RET_STRUCTURAL: u8 = 2u8;
+
+// Little-endian packed `(STATE_DONE = 0xFFFFFFFFu32 at +0) | (OUTCOME_RETURNED = 0u32 at +4)`.
+public const CORO_DONE_AND_RETURNED_PACKED_U64: u64 = 0x00000000FFFFFFFFu64;
+
+// Upper bound leaving headroom for checked offset accumulation without u64 wraparound.
+const MAX_SAFE_OFFSET_ACC: u64 = 0x7FFFFFFFFFFFFFFFu64;
+
+public data ProjectionStep [copy] {
+    kind: u8;
+    field_offset: u64;
+    stride: u64;
+    fixed_index: u64;
+    index_local: u32;
+    is_indirect_view: bool;
+    inline_data_offset: u64;
+    ref_addr_offset: u64;
+}
+
+public data ProjectionEmitResult [copy] {
+    ok: bool;
+    count: u64;
+    final_offset: u64;
+}
+
+public data ReturnTerminatorSpec [copy] {
+    return_kind: u8;
+    is_coroutine: bool;
+    is_memory64: bool;
+    ctrl_ptr_local: u32;
+    coro_res_offset: u64;
+    val_or_src_local: u32;
+    scalar_kind: u8;
+    int_bits: u16;
+    has_sret: bool;
+    sret_param_local: u32;
+    sret_size: u64;
+}
+
+machine push_op(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    op: |am|::WasmOp
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match cursor < out_ops.length {
+        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+        _ -> {
+            out_ops[cursor] = op;
+            |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
+        }
+    }
+}
+
+machine wasm_op_addr_const(
+    value: u64,
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
+        _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32)
+    }
+}
+
+machine wasm_op_addr_add(
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
+        _ -> |am|::wasm_op_simple(|am|::OP_I32_ADD)
+    }
+}
+
+machine wasm_op_addr_load(
+    offset: u64,
+    is_memory64: bool
+) -> |am|::WasmOp {
+    match is_memory64 {
+        true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
+        _ -> |am|::wasm_op_mem(|am|::OP_I32_LOAD, 0u32, offset)
+    }
+}
+
+// Upper bound on fixed index and stride operands so `fixed_index * stride`
+// fits provably within `MAX_SAFE_OFFSET_ACC` under interval arithmetic.
+const MAX_FIXED_INDEX_FACTOR: u64 = 0x7FFFFFFFu64;
+
+machine emit_runtime_index_base(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    offset_acc: u64,
+    is_memory64: bool,
+    is_indirect_view: bool,
+    inline_data_offset: u64
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
+    ensures result.count <= out_ops.length
+{
+    match is_indirect_view {
+        true -> push_op(out_ops, cursor, wasm_op_addr_load(offset_acc, is_memory64)),
+        _ ->
+            match inline_data_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                false -> |am|::EmitStreamResult { ok: false, count: cursor },
+                _ -> {
+                    let total_off: u64 = offset_acc + inline_data_offset;
+                    match total_off == 0u64 {
+                        true -> |am|::EmitStreamResult { ok: true, count: cursor },
+                        _ -> {
+                            let ra: |am|::EmitStreamResult = push_op(out_ops, cursor, wasm_op_addr_const(total_off, is_memory64));
+                            match ra.ok {
+                                false -> ra,
+                                _ -> push_op(out_ops, ra.count, wasm_op_addr_add(is_memory64))
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine emit_single_projection_step(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    offset_acc: u64,
+    is_memory64: bool,
+    step: ProjectionStep
+) -> ProjectionEmitResult
+    requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
+    ensures result.count <= out_ops.length && result.final_offset <= MAX_SAFE_OFFSET_ACC
+{
+    transition step.kind == PROJ_FIELD {
+        true -> {
+            transition step.field_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                _ -> ProjectionEmitResult {
+                        ok: true,
+                        count: cursor,
+                        final_offset: offset_acc + step.field_offset
+                    }
+            }
+        },
+        _ -> {
+            transition step.kind == PROJ_FIXED_INDEX {
+                true -> {
+                    transition step.fixed_index <= MAX_FIXED_INDEX_FACTOR && step.stride <= MAX_FIXED_INDEX_FACTOR {
+                        false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                        _ -> {
+                            let elem_off: u64 = step.fixed_index * step.stride;
+                            transition step.is_indirect_view {
+                                true -> {
+                                    // Fold accumulated offset directly into the indirect view pointer load.
+                                    let r_ld: |am|::EmitStreamResult = push_op(out_ops, cursor, wasm_op_addr_load(offset_acc, is_memory64));
+                                    transition r_ld.ok {
+                                        false -> ProjectionEmitResult { ok: false, count: r_ld.count, final_offset: 0u64 },
+                                        _ -> ProjectionEmitResult { ok: true, count: r_ld.count, final_offset: elem_off }
+                                    }
+                                },
+                                _ -> {
+                                    transition step.inline_data_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                                        false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                                        _ -> {
+                                            let base_off: u64 = offset_acc + step.inline_data_offset;
+                                            transition elem_off <= MAX_SAFE_OFFSET_ACC - base_off {
+                                                false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                                                _ -> ProjectionEmitResult { ok: true, count: cursor, final_offset: base_off + elem_off }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition step.kind == PROJ_RUNTIME_INDEX {
+                        true -> {
+                            let r_base: |am|::EmitStreamResult = emit_runtime_index_base(
+                                out_ops,
+                                cursor,
+                                offset_acc,
+                                is_memory64,
+                                step.is_indirect_view,
+                                step.inline_data_offset
+                            );
+                            transition r_base.ok {
+                                false -> ProjectionEmitResult { ok: false, count: r_base.count, final_offset: 0u64 },
+                                _ -> {
+                                    let r_idx: |am|::EmitStreamResult = push_op(out_ops, r_base.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, step.index_local));
+                                    transition r_idx.ok {
+                                        false -> ProjectionEmitResult { ok: false, count: r_idx.count, final_offset: 0u64 },
+                                        _ -> {
+                                            let r_mul: |am|::EmitStreamResult = |ovr|::emit_stride_mul(step.stride, is_memory64, out_ops, r_idx.count);
+                                            transition r_mul.ok {
+                                                false -> ProjectionEmitResult { ok: false, count: r_mul.count, final_offset: 0u64 },
+                                                _ -> {
+                                                    let r_add: |am|::EmitStreamResult = push_op(out_ops, r_mul.count, wasm_op_addr_add(is_memory64));
+                                                    ProjectionEmitResult { ok: r_add.ok, count: r_add.count, final_offset: 0u64 }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            transition step.kind == PROJ_REFERENT {
+                                true -> {
+                                    transition step.ref_addr_offset <= MAX_SAFE_OFFSET_ACC - offset_acc {
+                                        false -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc },
+                                        _ -> {
+                                            // Fold accumulated offset + reference_layout.address_byte_offset directly into one load.
+                                            let r_ld: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                cursor,
+                                                wasm_op_addr_load(offset_acc + step.ref_addr_offset, is_memory64)
+                                            );
+                                            ProjectionEmitResult { ok: r_ld.ok, count: r_ld.count, final_offset: 0u64 }
+                                        }
+                                    }
+                                },
+                                _ -> ProjectionEmitResult { ok: false, count: cursor, final_offset: offset_acc }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_projection_steps_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    offset_acc: u64,
+    is_memory64: bool,
+    steps: @[ProjectionStep],
+    step_index: u64
+) -> ProjectionEmitResult
+    requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC && step_index <= steps.length
+    ensures result.count <= out_ops.length
+    terminates by steps.length - step_index
+{
+    transition step_index < steps.length {
+        false -> ProjectionEmitResult { ok: true, count: cursor, final_offset: offset_acc },
+        _ -> {
+            let next: ProjectionEmitResult = emit_single_projection_step(out_ops, cursor, offset_acc, is_memory64, steps[step_index]);
+            transition next.ok {
+                false -> next,
+                _ -> emit_projection_steps_loop(out_ops, next.count, next.final_offset, is_memory64, steps, step_index + 1u64)
+            }
+        }
+    }
+}
+
+/// Lowers a sequence of structural projection steps starting from a stack-top
+/// base address, folding accumulated byte offsets into indirect-view and
+/// reference loads and using shift-based stride scaling for runtime indices.
+/// Mirrors `function.rs::FnLowerCtx::resolve_projection_addr` 1:1.
+public machine emit_projection_steps(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    is_memory64: bool,
+    steps: @[ProjectionStep]
+) -> ProjectionEmitResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    emit_projection_steps_loop(out_ops, start_cursor, 0u64, is_memory64, steps, 0u64)
+}
+
+/// Writes `STATE_DONE` (`-1i32` at `+0`) and `OUTCOME_RETURNED` (`0i32` at `+4`)
+/// in a single little-endian `i64.store`, then pushes `OUTCOME_RETURNED` (`0i32`)
+/// as the worker step function return value (4 ops instead of 7).
+/// Mirrors `function.rs::emit_coro_mark_returned` 1:1.
+public machine emit_coro_mark_returned(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    ctrl_ptr_local: u32
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    match out_ops.length - start_cursor >= 4u64 {
+        false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
+        _ -> {
+            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, ctrl_ptr_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, CORO_DONE_AND_RETURNED_PACKED_U64));
+            let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, |lact|::STATE_TAG_OFFSET));
+            push_op(out_ops, r3.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, |lact|::OUTCOME_RETURNED))
+        }
+    }
+}
+
+/// Emits the Wasm instruction sequence for `Return`, `ReturnUnit`, and
+/// `ReturnStructural` terminators for both regular functions and worker
+/// coroutines. Mirrors `function.rs::try_lower_terminator_op` 1:1.
+public machine emit_return_terminator(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    spec: ReturnTerminatorSpec
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r_payload: |am|::EmitStreamResult = match spec.return_kind == RET_SCALAR {
+        true ->
+            match spec.is_coroutine {
+                true -> {
+                    let r_st: |am|::EmitStreamResult = |lact|::emit_store_scalar_to_mem(
+                        out_ops,
+                        start_cursor,
+                        spec.ctrl_ptr_local,
+                        spec.coro_res_offset,
+                        spec.val_or_src_local,
+                        spec.scalar_kind,
+                        spec.int_bits,
+                        spec.is_memory64
+                    );
+                    match r_st.ok {
+                        false -> r_st,
+                        _ -> emit_coro_mark_returned(out_ops, r_st.count, spec.ctrl_ptr_local)
+                    }
+                },
+                _ -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.val_or_src_local))
+            },
+        _ ->
+            match spec.return_kind == RET_UNIT {
+                true ->
+                    match spec.is_coroutine {
+                        true -> emit_coro_mark_returned(out_ops, start_cursor, spec.ctrl_ptr_local),
+                        _ -> |am|::EmitStreamResult { ok: true, count: start_cursor }
+                    },
+                _ ->
+                    match spec.return_kind == RET_STRUCTURAL {
+                        true -> {
+                            let r_cp: |am|::EmitStreamResult = match spec.has_sret {
+                                true ->
+                                    |lact|::emit_copy_bytes(
+                                        out_ops,
+                                        start_cursor,
+                                        spec.sret_param_local,
+                                        0u64,
+                                        spec.val_or_src_local,
+                                        0u64,
+                                        spec.sret_size,
+                                        spec.is_memory64
+                                    ),
+                                _ -> |am|::EmitStreamResult { ok: true, count: start_cursor }
+                            };
+                            match r_cp.ok {
+                                false -> r_cp,
+                                _ ->
+                                    match spec.is_coroutine {
+                                        true -> emit_coro_mark_returned(out_ops, r_cp.count, spec.ctrl_ptr_local),
+                                        _ -> r_cp
+                                    }
+                            }
+                        },
+                        _ -> |am|::EmitStreamResult { ok: false, count: start_cursor }
+                    }
+            }
+    };
+    match r_payload.ok {
+        false -> r_payload,
+        _ -> push_op(out_ops, r_payload.count, |am|::wasm_op_simple(|am|::OP_RETURN))
+    }
+}
+
+machine emit_drop_loop(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    remaining: u64
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> |am|::EmitStreamResult { ok: true, count: cursor },
+        _ -> {
+            let r: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
+            match r.ok {
+                false -> r,
+                _ -> emit_drop_loop(out_ops, r.count, remaining - 1u64)
+            }
+        }
+    }
+}
+
+/// Emits a single owned affine cleanup invocation (`optional LocalGet(place_ptr)`,
+/// `Call(callee_func_idx)`, and `result_count` `Drop` ops).
+/// Mirrors `function.rs::FnLowerCtx::emit_cleanup_actions` 1:1.
+public machine emit_cleanup_action_call(
+    out_ops: @mutable [|am|::WasmOp],
+    start_cursor: u64,
+    has_param: bool,
+    place_ptr_local: u32,
+    callee_func_idx: u32,
+    result_count: u64
+) -> |am|::EmitStreamResult
+    requires start_cursor <= out_ops.length
+    ensures result.count <= out_ops.length
+{
+    let r_arg: |am|::EmitStreamResult = match has_param {
+        true -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, place_ptr_local)),
+        _ -> |am|::EmitStreamResult { ok: true, count: start_cursor }
+    };
+    match r_arg.ok {
+        false -> r_arg,
+        _ -> {
+            let r_call: |am|::EmitStreamResult = push_op(out_ops, r_arg.count, |am|::wasm_op_u32(|am|::OP_CALL, callee_func_idx));
+            match r_call.ok {
+                false -> r_call,
+                _ -> emit_drop_loop(out_ops, r_call.count, result_count)
+            }
+        }
+    }
+}

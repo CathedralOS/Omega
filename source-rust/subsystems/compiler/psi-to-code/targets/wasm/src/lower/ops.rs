@@ -2079,7 +2079,7 @@ pub(super) fn lower_operation(
 
 /// Scale an address-typed element index on the stack by `stride` bytes,
 /// eliding unit strides and using shifts for power-of-two strides.
-fn emit_stride_mul(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub(super) fn emit_stride_mul(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
     if stride <= 1 {
         return;
     }

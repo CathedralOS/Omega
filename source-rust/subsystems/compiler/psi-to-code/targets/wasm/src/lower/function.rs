@@ -648,12 +648,8 @@ impl<'a> FnLowerCtx<'a> {
                     )) = self.resolve_element_indexing(cur_ty)
                     {
                         if is_indirect_view {
-                            if offset_acc > 0 {
-                                emit_addr_const(offset_acc, self.is_memory64, out);
-                                emit_addr_add(self.is_memory64, out);
-                                offset_acc = 0;
-                            }
-                            emit_addr_load(0, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
@@ -673,12 +669,8 @@ impl<'a> FnLowerCtx<'a> {
                     )) = self.resolve_element_indexing(cur_ty)
                     {
                         if is_indirect_view {
-                            if offset_acc > 0 {
-                                emit_addr_const(offset_acc, self.is_memory64, out);
-                                emit_addr_add(self.is_memory64, out);
-                                offset_acc = 0;
-                            }
-                            emit_addr_load(0, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
@@ -688,14 +680,7 @@ impl<'a> FnLowerCtx<'a> {
                             offset_acc = 0;
                         }
                         self.push_value_as_addr(*index, out);
-                        if stride != 1 {
-                            emit_addr_const(stride, self.is_memory64, out);
-                            out.push(if self.is_memory64 {
-                                Instruction::I64Mul
-                            } else {
-                                Instruction::I32Mul
-                            });
-                        }
+                        super::ops::emit_stride_mul(stride, self.is_memory64, out);
                         emit_addr_add(self.is_memory64, out);
                         cur_ty = elem_ty;
                         cur_scalar = elem_scalar;
@@ -703,16 +688,12 @@ impl<'a> FnLowerCtx<'a> {
                     }
                 }
                 StructuralPathSegment::Referent => {
-                    if offset_acc > 0 {
-                        emit_addr_const(offset_acc, self.is_memory64, out);
-                        emit_addr_add(self.is_memory64, out);
-                        offset_acc = 0;
-                    }
                     emit_addr_load(
-                        u64::from(self.layouts.reference_layout.address_byte_offset),
+                        offset_acc + u64::from(self.layouts.reference_layout.address_byte_offset),
                         self.is_memory64,
                         out,
                     );
+                    offset_acc = 0;
                     let (rty, rsc) = self.resolve_referent_type(cur_ty);
                     cur_ty = rty;
                     cur_scalar = rsc;
@@ -829,12 +810,8 @@ impl<'a> FnLowerCtx<'a> {
                         self.resolve_element_indexing(cur_ty)
                     {
                         if is_indirect_view {
-                            if offset_acc > 0 {
-                                emit_addr_const(offset_acc, self.is_memory64, out);
-                                emit_addr_add(self.is_memory64, out);
-                                offset_acc = 0;
-                            }
-                            emit_addr_load(0, self.is_memory64, out);
+                            emit_addr_load(offset_acc, self.is_memory64, out);
+                            offset_acc = 0;
                         } else {
                             offset_acc += inline_data_offset;
                         }
@@ -844,16 +821,12 @@ impl<'a> FnLowerCtx<'a> {
                     }
                 }
                 CanonicalStructuralPathSegment::Referent => {
-                    if offset_acc > 0 {
-                        emit_addr_const(offset_acc, self.is_memory64, out);
-                        emit_addr_add(self.is_memory64, out);
-                        offset_acc = 0;
-                    }
                     emit_addr_load(
-                        u64::from(self.layouts.reference_layout.address_byte_offset),
+                        offset_acc + u64::from(self.layouts.reference_layout.address_byte_offset),
                         self.is_memory64,
                         out,
                     );
+                    offset_acc = 0;
                     let (rty, _) = self.resolve_referent_type(cur_ty);
                     cur_ty = rty;
                     cur_case = None;
@@ -880,13 +853,20 @@ impl<'a> FnLowerCtx<'a> {
     ) {
         for act in actions {
             if let TerminalAffineCleanupAction::InvokeOwned(inv) = act
-                && let Some(callee_meta) = self.fn_metas.get(&inv.cleanup_machine).cloned()
+                && let Some((wasm_func_idx, has_params, result_len)) =
+                    self.fn_metas.get(&inv.cleanup_machine).map(|m| {
+                        (
+                            m.wasm_func_idx,
+                            !m.sig.params.is_empty(),
+                            m.sig.results.len(),
+                        )
+                    })
             {
-                if !callee_meta.sig.params.is_empty() {
+                if has_params {
                     self.record_place_ptr(inv.subject.place, out);
                 }
-                out.push(Instruction::Call(callee_meta.wasm_func_idx));
-                for _ in 0..callee_meta.sig.results.len() {
+                out.push(Instruction::Call(wasm_func_idx));
+                for _ in 0..result_len {
                     out.push(Instruction::Drop);
                 }
             }
@@ -1444,19 +1424,7 @@ pub(super) fn try_lower_terminator_op(
                     ctx.is_memory64,
                     &mut term_ops,
                 );
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(STATE_DONE));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
             } else {
                 term_ops.push(Instruction::LocalGet(vloc));
             }
@@ -1469,19 +1437,7 @@ pub(super) fn try_lower_terminator_op(
             let mut term_ops = Vec::new();
             ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
             if let Some(coro) = ctx.coro.as_ref() {
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(STATE_DONE));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
             }
             term_ops.push(Instruction::Return);
             Ok(Some(CfgTerminator::Terminal(term_ops)))
@@ -1499,19 +1455,7 @@ pub(super) fn try_lower_terminator_op(
             }
             ctx.emit_cleanup_actions(cleanup_actions, &mut term_ops);
             if let Some(coro) = ctx.coro.as_ref() {
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(STATE_DONE));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: STATE_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::LocalGet(coro.ctrl_ptr_local));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
-                term_ops.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: OUTCOME_TAG_OFFSET,
-                }));
-                term_ops.push(Instruction::I32Const(OUTCOME_RETURNED));
+                emit_coro_mark_returned(coro.ctrl_ptr_local, &mut term_ops);
             }
             term_ops.push(Instruction::Return);
             Ok(Some(CfgTerminator::Terminal(term_ops)))
@@ -1528,7 +1472,8 @@ pub(super) fn try_lower_terminator_op(
             ..
         } => {
             let mut term_ops = Vec::new();
-            if let Some(callee_meta) = ctx.fn_metas.get(callee).cloned() {
+            let fn_metas = ctx.fn_metas;
+            if let Some(callee_meta) = fn_metas.get(callee) {
                 for (i, &arg_v) in arguments.iter().enumerate() {
                     let vt = callee_meta
                         .sig
@@ -1575,5 +1520,44 @@ pub(super) fn try_lower_terminator_op(
             Ok(Some(CfgTerminator::Terminal(term_ops)))
         }
         _ => Ok(None),
+    }
+}
+
+/// Packs `STATE_DONE` (`-1i32` at `+0`) and `OUTCOME_RETURNED` (`0i32` at `+4`)
+/// into a single little-endian `i64.store`, then pushes `OUTCOME_RETURNED` (`0i32`).
+fn emit_coro_mark_returned(ctrl_ptr_local: u32, out: &mut Vec<Instruction>) {
+    const {
+        assert!(STATE_TAG_OFFSET == 0 && OUTCOME_TAG_OFFSET == 4);
+    }
+    let packed = u64::from(STATE_DONE as u32) | (u64::from(OUTCOME_RETURNED as u32) << 32);
+    out.push(Instruction::LocalGet(ctrl_ptr_local));
+    out.push(Instruction::I64Const(packed as i64));
+    out.push(Instruction::I64Store(MemArg {
+        align: 0,
+        offset: STATE_TAG_OFFSET,
+    }));
+    out.push(Instruction::I32Const(OUTCOME_RETURNED));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coro_mark_returned_packs_state_done_and_outcome_returned_in_one_i64_store() {
+        let mut ops = Vec::new();
+        emit_coro_mark_returned(7, &mut ops);
+        assert_eq!(
+            ops,
+            vec![
+                Instruction::LocalGet(7),
+                Instruction::I64Const(0x0000_0000_FFFF_FFFF),
+                Instruction::I64Store(MemArg {
+                    align: 0,
+                    offset: STATE_TAG_OFFSET,
+                }),
+                Instruction::I32Const(OUTCOME_RETURNED),
+            ]
+        );
     }
 }
