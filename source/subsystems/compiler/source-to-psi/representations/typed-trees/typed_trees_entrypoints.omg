@@ -93,6 +93,31 @@ public machine tte_rc_set_insert(
     |rc|::rc_set_insert(set, key)
 }
 
+public machine tte_rc_set_insert_slice(
+    keys: @mutable [u32],
+    count: @mutable u64,
+    key: u32
+) -> u8 {
+    |rc|::rc_set_insert_slice(keys, count, key)
+}
+
+public machine tte_rc_collect_service_keys_slice(
+    events: @[|rc|::ServiceKeyEvent],
+    out_keys: @mutable [u32],
+    out_count: @mutable u64
+) -> u8 {
+    |rc|::rc_collect_service_keys_slice(events, out_keys, out_count)
+}
+
+public machine tte_rc_check_ceiling_subset_slices(
+    narrowed: @[u32],
+    narrowed_len: u64,
+    wider: @[u32],
+    wider_len: u64
+) -> u8 {
+    |rc|::rc_check_ceiling_subset_slices(narrowed, narrowed_len, wider, wider_len)
+}
+
 // 7. selection/deferred_refusals.omg
 public machine tte_deferred_request_is_violation(
     request: u8
