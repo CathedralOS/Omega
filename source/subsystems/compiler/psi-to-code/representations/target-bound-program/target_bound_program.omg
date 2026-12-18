@@ -1,20 +1,24 @@
-// Package facade wiring all 7 direct `target_bound_program` modules
-// (`bound_reach`, `builtins`, `entry_call`, `entry_settlement`,
-// `execution_preparation`, `provider_bindings`, `scalar_demand`) and all 3
-// child subpackages (`execution-reach`, `native_execution_scope`, `proposal`)
-// behind a single package entrypoint.
+// Canonical entry point and facade for `target_bound_program`.
+//
+// Directory map:
+// - `entry/`: `entry_call`, `entry_settlement`, `execution_preparation`
+// - `reach_and_bindings/`: `bound_reach`, `builtins`, `provider_bindings`,
+//   `scalar_demand`
+// - Sub-packages: `execution-reach/` (`native_execution_reach`),
+//   `native_execution_scope/` (`target_bound_program_native_execution_scope`),
+//   `proposal/` (`target_bound_proposal`)
 
 use {native_execution_reach}/reach.omg as er;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
 use {target_bound_proposal}/native_proposal.omg as prop;
 use {target_bound_proposal}/proposal_entrypoints.omg as prop_entry;
-use bound_reach.omg as br;
-use builtins.omg as blt;
-use entry_call.omg as ec;
-use entry_settlement.omg as es;
-use execution_preparation.omg as ep;
-use provider_bindings.omg as pb;
-use scalar_demand.omg as sd;
+use entry/entry_call.omg as ec;
+use entry/entry_settlement.omg as es;
+use entry/execution_preparation.omg as ep;
+use reach_and_bindings/bound_reach.omg as br;
+use reach_and_bindings/builtins.omg as blt;
+use reach_and_bindings/provider_bindings.omg as pb;
+use reach_and_bindings/scalar_demand.omg as sd;
 
 public machine execution_reach_contains_entry(
     reach: @|er|::ExecutionReach,

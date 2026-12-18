@@ -2,7 +2,7 @@
 // and semantic entry call binding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/entry_settlement/` 1:1.
 
-use entry_call.omg as ec;
+use entry/entry_call.omg as ec;
 
 public const SETTLE_OK: u32 = 0u32;
 public const SETTLE_ERR_TARGET_DRIFT: u32 = 1u32;
