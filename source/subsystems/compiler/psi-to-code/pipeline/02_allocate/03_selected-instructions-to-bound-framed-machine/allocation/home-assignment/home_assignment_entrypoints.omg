@@ -226,6 +226,56 @@ public machine ha_affinity_weight_for_block(
     |pa|::affinity_weight_for_block(block_depths, block_index)
 }
 
+public machine ha_build_prepared_affinities_weighted(
+    domain_count: u64,
+    domain_of: @[u32],
+    affinities: @[|pa|::CopyAffinityDesc],
+    block_depths: @[u32],
+    offsets: @mutable [u32],
+    entries: @mutable [|pa|::DomainAffinity]
+) -> u64
+    requires offsets.length > domain_count
+{
+    |pa|::build_prepared_affinities_weighted(domain_count, domain_of, affinities, block_depths, offsets, entries)
+}
+
+public machine ha_propagate_entry_arg_views_csr(
+    domain_count: u64,
+    affinity_offsets: @[u32],
+    affinity_entries: @[|pa|::DomainAffinity],
+    conflict_offsets: @[u32],
+    conflict_neighbors: @[u32],
+    candidates_masks: @[u64],
+    seeds: @[|pa|::EntryArgSeed],
+    entry_masks_out: @mutable [u64],
+    pending_scratch: @mutable [u32]
+) -> u64
+    requires domain_count <= 4294967295u64
+    requires domain_count < affinity_offsets.length
+    requires domain_count <= candidates_masks.length
+    requires domain_count <= entry_masks_out.length
+    requires domain_count <= pending_scratch.length
+{
+    |pa|::propagate_entry_arg_views_csr(
+        domain_count,
+        affinity_offsets,
+        affinity_entries,
+        conflict_offsets,
+        conflict_neighbors,
+        candidates_masks,
+        seeds,
+        entry_masks_out,
+        pending_scratch
+    )
+}
+
+public machine ha_unique_entry_view(
+    entry_masks: @[u64],
+    domain: u64
+) -> u16 {
+    |pa|::unique_entry_view(entry_masks, domain)
+}
+
 public machine ha_pack_neighbor(
     neighbor: u32,
     pair: |pc|::DomainPair
