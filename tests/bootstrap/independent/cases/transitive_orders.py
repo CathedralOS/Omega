@@ -28746,6 +28746,136 @@ def transfer_const_upper_varsum_bounds_and_mut_record_contracts_cases():
     )
 
 
+
+
+def mut_record_call_ensures_fixed_array_len_and_bool_implication_cases():
+    """PR #140: @mutable Record tag-14 call-effect ensures, fixed-array .length constants, and !result || P."""
+    pos_call_ensures = b"""const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher { block_len: u64; blocks_compressed: u64; }
+machine callee(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64 && h.blocks_compressed < CHUNK_BLOCKS
+{
+    h.block_len = 0u64;
+}
+machine caller(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64 && h.blocks_compressed < CHUNK_BLOCKS
+{
+    callee(h);
+}
+machine main() -> u8 {
+    mutable h: Hasher;
+    h.block_len = 1u64;
+    h.blocks_compressed = 0u64;
+    caller(@mutable h);
+    match h.block_len == 0u64 { true -> 42, _ -> 1 }
+}
+"""
+    neg_call_clobber = b"""const CHUNK_BLOCKS: u64 = 16u64;
+data Hasher { block_len: u64; blocks_compressed: u64; }
+machine callee(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64 && h.blocks_compressed < CHUNK_BLOCKS
+{
+    h.block_len = 0u64;
+}
+machine caller(h: @mutable Hasher)
+    requires h.blocks_compressed < CHUNK_BLOCKS
+    ensures h.block_len == 0u64
+{
+    callee(h);
+    h.block_len = 1u64;
+}
+machine main() -> u8 {
+    mutable h: Hasher;
+    h.block_len = 1u64;
+    h.blocks_compressed = 0u64;
+    caller(@mutable h);
+    42
+}
+"""
+    pos_fixed_len = b"""data Prog { function_count: u64; functions: [u64; 16]; }
+machine sum_count(program: @Prog, index: u64) -> u64
+    requires index <= program.function_count && program.function_count <= program.functions.length
+    terminates by program.function_count - index
+{
+    transition index < program.function_count {
+        false -> 42u64,
+        true -> sum_count(program, index + 1u64)
+    }
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 3u64;
+    match sum_count(@p, 0u64) == 42u64 { true -> 42, _ -> 1 }
+}
+"""
+    neg_fixed_len = b"""data Prog { function_count: u64; functions: [u64; 16]; }
+machine check_prog(program: @Prog) -> u64
+    requires program.function_count <= program.functions.length
+{
+    program.function_count
+}
+machine main() -> u8 {
+    mutable p: Prog;
+    p.function_count = 17u64;
+    let _x: u64 = check_prog(@p);
+    42
+}
+"""
+    pos_bool_impl = b"""data Table { count: u64; rows: [u64; 16]; }
+machine contains(table: @Table, start: u64, count: u64) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length || count > table.rows.length - start -> false,
+        table.count > table.rows.length || start > table.count || count > table.count - start -> false,
+        _ -> count <= 8u64
+    }
+}
+machine main() -> u8 {
+    mutable t: Table;
+    t.count = 10u64;
+    match contains(@t, 2u64, 4u64) { true -> 42, _ -> 1 }
+}
+"""
+    neg_bool_impl = b"""data Table { count: u64; rows: [u64; 16]; }
+machine contains(table: @Table, start: u64, count: u64) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length -> false,
+        table.count > table.rows.length -> false,
+        _ -> true
+    }
+}
+machine main() -> u8 {
+    mutable t: Table;
+    t.count = 10u64;
+    match contains(@t, 2u64, 4u64) { true -> 42, _ -> 1 }
+}
+"""
+    p1 = encode([("app", 0)], [], [(0, pos_call_ensures)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_fixed_len)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_bool_impl)], 0, b"main", paths=["main.omg"])[0]
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_call_clobber)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_fixed_len)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_bool_impl)], 0, b"main", paths=["main.omg"])
+    return (
+        [
+            ("mut-record-call-ensures-const-pr140", p1, 42),
+            ("fixed-array-field-length-requires-pr140", p2, 42),
+            ("bool-implication-multiarm-ensures-pr140", p3, 42),
+        ],
+        [
+            ("mut-record-call-clobber-pr140", n1, (1, n1r[0][1] + neg_call_clobber.index(b"ensures h.block_len == 0u64\n"))),
+            ("fixed-array-field-length-oob-pr140", n2, (2, n2r[0][1] + neg_fixed_len.index(b"check_prog(@p)"))),
+            ("bool-implication-unguarded-pr140", n3, (2, n3r[0][1] + neg_bool_impl.index(b"ensures !result"))),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -29175,6 +29305,9 @@ if __name__ == "__main__":
     tc_pr139_pos, tc_pr139_neg = transfer_const_upper_varsum_bounds_and_mut_record_contracts_cases()
     programs.extend(tc_pr139_pos)
     refusals.extend(tc_pr139_neg)
+    mc_pr140_pos, mc_pr140_neg = mut_record_call_ensures_fixed_array_len_and_bool_implication_cases()
+    programs.extend(mc_pr140_pos)
+    refusals.extend(mc_pr140_neg)
     run_cases(__doc__, programs, refusals)
 
 

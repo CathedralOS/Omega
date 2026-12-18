@@ -654,6 +654,14 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine path_bound(row: OmegaBinaryExpressionSyntax, kind: i32, right: OmegaExpressionSyntax) {
         transition right.path_kind {
             OmegaPathExpressionKind::Name -> path_bound_name(row, kind, right)
+            OmegaPathExpressionKind::Member -> path_bound_member(row, kind)
+            _ -> ordered(row)
+        }
+    }
+    machine path_bound_member(row: OmegaBinaryExpressionSyntax, kind: i32) {
+        transition (kind == 64) && (self.bound_total < 16384) &&
+            (self.resolve_exit_const_word(source, state_index, row.right, 64) == 1) {
+            true -> endpoint(row, kind, self.literal_value, self.literal_high)
             _ -> ordered(row)
         }
     }
