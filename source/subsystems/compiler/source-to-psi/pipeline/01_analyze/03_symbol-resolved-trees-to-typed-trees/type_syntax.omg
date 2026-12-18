@@ -883,18 +883,17 @@ machine push_struct_field_exprs(
     owner: u32,
     receiver: u32,
     span: |rel|::PageHandleSpan,
-    offset: u32,
+    remaining: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires offset <= span.count
-    terminates by span.count - offset
+    terminates by remaining
 {
-    let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+    let at: u64 = (span.start.arena_index as u64) + ((span.count -| remaining) as u64);
     let slot: u64 = at -| 1;
     transition {
-        offset == span.count || !|tside|::is_ok(typed) -> {},
-        span.start.arena_index == 0 || slot >= tables.expressions.fields.length ->
+        remaining == 0 || !|tside|::is_ok(typed) -> {},
+        remaining > span.count || span.start.arena_index == 0 || slot >= tables.expressions.fields.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             let init: |exprs|::TableStructLiteralField = tables.expressions.fields[slot];
@@ -906,7 +905,7 @@ machine push_struct_field_exprs(
             // The finishing pass checks the cast at its receiving field.
             let operand: |rel|::PageHandle = |record_casts|::byte_operand(@tables.expressions, |record_casts|::operand(@tables.expressions, init.value));
             push_expr_work(stack, WORK_EXPR_EXPAND, operand, expected, 0u32, typed);
-            push_struct_field_exprs(source, tables, resolved, owner, receiver, span, offset + 1, stack, typed)
+            push_struct_field_exprs(source, tables, resolved, owner, receiver, span, remaining - 1, stack, typed)
         }
     }
 }
@@ -5767,7 +5766,7 @@ machine drain_expr_worklist(
                                                                 literal_owner(typed, resolved.expr_syms[slot], expected),
                                                                 expected,
                                                                 value.fields,
-                                                                0u32,
+                                                                value.fields.count,
                                                                 stack,
                                                                 typed
                                                             ),
