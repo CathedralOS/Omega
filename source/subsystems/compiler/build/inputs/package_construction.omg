@@ -576,21 +576,24 @@ public machine validate_toolchain_disjoint(
 /// root role, metadata ownership, snake_case names/aliases, captured/preparing roots,
 /// duplicate identities/roots, overlapping roots (with `compatible_nested_capture`),
 /// dependency edge validity, root reachability (Product + root Build edges), and DAG cycle check.
-public machine validate_package_construction(
+/// Accepts a caller-owned `scratch` slice of at least `packages.length` booleans,
+/// lifting the fixed 32-package limit.
+public machine validate_package_construction_with_scratch(
     root_package: @|graph|::PackageKeyDigest,
     root_role: u8,
     packages: @[PackageSourceRow],
     dependencies: @[|graph|::PackageDependencyEdge],
     string_pool: @[u8],
     capture_entries: @[CaptureEntryRow],
-    capture_paths: @[u8]
+    capture_paths: @[u8],
+    scratch: @mutable [bool]
 ) -> ConstructionValidationResult
     reaches none
 {
     transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
         _ -> {
-            transition packages.length > MAX_CONSTRUCTION_PACKAGES {
+            transition packages.length > scratch.length {
                 true -> ConstructionValidationResult { status: CONSTRUCT_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
                 _ -> {
                     let package_check: ConstructionValidationResult = validate_packages(root_package, packages, string_pool, 0u64);
@@ -630,11 +633,12 @@ public machine validate_package_construction(
                                                         root_package,
                                                         root_index,
                                                         packages,
-                                                        dependencies
+                                                        dependencies,
+                                                        scratch
                                                     );
                                                     transition reach_check.status != CONSTRUCT_OK {
                                                         true -> reach_check,
-                                                        _ -> validate_acyclic(packages, dependencies)
+                                                        _ -> validate_acyclic(packages, dependencies, scratch)
                                                     }
                                                 }
                                             }
@@ -646,6 +650,24 @@ public machine validate_package_construction(
                     }
                 }
             }
+        }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        index: u64,
+        count: u64
+    )
+        requires count <= flags.length && index <= count
+        reaches none
+        terminates by count - index
+    {
+        transition index < count {
+            true -> {
+                flags[index] = false;
+                clear_flags(flags, index + 1u64, count)
+            },
+            _ -> {}
         }
     }
 
@@ -1199,14 +1221,15 @@ public machine validate_package_construction(
         root_package: @|graph|::PackageKeyDigest,
         root_index: u64,
         packages: @[PackageSourceRow],
-        dependencies: @[|graph|::PackageDependencyEdge]
+        dependencies: @[|graph|::PackageDependencyEdge],
+        reachable: @mutable [bool]
     ) -> ConstructionValidationResult
-        requires packages.length <= MAX_CONSTRUCTION_PACKAGES && root_index < packages.length
+        requires packages.length <= reachable.length && root_index < packages.length
         reaches none
     {
-        mutable reachable: [bool; 32];
+        clear_flags(reachable, 0u64, packages.length);
         reachable[root_index] = true;
-        propagate_reachability(root_package, packages, dependencies, @mutable reachable[..], 0u64);
+        propagate_reachability(root_package, packages, dependencies, reachable, 0u64);
         find_unreachable(packages.length, @reachable[..], 0u64)
 
         machine propagate_round(
@@ -1217,7 +1240,7 @@ public machine validate_package_construction(
             edge_index: u64,
             marked_any: bool
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= reachable.length && edge_index <= dependencies.length
+            requires packages.length <= reachable.length && edge_index <= dependencies.length
             reaches none
             terminates by dependencies.length - edge_index
         {
@@ -1256,11 +1279,11 @@ public machine validate_package_construction(
             reachable: @mutable [bool],
             round_index: u64
         )
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= reachable.length && round_index <= MAX_CONSTRUCTION_PACKAGES
+            requires packages.length <= reachable.length && round_index <= packages.length
             reaches none
-            terminates by MAX_CONSTRUCTION_PACKAGES - round_index
+            terminates by packages.length - round_index
         {
-            transition round_index < MAX_CONSTRUCTION_PACKAGES {
+            transition round_index < packages.length {
                 true -> {
                     let changed: bool = propagate_round(root_package, packages, dependencies, reachable, 0u64, false);
                     transition changed {
@@ -1277,7 +1300,7 @@ public machine validate_package_construction(
             reachable: @[bool],
             package_index: u64
         ) -> ConstructionValidationResult
-            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_count <= reachable.length && package_index <= package_count
+            requires package_count <= reachable.length && package_index <= package_count
             reaches none
             terminates by package_count - package_index
         {
@@ -1298,13 +1321,14 @@ public machine validate_package_construction(
 
     machine validate_acyclic(
         packages: @[PackageSourceRow],
-        dependencies: @[|graph|::PackageDependencyEdge]
+        dependencies: @[|graph|::PackageDependencyEdge],
+        peeled: @mutable [bool]
     ) -> ConstructionValidationResult
-        requires packages.length <= MAX_CONSTRUCTION_PACKAGES
+        requires packages.length <= peeled.length
         reaches none
     {
-        mutable peeled: [bool; 32];
-        peel_rounds(packages, dependencies, @mutable peeled[..], 0u64);
+        clear_flags(peeled, 0u64, packages.length);
+        peel_rounds(packages, dependencies, peeled, 0u64);
         find_cycle_member(packages.length, @peeled[..], 0u64)
 
         machine all_outgoing_peeled(
@@ -1314,10 +1338,7 @@ public machine validate_package_construction(
             node_index: u64,
             edge_index: u64
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES
-                && packages.length <= peeled.length
-                && node_index < packages.length
-                && edge_index <= dependencies.length
+            requires packages.length <= peeled.length && node_index < packages.length && edge_index <= dependencies.length
             reaches none
             terminates by dependencies.length - edge_index
         {
@@ -1352,7 +1373,7 @@ public machine validate_package_construction(
             package_index: u64,
             peeled_any: bool
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= peeled.length && package_index <= packages.length
+            requires packages.length <= peeled.length && package_index <= packages.length
             reaches none
             terminates by packages.length - package_index
         {
@@ -1381,11 +1402,11 @@ public machine validate_package_construction(
             peeled: @mutable [bool],
             round_index: u64
         )
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= peeled.length && round_index <= MAX_CONSTRUCTION_PACKAGES
+            requires packages.length <= peeled.length && round_index <= packages.length
             reaches none
-            terminates by MAX_CONSTRUCTION_PACKAGES - round_index
+            terminates by packages.length - round_index
         {
-            transition round_index < MAX_CONSTRUCTION_PACKAGES {
+            transition round_index < packages.length {
                 true -> {
                     let changed: bool = peel_one_round(packages, dependencies, peeled, 0u64, false);
                     transition changed {
@@ -1402,7 +1423,7 @@ public machine validate_package_construction(
             peeled: @[bool],
             package_index: u64
         ) -> ConstructionValidationResult
-            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_count <= peeled.length && package_index <= package_count
+            requires package_count <= peeled.length && package_index <= package_count
             reaches none
             terminates by package_count - package_index
         {
@@ -1420,4 +1441,29 @@ public machine validate_package_construction(
             }
         }
     }
+}
+
+/// Fixed-32 compatibility wrapper over `validate_package_construction_with_scratch`.
+public machine validate_package_construction(
+    root_package: @|graph|::PackageKeyDigest,
+    root_role: u8,
+    packages: @[PackageSourceRow],
+    dependencies: @[|graph|::PackageDependencyEdge],
+    string_pool: @[u8],
+    capture_entries: @[CaptureEntryRow],
+    capture_paths: @[u8]
+) -> ConstructionValidationResult
+    reaches none
+{
+    mutable scratch: [bool; 32];
+    validate_package_construction_with_scratch(
+        root_package,
+        root_role,
+        packages,
+        dependencies,
+        string_pool,
+        capture_entries,
+        capture_paths,
+        @mutable scratch[..]
+    )
 }
