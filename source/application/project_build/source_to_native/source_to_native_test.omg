@@ -305,48 +305,48 @@ public machine test_hosted_policy_identities(
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         0,
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets/linux_x86_64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets/linux_x86_64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         92
     );
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         1,
-        "nominal(toolchain-source-owner(32:545fb58ccee6ac81019fa8171b550a899d5c1a52383b2626ad245bc2ca249a57),path(targets::windows_x86_64::WindowsX86_64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:545fb58ccee6ac81019fa8171b550a899d5c1a52383b2626ad245bc2ca249a57),path(targets::windows_x86_64::WindowsX86_64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:545fb58ccee6ac81019fa8171b550a899d5c1a52383b2626ad245bc2ca249a57),path(targets/windows_x86_64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:545fb58ccee6ac81019fa8171b550a899d5c1a52383b2626ad245bc2ca249a57),path(targets/windows_x86_64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::windows_x86_64::WindowsX86_64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::windows_x86_64::WindowsX86_64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         96
     );
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         2,
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets/linux_arm64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets/linux_arm64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::linux_arm64::LinuxArm64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         90
     );
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         3,
-        "nominal(toolchain-source-owner(32:fb882b2304e49651bc8205249e06cb2085f20532ec28ac0d369e6918a0689c77),path(targets::macos_arm64::MacosArm64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:fb882b2304e49651bc8205249e06cb2085f20532ec28ac0d369e6918a0689c77),path(targets::macos_arm64::MacosArm64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:fb882b2304e49651bc8205249e06cb2085f20532ec28ac0d369e6918a0689c77),path(targets/macos_arm64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:fb882b2304e49651bc8205249e06cb2085f20532ec28ac0d369e6918a0689c77),path(targets/macos_arm64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::macos_arm64::MacosArm64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::macos_arm64::MacosArm64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         90
     );
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         4,
-        "nominal(toolchain-source-owner(32:a608f1dbb8dd2b789fbb4de0e04c3e7b9a0822128a41a0052b44535340b7621e),path(targets::macos_x86_64::MacosX64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:a608f1dbb8dd2b789fbb4de0e04c3e7b9a0822128a41a0052b44535340b7621e),path(targets::macos_x86_64::MacosX64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:a608f1dbb8dd2b789fbb4de0e04c3e7b9a0822128a41a0052b44535340b7621e),path(targets/macos_x86_64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:a608f1dbb8dd2b789fbb4de0e04c3e7b9a0822128a41a0052b44535340b7621e),path(targets/macos_x86_64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::macos_x86_64::MacosX64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::macos_x86_64::MacosX64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         89
     );
     check_policy_identity(
         @buffers.application_workspace.publication.publication.input,
         5,
-        "nominal(toolchain-source-owner(32:d5a380eea75ad9f1a427b27d41d669b609d785de5c39a5cc646ca45049db0439),path(targets::windows_arm64::WindowsArm64CallingPolicy::plan))",
-        "nominal(toolchain-source-owner(32:d5a380eea75ad9f1a427b27d41d669b609d785de5c39a5cc646ca45049db0439),path(targets::windows_arm64::WindowsArm64CallingPolicy::plan::plan))",
+        "nominal(toolchain-source-owner(32:d5a380eea75ad9f1a427b27d41d669b609d785de5c39a5cc646ca45049db0439),path(targets/windows_arm64/entry.omg::plan))",
+        "nominal(toolchain-source-owner(32:d5a380eea75ad9f1a427b27d41d669b609d785de5c39a5cc646ca45049db0439),path(targets/windows_arm64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::windows_arm64::WindowsArm64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::windows_arm64::WindowsArm64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         94
     );
