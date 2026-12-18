@@ -138,3 +138,89 @@ public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
     let bad_kind: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan(true, 365u64, @entries, 3u64);
     assert_true(bad_kind.err == |scm|::VERIFY_UNSUPPORTED_ENTRY);
 }
+
+machine fill_outcomes_ok_loop(
+    outcomes: @mutable [u64],
+    idx: u64
+)
+    requires idx <=
+    outcomes.length
+    terminates by
+    outcomes.length - idx
+{
+    transition (idx >= outcomes.length) {
+        true -> {},
+        false -> {
+            outcomes[idx] = |scm|::OPEN_OK;
+            fill_outcomes_ok_loop(outcomes, idx + 1u64)
+        }
+    }
+}
+
+machine fill_valid_tree_entries_loop(
+    entries: @mutable [|scm|::SnapshotTreeEntry],
+    idx: u64
+)
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx >= entries.length) {
+        true -> {},
+        false -> {
+            let rem: u64 = idx % 3u64;
+            let entry: |scm|::SnapshotTreeEntry = match rem == 0u64 {
+                true -> |scm|::SnapshotTreeEntry {
+                        kind: |scm|::ENTRY_DIR,
+                        identity_matches: true,
+                        unix_mode: 365u64,
+                        windows_readonly: true
+                    },
+                false ->
+                    match rem == 1u64 {
+                        true -> |scm|::SnapshotTreeEntry {
+                                kind: |scm|::ENTRY_FILE,
+                                identity_matches: true,
+                                unix_mode: 292u64,
+                                windows_readonly: true
+                            },
+                        false -> |scm|::SnapshotTreeEntry {
+                                kind: |scm|::ENTRY_SYMLINK,
+                                identity_matches: true,
+                                unix_mode: 0u64,
+                                windows_readonly: false
+                            }
+                    }
+            };
+            entries[idx] = entry;
+            fill_valid_tree_entries_loop(entries, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_slice_parent_plan_and_tree_modes_48()
+    satisfies SnapshotConstructionAndModesTests::run
+    crashes? Trap
+{
+    // 32 nested directory components (> legacy 4-component cap): 1 clone + 30 OPEN_OK + 2 OPEN_NOT_FOUND (2 * 3) = 37 syscalls
+    mutable outcomes: [u64; 32];
+    fill_outcomes_ok_loop(@mutable outcomes[..], 0u64);
+    outcomes[30u64] = |scm|::OPEN_NOT_FOUND;
+    outcomes[31u64] = |scm|::OPEN_NOT_FOUND;
+    let plan: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan_slice(@outcomes[..]);
+    assert_true(plan.err == |scm|::OPEN_OK && !plan.borrowed_root_directly && plan.dir_syscalls == 37u64);
+
+    // Empty slice borrows root directly with 0 syscalls
+    let empty_plan: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan_slice(@outcomes[0u64..0u64]);
+    assert_true(empty_plan.err == |scm|::OPEN_OK && empty_plan.borrowed_root_directly && empty_plan.dir_syscalls == 0u64);
+
+    // 48 snapshot tree entries (> legacy 4-entry cap)
+    mutable entries: [|scm|::SnapshotTreeEntry; 48];
+    fill_valid_tree_entries_loop(@mutable entries[..], 0u64);
+    let ok_tree: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan_slice(true, 365u64, @entries[..]);
+    assert_true(ok_tree.err == |scm|::VERIFY_OK && ok_tree.checked_entries == 48u64 && ok_tree.duplicate_dir_fstats == 0u64);
+
+    // Identity drift at index 46 (file) fails closed at checked_entries == 46
+    entries[46u64].identity_matches = false;
+    let drift_tree: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan_slice(true, 365u64, @entries[..]);
+    assert_true(drift_tree.err == |scm|::VERIFY_CHANGED && drift_tree.checked_entries == 46u64);
+}
