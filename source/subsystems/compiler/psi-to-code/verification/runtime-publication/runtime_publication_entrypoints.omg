@@ -29,3 +29,31 @@ public machine runtime_publication_lookup_unique_boundary_sorted(
 ) -> u8 {
     |runtime_provisions|::lookup_unique_boundary_sorted(sorted_boundary_ids, boundary_id)
 }
+
+public machine runtime_publication_validate_component_roster_indexed(
+    root_psi: [u8; 32],
+    root_calls: @[|publication|::ComponentCallProvision],
+    components: @[|publication|::RuntimeComponentView],
+    component_calls: @[|publication|::ComponentCallProvision],
+    states: @mutable [u8],
+    seen_marks: @mutable [u32],
+    stack_idx: @mutable [u64],
+    stack_ret: @mutable [bool],
+    children_scratch: @mutable [u64]
+) -> u8
+    requires components.length <= states.length
+    requires components.length <= seen_marks.length
+    requires stack_idx.length == stack_ret.length
+{
+    |publication|::validate_component_roster_indexed(
+        root_psi,
+        root_calls,
+        components,
+        component_calls,
+        states,
+        seen_marks,
+        stack_idx,
+        stack_ret,
+        children_scratch
+    )
+}
