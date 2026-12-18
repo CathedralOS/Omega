@@ -53,6 +53,7 @@ struct PhysicalContractRow {
 fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContractRow> {
     use target::entry_contract::{
         LINUX_ARM64_I32_TYPE_IDENTITY, LINUX_ARM64_U64_TYPE_IDENTITY,
+        LINUX_RISCV64_I32_TYPE_IDENTITY, LINUX_RISCV64_U64_TYPE_IDENTITY,
         LINUX_X86_64_ADDRESS_TYPE_IDENTITY, LINUX_X86_64_I32_TYPE_IDENTITY,
         MACOS_ARM64_ADDRESS_TYPE_IDENTITY, MACOS_ARM64_I32_TYPE_IDENTITY,
         MACOS_X86_64_ADDRESS_TYPE_IDENTITY, MACOS_X86_64_I32_TYPE_IDENTITY,
@@ -86,6 +87,12 @@ fn physical_contract_row(target: target::NativeTarget) -> Option<PhysicalContrac
             profile: target::TargetProfile::LinuxX64,
             parameter_type_identities: &[LINUX_X86_64_ADDRESS_TYPE_IDENTITY],
             result_type_identity: LINUX_X86_64_I32_TYPE_IDENTITY,
+        }
+    } else if target == target::NativeTarget::linux_riscv64() {
+        PhysicalContractRow {
+            profile: target::TargetProfile::LinuxRiscv64,
+            parameter_type_identities: &[LINUX_RISCV64_U64_TYPE_IDENTITY],
+            result_type_identity: LINUX_RISCV64_I32_TYPE_IDENTITY,
         }
     } else if target == target::NativeTarget::linux_arm64() {
         PhysicalContractRow {

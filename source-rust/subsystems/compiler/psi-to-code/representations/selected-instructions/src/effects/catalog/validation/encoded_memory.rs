@@ -100,7 +100,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                     MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. }
                 ),
                 target::Architecture::Aarch64 => stack == MachineEncodedStackEffect::UnchangedV1,
-                target::Architecture::Alpha
+                target::Architecture::Riscv64 | target::Architecture::Alpha
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64 => false,
             } => {}
@@ -123,7 +123,7 @@ pub(super) fn validate_encoded_memory_and_stack(
                     MachineEncodedStackEffect::CallReturnAddressLifecycleV1 { .. }
                 ),
                 target::Architecture::Aarch64 => stack == MachineEncodedStackEffect::UnchangedV1,
-                target::Architecture::Alpha
+                target::Architecture::Riscv64 | target::Architecture::Alpha
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64 => false,
             }

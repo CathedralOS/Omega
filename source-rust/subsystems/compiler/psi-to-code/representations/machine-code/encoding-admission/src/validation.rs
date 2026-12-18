@@ -401,7 +401,7 @@ pub fn validate_row(
                         isa_aarch64::AARCH64_BYTE_LITERAL_ADDRESS_PAGE_OFFSET_FIELD_OFFSET,
                     ),
                 },
-                Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+                Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                     return Err(Error::ArtifactMismatch);
                 }
             };
@@ -668,7 +668,7 @@ fn validate_baseline_encoded(
                 footprint
             )
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             Err(Error::ArtifactMismatch)
         }
     }
@@ -891,7 +891,7 @@ fn validate_scalar_call(
                 &machine.alternative.encoded,
             )
             .map_err(Error::X86_64ScalarCall)?,
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 return Err(Error::ArtifactMismatch);
             }
         };
@@ -992,7 +992,7 @@ fn validate_scalar_call(
                 validated.effects(),
             )
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             Err(Error::ArtifactMismatch)
         }
     }
@@ -1049,7 +1049,7 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 retained
             ),
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 Err(Error::ArtifactMismatch)
             }
         };
@@ -1096,7 +1096,7 @@ fn validate_normalized_foreign_call(
                 bytes.len(),
                 footprint
             ),
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 Err(Error::ArtifactMismatch)
             }
         };
@@ -1214,7 +1214,7 @@ fn validate_normalized_foreign_call(
                 validated.effects(),
             )
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             Err(Error::ArtifactMismatch)
         }
     }

@@ -698,7 +698,7 @@ fn validate_branch(
                 .map_err(|_| Error::ArtifactMismatch)?;
                 decoded.footprint().encoded == actual.decoded_effects
             }
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
                 return Err(Error::ArtifactMismatch);
             }
         };
@@ -745,7 +745,7 @@ fn validate_branch(
     let displacement = match architecture {
         Architecture::X86_64 => checked_delta(taken_offset, branch_end)?,
         Architecture::Aarch64 => checked_delta(taken_offset, instruction_offset)?,
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(Error::ArtifactMismatch);
         }
     };
@@ -890,7 +890,7 @@ fn validate_branch(
             fp.register_reads == actual.decoded_register_reads
                 && fp.encoded == actual.decoded_effects
         }
-        Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
+        Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64 => {
             return Err(Error::ArtifactMismatch);
         }
     };

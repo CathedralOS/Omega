@@ -200,6 +200,7 @@ impl FixedActivationCall {
             target::TargetProfile::Wasm32WasiP2 => 12,
             target::TargetProfile::Wasm64Wasi => 13,
             target::TargetProfile::Wasm64Freestanding => 14,
+            target::TargetProfile::LinuxRiscv64 => 15,
         });
         match self.action {
             Action::Prepare {
@@ -396,7 +397,7 @@ fn validated_fixed_call(
         calling_conventions::CallingPolicy::MicrosoftX64 => 32,
         _ => 0,
     };
-    if expected_policy == calling_conventions::CallingPolicy::Alpha
+    if matches!(expected_policy, calling_conventions::CallingPolicy::Alpha | calling_conventions::CallingPolicy::RiscvLp64d)
         || call.policy != expected_policy
         || call.stack_alignment != 16
         || call.shadow_bytes != expected_shadow
@@ -418,7 +419,7 @@ const fn fixed_frame_header(
             (None, base, base + 8, base + 16, base + 32)
         }
         target::Architecture::Aarch64 => (Some(0), 16, 24, 32, 48),
-        target::Architecture::Alpha
+        target::Architecture::Riscv64 | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => (None, 0, 8, 16, 32),
     }
@@ -455,7 +456,7 @@ fn finalize_fixed_frame(
             )
         }
         target::Architecture::Aarch64
-        | target::Architecture::Alpha
+        | target::Architecture::Riscv64 | target::Architecture::Alpha
         | target::Architecture::Wasm32
         | target::Architecture::Wasm64 => (aligned, aligned, u64::from(aligned)),
     };

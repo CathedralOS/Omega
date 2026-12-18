@@ -278,7 +278,7 @@ pub fn call_site_stack_contract(
             | FrameAbiPreservationConvention::MicrosoftX64,
         )
         | (
-            Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64,
+            Architecture::Riscv64 | Architecture::Alpha | Architecture::Wasm32 | Architecture::Wasm64,
             FrameAbiPreservationConvention::SystemVAMD64
             | FrameAbiPreservationConvention::MicrosoftX64
             | FrameAbiPreservationConvention::Aapcs64

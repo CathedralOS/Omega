@@ -113,6 +113,7 @@ fn architecture_target_label(architecture: target::Architecture) -> &'static str
         target::Architecture::X86_64 => "x86_64",
         target::Architecture::Aarch64 => "arm64",
         target::Architecture::Alpha => "alpha",
+        target::Architecture::Riscv64 => "riscv64",
         target::Architecture::Wasm32 => "wasm32",
         target::Architecture::Wasm64 => "wasm64",
     }
