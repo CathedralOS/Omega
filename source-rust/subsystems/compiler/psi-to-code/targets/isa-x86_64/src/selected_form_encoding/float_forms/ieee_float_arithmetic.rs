@@ -11,12 +11,14 @@ const TWO_TO_31: u64 = 0x41e0_0000_0000_0000;
 const TWO_TO_63: u64 = 0x43e0_0000_0000_0000;
 const TWO_TO_64: u64 = 0x43f0_0000_0000_0000;
 const U32_MAX_F64: u64 = 0x41ef_ffff_ffe0_0000;
+const BELOW_CC: u8 = 2;
 const ZERO_CC: u8 = 4;
 const NZ_CC: u8 = 5;
 const NS_CC: u8 = 9;
 const CMP_EQ: u8 = 0;
 const CMP_LT: u8 = 1;
 const CMP_LE: u8 = 2;
+const CMP_UNORD: u8 = 3;
 const CMP_NE: u8 = 4;
 const CMP_ORD: u8 = 7;
 
@@ -85,6 +87,10 @@ enum Op {
         dst: u8,
         src: u8,
     },
+    Mov64 {
+        dst: u8,
+        src: u8,
+    },
     MovA {
         dst: u8,
         src: u8,
@@ -116,16 +122,39 @@ enum Op {
         dst: u8,
         src: u8,
     },
+    ShiftGpr32 {
+        left: bool,
+        gpr: u8,
+        count: u8,
+    },
     ShiftGpr64 {
         left: bool,
         gpr: u8,
         count: u8,
     },
+    RorGpr64 {
+        gpr: u8,
+        count: u8,
+    },
+    CmpImm32 {
+        gpr: u8,
+        val: u32,
+    },
     CmpImm64 {
         gpr: u8,
         val: u32,
     },
+    SubImm32 {
+        gpr: u8,
+        val: u8,
+    },
+    Setcc {
+        cc: u8,
+        gpr: u8,
+    },
+    Movzx8(u8),
     Test64(u8),
+    JccShort(u8, i8),
     Jcc(u8, i32),
     Jmp(i32),
     Crash,
@@ -162,7 +191,24 @@ const fn op_len(op: Op) -> usize {
         | Op::MovA { .. }
         | Op::AndXmm { .. }
         | Op::OrXmm { .. }
-        | Op::ShiftGpr64 { .. } => 4,
+        | Op::ShiftGpr64 { .. }
+        | Op::RorGpr64 { .. }
+        | Op::Setcc { .. }
+        | Op::Movzx8(_) => 4,
+        Op::ShiftGpr32 { gpr, .. } | Op::SubImm32 { gpr, .. } => {
+            if gpr >= 8 {
+                4
+            } else {
+                3
+            }
+        }
+        Op::CmpImm32 { gpr, .. } => {
+            if gpr >= 8 {
+                7
+            } else {
+                6
+            }
+        }
         Op::ShlXmm { xmm, .. } | Op::ShrXmm { xmm, .. } => {
             if xmm < 8 {
                 5
@@ -193,10 +239,10 @@ const fn op_len(op: Op) -> usize {
                 5
             }
         }
-        Op::Sext32 { .. } | Op::Test64(_) => 3,
+        Op::Mov64 { .. } | Op::Sext32 { .. } | Op::Test64(_) => 3,
         Op::CmpImm64 { .. } => 7,
+        Op::JccShort(_, _) | Op::Crash => 2,
         Op::Jcc(_, _) => 6,
-        Op::Crash => 2,
     }
 }
 
@@ -317,6 +363,9 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
             opt_rex(bytes, 0x40 | ((src >> 3) << 2) | (dst >> 3));
             bytes.extend([0x89, mr(src, dst)]);
         }
+        Op::Mov64 { dst, src } => {
+            bytes.extend([0x48 | ((src >> 3) << 2) | (dst >> 3), 0x89, mr(src, dst)]);
+        }
         Op::MovA { dst, src } => bytes.extend([0xc5, 0xf9, 0x28, mr(dst, src)]),
         Op::CmpScalar {
             double,
@@ -354,19 +403,43 @@ fn emit_op(bytes: &mut Vec<u8>, op: Op) {
         Op::OrXmm { dst, src } => {
             bytes.extend([0xc5, 0x80 | ((!dst & 0xf) << 3) | 1, 0xeb, mr(dst, src)]);
         }
+        Op::ShiftGpr32 { left, gpr, count } => {
+            opt_rex(bytes, 0x40 | (gpr >> 3));
+            bytes.extend([0xc1, mr(if left { 4 } else { 5 }, gpr), count]);
+        }
         Op::ShiftGpr64 { left, gpr, count } => bytes.extend([
             0x48 | (gpr >> 3),
             0xc1,
             mr(if left { 4 } else { 5 }, gpr),
             count,
         ]),
+        Op::RorGpr64 { gpr, count } => bytes.extend([0x48 | (gpr >> 3), 0xc1, mr(1, gpr), count]),
+        Op::CmpImm32 { gpr, val } => {
+            opt_rex(bytes, 0x40 | (gpr >> 3));
+            bytes.extend([0x81, mr(7, gpr)]);
+            bytes.extend(val.to_le_bytes());
+        }
         Op::CmpImm64 { gpr, val } => {
             bytes.extend([0x48 | (gpr >> 3), 0x81, mr(7, gpr)]);
             bytes.extend(val.to_le_bytes());
         }
+        Op::SubImm32 { gpr, val } => {
+            opt_rex(bytes, 0x40 | (gpr >> 3));
+            bytes.extend([0x83, mr(5, gpr), val]);
+        }
+        Op::Setcc { cc, gpr } => {
+            // Always emit REX so `spl`/`bpl`/`sil`/`dil` (regs 4..7) select low-byte
+            // registers rather than `ah`/`ch`/`dh`/`bh`.
+            bytes.extend([0x40 | (gpr >> 3), 0x0f, 0x90 | cc, mr(0, gpr)]);
+        }
+        Op::Movzx8(gpr) => {
+            let hi = gpr >> 3;
+            bytes.extend([0x40 | (hi << 2) | hi, 0x0f, 0xb6, mr(gpr, gpr)]);
+        }
         Op::Test64(gpr) => {
             bytes.extend([0x48 | ((gpr >> 3) << 2) | (gpr >> 3), 0x85, mr(gpr, gpr)])
         }
+        Op::JccShort(cc, disp) => bytes.extend([0x70 | cc, disp as u8]),
         Op::Jcc(cc, disp) => {
             bytes.extend([0x0f, 0x80 | cc]);
             bytes.extend(disp.to_le_bytes());
@@ -807,8 +880,189 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, res: u8) {
 }
 
 // Classifies a float by inspecting its raw exponent and significand bits via shifts:
-// 0 = NaN, 1 = Inf, 2 = Normal, 3 = Subnormal, 4 = Zero. For `FloatOp::Classify`, non-NaN
-// results also pack the sign bit into bit 32.
+// Emits compact x86-64 IEEE-754 predicate sequences directly on the scalar bit
+// pattern (or `vcmpunord{ss,sd}` for `IsNan`) instead of running the full 150-byte
+// classifier state machine.
+fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
+    let double = !form.is_binary32();
+    let (src, res) = (regs[0], regs[1]);
+    let copy_in = if double {
+        Op::Mov64 { dst: res, src }
+    } else {
+        Op::Mov32 { dst: res, src }
+    };
+    let shl1 = if double {
+        Op::ShiftGpr64 {
+            left: true,
+            gpr: res,
+            count: 1,
+        }
+    } else {
+        Op::ShiftGpr32 {
+            left: true,
+            gpr: res,
+            count: 1,
+        }
+    };
+    let shr_exp = if double {
+        Op::ShiftGpr64 {
+            left: false,
+            gpr: res,
+            count: 53,
+        }
+    } else {
+        Op::ShiftGpr32 {
+            left: false,
+            gpr: res,
+            count: 24,
+        }
+    };
+    match form.operation {
+        FloatOp::IsNan => emit_slice(
+            bytes,
+            &[
+                Op::Xfer {
+                    to_xmm: true,
+                    wide: double,
+                    xmm: LEFT,
+                    gpr: src,
+                },
+                Op::CmpScalar {
+                    double,
+                    pred: CMP_UNORD,
+                    dst: LEFT,
+                    src: LEFT,
+                },
+                Op::ShrXmm {
+                    quad: double,
+                    arith: false,
+                    xmm: LEFT,
+                    count: if double { 63 } else { 31 },
+                },
+                Op::Xfer {
+                    to_xmm: false,
+                    wide: double,
+                    xmm: LEFT,
+                    gpr: res,
+                },
+            ],
+        ),
+        FloatOp::IsFinite => {
+            if double {
+                emit_slice(
+                    bytes,
+                    &[
+                        copy_in,
+                        shl1,
+                        shr_exp,
+                        Op::CmpImm32 {
+                            gpr: res,
+                            val: 2047,
+                        },
+                        Op::Setcc {
+                            cc: NZ_CC,
+                            gpr: res,
+                        },
+                        Op::Movzx8(res),
+                    ],
+                );
+            } else {
+                emit_slice(
+                    bytes,
+                    &[
+                        copy_in,
+                        shl1,
+                        Op::CmpImm32 {
+                            gpr: res,
+                            val: 0xff00_0000,
+                        },
+                        Op::Setcc {
+                            cc: BELOW_CC,
+                            gpr: res,
+                        },
+                        Op::Movzx8(res),
+                    ],
+                );
+            }
+        }
+        FloatOp::IsNormal => emit_slice(
+            bytes,
+            &[
+                copy_in,
+                shl1,
+                shr_exp,
+                Op::SubImm32 { gpr: res, val: 1 },
+                Op::CmpImm32 {
+                    gpr: res,
+                    val: if double { 2046 } else { 254 },
+                },
+                Op::Setcc {
+                    cc: BELOW_CC,
+                    gpr: res,
+                },
+                Op::Movzx8(res),
+            ],
+        ),
+        FloatOp::IsInfinite => {
+            if double {
+                emit_slice(
+                    bytes,
+                    &[
+                        copy_in,
+                        shl1,
+                        Op::RorGpr64 {
+                            gpr: res,
+                            count: 53,
+                        },
+                        Op::CmpImm64 {
+                            gpr: res,
+                            val: 2047,
+                        },
+                        Op::Setcc {
+                            cc: ZERO_CC,
+                            gpr: res,
+                        },
+                        Op::Movzx8(res),
+                    ],
+                );
+            } else {
+                emit_slice(
+                    bytes,
+                    &[
+                        copy_in,
+                        shl1,
+                        Op::CmpImm32 {
+                            gpr: res,
+                            val: 0xff00_0000,
+                        },
+                        Op::Setcc {
+                            cc: ZERO_CC,
+                            gpr: res,
+                        },
+                        Op::Movzx8(res),
+                    ],
+                );
+            }
+        }
+        FloatOp::IsSubnormal => {
+            let tail = [
+                shr_exp,
+                Op::Setcc {
+                    cc: ZERO_CC,
+                    gpr: res,
+                },
+                Op::Movzx8(res),
+            ];
+            let skip = encoded_len(&tail) as i8;
+            emit_slice(bytes, &[copy_in, shl1, Op::JccShort(ZERO_CC, skip)]);
+            emit_slice(bytes, &tail);
+        }
+        _ => unreachable!("predicate operation"),
+    }
+}
+
+// 0 = NaN, 1 = Inf, 2 = Normal, 3 = Subnormal, 4 = Zero. Non-NaN results also
+// pack the sign bit into bit 32.
 fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
     let double = !form.is_binary32();
     let res = regs[1];
@@ -820,15 +1074,7 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
     };
     let out = |class: u64| Op::MovImm64 {
         gpr: res,
-        val: match form.operation {
-            FloatOp::Classify => class,
-            FloatOp::IsNan => u64::from(class == 0),
-            FloatOp::IsInfinite => u64::from(class == 1),
-            FloatOp::IsFinite => u64::from(class >= 2),
-            FloatOp::IsNormal => u64::from(class == 2),
-            FloatOp::IsSubnormal => u64::from(class == 3),
-            _ => unreachable!(),
-        },
+        val: class,
     };
     let mut p = OpBuf::<32>::new();
     p.extend_from_slice(&[
@@ -1064,8 +1310,8 @@ fn emit_program(
         | FloatOp::IsInfinite
         | FloatOp::IsFinite
         | FloatOp::IsNormal
-        | FloatOp::IsSubnormal
-        | FloatOp::Classify => emit_classify_program(bytes, form, regs),
+        | FloatOp::IsSubnormal => emit_predicate_program(bytes, form, regs),
+        FloatOp::Classify => emit_classify_program(bytes, form, regs),
         FloatOp::Compare(cmp) => {
             use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
             let (l, r, pred) = match cmp {

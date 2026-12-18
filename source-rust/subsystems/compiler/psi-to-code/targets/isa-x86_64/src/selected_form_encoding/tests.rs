@@ -4554,3 +4554,365 @@ fn ieee_float_arithmetic_and_policy_sizes_cover_all_register_banks() {
         )
     );
 }
+
+#[test]
+fn compact_ieee_float_predicates_execute_exact_semantics() {
+    use selected_instructions::{IeeeFloatArithmeticOperation as Op, IeeeFloatFormat as Fmt};
+
+    // Minimal exact x86-64 interpreter for the compact IEEE-754 predicate instruction subset.
+    fn run_x64_predicate(bytes: &[u8], src_reg: usize, src_val: u64, dst_reg: usize) -> u64 {
+        let mut gpr = [0xDEAD_BEEF_CAFE_BABEu64; 16];
+        let mut xmm = [0u64; 16];
+        gpr[src_reg] = src_val;
+        let mut zf = false;
+        let mut cf = false;
+        let mut pc = 0usize;
+        let mut steps = 0usize;
+        while pc < bytes.len() {
+            steps += 1;
+            assert!(steps <= 32, "non-terminating predicate sequence");
+            let b0 = bytes[pc];
+            if b0 == 0xc5 {
+                // 2-byte VEX: [c5, RvvvvLpp, opcode, modrm, (imm8)]
+                let v1 = bytes[pc + 1];
+                let r_bit = ((v1 >> 7) ^ 1) as usize;
+                let vvvv = ((!v1 >> 3) & 0xf) as usize;
+                let pp = v1 & 3;
+                let op = bytes[pc + 2];
+                let modrm = bytes[pc + 3];
+                let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
+                let rm = (modrm & 7) as usize;
+                match (pp, op) {
+                    (1, 0x6e) => {
+                        xmm[reg] = u64::from(gpr[rm] as u32);
+                        pc += 4;
+                    }
+                    (1, 0x7e) => {
+                        gpr[rm] = u64::from(xmm[reg] as u32);
+                        pc += 4;
+                    }
+                    (1, 0x72) if ((modrm >> 3) & 7) == 2 => {
+                        let count = bytes[pc + 4];
+                        xmm[vvvv] = u64::from((xmm[rm] as u32) >> count);
+                        pc += 5;
+                    }
+                    (1, 0x73) if ((modrm >> 3) & 7) == 2 => {
+                        let count = bytes[pc + 4];
+                        xmm[vvvv] = xmm[rm] >> count;
+                        pc += 5;
+                    }
+                    (2, 0xc2) => {
+                        let pred = bytes[pc + 4];
+                        assert_eq!(pred, 3, "expected UNORD predicate");
+                        let a = f32::from_bits(xmm[vvvv] as u32);
+                        let b = f32::from_bits(xmm[rm] as u32);
+                        xmm[reg] = if a.is_nan() || b.is_nan() {
+                            u64::from(u32::MAX)
+                        } else {
+                            0
+                        };
+                        pc += 5;
+                    }
+                    (3, 0xc2) => {
+                        let pred = bytes[pc + 4];
+                        assert_eq!(pred, 3, "expected UNORD predicate");
+                        let a = f64::from_bits(xmm[vvvv]);
+                        let b = f64::from_bits(xmm[rm]);
+                        xmm[reg] = if a.is_nan() || b.is_nan() {
+                            u64::MAX
+                        } else {
+                            0
+                        };
+                        pc += 5;
+                    }
+                    _ => panic!("unexpected 2-byte VEX pp={pp} op={op:#x}"),
+                }
+            } else if b0 == 0xc4 {
+                // 3-byte VEX: vmovd/vmovq with W=1 or r8..r15
+                let v1 = bytes[pc + 1];
+                let v2 = bytes[pc + 2];
+                let r_bit = ((v1 >> 7) ^ 1) as usize;
+                let b_bit = ((v1 >> 5) & 1 ^ 1) as usize;
+                let w = (v2 >> 7) != 0;
+                let op = bytes[pc + 3];
+                let modrm = bytes[pc + 4];
+                let reg = (r_bit << 3) | (((modrm >> 3) & 7) as usize);
+                let rm = (b_bit << 3) | ((modrm & 7) as usize);
+                match op {
+                    0x6e => {
+                        xmm[reg] = if w {
+                            gpr[rm]
+                        } else {
+                            u64::from(gpr[rm] as u32)
+                        };
+                        pc += 5;
+                    }
+                    0x7e => {
+                        gpr[rm] = if w {
+                            xmm[reg]
+                        } else {
+                            u64::from(xmm[reg] as u32)
+                        };
+                        pc += 5;
+                    }
+                    _ => panic!("unexpected 3-byte VEX op={op:#x}"),
+                }
+            } else if (b0 & 0xf0) == 0x70 {
+                let cc = b0 & 0xf;
+                let disp = bytes[pc + 1] as i8;
+                let taken = match cc {
+                    4 => zf,
+                    5 => !zf,
+                    2 => cf,
+                    _ => panic!("unexpected jcc cc={cc}"),
+                };
+                pc += 2;
+                if taken {
+                    pc = (pc as isize + disp as isize) as usize;
+                }
+            } else {
+                let (rex, op_idx) = if (b0 & 0xf0) == 0x40 {
+                    (Some(b0), pc + 1)
+                } else {
+                    (None, pc)
+                };
+                let rex_w = rex.is_some_and(|r| (r & 8) != 0);
+                let rex_r = rex.map_or(0, |r| ((r >> 2) & 1) as usize);
+                let rex_b = rex.map_or(0, |r| (r & 1) as usize);
+                let op = bytes[op_idx];
+                match op {
+                    0x89 => {
+                        let modrm = bytes[op_idx + 1];
+                        let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
+                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                        gpr[rm] = if rex_w {
+                            gpr[reg]
+                        } else {
+                            u64::from(gpr[reg] as u32)
+                        };
+                        pc = op_idx + 2;
+                    }
+                    0xc1 => {
+                        let modrm = bytes[op_idx + 1];
+                        let ext = (modrm >> 3) & 7;
+                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                        let count = bytes[op_idx + 2];
+                        match (rex_w, ext) {
+                            (false, 4) => {
+                                let v = (gpr[rm] as u32).wrapping_shl(u32::from(count));
+                                gpr[rm] = u64::from(v);
+                                zf = v == 0;
+                            }
+                            (false, 5) => {
+                                let v = (gpr[rm] as u32).wrapping_shr(u32::from(count));
+                                gpr[rm] = u64::from(v);
+                                zf = v == 0;
+                            }
+                            (true, 4) => {
+                                let v = gpr[rm].wrapping_shl(u32::from(count));
+                                gpr[rm] = v;
+                                zf = v == 0;
+                            }
+                            (true, 5) => {
+                                let v = gpr[rm].wrapping_shr(u32::from(count));
+                                gpr[rm] = v;
+                                zf = v == 0;
+                            }
+                            (true, 1) => {
+                                gpr[rm] = gpr[rm].rotate_right(u32::from(count));
+                            }
+                            _ => panic!("unexpected c1 shift rex_w={rex_w} ext={ext}"),
+                        }
+                        pc = op_idx + 3;
+                    }
+                    0x83 => {
+                        let modrm = bytes[op_idx + 1];
+                        let ext = (modrm >> 3) & 7;
+                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                        let imm = bytes[op_idx + 2] as i8 as i32 as u32;
+                        assert_eq!(ext, 5);
+                        assert!(!rex_w);
+                        let a = gpr[rm] as u32;
+                        let (res, borrow) = a.overflowing_sub(imm);
+                        gpr[rm] = u64::from(res);
+                        zf = res == 0;
+                        cf = borrow;
+                        pc = op_idx + 3;
+                    }
+                    0x81 => {
+                        let modrm = bytes[op_idx + 1];
+                        let ext = (modrm >> 3) & 7;
+                        let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                        let imm =
+                            u32::from_le_bytes(bytes[op_idx + 2..op_idx + 6].try_into().unwrap());
+                        assert_eq!(ext, 7);
+                        if rex_w {
+                            let imm64 = imm as i32 as i64 as u64;
+                            let (res, borrow) = gpr[rm].overflowing_sub(imm64);
+                            zf = res == 0;
+                            cf = borrow;
+                        } else {
+                            let (res, borrow) = (gpr[rm] as u32).overflowing_sub(imm);
+                            zf = res == 0;
+                            cf = borrow;
+                        }
+                        pc = op_idx + 6;
+                    }
+                    0x0f => {
+                        let op2 = bytes[op_idx + 1];
+                        let modrm = bytes[op_idx + 2];
+                        if (op2 & 0xf0) == 0x90 {
+                            assert!(rex.is_some(), "setcc must emit REX for uniform 8-bit regs");
+                            let cc = op2 & 0xf;
+                            let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                            let cond = match cc {
+                                2 => cf,
+                                4 => zf,
+                                5 => !zf,
+                                _ => panic!("unexpected setcc cc={cc}"),
+                            };
+                            gpr[rm] = (gpr[rm] & !0xff) | u64::from(cond);
+                            pc = op_idx + 3;
+                        } else if op2 == 0xb6 {
+                            assert!(rex.is_some(), "movzx must emit REX for uniform 8-bit regs");
+                            let reg = (rex_r << 3) | (((modrm >> 3) & 7) as usize);
+                            let rm = (rex_b << 3) | ((modrm & 7) as usize);
+                            gpr[reg] = gpr[rm] & 0xff;
+                            pc = op_idx + 3;
+                        } else {
+                            panic!("unexpected 0f op2={op2:#x}");
+                        }
+                    }
+                    _ => panic!("unexpected opcode {op:#x} at pc={pc}"),
+                }
+            }
+        }
+        gpr[dst_reg]
+    }
+
+    let p = phys();
+    let reg_pairs: &[(&str, usize, &str, usize)] = &[
+        ("rax", 0, "rcx", 1),
+        ("rax", 0, "rsi", 6),
+        ("rsi", 6, "rdi", 7),
+        ("rax", 0, "rax", 0),
+        ("rsi", 6, "rsi", 6),
+        ("r12", 12, "r13", 13),
+        ("r13", 13, "r13", 13),
+        ("rax", 0, "r13", 13),
+        ("r12", 12, "rsi", 6),
+    ];
+    let f32_cases: &[(u32, f32)] = &[
+        (0x0000_0000, 0.0),
+        (0x8000_0000, -0.0),
+        (0x0000_0001, f32::from_bits(0x0000_0001)),
+        (0x007f_ffff, f32::from_bits(0x007f_ffff)),
+        (0x8000_0001, f32::from_bits(0x8000_0001)),
+        (0x807f_ffff, f32::from_bits(0x807f_ffff)),
+        (0x0080_0000, f32::MIN_POSITIVE),
+        (0x3f80_0000, 1.0),
+        (0x7f7f_ffff, f32::MAX),
+        (0x8080_0000, -f32::MIN_POSITIVE),
+        (0xff7f_ffff, f32::MIN),
+        (0x7f80_0000, f32::INFINITY),
+        (0xff80_0000, f32::NEG_INFINITY),
+        (0x7f80_0001, f32::from_bits(0x7f80_0001)),
+        (0x7fc0_0000, f32::NAN),
+        (0xffff_ffff, f32::from_bits(0xffff_ffff)),
+    ];
+    let f64_cases: &[(u64, f64)] = &[
+        (0x0000_0000_0000_0000, 0.0),
+        (0x8000_0000_0000_0000, -0.0),
+        (0x0000_0000_0000_0001, f64::from_bits(1)),
+        (0x000f_ffff_ffff_ffff, f64::from_bits(0x000f_ffff_ffff_ffff)),
+        (0x8000_0000_0000_0001, f64::from_bits(0x8000_0000_0000_0001)),
+        (0x800f_ffff_ffff_ffff, f64::from_bits(0x800f_ffff_ffff_ffff)),
+        (0x0010_0000_0000_0000, f64::MIN_POSITIVE),
+        (0x3ff0_0000_0000_0000, 1.0),
+        (0x7fef_ffff_ffff_ffff, f64::MAX),
+        (0x8010_0000_0000_0000, -f64::MIN_POSITIVE),
+        (0xffef_ffff_ffff_ffff, f64::MIN),
+        (0x7ff0_0000_0000_0000, f64::INFINITY),
+        (0xfff0_0000_0000_0000, f64::NEG_INFINITY),
+        (0x7ff0_0000_0000_0001, f64::from_bits(0x7ff0_0000_0000_0001)),
+        (0x7ff8_0000_0000_0000, f64::NAN),
+        (0xffff_ffff_ffff_ffff, f64::from_bits(0xffff_ffff_ffff_ffff)),
+    ];
+    let preds = [
+        Op::IsNan,
+        Op::IsInfinite,
+        Op::IsFinite,
+        Op::IsNormal,
+        Op::IsSubnormal,
+    ];
+    for op in preds {
+        for &(src_name, src_id, dst_name, dst_id) in reg_pairs {
+            let ops = views(p, &[src_name, dst_name]);
+            let f32_form = IeeeFloatArithmeticForm {
+                format: Fmt::Binary32,
+                operation: op,
+            };
+            let f32_enc = encode_x86_64_selected_form(
+                p,
+                Kind::NearestIeeeFloatArithmetic { form: f32_form },
+                Key {
+                    family: Family::NearestIeeeFloatArithmetic(f32_form),
+                    variant: 0,
+                },
+                &ops,
+            )
+            .unwrap();
+            for &(bits, val) in f32_cases {
+                let expected = u64::from(match op {
+                    Op::IsNan => val.is_nan(),
+                    Op::IsInfinite => val.is_infinite(),
+                    Op::IsFinite => val.is_finite(),
+                    Op::IsNormal => val.is_normal(),
+                    Op::IsSubnormal => val.is_subnormal(),
+                    _ => unreachable!(),
+                });
+                // Dirty upper 32 bits must be ignored for binary32 predicates.
+                let actual = run_x64_predicate(
+                    f32_enc.bytes(),
+                    src_id,
+                    0xABCD_EF01_0000_0000 | u64::from(bits),
+                    dst_id,
+                );
+                assert_eq!(
+                    actual, expected,
+                    "f32 {op:?} ({src_name}->{dst_name}) bits={bits:#010x}"
+                );
+            }
+
+            let f64_form = IeeeFloatArithmeticForm {
+                format: Fmt::Binary64,
+                operation: op,
+            };
+            let f64_enc = encode_x86_64_selected_form(
+                p,
+                Kind::NearestIeeeFloatArithmetic { form: f64_form },
+                Key {
+                    family: Family::NearestIeeeFloatArithmetic(f64_form),
+                    variant: 0,
+                },
+                &ops,
+            )
+            .unwrap();
+            for &(bits, val) in f64_cases {
+                let expected = u64::from(match op {
+                    Op::IsNan => val.is_nan(),
+                    Op::IsInfinite => val.is_infinite(),
+                    Op::IsFinite => val.is_finite(),
+                    Op::IsNormal => val.is_normal(),
+                    Op::IsSubnormal => val.is_subnormal(),
+                    _ => unreachable!(),
+                });
+                let actual = run_x64_predicate(f64_enc.bytes(), src_id, bits, dst_id);
+                assert_eq!(
+                    actual, expected,
+                    "f64 {op:?} ({src_name}->{dst_name}) bits={bits:#018x}"
+                );
+            }
+        }
+    }
+}

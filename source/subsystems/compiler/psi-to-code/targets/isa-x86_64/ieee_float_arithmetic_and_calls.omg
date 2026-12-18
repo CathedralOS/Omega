@@ -67,12 +67,14 @@ public const IC_U64: u8 = 7u8;
 const LEFT: u8 = 4u8;
 const RIGHT: u8 = 5u8;
 const ADDEND: u8 = 3u8;
+const BELOW_CC: u8 = 2u8;
 const ZERO_CC: u8 = 4u8;
 const NZ_CC: u8 = 5u8;
 const NS_CC: u8 = 9u8;
 const CMP_EQ: u8 = 0u8;
 const CMP_LT: u8 = 1u8;
 const CMP_LE: u8 = 2u8;
+const CMP_UNORD: u8 = 3u8;
 const CMP_NE: u8 = 4u8;
 const CMP_ORD: u8 = 7u8;
 
@@ -126,6 +128,14 @@ const OP_JCC: u8 = 22u8;
 const OP_JMP: u8 = 23u8;
 const OP_CRASH: u8 = 24u8;
 const OP_FMA: u8 = 25u8;
+const OP_MOV64: u8 = 26u8;
+const OP_SHIFT_GPR32: u8 = 27u8;
+const OP_ROR_GPR64: u8 = 28u8;
+const OP_CMP_IMM32: u8 = 29u8;
+const OP_SUB_IMM32: u8 = 30u8;
+const OP_SETCC: u8 = 31u8;
+const OP_MOVZX8: u8 = 32u8;
+const OP_JCC_SHORT: u8 = 33u8;
 
 public data ScalarCallFixup [copy] {
     kind: u8;
@@ -1196,6 +1206,134 @@ machine op_fma(
     }
 }
 
+machine op_mov64(
+    dst: u8,
+    src: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MOV64,
+        a: dst,
+        b: src,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_shift_gpr32(
+    left: bool,
+    gpr: u8,
+    count: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SHIFT_GPR32,
+        a: gpr,
+        b: count,
+        c: 0u8,
+        flag0: left,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_ror_gpr64(
+    gpr: u8,
+    count: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_ROR_GPR64,
+        a: gpr,
+        b: count,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_cmp_imm32(
+    gpr: u8,
+    val: u32
+) -> FloatOp {
+    FloatOp {
+        kind: OP_CMP_IMM32,
+        a: gpr,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: val as u64
+    }
+}
+
+machine op_sub_imm32(
+    gpr: u8,
+    val: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SUB_IMM32,
+        a: gpr,
+        b: val,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_setcc(
+    cc: u8,
+    gpr: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_SETCC,
+        a: cc,
+        b: gpr,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_movzx8(
+    gpr: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_MOVZX8,
+        a: gpr,
+        b: 0u8,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
+machine op_jcc_short(
+    cc: u8,
+    disp: u8
+) -> FloatOp {
+    FloatOp {
+        kind: OP_JCC_SHORT,
+        a: cc,
+        b: disp,
+        c: 0u8,
+        flag0: false,
+        flag1: false,
+        imm32: 0i32,
+        imm64: 0u64
+    }
+}
+
 machine float_op_len(
     op: FloatOp
 ) -> u64
@@ -1256,6 +1394,26 @@ machine float_op_len(
         k == OP_CMP_IMM64 -> 7u64,
         k == OP_JCC -> 6u64,
         k == OP_CRASH -> 2u64,
+        k == OP_MOV64 -> 3u64,
+        k == OP_SHIFT_GPR32 -> {
+            match op.a >= 8u8 {
+                true -> 4u64,
+                _ -> 3u64
+            }
+        },
+        k == OP_CMP_IMM32 -> {
+            match op.a >= 8u8 {
+                true -> 7u64,
+                _ -> 6u64
+            }
+        },
+        k == OP_SUB_IMM32 -> {
+            match op.a >= 8u8 {
+                true -> 4u64,
+                _ -> 3u64
+            }
+        },
+        k == OP_JCC_SHORT -> 2u64,
         _ -> 4u64
     }
 }
@@ -1457,6 +1615,40 @@ machine emit_float_op(
             };
             p5(out, pos, 196u8, 226u8, wbit | inv_vvvv(op.b) | 1u8, 169u8, mr(op.a, op.c))
         },
+        k == OP_MOV64 -> p3(out, pos, 72u8 | (((op.b >> 3u8) & 1u8) << 2u8) | ((op.a >> 3u8) & 1u8), 137u8, mr(op.b, op.a)),
+        k == OP_SHIFT_GPR32 -> {
+            let ext: u8 = match op.flag0 {
+                true -> 4u8,
+                _ -> 5u8
+            };
+            match op.a >= 8u8 {
+                true -> p4(out, pos, 65u8, 193u8, mr(ext, op.a), op.b),
+                _ -> p3(out, pos, 193u8, mr(ext, op.a), op.b)
+            }
+        },
+        k == OP_ROR_GPR64 -> p4(out, pos, 72u8 | ((op.a >> 3u8) & 1u8), 193u8, mr(1u8, op.a), op.b),
+        k == OP_CMP_IMM32 -> {
+            let r0: |sfe|::AppendResult = match op.a >= 8u8 {
+                true -> p3(out, pos, 65u8, 129u8, mr(7u8, op.a)),
+                _ -> p2(out, pos, 129u8, mr(7u8, op.a))
+            };
+            transition !r0.ok {
+                true -> r0,
+                _ -> p_u32(out, r0.next_len, (op.imm64 & 4294967295u64) as u32)
+            }
+        },
+        k == OP_SUB_IMM32 -> {
+            match op.a >= 8u8 {
+                true -> p4(out, pos, 65u8, 131u8, mr(5u8, op.a), op.b),
+                _ -> p3(out, pos, 131u8, mr(5u8, op.a), op.b)
+            }
+        },
+        k == OP_SETCC -> p4(out, pos, 64u8 | ((op.b >> 3u8) & 1u8), 15u8, 144u8 | (op.a & 15u8), mr(0u8, op.b)),
+        k == OP_MOVZX8 -> {
+            let hi: u8 = (op.a >> 3u8) & 1u8;
+            p4(out, pos, 64u8 | (hi << 2u8) | hi, 15u8, 182u8, mr(op.a, op.a))
+        },
+        k == OP_JCC_SHORT -> p2(out, pos, 112u8 | (op.a & 15u8), op.b),
         _ -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
@@ -1974,7 +2166,127 @@ machine patch_classify_branch(
                 imm64: cur.imm64
             };
         },
+        _ -> {}
+    }
+}
+
+machine emit_predicate(
+    out: @mutable [u8],
+    pos: u64,
+    double: bool,
+    op: u8,
+    src: u8,
+    res: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && src < 16u8 && res < 16u8
+    ensures result.next_len <= out.length
+{
+    let copy_in: FloatOp = match double {
+        true -> op_mov64(res, src),
+        _ -> op_mov32(res, src)
+    };
+    let shl1: FloatOp = match double {
+        true -> op_shift_gpr64(true, res, 1u8),
+        _ -> op_shift_gpr32(true, res, 1u8)
+    };
+    let shr_exp: FloatOp = match double {
+        true -> op_shift_gpr64(false, res, 53u8),
+        _ -> op_shift_gpr32(false, res, 24u8)
+    };
+    transition {
+        op == IFA_IS_NAN -> {
+            let shift: u8 = match double {
+                true -> 63u8,
+                _ -> 31u8
+            };
+            let seq: [FloatOp; 4] = [
+                op_xfer(true, double, LEFT, src),
+                op_cmp_scalar(double, CMP_UNORD, LEFT, LEFT),
+                op_shr_xmm(double, false, LEFT, shift),
+                op_xfer(false, double, LEFT, res)
+            ];
+            emit_ops_loop(out, pos, @seq[..], 0u64, 4u64)
+        },
+        op == IFA_IS_FINITE -> {
+            transition double {
+                true -> {
+                    let seq: [FloatOp; 6] = [
+                        copy_in,
+                        shl1,
+                        shr_exp,
+                        op_cmp_imm32(res, 2047u32),
+                        op_setcc(NZ_CC, res),
+                        op_movzx8(res)
+                    ];
+                    emit_ops_loop(out, pos, @seq[..], 0u64, 6u64)
+                },
+                _ -> {
+                    let seq: [FloatOp; 5] = [
+                        copy_in,
+                        shl1,
+                        op_cmp_imm32(res, 4278190080u32),
+                        op_setcc(BELOW_CC, res),
+                        op_movzx8(res)
+                    ];
+                    emit_ops_loop(out, pos, @seq[..], 0u64, 5u64)
+                }
+            }
+        },
+        op == IFA_IS_NORMAL -> {
+            let max_normal: u32 = match double {
+                true -> 2046u32,
+                _ -> 254u32
+            };
+            let seq: [FloatOp; 7] = [
+                copy_in,
+                shl1,
+                shr_exp,
+                op_sub_imm32(res, 1u8),
+                op_cmp_imm32(res, max_normal),
+                op_setcc(BELOW_CC, res),
+                op_movzx8(res)
+            ];
+            emit_ops_loop(out, pos, @seq[..], 0u64, 7u64)
+        },
+        op == IFA_IS_INF -> {
+            transition double {
+                true -> {
+                    let seq: [FloatOp; 6] = [
+                        copy_in,
+                        shl1,
+                        op_ror_gpr64(res, 53u8),
+                        op_cmp_imm64(res, 2047u32),
+                        op_setcc(ZERO_CC, res),
+                        op_movzx8(res)
+                    ];
+                    emit_ops_loop(out, pos, @seq[..], 0u64, 6u64)
+                },
+                _ -> {
+                    let seq: [FloatOp; 5] = [
+                        copy_in,
+                        shl1,
+                        op_cmp_imm32(res, 4278190080u32),
+                        op_setcc(ZERO_CC, res),
+                        op_movzx8(res)
+                    ];
+                    emit_ops_loop(out, pos, @seq[..], 0u64, 5u64)
+                }
+            }
+        },
         _ -> {
+            let skip: u8 = match double || res >= 8u8 {
+                true -> 12u8,
+                _ -> 11u8
+            };
+            let seq: [FloatOp; 6] = [
+                copy_in,
+                shl1,
+                op_jcc_short(ZERO_CC, skip),
+                shr_exp,
+                op_setcc(ZERO_CC, res),
+                op_movzx8(res)
+            ];
+            emit_ops_loop(out, pos, @seq[..], 0u64, 6u64)
         }
     }
 }
@@ -2238,7 +2550,8 @@ public machine encode_ieee_float_arithmetic(
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        op >= IFA_IS_NAN && op <= IFA_CLASSIFY -> emit_classify(out, 0u64, double, op, reg0, res),
+        op >= IFA_IS_NAN && op <= IFA_IS_SUBNORMAL -> emit_predicate(out, 0u64, double, op, reg0, res),
+        op == IFA_CLASSIFY -> emit_classify(out, 0u64, double, op, reg0, res),
         op == IFA_FROM_INT -> {
             transition param <= IC_U64 {
                 true -> {
