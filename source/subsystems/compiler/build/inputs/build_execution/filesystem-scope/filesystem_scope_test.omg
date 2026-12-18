@@ -499,3 +499,157 @@ public machine test_wired_filesystem_scope_entrypoints()
     require_true(|entrypoints|::memory_contains_dir(@pool[..], @dirs[..], 1u64, sp_ok));
     require_true(!|entrypoints|::memory_contains_dir(@pool[..], @dirs[..], 1u64, miss));
 }
+
+machine append_indexed_path(
+    pool: @mutable [u8],
+    pool_len: u64,
+    path_number: u64,
+    with_child_segment: bool
+) -> PoolWrite
+    requires pool.length <= 4096u64
+    requires pool_len <= pool.length
+    requires path_number < 100u64
+    ensures result.next_len <= pool.length
+    crashes? Trap
+{
+    transition pool_len + 11u64 <= pool.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let tens_digit: u8 = (48u64 + (path_number / 10u64)) as u8;
+            let ones_digit: u8 = (48u64 + (path_number % 10u64)) as u8;
+            pool[pool_len] = 100u8;
+            pool[pool_len + 1u64] = 105u8;
+            pool[pool_len + 2u64] = 114u8;
+            pool[pool_len + 3u64] = tens_digit;
+            pool[pool_len + 4u64] = ones_digit;
+            transition with_child_segment {
+                false -> PoolWrite {
+                        span: |core|::TextSpan { offset: pool_len, len: 5u64 },
+                        next_len: pool_len + 5u64
+                    },
+                true -> {
+                    pool[pool_len + 5u64] = 47u8;
+                    pool[pool_len + 6u64] = 111u8;
+                    pool[pool_len + 7u64] = 117u8;
+                    pool[pool_len + 8u64] = 116u8;
+                    pool[pool_len + 9u64] = 46u8;
+                    pool[pool_len + 10u64] = 98u8;
+                    PoolWrite {
+                        span: |core|::TextSpan { offset: pool_len, len: 11u64 },
+                        next_len: pool_len + 11u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_reverse_indexed_paths(
+    pool: @mutable [u8],
+    pool_len: u64,
+    inputs: @mutable [|core|::TextSpan],
+    expected_sorted: @mutable [|core|::TextSpan],
+    count: u64,
+    index: u64
+) -> u64
+    requires pool.length <= 4096u64
+    requires pool_len <= pool.length
+    requires count <= 100u64
+    requires count <= inputs.length
+    requires count <= expected_sorted.length
+    requires index <= count
+    ensures result <= pool.length
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> pool_len,
+        false -> {
+            let reverse_number: u64 = (count - 1u64) - index;
+            let written: PoolWrite = append_indexed_path(pool, pool_len, reverse_number, true);
+            inputs[index] = written.span;
+            expected_sorted[reverse_number] = written.span;
+            fill_reverse_indexed_paths(pool, written.next_len, inputs, expected_sorted, count, index + 1u64)
+        }
+    }
+}
+
+machine verify_roster_matches_expected(
+    pool: @[u8],
+    roster: @[|core|::TextSpan],
+    expected: @[|core|::TextSpan],
+    count: u64,
+    index: u64
+)
+    requires count <= roster.length
+    requires count <= expected.length
+    requires index <= count
+    terminates by count - index
+    crashes? Trap
+{
+    transition index == count {
+        true -> {},
+        false -> {
+            require_true(|core|::spans_equal(pool, roster[index], expected[index]));
+            verify_roster_matches_expected(pool, roster, expected, count, index + 1u64)
+        }
+    }
+}
+
+public machine test_canonicalize_required_outputs_large_reverse_and_collisions()
+    satisfies FilesystemScopeTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 2048];
+    mutable inputs: [|core|::TextSpan; 68];
+    mutable expected_sorted: [|core|::TextSpan; 64];
+    mutable roster: [|core|::TextSpan; 68];
+    mutable scratch: [|core|::TextSpan; 68];
+
+    let pool_after_64: u64 = fill_reverse_indexed_paths(@mutable pool[..], 0u64, @mutable inputs[..], @mutable expected_sorted[..], 64u64, 0u64);
+
+    let sorted_outcome: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
+        @pool[..],
+        @inputs[..],
+        64u64,
+        @mutable roster[..],
+        @mutable scratch[..]
+    );
+    require_true(sorted_outcome.status == |core|::SCOPE_OK);
+    require_true(sorted_outcome.count == 64u64);
+    verify_roster_matches_expected(@pool[..], @roster[..], @expected_sorted[..], 64u64, 0u64);
+    require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 64u64, @roster[..], 64u64) == |core|::SCOPE_OK);
+
+    // Negative twin 1: ancestor directory colliding with `dir17/out.b` across interleaved ASCII siblings.
+    let sentinel: PoolWrite = append_literal(@mutable pool[..], pool_after_64, "sentinel/keep");
+    let ancestor: PoolWrite = append_indexed_path(@mutable pool[..], sentinel.next_len, 17u64, false);
+    let sibling_dash: PoolWrite = append_literal(@mutable pool[..], ancestor.next_len, "dir17-sibling");
+    let sibling_dot: PoolWrite = append_literal(@mutable pool[..], sibling_dash.next_len, "dir17.sibling");
+    roster[0u64] = sentinel.span;
+    inputs[64u64] = sibling_dash.span;
+    inputs[65u64] = sibling_dot.span;
+    inputs[66u64] = ancestor.span;
+    let ancestor_collision: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
+        @pool[..],
+        @inputs[..],
+        67u64,
+        @mutable roster[..],
+        @mutable scratch[..]
+    );
+    require_true(ancestor_collision.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], sentinel.span));
+
+    // Negative twin 2: duplicate entry in a 65-item reverse-ordered input must fail closed without touching roster.
+    inputs[64u64] = expected_sorted[31u64];
+    let duplicate_collision: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
+        @pool[..],
+        @inputs[..],
+        65u64,
+        @mutable roster[..],
+        @mutable scratch[..]
+    );
+    require_true(duplicate_collision.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], sentinel.span));
+}
