@@ -15,7 +15,7 @@ pub(crate) mod external_supply;
 mod signature_vocabulary;
 mod traits;
 
-pub(crate) use callables::PackageReviewRequirementRealization;
+pub use callables::PackageReviewRequirementRealization;
 
 pub use external_policy::PackagePolicyEvaluatedBindingProducer;
 pub(crate) use external_policy::{

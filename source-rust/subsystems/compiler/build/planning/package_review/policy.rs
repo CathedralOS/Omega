@@ -477,7 +477,16 @@ pub(super) fn project(
             "native export machines",
         ),
         (
-            !policy.native_export_constants.is_empty(),
+            !policy.native_export_constants.iter().all(|exported| {
+                syntax.ast.root_item_handles().iter().copied().any(|handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                        == Some(exported.symbol)
+                        && matches!(
+                            syntax.ast.root_item(handle),
+                            Item::Const(constant) if constant.declaration.is_public
+                        )
+                })
+            }),
             "native export constants",
         ),
         (

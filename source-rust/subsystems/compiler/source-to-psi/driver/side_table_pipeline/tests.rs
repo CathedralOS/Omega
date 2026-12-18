@@ -7185,3 +7185,192 @@ public machine main() -> f64 {
         "suffixed integer literal `1u64` in float addition must fail closed"
     );
 }
+
+#[test]
+fn conflicting_call_loan_reports_exact_lender_expression_and_active_borrow() {
+    let invalid_twice_exclusive = r#"
+machine receive(line: @mutable [u8; 4]) {
+    line[0] = 7u8;
+}
+
+public machine main() {
+    mutable line: [u8; 4];
+    let held: @mutable [u8; 4] = @mutable line;
+    receive(@mutable line);
+    held[1] = 9u8;
+}
+"#;
+    let Err(err) = check_additive_pipeline(invalid_twice_exclusive) else {
+        panic!("overlapping mutable call loan while local borrow is active must fail");
+    };
+    let rendered = err
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains(
+            "state `receive` receives `@mutable line` as mutable more than once while local borrow `held` is still active"
+        ),
+        "expected exact lender expression in conflicting-loan diagnostic, got:\n{rendered}"
+    );
+
+    let valid_sequential = r#"
+machine receive(line: @mutable [u8; 4]) {
+    line[0] = 7u8;
+}
+
+public machine main() {
+    mutable line: [u8; 4];
+    let held: @mutable [u8; 4] = @mutable line;
+    held[1] = 9u8;
+    receive(@mutable line);
+}
+"#;
+    assert!(
+        check_additive_pipeline(valid_sequential).is_ok(),
+        "sequential non-overlapping mutable loans must pass: {:?}",
+        check_additive_pipeline(valid_sequential).err()
+    );
+}
+
+#[test]
+fn authenticated_layout_storage_and_private_callback_satisfies_are_enforced() {
+    use crate::compile_product::{
+        partition_root_and_callback_bindings_from_side_tables,
+        validate_exported_data_const_from_side_tables,
+    };
+    use crate::declaration_selection::{ProductEntryBinding, RootBindingSelection};
+
+    let source_text = r#"
+public boundary trait PluginInit {
+    machine init(seed: i32) -> i32 reaches none;
+}
+public data LayoutStorage<Value, Layout> { value: Value; }
+public trait PrivateCallbackSlot<Value, Layout, const Requirement: u64> {}
+public data PluginEntry { major: u32; }
+public data PluginEntryLayout {}
+public InitSlot satisfies PrivateCallbackSlot<PluginEntry, PluginEntryLayout, callable(PluginInit::init)> {}
+public machine valid_init(seed: i32) -> i32 satisfies PluginInit::init reaches none { seed }
+public machine structural_init(seed: i32) -> i32 reaches none { seed }
+public const PLUGIN_ENTRY: LayoutStorage<PluginEntry, PluginEntryLayout> = 0;
+"#;
+    let (syntax, sources) = parse_fixture(source_text);
+    let source_id = sources.files().next().expect("fixture source").source_id;
+    let mut resolution = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+    resolution.sources = Some(sources.clone());
+    let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(resolution);
+    let mut side_table = resolved.side_table.clone();
+
+    let const_sym = resolved
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| match resolved.ast.root_item(handle) {
+            syntax_trees::item::Item::Const(c)
+                if c.declaration.name.as_str(&resolved.ast) == "PLUGIN_ENTRY" =>
+            {
+                side_table.item_symbol(&resolved.dense_index, handle)
+            }
+            _ => None,
+        })
+        .expect("PLUGIN_ENTRY const symbol");
+    let layout_sym = resolved
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| match resolved.ast.root_item(handle) {
+            syntax_trees::item::Item::Data(d)
+                if d.name.as_str(&resolved.ast) == "LayoutStorage" =>
+            {
+                side_table.item_symbol(&resolved.dense_index, handle)
+            }
+            _ => None,
+        })
+        .expect("LayoutStorage symbol");
+
+    let span = source_text::SourceSpan::new(source_id, source_text::Span::new(0, 1));
+
+    // Negative twin: unauthenticated lookalike LayoutStorage must fail closed.
+    let unauth_err = validate_exported_data_const_from_side_tables(
+        &resolved.ast,
+        &resolved.dense_index,
+        &side_table,
+        const_sym,
+        "PLUGIN_ENTRY",
+        span,
+    )
+    .expect_err("unauthenticated LayoutStorage lookalike must be rejected");
+    assert!(
+        unauth_err
+            .message
+            .contains("must have an immutable `CLayout`/`LayoutStorage` type"),
+        "{unauth_err:?}"
+    );
+
+    // Positive twin: authenticated LayoutStorage symbol passes.
+    side_table.layout_storage_symbols.push(layout_sym);
+    validate_exported_data_const_from_side_tables(
+        &resolved.ast,
+        &resolved.dense_index,
+        &side_table,
+        const_sym,
+        "PLUGIN_ENTRY",
+        span,
+    )
+    .expect("authenticated LayoutStorage export must pass");
+
+    let names = crate::compile_product::ProductNames {
+        sources: &sources,
+        resolved: &side_table,
+    };
+
+    // Positive twin: explicit `satisfies PluginInit::init` passes.
+    let valid_req = vec![ProductEntryBinding {
+        slot: "InitSlot".to_owned(),
+        implementation: RootBindingSelection::AuthoredPath("valid_init".to_owned()),
+        source_span: span,
+    }];
+    let (_, bindings) = partition_root_and_callback_bindings_from_side_tables(
+        &resolved.ast,
+        &resolved.dense_index,
+        &side_table,
+        names,
+        &valid_req,
+        &[],
+        true,
+    )
+    .expect("explicit satisfies callback must pass");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].slot_path, "InitSlot");
+    assert_eq!(bindings[0].implementation_path, "valid_init");
+
+    // Negative twin: structural signature coincidence without `satisfies` must fail closed.
+    let invalid_req = vec![ProductEntryBinding {
+        slot: "InitSlot".to_owned(),
+        implementation: RootBindingSelection::AuthoredPath("structural_init".to_owned()),
+        source_span: span,
+    }];
+    let err = partition_root_and_callback_bindings_from_side_tables(
+        &resolved.ast,
+        &resolved.dense_index,
+        &side_table,
+        names,
+        &invalid_req,
+        &[],
+        true,
+    )
+    .expect_err("structural coincidence without satisfies must be rejected");
+    let rendered = err
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        rendered.contains("must explicitly declare `satisfies` for requirement")
+            && rendered.contains("structural signature coincidence is not accepted"),
+        "unexpected diagnostic:\n{rendered}"
+    );
+}

@@ -9114,3 +9114,79 @@ fn declared_type_renders_static_selection_and_const_expression() {
         .expect("static selection with const expression must format cleanly");
     assert_eq!(rendered, "layout::LayoutStorage<Payload, PayloadLayout<7>>");
 }
+
+#[test]
+fn build_program_companion_registers_launch_program_request() {
+    use language_core::bundled_files::BuildCompanionFile;
+    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+    use syntax_trees::item::StateSignature;
+    use terminal_check_tables::program::BuildRequestOperation;
+
+    let mut syntax = SyntaxTrees::default();
+    let name = make_ident("launch_program", 0);
+    let source_id = name.source_span().source_id;
+    let sig = syntax.items.insert_state_signature(&StateSignature {
+        name,
+        ..Default::default()
+    });
+    let dense = syntax_trees::DenseSyntaxIndex::from_trees(&syntax);
+    let mut resolved = ResolvedSideTable::default();
+    let member_sym = SymbolId::new(42).unwrap();
+    resolved.boundary_members.push((sig, member_sym));
+    resolved
+        .build_companions
+        .push((source_id, BuildCompanionFile::BuildProgram));
+    let typed = typed_trees::side_table::TypedSideTable::default();
+    let prepared = prepared_source::side_table::PreparedSideTable::default();
+    let mut context =
+        super::context::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let bootstrap = semantic_vocabulary::MachineId::new(1).unwrap();
+    let boundary = super::declarations::register_boundary_trait_method(
+        &mut context,
+        bootstrap,
+        "Launcher",
+        "launch_program",
+        sig,
+        &[],
+        None,
+        None,
+    )
+    .expect("Launcher::launch_program boundary must register");
+    assert!(
+        context
+            .build_requests
+            .iter()
+            .any(|&(id, sym, op)| id == boundary
+                && sym == member_sym
+                && op == BuildRequestOperation::LaunchProgram),
+        "BuildProgram companion must register LaunchProgram request, got {:?}",
+        context.build_requests
+    );
+
+    // Negative twin: without BuildCompanionFile::BuildProgram, the same trait name must not register.
+    let mut non_companion_resolved = ResolvedSideTable::default();
+    non_companion_resolved
+        .boundary_members
+        .push((sig, member_sym));
+    let mut non_companion_ctx = super::context::SideTableContext::new(
+        &syntax,
+        &dense,
+        &non_companion_resolved,
+        &typed,
+        &prepared,
+    );
+    let _ = super::declarations::register_boundary_trait_method(
+        &mut non_companion_ctx,
+        bootstrap,
+        "Launcher",
+        "launch_program",
+        sig,
+        &[],
+        None,
+        None,
+    );
+    assert!(
+        non_companion_ctx.build_requests.is_empty(),
+        "non-companion Launcher::launch_program must not register as a Build request"
+    );
+}

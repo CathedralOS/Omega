@@ -151,14 +151,14 @@ pub use signatures::{
     PackagePolicyEvaluatedBindingProducer, PackageReviewBorrowOrigin,
     PackageReviewConformanceBound, PackageReviewForeignLocator,
     PackageReviewNativeCallbackParameter, PackageReviewParameterQualification,
-    PackageReviewReturnedBorrowOrigin, PackageReviewSignatureParameter,
-    PackageReviewTraitCompositionKind, PackageReviewTraitParent, PackageReviewTypeIdentity,
+    PackageReviewRequirementRealization, PackageReviewReturnedBorrowOrigin,
+    PackageReviewSignatureParameter, PackageReviewTraitCompositionKind, PackageReviewTraitParent,
+    PackageReviewTypeIdentity,
 };
 pub(crate) use signatures::{
     PackagePolicyExternalBinding, PackagePolicyExternalCallableSignature,
     PackagePolicyExternalExecutableSupply, PackagePolicyExternalRequirement,
     PackageReviewExternalCallableParameter, PackageReviewPropositionParameterSignature,
-    PackageReviewRequirementRealization,
 };
 use source_provenance::PackageSourceConsumptionCommitment;
 mod authority_expressions;

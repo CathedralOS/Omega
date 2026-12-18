@@ -63,6 +63,7 @@ pub use bindings::native_bindings::{
 };
 pub use bindings::native_export_data::{
     SideTableAdmittedNativeExportConstant, SideTablePrivateCallbackSlotBinding,
+    materialize_exported_data_objects_from_side_tables,
     partition_root_and_callback_bindings_from_side_tables,
     validate_exported_data_const_from_side_tables,
 };
@@ -1209,6 +1210,11 @@ fn compile_product_for_extent_target(
         test_symbols.push(symbol.raw());
         extra_root_symbols.push(symbol.raw());
     }
+    for binding in &prepared_product.callback_bindings {
+        if !extra_root_symbols.contains(&binding.implementation_symbol.raw()) {
+            extra_root_symbols.push(binding.implementation_symbol.raw());
+        }
+    }
     for binding in &prepared_product.root_bindings {
         let Some(profile) = source
             .product
@@ -1983,6 +1989,15 @@ fn compile_product_for_extent_target(
                 .ok_or_else(|| vec![Diagnostic::error("lowering lost a registered test entry")])
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let exported_data = if prepared_product.policy.native_export_constants.is_empty() {
+        Vec::new()
+    } else {
+        materialize_exported_data_objects_from_side_tables(
+            &typed,
+            &prepared_side_table,
+            &prepared_product.policy.native_export_constants,
+        )?
+    };
     // Ordinary compilation releases all frontend tables after lowering.
     drop(prepared_side_table);
     if let Some(declarations) = review_declarations {
@@ -2043,6 +2058,9 @@ fn compile_product_for_extent_target(
                 &export.declaration_path,
                 export.machine,
             );
+        }
+        if !exported_data.is_empty() {
+            produced = produced.with_exported_data(exported_data);
         }
         let sealed = produced.into_portable_publication().map_err(|error| {
             vec![Diagnostic::error(format!(

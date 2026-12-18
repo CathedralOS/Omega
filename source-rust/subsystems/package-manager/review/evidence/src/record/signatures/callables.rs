@@ -8,4 +8,11 @@ pub struct PackageReviewRequirementRealization {
     pub(crate) alias: Option<String>,
 }
 
-impl PackageReviewRequirementRealization {}
+impl PackageReviewRequirementRealization {
+    pub fn new(requirement_identity: PackageReviewNominalIdentity, alias: Option<String>) -> Self {
+        Self {
+            requirement_identity,
+            alias,
+        }
+    }
+}
