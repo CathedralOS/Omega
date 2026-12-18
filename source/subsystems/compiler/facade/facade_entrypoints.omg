@@ -130,3 +130,131 @@ public machine plan_manifest_request(
 ) -> |facade|::FacadeBuildPlanResult {
     |facade|::plan_build_request(manifest, manifest_relative_path, requested_target_name, request, validated_plan)
 }
+
+public machine review_package_providers_csr(
+    checked: |facade|::CheckedPackageSourceHeader,
+    direct_suppliers: @[|consent|::Digest32],
+    root_package: |consent|::Digest32,
+    descriptions: @[|facade|::ExportedComponentDescriptionSlice],
+    supplier_pool: @[|consent|::Digest32],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    pending_scratch: @mutable [|consent|::Digest32],
+    imported_scratch: @mutable [|facade|::ImportedPackageEntry],
+    gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
+    direct_imported_out: @mutable [|facade|::ImportedPackageEntry],
+    component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
+) -> |facade|::ReviewedPackageProvidersSummary
+    reaches none
+    ensures result.direct_imported_count <= direct_imported_out.length
+    ensures result.component_assumption_count <= component_assumptions_out.length
+{
+    |facade|::review_package_providers_csr(
+        checked,
+        direct_suppliers,
+        root_package,
+        descriptions,
+        supplier_pool,
+        assumption_pool,
+        provider_selection_id,
+        pending_scratch,
+        imported_scratch,
+        gathered_assumptions_scratch,
+        direct_imported_out,
+        component_assumptions_out
+    )
+}
+
+public machine review_package_providers_via_side_tables_csr(
+    checked: |facade|::CheckedPackageSourceHeader,
+    provider_selections: @[|facade|::SideTableProviderSelectionRow],
+    target_profile_id: u64,
+    root_package: |consent|::Digest32,
+    descriptions: @[|facade|::ExportedComponentDescriptionSlice],
+    supplier_pool: @[|consent|::Digest32],
+    assumption_pool: @[|consent|::ComponentAssumptionInput],
+    provider_selection_id: u64,
+    direct_suppliers_scratch: @mutable [|consent|::Digest32],
+    pending_scratch: @mutable [|consent|::Digest32],
+    imported_scratch: @mutable [|facade|::ImportedPackageEntry],
+    gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
+    direct_imported_out: @mutable [|facade|::ImportedPackageEntry],
+    component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
+) -> |facade|::ReviewedPackageProvidersSummary
+    reaches none
+    ensures result.direct_imported_count <= direct_imported_out.length
+    ensures result.component_assumption_count <= component_assumptions_out.length
+{
+    |facade|::review_package_providers_via_side_tables_csr(
+        checked,
+        provider_selections,
+        target_profile_id,
+        root_package,
+        descriptions,
+        supplier_pool,
+        assumption_pool,
+        provider_selection_id,
+        direct_suppliers_scratch,
+        pending_scratch,
+        imported_scratch,
+        gathered_assumptions_scratch,
+        direct_imported_out,
+        component_assumptions_out
+    )
+}
+
+public machine verify_runtime_consent_slices(
+    accepted_expected_package: |consent|::Digest32,
+    accepted_expected_target_profile_id: u64,
+    accepted_permissions: @[|consent|::RuntimeServicePermission],
+    accepted_assumptions: @[|consent|::PackagePolicyComponentAssumption],
+    accepted_text_pool: @[u8],
+    has_subject: bool,
+    subject: |consent|::Digest32,
+    target_profile_id: u64,
+    component_inputs: @[|consent|::ComponentAssumptionInput],
+    selected_grants: @[|consent|::RootProviderGrantRow],
+    authored_root_grants: @[|consent|::RootProviderGrantRow],
+    proposal_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    proposal_identities: @[|consent|::TextSpan],
+    proposal_text_pool: @[u8],
+    bindings: @[|consent|::AcceptedSemanticBindingSlice],
+    binding_permissions: @[|consent|::ServiceTerminalAuthorityPermission],
+    binding_identities: @[|consent|::TextSpan],
+    binding_text_pool: @[u8],
+    service_declarations: @[|consent|::RuntimeServiceDeclarationSlice],
+    service_requirements: @[|consent|::RuntimeServiceRequirementRow],
+    declaration_text_pool: @[u8],
+    collected_assumptions_scratch: @mutable [|consent|::PackagePolicyComponentAssumption],
+    realized_scratch: @mutable [|consent|::RealizedPermissionRow],
+    collected_permissions_scratch: @mutable [|consent|::RuntimeServicePermission]
+) -> |consent|::ConsentComparisonResult
+    reaches none
+{
+    |facade|::verify_runtime_consent_slices(
+        accepted_expected_package,
+        accepted_expected_target_profile_id,
+        accepted_permissions,
+        accepted_assumptions,
+        accepted_text_pool,
+        has_subject,
+        subject,
+        target_profile_id,
+        component_inputs,
+        selected_grants,
+        authored_root_grants,
+        proposal_permissions,
+        proposal_identities,
+        proposal_text_pool,
+        bindings,
+        binding_permissions,
+        binding_identities,
+        binding_text_pool,
+        service_declarations,
+        service_requirements,
+        declaration_text_pool,
+        collected_assumptions_scratch,
+        realized_scratch,
+        collected_permissions_scratch
+    )
+}
