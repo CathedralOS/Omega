@@ -548,3 +548,255 @@ public machine test_wired_all_location_map_entrypoints()
     assert_true(|ep|::roots_are_strictly_sorted(sorted_roots, 3u64));
     assert_true(!|ep|::roots_are_strictly_sorted(unsorted_roots, 3u64));
 }
+
+public machine test_unbounded_location_map_slices_and_deep_directory_diff()
+    satisfies DescriptorDataflowLocationMapTests::run
+    crashes? Trap
+{
+    // 1. lookup_chunk_for_key_slice & roots_are_strictly_sorted_slice past 8 entries (24 entries).
+    mutable keys: [u64; 24];
+    fill_sorted_keys(@mutable keys[..], 0u64, 24u64);
+    assert_true(|ep|::roots_are_strictly_sorted_slice(@keys[..]));
+    // Early miss before keys[0] = 10.
+    let miss_lo: |pc|::ChunkLookup = |ep|::lookup_chunk_for_key_slice(@keys[..], 5u64);
+    assert_true(!miss_lo.found_candidate);
+    // Exact hits and interior hits across first, middle, and past-8 tail (index 23 = 240).
+    let hit_0: |pc|::ChunkLookup = |ep|::lookup_chunk_for_key_slice(@keys[..], 10u64);
+    let hit_12: |pc|::ChunkLookup = |ep|::lookup_chunk_for_key_slice(@keys[..], 135u64);
+    let hit_23: |pc|::ChunkLookup = |ep|::lookup_chunk_for_key_slice(@keys[..], 999u64);
+    assert_true(hit_0.found_candidate && hit_0.chunk_idx == 0u64);
+    assert_true(hit_12.found_candidate && hit_12.chunk_idx == 12u64);
+    assert_true(hit_23.found_candidate && hit_23.chunk_idx == 23u64);
+    // Negative twin: duplicate at index 22 (past 8!) fails closed in both helpers.
+    keys[22u64] = keys[21u64];
+    assert_true(!|ep|::roots_are_strictly_sorted_slice(@keys[..]));
+    assert_true(!|ep|::lookup_chunk_for_key_slice(@keys[..], 135u64).found_candidate);
+
+    // 2. Deep 70-level left-leaning binary directory trees requiring 71 worklist/collect frames (> 64!).
+    // Pages 0..71: left tree leaves (page_number = i, page_identity = 1000 + i).
+    // Page 71: right tree replacement for deepest leaf 0 (page_number = 0, page_identity = 9000).
+    // Page 72: right tree replacement for shallowest leaf 70 (page_number = 70, page_identity = 9070).
+    // Nodes:
+    //   0..71  -> shared/left leaves (node i has pages[i..i+1])
+    //   71     -> right leaf 0 (pages[71..72])
+    //   72     -> right leaf 70 (pages[72..73])
+    //   73..143  -> 70 left branch nodes: node 73+k (k=0..69) has split=k+1, left=(k==0 ? 0 : 72+k), right=k+1; root = 142
+    //   143..213 -> 70 right branch nodes: node 143+k (k=0..69) has split=k+1, left=(k==0 ? 71 : 142+k), right=(k==69 ? 72 : k+1); root = 212
+    //   213..283 -> 70 right-mismatched branch nodes: same leaves as right, but root split = 999 (triggers mismatched-split fallback!)
+    mutable pages: [|smr|::DirectoryPageEntry; 73];
+    fill_pages(@mutable pages[..], 0u64, 71u64);
+    pages[71u64] = |smr|::DirectoryPageEntry { page_number: 0u64, page_identity: 9000u64 };
+    pages[72u64] = |smr|::DirectoryPageEntry { page_number: 70u64, page_identity: 9070u64 };
+
+    mutable nodes: [|smr|::DirectoryTreeNode; 214];
+    fill_leaf_nodes(@mutable nodes[..], 0u64, 73u64);
+    fill_left_spine(@mutable nodes[..], 0u64, 70u64);
+    fill_right_spine(@mutable nodes[..], 0u64, 70u64);
+    // Node 213: mismatched-split root clone of right tree (split = 999 != 70).
+    nodes[213u64] = |smr|::DirectoryTreeNode {
+        kind: |smr|::DIR_NODE_BRANCH,
+        split: 999u64,
+        left_child: 211u64,
+        right_child: 72u64,
+        leaf_start: 0u64,
+        leaf_len: 0u64
+    };
+
+    mutable wk_kind_80: [u8; 80];
+    mutable wk_a_80: [u64; 80];
+    mutable wk_b_80: [u64; 80];
+    mutable wk_c_80: [u64; 80];
+    mutable collect_80: [u64; 80];
+    mutable l_scr: [|smr|::DirectoryPageEntry; 80];
+    mutable r_scr: [|smr|::DirectoryPageEntry; 80];
+    mutable diffs: [|smr|::DirectoryPageDiff; 8];
+
+    // Negative twin A: matching-split 70-level tree fails closed with legacy 64-frame worklist!
+    let fail_wk: |smr|::DirectoryDiffResult = |ep|::diff_directory_trees_with_scratch(
+        @nodes[..],
+        @pages[..],
+        142u64,
+        212u64,
+        @mutable wk_kind_80[0u64..64u64],
+        @mutable wk_a_80[0u64..64u64],
+        @mutable wk_b_80[0u64..64u64],
+        @mutable wk_c_80[0u64..64u64],
+        @mutable collect_80[..],
+        @mutable l_scr[..],
+        @mutable r_scr[..],
+        @mutable diffs[..]
+    );
+    assert_true(!fail_wk.ok);
+
+    // Positive A: matching-split 70-level tree succeeds with 80-frame worklist, skips 69 shared leaves, emits pages 0 & 70.
+    let ok_match: |smr|::DirectoryDiffResult = |ep|::diff_directory_trees_with_scratch(
+        @nodes[..],
+        @pages[..],
+        142u64,
+        212u64,
+        @mutable wk_kind_80[..],
+        @mutable wk_a_80[..],
+        @mutable wk_b_80[..],
+        @mutable wk_c_80[..],
+        @mutable collect_80[..],
+        @mutable l_scr[..],
+        @mutable r_scr[..],
+        @mutable diffs[..]
+    );
+    assert_true(ok_match.ok && ok_match.written == 2u64 && ok_match.subtrees_skipped == 69u64);
+    assert_true(diffs[0u64].page_number == 0u64 && diffs[0u64].left_identity == 1000u64 && diffs[0u64].right_identity == 9000u64);
+    assert_true(diffs[1u64].page_number == 70u64 && diffs[1u64].left_identity == 1070u64 && diffs[1u64].right_identity == 9070u64);
+
+    // Negative twin B: mismatched-split root triggers collect_subtree_pages_with_stack (needs 71 frames); 64-entry collect_stack fails closed!
+    let fail_collect: |smr|::DirectoryDiffResult = |ep|::diff_directory_trees_with_scratch(
+        @nodes[..],
+        @pages[..],
+        142u64,
+        213u64,
+        @mutable wk_kind_80[..],
+        @mutable wk_a_80[..],
+        @mutable wk_b_80[..],
+        @mutable wk_c_80[..],
+        @mutable collect_80[0u64..64u64],
+        @mutable l_scr[..],
+        @mutable r_scr[..],
+        @mutable diffs[..]
+    );
+    assert_true(!fail_collect.ok);
+
+    // Positive B: mismatched-split root succeeds with 80-entry collect_stack and emits exact same 2 diffs (69 pages skipped).
+    let ok_mismatch: |smr|::DirectoryDiffResult = |ep|::diff_directory_trees_with_scratch(
+        @nodes[..],
+        @pages[..],
+        142u64,
+        213u64,
+        @mutable wk_kind_80[..],
+        @mutable wk_a_80[..],
+        @mutable wk_b_80[..],
+        @mutable wk_c_80[..],
+        @mutable collect_80[..],
+        @mutable l_scr[..],
+        @mutable r_scr[..],
+        @mutable diffs[..]
+    );
+    assert_true(ok_mismatch.ok && ok_mismatch.written == 2u64 && ok_mismatch.pages_skipped == 69u64);
+    assert_true(diffs[0u64].page_number == 0u64 && diffs[1u64].page_number == 70u64);
+
+    machine fill_sorted_keys(
+        buf: @mutable [u64],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= buf.length && limit <= 24u64
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {},
+            false -> {
+                buf[idx] = (idx + 1u64) * 10u64;
+                fill_sorted_keys(buf, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_pages(
+        buf: @mutable [|smr|::DirectoryPageEntry],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= buf.length && limit <= 71u64
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {},
+            false -> {
+                buf[idx] = |smr|::DirectoryPageEntry { page_number: idx, page_identity: 1000u64 + idx };
+                fill_pages(buf, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_leaf_nodes(
+        buf: @mutable [|smr|::DirectoryTreeNode],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= buf.length && limit <= 73u64
+        terminates by limit - idx
+    {
+        transition idx == limit {
+            true -> {},
+            false -> {
+                buf[idx] = |smr|::DirectoryTreeNode {
+                    kind: |smr|::DIR_NODE_LEAF,
+                    split: 0u64,
+                    left_child: 0u64,
+                    right_child: 0u64,
+                    leaf_start: idx,
+                    leaf_len: 1u64
+                };
+                fill_leaf_nodes(buf, idx + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_left_spine(
+        buf: @mutable [|smr|::DirectoryTreeNode],
+        k: u64,
+        limit: u64
+    )
+        requires k <= limit && limit == 70u64 && buf.length == 214u64
+        terminates by limit - k
+    {
+        transition k == limit {
+            true -> {},
+            false -> {
+                let left_c: u64 = match k == 0u64 {
+                    true -> 0u64,
+                    false -> 72u64 + k
+                };
+                buf[73u64 + k] = |smr|::DirectoryTreeNode {
+                    kind: |smr|::DIR_NODE_BRANCH,
+                    split: k + 1u64,
+                    left_child: left_c,
+                    right_child: k + 1u64,
+                    leaf_start: 0u64,
+                    leaf_len: 0u64
+                };
+                fill_left_spine(buf, k + 1u64, limit)
+            }
+        }
+    }
+
+    machine fill_right_spine(
+        buf: @mutable [|smr|::DirectoryTreeNode],
+        k: u64,
+        limit: u64
+    )
+        requires k <= limit && limit == 70u64 && buf.length == 214u64
+        terminates by limit - k
+    {
+        transition k == limit {
+            true -> {},
+            false -> {
+                let left_c: u64 = match k == 0u64 {
+                    true -> 71u64,
+                    false -> 142u64 + k
+                };
+                let right_c: u64 = match k == 69u64 {
+                    true -> 72u64,
+                    false -> k + 1u64
+                };
+                buf[143u64 + k] = |smr|::DirectoryTreeNode {
+                    kind: |smr|::DIR_NODE_BRANCH,
+                    split: k + 1u64,
+                    left_child: left_c,
+                    right_child: right_c,
+                    leaf_start: 0u64,
+                    leaf_len: 0u64
+                };
+                fill_right_spine(buf, k + 1u64, limit)
+            }
+        }
+    }
+}

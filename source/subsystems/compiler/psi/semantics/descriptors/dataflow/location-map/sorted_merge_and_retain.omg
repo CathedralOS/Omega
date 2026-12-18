@@ -251,23 +251,29 @@ public machine replace_sorted_subtrees(
     }
 }
 
-machine strictly_sorted_loop(
-    roots: [u64; 8],
-    len: u64,
+machine strictly_sorted_slice_loop(
+    roots: @[u64],
     idx: u64
 ) -> bool
-    requires len <= 8u64
-    requires idx <= len
-    terminates by len - idx
+    requires 1u64 <= idx && idx <= roots.length
+    terminates by roots.length - idx
 {
-    transition (idx + 1u64 < len) {
+    transition idx < roots.length {
         false -> true,
-        true -> {
-            transition (roots[idx] < roots[idx + 1u64]) {
+        true ->
+            match roots[idx - 1u64] < roots[idx] {
                 false -> false,
-                true -> strictly_sorted_loop(roots, len, idx + 1u64)
+                true -> strictly_sorted_slice_loop(roots, idx + 1u64)
             }
-        }
+    }
+}
+
+public machine roots_are_strictly_sorted_slice(
+    roots: @[u64]
+) -> bool {
+    transition roots.length <= 1u64 {
+        true -> true,
+        false -> strictly_sorted_slice_loop(roots, 1u64)
     }
 }
 
@@ -277,10 +283,7 @@ public machine roots_are_strictly_sorted(
 ) -> bool
     requires len <= 8u64
 {
-    transition (len <= 1u64) {
-        true -> true,
-        false -> strictly_sorted_loop(roots, len, 0u64)
-    }
+    roots_are_strictly_sorted_slice(@roots[0u64..len])
 }
 
 // =========================================================================
@@ -560,36 +563,24 @@ data CollectResult [copy] {
 
 // Tail-recursive iterative subtree flattener used ONLY by the rare
 // mismatched-split `(Branch, Branch)` fallback.
-machine collect_subtree_pages_iter(
+machine collect_subtree_pages_with_stack(
     nodes: @[DirectoryTreeNode],
     pages: @[DirectoryPageEntry],
     root: u64,
+    stack: @mutable [u64],
     scratch: @mutable [DirectoryPageEntry]
 ) -> CollectResult
     ensures result.written <= scratch.length
 {
-    mutable stack: [u64; 64];
-    zero_u64_buf(@mutable stack[..], 0u64);
-    stack[0u64] = root;
-    let budget: u64 = match nodes.length < 2048u64 {
-        true -> nodes.length * 2u64 + 2u64,
-        false -> 4096u64
-    };
-    drain(nodes, pages, @mutable stack[..], 1u64, scratch, 0u64, budget)
-
-    machine zero_u64_buf(
-        buf: @mutable [u64],
-        idx: u64
-    )
-        requires idx <= buf.length
-        terminates by buf.length - idx
-    {
-        transition idx < buf.length {
-            true -> {
-                buf[idx] = 0u64;
-                zero_u64_buf(buf, idx + 1u64)
-            },
-            false -> {}
+    match stack.length == 0u64 {
+        true -> CollectResult { ok: false, written: 0u64 },
+        false -> {
+            stack[0u64] = root;
+            let budget: u64 = match nodes.length <= 4611686018427387900u64 {
+                true -> nodes.length * 2u64 + 2u64,
+                false -> 9223372036854775807u64
+            };
+            drain(nodes, pages, stack, 1u64, scratch, 0u64, budget)
         }
     }
 
@@ -700,63 +691,56 @@ public machine diff_directory_trees_into(
     mutable wk_a: [u64; 64];
     mutable wk_b: [u64; 64];
     mutable wk_c: [u64; 64];
-    zero_u8_64(@mutable wk_kind[..], 0u64);
-    zero_u64_64(@mutable wk_a[..], 0u64);
-    zero_u64_64(@mutable wk_b[..], 0u64);
-    zero_u64_64(@mutable wk_c[..], 0u64);
-    wk_kind[0u64] = DIFF_FRAME_TREES;
-    wk_a[0u64] = left_root;
-    wk_b[0u64] = right_root;
-    let budget: u64 = match nodes.length < 2048u64 {
-        true -> nodes.length * 4u64 + 4u64,
-        false -> 8192u64
-    };
-    step(
+    mutable collect_stack: [u64; 64];
+    diff_directory_trees_with_scratch(
         nodes,
         pages,
+        left_root,
+        right_root,
         @mutable wk_kind[..],
         @mutable wk_a[..],
         @mutable wk_b[..],
         @mutable wk_c[..],
-        1u64,
+        @mutable collect_stack[..],
         left_scratch,
         right_scratch,
-        out,
-        0u64,
-        0u64,
-        0u64,
-        budget
+        out
     )
+}
 
-    machine zero_u8_64(
-        buf: @mutable [u8],
-        idx: u64
-    )
-        requires idx <= buf.length
-        terminates by buf.length - idx
-    {
-        transition idx < buf.length {
-            true -> {
-                buf[idx] = 0u8;
-                zero_u8_64(buf, idx + 1u64)
+public machine diff_directory_trees_with_scratch(
+    nodes: @[DirectoryTreeNode],
+    pages: @[DirectoryPageEntry],
+    left_root: u64,
+    right_root: u64,
+    wk_kind: @mutable [u8],
+    wk_a: @mutable [u64],
+    wk_b: @mutable [u64],
+    wk_c: @mutable [u64],
+    collect_stack: @mutable [u64],
+    left_scratch: @mutable [DirectoryPageEntry],
+    right_scratch: @mutable [DirectoryPageEntry],
+    out: @mutable [DirectoryPageDiff]
+) -> DirectoryDiffResult
+    ensures result.written <= out.length
+{
+    match wk_kind.length == 0u64 || wk_a.length != wk_kind.length || wk_b.length != wk_kind.length || wk_c.length != wk_kind.length {
+        true -> DirectoryDiffResult {
+                ok: false,
+                written: 0u64,
+                subtrees_skipped: 0u64,
+                pages_skipped: 0u64
             },
-            false -> {}
-        }
-    }
-
-    machine zero_u64_64(
-        buf: @mutable [u64],
-        idx: u64
-    )
-        requires idx <= buf.length
-        terminates by buf.length - idx
-    {
-        transition idx < buf.length {
-            true -> {
-                buf[idx] = 0u64;
-                zero_u64_64(buf, idx + 1u64)
-            },
-            false -> {}
+        false -> {
+            wk_kind[0u64] = DIFF_FRAME_TREES;
+            wk_a[0u64] = left_root;
+            wk_b[0u64] = right_root;
+            wk_c[0u64] = 0u64;
+            let budget: u64 = match nodes.length <= 2305843009213693950u64 {
+                true -> nodes.length * 4u64 + 4u64,
+                false -> 9223372036854775807u64
+            };
+            step(nodes, pages, wk_kind, wk_a, wk_b, wk_c, 1u64, collect_stack, left_scratch, right_scratch, out, 0u64, 0u64, 0u64, budget)
         }
     }
 
@@ -768,6 +752,7 @@ public machine diff_directory_trees_into(
         wk_b: @mutable [u64],
         wk_c: @mutable [u64],
         sp: u64,
+        collect_stack: @mutable [u64],
         left_scratch: @mutable [DirectoryPageEntry],
         right_scratch: @mutable [DirectoryPageEntry],
         out: @mutable [DirectoryPageDiff],
@@ -827,6 +812,7 @@ public machine diff_directory_trees_into(
                                                     wk_b,
                                                     wk_c,
                                                     nsp,
+                                                    collect_stack,
                                                     left_scratch,
                                                     right_scratch,
                                                     out,
@@ -873,6 +859,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -913,6 +900,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp + 2u64,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -947,6 +935,7 @@ public machine diff_directory_trees_into(
                                                                                     wk_b,
                                                                                     wk_c,
                                                                                     nsp + 1u64,
+                                                                                    collect_stack,
                                                                                     left_scratch,
                                                                                     right_scratch,
                                                                                     out,
@@ -981,6 +970,7 @@ public machine diff_directory_trees_into(
                                                                                             wk_b,
                                                                                             wk_c,
                                                                                             nsp + 1u64,
+                                                                                            collect_stack,
                                                                                             left_scratch,
                                                                                             right_scratch,
                                                                                             out,
@@ -993,16 +983,18 @@ public machine diff_directory_trees_into(
                                                                                 },
                                                                             false -> {
                                                                                 // Mismatched-split `(Branch, Branch)` fallback.
-                                                                                let got_l: CollectResult = collect_subtree_pages_iter(
+                                                                                let got_l: CollectResult = collect_subtree_pages_with_stack(
                                                                                     nodes,
                                                                                     pages,
                                                                                     a,
+                                                                                    collect_stack,
                                                                                     left_scratch
                                                                                 );
-                                                                                let got_r: CollectResult = collect_subtree_pages_iter(
+                                                                                let got_r: CollectResult = collect_subtree_pages_with_stack(
                                                                                     nodes,
                                                                                     pages,
                                                                                     b,
+                                                                                    collect_stack,
                                                                                     right_scratch
                                                                                 );
                                                                                 match !got_l.ok || !got_r.ok {
@@ -1037,6 +1029,7 @@ public machine diff_directory_trees_into(
                                                                                                     wk_b,
                                                                                                     wk_c,
                                                                                                     nsp,
+                                                                                                    collect_stack,
                                                                                                     left_scratch,
                                                                                                     right_scratch,
                                                                                                     out,
@@ -1081,6 +1074,7 @@ public machine diff_directory_trees_into(
                                                     wk_b,
                                                     wk_c,
                                                     nsp + 1u64,
+                                                    collect_stack,
                                                     left_scratch,
                                                     right_scratch,
                                                     out,
@@ -1126,6 +1120,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -1173,6 +1168,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp + 2u64,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -1214,6 +1210,7 @@ public machine diff_directory_trees_into(
                                                     wk_b,
                                                     wk_c,
                                                     nsp + 1u64,
+                                                    collect_stack,
                                                     left_scratch,
                                                     right_scratch,
                                                     out,
@@ -1259,6 +1256,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -1306,6 +1304,7 @@ public machine diff_directory_trees_into(
                                                                             wk_b,
                                                                             wk_c,
                                                                             nsp + 2u64,
+                                                                            collect_stack,
                                                                             left_scratch,
                                                                             right_scratch,
                                                                             out,
@@ -1384,6 +1383,7 @@ public machine diff_directory_trees_into(
                                                                     wk_b,
                                                                     wk_c,
                                                                     nsp,
+                                                                    collect_stack,
                                                                     left_scratch,
                                                                     right_scratch,
                                                                     out,
@@ -1421,6 +1421,7 @@ public machine diff_directory_trees_into(
                                                             wk_b,
                                                             wk_c,
                                                             nsp + 2u64,
+                                                            collect_stack,
                                                             left_scratch,
                                                             right_scratch,
                                                             out,
