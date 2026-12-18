@@ -181,8 +181,38 @@ impl SeenMachineSet {
     }
 }
 
-type CallTargets<'source> = Vec<(Callable, Vec<Option<&'source DependencyCallOrigin>>)>;
-type PendingCallEdges<'source> = Vec<(Callable, Option<&'source DependencyCallOrigin>)>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CallOrigin<'source> {
+    Unresolved,
+    Direct,
+    Imported(&'source DependencyCallOrigin),
+}
+
+impl CallOrigin<'_> {
+    fn exact_alias<'alias>(
+        self,
+        requester: Option<semantic_vocabulary::PackageKeyIdentity>,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        aliases: &'alias [&'alias str],
+    ) -> Option<&'alias str> {
+        match self {
+            Self::Imported(choice) if choice.package == package => aliases
+                .binary_search(&choice.alias.as_str())
+                .ok()
+                .map(|index| aliases[index]),
+            // A direct declaration and its checked caller determine the edge only
+            // when the caller registered exactly one alias for this package.
+            Self::Direct if requester.is_some() => match aliases {
+                [alias] => Some(*alias),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+type CallTargets<'source> = Vec<(Callable, Vec<CallOrigin<'source>>)>;
+type PendingCallEdges<'source> = Vec<(Callable, CallOrigin<'source>)>;
 
 /// Dense O(1) direct-indexed call graph keyed by `Callable`
 /// (`MachineId` / `BoundaryMachineId`).
@@ -263,7 +293,7 @@ impl<'source> CallGraph<'source> {
     pub(super) fn targets(
         &self,
         caller: Callable,
-    ) -> Option<&[(Callable, Vec<Option<&'source DependencyCallOrigin>>)]> {
+    ) -> Option<&[(Callable, Vec<CallOrigin<'source>>)]> {
         let slice = match caller {
             Callable::Machine(id) => self.machines.get(id.get() as usize)?,
             Callable::Boundary(id) => self.boundaries.get(id.get() as usize)?,
@@ -271,14 +301,7 @@ impl<'source> CallGraph<'source> {
         (!slice.is_empty()).then_some(slice.as_slice())
     }
 
-    fn iter(
-        &self,
-    ) -> impl Iterator<
-        Item = (
-            Callable,
-            &[(Callable, Vec<Option<&'source DependencyCallOrigin>>)],
-        ),
-    > {
+    fn iter(&self) -> impl Iterator<Item = (Callable, &[(Callable, Vec<CallOrigin<'source>>)])> {
         let machines = self
             .machines
             .iter()
@@ -405,11 +428,11 @@ fn record_call<'source>(
     let pending = calls.pending_for_caller(caller);
     let mut added_any = false;
     for choice in origins {
-        pending.push((target, Some(choice)));
+        pending.push((target, CallOrigin::Imported(choice)));
         added_any = true;
     }
     if !added_any {
-        pending.push((target, None));
+        pending.push((target, CallOrigin::Unresolved));
     }
 }
 
@@ -615,7 +638,13 @@ pub fn check_provider_reach(
                 continue;
             }
             let boundary = Callable::Boundary(id);
-            record_call(&mut calls, caller, boundary, site.into_iter().flatten());
+            if let Some(origins) = site {
+                record_call(&mut calls, caller, boundary, origins);
+            } else {
+                calls
+                    .pending_for_caller(caller)
+                    .push((boundary, CallOrigin::Direct));
+            }
             boundary
         } else {
             caller
@@ -623,6 +652,12 @@ pub fn check_provider_reach(
         for machine in row.selected_machines {
             let target = Callable::Machine(machine);
             // Provider installation selects the implementation of a called boundary.
+            if source == caller && direct && site.is_none() {
+                calls
+                    .pending_for_caller(caller)
+                    .push((target, CallOrigin::Direct));
+                continue;
+            }
             record_call(
                 &mut calls,
                 source,
@@ -801,32 +836,15 @@ pub fn check_provider_reach(
                     };
                     if let Some(slot) = registered_slot {
                         let aliases = &registered[slot].1;
-                        let exact = uses.iter().all(|choice| {
-                            choice.is_some_and(|choice| {
-                                if choice.package != edge.package || aliases.is_empty() {
-                                    return false;
-                                }
-                                let alias = choice.alias.as_str();
-                                if aliases.len() == 1 {
-                                    return aliases[0] == alias;
-                                }
-                                if alias <= aliases[0] {
-                                    return alias == aliases[0];
-                                }
-                                let last_alias = aliases.len() - 1;
-                                if alias >= aliases[last_alias] {
-                                    return alias == aliases[last_alias];
-                                }
-                                if last_alias <= 1 {
-                                    return false;
-                                }
-                                aliases[1..last_alias].binary_search(&alias).is_ok()
-                            })
+                        let mut selected = false;
+                        let exact = uses.iter().all(|origin| {
+                            let Some(alias) = origin.exact_alias(owner, edge.package, aliases)
+                            else {
+                                return false;
+                            };
+                            selected |= alias == edge.alias;
+                            true
                         });
-                        let selected = uses
-                            .iter()
-                            .flatten()
-                            .any(|choice| choice.alias == edge.alias);
                         if exact && (owner != edge.requester || !selected) {
                             continue;
                         }
@@ -1037,6 +1055,35 @@ mod tests {
     }
 
     #[test]
+    fn direct_calls_require_one_binding_and_a_checked_requester() {
+        let root = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let system = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let direct = CallOrigin::Direct;
+        assert_eq!(
+            direct.exact_alias(Some(root), system, &["system"]),
+            Some("system")
+        );
+        assert_eq!(direct.exact_alias(Some(root), system, &["a", "b"]), None);
+        assert_eq!(direct.exact_alias(None, system, &["system"]), None);
+        assert_eq!(
+            CallOrigin::Unresolved.exact_alias(Some(root), system, &["system"]),
+            None
+        );
+        let imported = DependencyCallOrigin {
+            package: system,
+            alias: "b".into(),
+        };
+        assert_eq!(
+            CallOrigin::Imported(&imported).exact_alias(Some(root), system, &["a", "b"]),
+            Some("b")
+        );
+        assert_eq!(
+            CallOrigin::Imported(&imported).exact_alias(Some(root), root, &["b"]),
+            None
+        );
+    }
+
+    #[test]
     fn toolchain_boundary_provider_is_attributed_only_to_calling_package_edge() {
         let root_pkg = PackageKeyIdentity::from_digest([1; 32]).unwrap();
         let child_pkg = PackageKeyIdentity::from_digest([2; 32]).unwrap();
@@ -1107,12 +1154,19 @@ mod tests {
 
         let grouped = calls.targets(caller).expect("finalized caller targets");
         assert_eq!(grouped.len(), 3);
-        assert_eq!(grouped[0], (target_2, vec![None]));
+        assert_eq!(grouped[0], (target_2, vec![CallOrigin::Unresolved]));
         assert_eq!(
             grouped[1],
-            (target_5, vec![None, Some(&origin_a), Some(&origin_b)])
+            (
+                target_5,
+                vec![
+                    CallOrigin::Unresolved,
+                    CallOrigin::Imported(&origin_a),
+                    CallOrigin::Imported(&origin_b)
+                ]
+            )
         );
-        assert_eq!(grouped[2], (target_b, vec![None]));
+        assert_eq!(grouped[2], (target_b, vec![CallOrigin::Unresolved]));
 
         let mut seen = SeenMachineSet::default();
         for raw_id in [1u64, 63, 64, 65_535, 65_536, 100_000, 999_999] {

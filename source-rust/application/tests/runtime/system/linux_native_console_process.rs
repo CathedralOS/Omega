@@ -436,3 +436,44 @@ reaches |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch {
         "{reason}"
     );
 }
+
+#[test]
+fn shared_system_ceiling_follows_the_direct_requester() {
+    let allowed = CP_BUILD.replace(
+        "    let allowed:",
+        "    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"child\" }));\n    let allowed:",
+    );
+    let denied = allowed.replace(
+        "Build::service::<|launch_auth|::ProgramLaunch>(builder)",
+        "Build::service::<|proc_auth|::StandardError>(builder)",
+    );
+    for (build, permits_launch) in [(&allowed, true), (&denied, false)] {
+        let directory = project::stage(
+            "shared-system-ceiling",
+            &[
+                ("build.omg", build),
+                ("main.omg", CP_MAIN),
+                (
+                    "child/build.omg",
+                    include_str!(
+                        "../../fixtures/dependency_reach/native/shared_system/child/build.omg"
+                    ),
+                ),
+            ],
+        );
+        let output = project::omega(
+            directory.path(),
+            &["build", "--target", "linux_x86_64", "build.omg"],
+        );
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), permits_launch, "{reason}");
+        if !permits_launch {
+            assert!(
+                reason.contains(
+                    "dependency `system` exceeds its reach ceiling with service `ProgramLaunch`"
+                ),
+                "{reason}"
+            );
+        }
+    }
+}
