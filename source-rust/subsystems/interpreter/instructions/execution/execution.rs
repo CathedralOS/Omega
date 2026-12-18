@@ -248,42 +248,26 @@ impl<'artifact> TerminalExecution<'artifact> {
                 compiled,
             }) = block.operation(self)?
             {
-                let mut already_charged = false;
-                if let Some(compiled_op) = compiled
+                // Generic always falls through. Exclude it from both charge routes
+                // so it never enters the compiled dispatch table.
+                let compiled = compiled.filter(|operation| {
+                    !matches!(operation, crate::instructions::vm::CompiledOp::Generic)
+                });
+                let direct_charge = compiled.is_some()
                     && !self.retired_storage_dirty
                     && self.account.is_none()
                     && self.awaiting_effect.is_none()
                     && self.owned_step.is_none()
                     && self.call_observations.is_none()
-                    && self.entry_results.is_none()
-                    && !matches!(compiled_op, crate::instructions::vm::CompiledOp::Generic)
-                {
+                    && self.entry_results.is_none();
+                if direct_charge {
                     if let Err(error) = meter.charge_operation(operation) {
                         return meter_status(error);
                     }
-                    already_charged = true;
-                    if let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)? {
-                        match flow {
-                            OperationFlow::Advance => {}
-                            OperationFlow::Redispatch => {
-                                block = resolve_block(self)?;
-                                continue;
-                            }
-                            OperationFlow::Yield(status) => {
-                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                    self.retire_access_view_occurrences();
-                                }
-                                return Ok(status);
-                            }
-                        }
-                        self.next_operation += 1;
-                        continue;
+                } else {
+                    if self.retired_storage_dirty || self.account.is_some() {
+                        self.collect_retired_descriptor_storage(None);
                     }
-                }
-                if self.retired_storage_dirty || self.account.is_some() {
-                    self.collect_retired_descriptor_storage(None);
-                }
-                if !already_charged {
                     let pending_component = matches!(
                         &operation.kind,
                         terminal_psi::OperationKind::BoundaryCall { boundary, .. }
@@ -303,34 +287,39 @@ impl<'artifact> TerminalExecution<'artifact> {
                     {
                         return meter_status(error);
                     }
-                    if let Some(compiled_op) = compiled
-                        && self.call_observations.is_none()
-                        && self.awaiting_effect.is_none()
-                        && self.owned_step.is_none()
-                        && let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)?
-                    {
-                        match flow {
-                            OperationFlow::Advance => {
-                                if self.entry_results.is_some()
-                                    && let Some(result) = operation.result.scalar()
-                                {
-                                    self.observe_completed_entry_result(result.id)?;
-                                }
-                            }
-                            OperationFlow::Redispatch => {
-                                block = resolve_block(self)?;
-                                continue;
-                            }
-                            OperationFlow::Yield(status) => {
-                                if matches!(status, TerminalExecutionStatus::Complete(_)) {
-                                    self.retire_access_view_occurrences();
-                                }
-                                return Ok(status);
+                }
+                if let Some(compiled_op) = compiled
+                    && self.call_observations.is_none()
+                    && self.awaiting_effect.is_none()
+                    && self.owned_step.is_none()
+                    && let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)?
+                {
+                    match flow {
+                        OperationFlow::Advance => {
+                            if !direct_charge
+                                && self.entry_results.is_some()
+                                && let Some(result) = operation.result.scalar()
+                            {
+                                self.observe_completed_entry_result(result.id)?;
                             }
                         }
-                        self.next_operation += 1;
-                        continue;
+                        OperationFlow::Redispatch => {
+                            block = resolve_block(self)?;
+                            continue;
+                        }
+                        OperationFlow::Yield(status) => {
+                            if matches!(status, TerminalExecutionStatus::Complete(_)) {
+                                self.retire_access_view_occurrences();
+                            }
+                            return Ok(status);
+                        }
                     }
+                    self.next_operation += 1;
+                    continue;
+                }
+                // A directly charged operation can still decline the compiled path.
+                if direct_charge && (self.retired_storage_dirty || self.account.is_some()) {
+                    self.collect_retired_descriptor_storage(None);
                 }
                 let selected = self.select_operation_projections(operation)?;
                 projected::validate(operation, selected.as_ref())?;
@@ -340,7 +329,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                 {
                     self.observe_direct_call(operation.id, call)?;
                 }
-                self.trace_scalar_state(format_args!("before operation {:?}", operation.kind));
+                if Self::scalar_trace_enabled() {
+                    self.trace_scalar_state(format_args!("before operation {:?}", operation.kind));
+                }
                 let flow = dispatch_operations!(self, operation, operation.kind;
                                     literal {
                                     OperationKind::ReadScalarApplication { application } => {
@@ -731,7 +722,9 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                 }
             }
-            self.trace_scalar_state(format_args!("before terminator {terminator:?}"));
+            if Self::scalar_trace_enabled() {
+                self.trace_scalar_state(format_args!("before terminator {terminator:?}"));
+            }
             let flow = match &terminator {
                 // The checked actual storage path has no admitted value.
                 // Reaching it signals an invalid runtime input or engine

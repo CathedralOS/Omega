@@ -111,10 +111,16 @@ impl<'program> DispatchBlock<'program> {
             }
             cursor::Position::Operation(index) => index,
         };
-        let original = self.block.operations.get(index).ok_or(malformed())?;
-        let compiled = match self.translation {
-            Some((_, block)) => Some(block.ops.get(index).ok_or(malformed())?),
-            None => None,
+        let Some(original) = self.block.operations.get(index) else {
+            return Err(malformed());
+        };
+        let compiled = if let Some((_, block)) = self.translation {
+            let Some(operation) = block.ops.get(index) else {
+                return Err(malformed());
+            };
+            Some(operation)
+        } else {
+            None
         };
         if let Some(effect) = &execution.awaiting_effect {
             validate_wait(execution, original, &effect.site)?;
@@ -139,6 +145,8 @@ impl<'program> DispatchBlock<'program> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn validate_wait(
     execution: &TerminalExecution<'_>,
     operation: &Operation,
