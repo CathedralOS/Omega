@@ -5476,6 +5476,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                 };
+                if operand.result.and_then(ValueType::scalar) == Some(ScalarType::Boolean)
+                    && matches!(
+                        target_type.and_then(ValueType::scalar),
+                        Some(ScalarType::Integer(_))
+                    )
+                {
+                    // A single guard evaluates even an effectful operand once. The resulting
+                    // u1 goes through ordinary widening or checked conversion (including i1).
+                    let bit = ValueType::plain(ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 1).expect("u1"),
+                    ));
+                    let literal = |value| Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Integer(IntegerValue::Unsigned(value)),
+                        result: Some(bit),
+                        source,
+                    };
+                    operand = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Match {
+                            subjects: Vec::new(),
+                            arms: vec![(Selector::Guard(operand), literal(1))],
+                            default: Some(Box::new(literal(0))),
+                        },
+                        result: Some(bit),
+                        source,
+                    };
+                }
                 let (kind, effective_result) = if let Some(policy) = Policy::of_domain(cast.domain)
                 {
                     let qualified_result = target_type

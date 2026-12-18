@@ -1637,6 +1637,29 @@ fn assert_main_returns_true(source: &str) {
 }
 
 #[test]
+fn boolean_integer_casts_evaluate_the_operand_once() {
+    assert_main_returns_true(
+        "
+        machine take(flag: @mutable bool) -> bool {
+            let old: bool = $flag;
+            $flag = !old;
+            old
+        }
+        machine main() -> bool {
+            mutable flag: bool = false;
+            let first: i8 = take(@mutable flag) as i8;
+            let second: u64 = take(@mutable flag) as u64;
+            let pair_ok: bool = first == 0i8 && second == 1u64 && !flag;
+            let zero: i8 = (take(@mutable flag) && false) as i8;
+            let after_and: bool = flag;
+            let one: u64 = (take(@mutable flag) || true) as u64;
+            pair_ok && zero == 0i8 && after_and && one == 1u64 && !flag && (true as u1) == 1u1
+        }
+        ",
+    );
+}
+
+#[test]
 fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
     assert_main_returns_true(
         "
