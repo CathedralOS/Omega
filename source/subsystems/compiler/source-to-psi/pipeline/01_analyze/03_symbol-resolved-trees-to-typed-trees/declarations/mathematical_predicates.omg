@@ -149,9 +149,27 @@ public machine check_predicate(
     result: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> bool {
-    mutable work: [u32; 64];
-    work[0] = term.arena_index;
-    check_predicate_work(tables, resolved, owner, result, typed, @mutable work[..], 1u64, 64u64)
+    mutable work: [u32; |side|::MAX_EXPR_TYPES];
+    check_predicate_with_scratch(tables, resolved, owner, term, result, typed, @mutable work[..], tables.expressions.nodes.length)
+}
+
+public machine check_predicate_with_scratch(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    term: |rel|::PageHandle,
+    result: u32,
+    typed: @mutable |side|::TypedSyntaxSideTable,
+    work: @mutable [u32],
+    fuel: u64
+) -> bool {
+    transition work.length == 0u64 {
+        true -> false,
+        false -> {
+            work[0u64] = term.arena_index;
+            check_predicate_work(tables, resolved, owner, result, typed, work, 1u64, fuel)
+        }
+    }
 }
 
 machine check_predicate_work(
