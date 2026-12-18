@@ -79,6 +79,59 @@ machine has_dup_plan_key_loop(
     }
 }
 
+machine schemas_nondecreasing_loop(
+    schemas: @[SortedSchemaEntry],
+    pos: u64
+) -> bool
+    requires pos >= 1u64
+    requires pos <= schemas.length
+    terminates by schemas.length - pos
+{
+    match pos < schemas.length {
+        false -> true,
+        true ->
+            match schemas[pos - 1u64].semantic_identity <= schemas[pos].semantic_identity {
+                true -> schemas_nondecreasing_loop(schemas, pos + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine lower_bound_schema_loop(
+    schemas: @[SortedSchemaEntry],
+    target: u64,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= schemas.length
+    requires span <= schemas.length - lo
+    ensures result <= schemas.length
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half < schemas.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match schemas[mid].semantic_identity < target {
+                        true -> {
+                            let rem: u64 = span - half;
+                            match rem >= 1u64 {
+                                true -> lower_bound_schema_loop(schemas, target, mid + 1u64, rem - 1u64),
+                                false -> lo
+                            }
+                        },
+                        false -> lower_bound_schema_loop(schemas, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine count_schema_matches_loop(
     schemas: @[SortedSchemaEntry],
     semantic_identity: u64,
@@ -104,9 +157,31 @@ machine count_schema_matches_loop(
     }
 }
 
+machine lookup_unique_schema(
+    schemas: @[SortedSchemaEntry],
+    schemas_sorted: bool,
+    semantic_identity: u64
+) -> SortedSchemaEntry {
+    match schemas_sorted {
+        false -> count_schema_matches_loop(schemas, semantic_identity, 0u64, 0u64, 0u64),
+        true -> {
+            let pos: u64 = lower_bound_schema_loop(schemas, semantic_identity, 0u64, schemas.length);
+            match pos < schemas.length && schemas[pos].semantic_identity == semantic_identity {
+                false -> SortedSchemaEntry { semantic_identity: 0u64, schema_record_id: 0u64 },
+                true ->
+                    match pos + 1u64 < schemas.length && schemas[pos + 1u64].semantic_identity == semantic_identity {
+                        true -> SortedSchemaEntry { semantic_identity: 2u64, schema_record_id: 0u64 },
+                        false -> SortedSchemaEntry { semantic_identity: 1u64, schema_record_id: schemas[pos].schema_record_id }
+                    }
+            }
+        }
+    }
+}
+
 machine publish_candidates_loop(
     candidates: @[LayoutCandidate],
     schemas: @[SortedSchemaEntry],
+    schemas_sorted: bool,
     pos: u64,
     app_count: u64,
     preserved_count: u64,
@@ -139,7 +214,7 @@ machine publish_candidates_loop(
                                 preserved_native_count: preserved_count,
                                 built_schemas_index: built_schemas
                             },
-                        false -> publish_candidates_loop(candidates, schemas, pos + 1u64, app_count, preserved_count + 1u64, built_schemas, out_apps)
+                        false -> publish_candidates_loop(candidates, schemas, schemas_sorted, pos + 1u64, app_count, preserved_count + 1u64, built_schemas, out_apps)
                     },
                 false ->
                     match cand.data_symbol != cand.declaration_symbol {
@@ -151,7 +226,7 @@ machine publish_candidates_loop(
                                 built_schemas_index: true
                             },
                         false -> {
-                            let found: SortedSchemaEntry = count_schema_matches_loop(schemas, cand.semantic_identity, 0u64, 0u64, 0u64);
+                            let found: SortedSchemaEntry = lookup_unique_schema(schemas, schemas_sorted, cand.semantic_identity);
                             match found.semantic_identity != 1u64 {
                                 true ->
                                     PublishLayoutsOutcome {
@@ -184,7 +259,7 @@ machine publish_candidates_loop(
                                                 schema_record_id: found.schema_record_id,
                                                 new_shape_kind: new_shape
                                             };
-                                            publish_candidates_loop(candidates, schemas, pos + 1u64, app_count + 1u64, preserved_count, true, out_apps)
+                                            publish_candidates_loop(candidates, schemas, schemas_sorted, pos + 1u64, app_count + 1u64, preserved_count, true, out_apps)
                                         }
                                     }
                                 }
@@ -199,6 +274,7 @@ machine publish_candidates_loop(
 // Mirrors `Program::publish_record_layouts`:
 // - Skips work when no plan_laid_layouts and no authored layouts exist.
 // - Lazily marks `built_schemas_index = true` only when a candidate actually has a storage application.
+// - Resolves sorted schema tables via O(log S) binary search (with linear fallback if unsorted).
 // - Assigns strictly increasing 1-based `app_id` so output applications are already sorted by ID.
 public machine publish_record_layouts(
     plans: @[SortedPlanKey],
@@ -222,7 +298,13 @@ public machine publish_record_layouts(
                         preserved_native_count: 0u64,
                         built_schemas_index: false
                     },
-                false -> publish_candidates_loop(candidates, schemas, 0u64, 0u64, 0u64, false, out_apps)
+                false -> {
+                    let schemas_sorted: bool = match schemas.length <= 1u64 {
+                        true -> true,
+                        false -> schemas_nondecreasing_loop(schemas, 1u64)
+                    };
+                    publish_candidates_loop(candidates, schemas, schemas_sorted, 0u64, 0u64, 0u64, false, out_apps)
+                }
             }
     }
 }
@@ -363,6 +445,26 @@ machine dedup_sorted_target_facts_loop(
     }
 }
 
+machine target_facts_nondecreasing_loop(
+    rows: @[TargetFactsRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match rows[idx - 1u64].target_id <= rows[idx].target_id {
+                true -> target_facts_nondecreasing_loop(rows, count, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 // Sorts target layout rows into strictly increasing target_id order and deduplicates
 // repeated target profiles in place, keeping the first occurrence for each target_id.
 // Mirrors `matching_entries.sort_by(...)` + `dedup_by(...)` in side_table_lowering.rs.
@@ -376,9 +478,230 @@ public machine sort_and_dedup_target_facts(
     match count <= 1u64 {
         true -> count,
         false -> {
-            sort_target_facts_loop(rows, count, 1u64);
+            match target_facts_nondecreasing_loop(@rows[..], count, 1u64) {
+                true -> {},
+                false -> {
+                    sort_target_facts_loop(rows, count, 1u64);
+                }
+            };
             dedup_sorted_target_facts_loop(rows, count, 0u64, 0u64)
         }
+    }
+}
+
+machine init_order_indices(
+    order: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= order.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            order[idx] = idx;
+            init_order_indices(order, count, idx + 1u64)
+        }
+    }
+}
+
+machine target_fact_index_lt(
+    rows: @[TargetFactsRow],
+    a_idx: u64,
+    b_idx: u64
+) -> bool
+    requires a_idx < rows.length
+    requires b_idx < rows.length
+{
+    let a_id: u64 = rows[a_idx].target_id;
+    let b_id: u64 = rows[b_idx].target_id;
+    match a_id != b_id {
+        true -> a_id < b_id,
+        false -> a_idx < b_idx
+    }
+}
+
+machine sift_down_target_order(
+    rows: @[TargetFactsRow],
+    order: @mutable [u64],
+    root: u64,
+    end: u64
+) -> u64
+    requires end <= order.length
+    requires root <= end
+    terminates by end - root
+{
+    match end >= 2u64 && root < end / 2u64 && root < 9223372036854775807u64 {
+        false -> root,
+        true -> {
+            let left: u64 = root * 2u64 + 1u64;
+            match left < end && root < end && left < 18446744073709551615u64 {
+                false -> root,
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let r_val: u64 = order[root];
+                    let l_val: u64 = order[left];
+                    let best_after_left: u64 = match r_val < rows.length && l_val < rows.length && target_fact_index_lt(rows, r_val, l_val) {
+                        true -> left,
+                        false -> root
+                    };
+                    let best: u64 = match right < end {
+                        true -> {
+                            let b_val: u64 = order[best_after_left];
+                            let ri_val: u64 = order[right];
+                            match b_val < rows.length && ri_val < rows.length && target_fact_index_lt(rows, b_val, ri_val) {
+                                true -> right,
+                                false -> best_after_left
+                            }
+                        },
+                        false -> best_after_left
+                    };
+                    match best > root && best < end && end - best < end - root {
+                        true -> {
+                            let tmp: u64 = order[root];
+                            order[root] = order[best];
+                            order[best] = tmp;
+                            sift_down_target_order(rows, order, best, end)
+                        },
+                        false -> root
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_target_order(
+    rows: @[TargetFactsRow],
+    order: @mutable [u64],
+    remaining: u64,
+    count: u64
+) -> u64
+    requires count <= order.length
+    requires remaining <= count
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> count,
+        false -> {
+            let root: u64 = remaining - 1u64;
+            let _: u64 = sift_down_target_order(rows, order, root, count);
+            heapify_target_order(rows, order, root, count)
+        }
+    }
+}
+
+machine drain_heap_target_order(
+    rows: @[TargetFactsRow],
+    order: @mutable [u64],
+    end: u64
+) -> u64
+    requires end <= order.length
+    terminates by end
+{
+    match end <= 1u64 {
+        true -> end,
+        false -> {
+            let last: u64 = end - 1u64;
+            let top: u64 = order[0u64];
+            order[0u64] = order[last];
+            order[last] = top;
+            let _: u64 = sift_down_target_order(rows, order, 0u64, last);
+            drain_heap_target_order(rows, order, last)
+        }
+    }
+}
+
+machine gather_dedup_target_facts_loop(
+    rows: @[TargetFactsRow],
+    order: @[u64],
+    count: u64,
+    read_idx: u64,
+    scratch: @mutable [TargetFactsRow],
+    write_len: u64
+) -> u64
+    requires count <= order.length
+    requires count <= scratch.length
+    requires read_idx <= count
+    requires write_len <= read_idx
+    ensures result <= count
+    terminates by count - read_idx
+{
+    match read_idx < count {
+        false -> write_len,
+        true -> {
+            let src_idx: u64 = order[read_idx];
+            match src_idx < rows.length {
+                false -> write_len,
+                true -> {
+                    let entry: TargetFactsRow = rows[src_idx];
+                    let is_dup: bool = match write_len > 0u64 {
+                        true -> scratch[write_len - 1u64].target_id == entry.target_id,
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> gather_dedup_target_facts_loop(rows, order, count, read_idx + 1u64, scratch, write_len),
+                        false -> {
+                            scratch[write_len] = entry;
+                            gather_dedup_target_facts_loop(rows, order, count, read_idx + 1u64, scratch, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_target_facts_back_loop(
+    src: @[TargetFactsRow],
+    dst: @mutable [TargetFactsRow],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= src.length
+    requires count <= dst.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            dst[idx] = src[idx];
+            copy_target_facts_back_loop(src, dst, count, idx + 1u64)
+        }
+    }
+}
+
+// Stable O(N log N) variant of `sort_and_dedup_target_facts`: breaks `target_id`
+// ties by original index via heapsort on `order_scratch`, keeping the first
+// occurrence for every repeated `target_id`.
+public machine sort_and_dedup_target_facts_with_scratch(
+    rows: @mutable [TargetFactsRow],
+    count: u64,
+    order_scratch: @mutable [u64],
+    rows_scratch: @mutable [TargetFactsRow]
+) -> u64
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= rows_scratch.length
+    ensures result <= count
+{
+    match count <= 1u64 {
+        true -> count,
+        false ->
+            match target_facts_nondecreasing_loop(@rows[..], count, 1u64) {
+                true -> dedup_sorted_target_facts_loop(rows, count, 0u64, 0u64),
+                false -> {
+                    let _: u64 = init_order_indices(order_scratch, count, 0u64);
+                    let _: u64 = heapify_target_order(@rows[..], order_scratch, count / 2u64, count);
+                    let _: u64 = drain_heap_target_order(@rows[..], order_scratch, count);
+                    let unique_len: u64 = gather_dedup_target_facts_loop(@rows[..], @order_scratch[..], count, 0u64, rows_scratch, 0u64);
+                    let _: u64 = copy_target_facts_back_loop(@rows_scratch[..], rows, unique_len, 0u64);
+                    unique_len
+                }
+            }
     }
 }
 

@@ -43,6 +43,20 @@ public machine sort_and_dedup_target_facts(
     |lay|::sort_and_dedup_target_facts(rows, count)
 }
 
+public machine sort_and_dedup_target_facts_with_scratch(
+    rows: @mutable [|lay|::TargetFactsRow],
+    count: u64,
+    order_scratch: @mutable [u64],
+    rows_scratch: @mutable [|lay|::TargetFactsRow]
+) -> u64
+    requires count <= rows.length
+    requires count <= order_scratch.length
+    requires count <= rows_scratch.length
+    ensures result <= count
+{
+    |lay|::sort_and_dedup_target_facts_with_scratch(rows, count, order_scratch, rows_scratch)
+}
+
 public machine layout_storage_multiplicity(
     arg_count: u64,
     value_kind: u64,

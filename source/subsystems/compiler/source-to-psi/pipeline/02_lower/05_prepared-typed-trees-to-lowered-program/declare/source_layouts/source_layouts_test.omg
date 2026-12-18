@@ -425,3 +425,99 @@ public machine test_layout_storage_multiplicity_abi_and_field_remapping()
     let remap_cap: |lay|::LayoutStorageRemapOutcome = |entry|::remap_layout_storage_fields(@schema_fields[..], 40u64, @mutable pairs[0u64..1u64]);
     assert_eq_u64(remap_cap.status, |lay|::LAYOUT_STORAGE_ERR_CAPACITY);
 }
+
+public machine test_sorted_schema_bsearch_and_stable_target_facts_heapsort()
+    satisfies Stage05SourceLayoutsTests::run
+    crashes? Trap
+{
+    // 32 reverse-ordered target facts with 8 duplicate target_ids whose later
+    // duplicates carry sentinel pointer_size = 99; stable heapsort must keep first occurrence.
+    mutable rows: [|lay|::TargetFactsRow; 32];
+    init_reverse_dup_facts(@mutable rows[..], 0u64);
+    mutable order_scratch: [u64; 32];
+    mutable rows_scratch: [|lay|::TargetFactsRow; 32];
+
+    let unique_count: u64 = |entry|::sort_and_dedup_target_facts_with_scratch(@mutable rows[..], 32u64, @mutable order_scratch[..], @mutable rows_scratch[..]);
+    assert_eq_u64(unique_count, 24u64);
+    assert_eq_u64(rows[0u64].target_id, 1u64);
+    assert_eq_u64(rows[0u64].pointer_size, 8u64);
+    assert_eq_u64(rows[23u64].target_id, 24u64);
+    assert_eq_u64(rows[23u64].pointer_size, 8u64);
+
+    let geom: |lay|::TargetGeometryOutcome = |entry|::validate_target_geometry(@rows[0u64..unique_count], @rows[0u64..unique_count], false);
+    assert_eq_u64(geom.status, |lay|::STATUS_OK);
+    assert_eq_u64(geom.realization_count, 24u64);
+
+    // Binary-searched sorted schemas (positive) + duplicate-schema refusal (negative twin) + unsorted fallback.
+    let plans: [|lay|::SortedPlanKey; 1] = [|lay|::SortedPlanKey { identity: 1u64, data_symbol: 10u64, semantic_identity: 100u64 }];
+    let sorted_schemas: [|lay|::SortedSchemaEntry; 4] = [
+        |lay|::SortedSchemaEntry { semantic_identity: 100u64, schema_record_id: 11u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 200u64, schema_record_id: 22u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 300u64, schema_record_id: 33u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 400u64, schema_record_id: 44u64 }
+    ];
+    let dup_schemas: [|lay|::SortedSchemaEntry; 4] = [
+        |lay|::SortedSchemaEntry { semantic_identity: 100u64, schema_record_id: 11u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 300u64, schema_record_id: 33u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 300u64, schema_record_id: 34u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 400u64, schema_record_id: 44u64 }
+    ];
+    let unsorted_schemas: [|lay|::SortedSchemaEntry; 3] = [
+        |lay|::SortedSchemaEntry { semantic_identity: 300u64, schema_record_id: 33u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 100u64, schema_record_id: 11u64 },
+        |lay|::SortedSchemaEntry { semantic_identity: 200u64, schema_record_id: 22u64 }
+    ];
+    let cand: [|lay|::LayoutCandidate; 1] = [|lay|::LayoutCandidate { record_id: 5u64, has_old_native: false, has_storage_application: true, storage_identity: 1u64, semantic_identity: 300u64, declaration_symbol: 10u64, data_symbol: 10u64, shape_kind: |lay|::SHAPE_RECORD }];
+    mutable out_apps: [|lay|::LayoutApplicationOut; 2];
+
+    let ok_sorted: |lay|::PublishLayoutsOutcome = |entry|::publish_record_layouts(@plans[..], true, @cand[..], @sorted_schemas[..], @mutable out_apps[..]);
+    assert_eq_u64(ok_sorted.status, |lay|::STATUS_OK);
+    assert_eq_u64(out_apps[0u64].schema_record_id, 33u64);
+
+    let bad_dup_schema: |lay|::PublishLayoutsOutcome = |entry|::publish_record_layouts(@plans[..], true, @cand[..], @dup_schemas[..], @mutable out_apps[..]);
+    assert_eq_u64(bad_dup_schema.status, |lay|::STATUS_MALFORMED);
+
+    let ok_unsorted: |lay|::PublishLayoutsOutcome = |entry|::publish_record_layouts(@plans[..], true, @cand[..], @unsorted_schemas[..], @mutable out_apps[..]);
+    assert_eq_u64(ok_unsorted.status, |lay|::STATUS_OK);
+    assert_eq_u64(out_apps[0u64].schema_record_id, 33u64);
+
+    machine init_reverse_dup_facts(
+        out: @mutable [|lay|::TargetFactsRow],
+        idx: u64
+    )
+        requires out.length == 32u64
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+    {
+        match idx < 32u64 {
+            false -> {},
+            true -> {
+                match idx < 24u64 {
+                    true -> {
+                        // First 24 rows: target_ids 24 down to 1 with pointer_size = 8.
+                        out[idx] = |lay|::TargetFactsRow {
+                            target_id: 24u64 - idx,
+                            pointer_size: 8u64,
+                            pointer_alignment: 8u64,
+                            case_tag_size: 4u64,
+                            case_tag_alignment: 4u64,
+                            little_endian: true
+                        };
+                    },
+                    false -> {
+                        // Trailing 8 rows: duplicate target_ids 1..8 with sentinel pointer_size = 99.
+                        out[idx] = |lay|::TargetFactsRow {
+                            target_id: (idx - 24u64) + 1u64,
+                            pointer_size: 99u64,
+                            pointer_alignment: 8u64,
+                            case_tag_size: 4u64,
+                            case_tag_alignment: 4u64,
+                            little_endian: true
+                        };
+                    }
+                };
+                init_reverse_dup_facts(out, idx + 1u64)
+            }
+        }
+    }
+}
