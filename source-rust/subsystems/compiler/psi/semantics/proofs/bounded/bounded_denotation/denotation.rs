@@ -1,3 +1,24 @@
+// Owns `Denotation` — the signature, `TermArena`, interning tables, and shared
+// kernel combinators that translate Psi propositions and arithmetic into
+// `mathematical_kernel` declarations and terms.
+//
+// `Denotation` can start empty or seed from a pre-checked `CheckedIntegerPrefix`
+// (`from_checked_integer_prefix` / `reset_for_checked_integer_prefix`) so pooled
+// verifiers retain the verified prefix declarations and reset only local state
+// between obligations. `FlatIndexMap` backs the intern tables with dense
+// `(hash, key, value)` entries (linear scan for `<= 4` entries, `u32`
+// open-addressed buckets above that) and drops oversized buffers on `clear`.
+// `ClosedMathValues` splits prefix positions (`pos < base_len`) from local
+// positions (`pos >= base_len`) so local numerals index a compact `Vec` instead
+// of a prefix-sized array. `law` resolves `CoreLaw` requests against checked
+// `IntegerTheory` theorems first (`checked_core_law`) and only falls back to
+// table-driven assumptions for laws without a checked derivation.
+//
+// Scope boundary: this file owns `Denotation` state, arena/equality combinators,
+// `CoreLaw` instantiation, and IEEE float meaning/order denotation; scalar and
+// leaf-proposition translation lives in `denotation/carriers.rs`, and iterative
+// `ProofNode` elaboration lives in `elaboration.rs`.
+
 use super::*;
 use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
 use std::hash::{BuildHasher, Hash};
@@ -122,6 +143,8 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
             return;
         }
         if self.entries.capacity() > 256 || self.buckets.len() > 512 {
+            // Release oversized buffers back to the allocator so one large
+            // obligation does not bloat the thread-local pool permanently.
             self.entries = Vec::new();
             self.buckets = Vec::new();
             return;
@@ -339,9 +362,9 @@ pub(super) struct BinaryScalarPredicateKey {
 /// shared checked integer prefix.
 #[derive(Default)]
 pub(super) struct ClosedMathValues {
-    base_len: u32,
-    prefix: FlatIndexMap<u32, BigInt>,
-    local: Vec<Option<BigInt>>,
+    base_len: u32, // Signature prefix boundary; indices `< base_len` go to `prefix`, `>= base_len` to `local`.
+    prefix: FlatIndexMap<u32, BigInt>, // Sparse storage for any closed values recorded inside the shared prefix.
+    local: Vec<Option<BigInt>>, // Dense storage indexed by `pos - base_len` for per-obligation numerals.
 }
 
 impl ClosedMathValues {
@@ -548,8 +571,8 @@ pub(super) struct Denotation {
     pub(super) two: TermHandle,
     pub(super) two_zero: TermHandle,
     pub(super) two_one: TermHandle,
-    pub(super) boolean_equality: TermHandle,
-    pub(super) declarations: Vec<Declaration>,
+    pub(super) boolean_equality: TermHandle, // Lazily built; `TermHandle::invalid()` until first Boolean equality transport.
+    pub(super) declarations: Vec<Declaration>, // Prefix declarations (if seeded) followed by per-obligation declarations.
     pub(super) decisions: FlatIndexMap<TermHandle, u32>,
     pub(super) tables: DenotationTables,
     pub(super) denotations: logical::LogicalTable,

@@ -1,3 +1,5 @@
+// Queries symbolic and flattened descriptor source origins, unchanged incoming-storage proofs, and call/input origin substitution.
+
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {

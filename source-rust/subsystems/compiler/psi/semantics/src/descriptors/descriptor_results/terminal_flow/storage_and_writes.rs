@@ -1,9 +1,12 @@
+// Records per-operation scalar observations, storage uses, payload write
+// invalidations, private-home exposure, and owned-value consumption.
+
 use super::*;
 use semantic_vocabulary::ScalarTerm;
 
 enum WriteTarget {
-    Value,
-    Contents,
+    Value,    // Overwrites the descriptor/value slot itself without touching any view's backing.
+    Contents, // Overwrites the contents behind an `ElementView` (or fails closed on opaque byte-sequence descriptors).
 }
 
 // Owned access also presents unrestricted copies, except that an owned

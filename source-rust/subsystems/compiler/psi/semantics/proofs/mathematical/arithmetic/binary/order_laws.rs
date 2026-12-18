@@ -1,3 +1,6 @@
+// Emits reflexivity, symmetry, identity, weakening, and transitivity theorems for
+// `BinPos` and `BinInt` comparisons (`BinaryOrderLaws`).
+
 use super::*;
 
 /// Emit checked order and equality theorems for `BinPos` and `BinInt` with zero assumptions.

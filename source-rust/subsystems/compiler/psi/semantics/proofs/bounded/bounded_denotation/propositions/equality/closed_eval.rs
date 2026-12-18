@@ -1,3 +1,6 @@
+// Transport-term normalization and closed arithmetic, division, wrap, bitwise, and
+// boolean-conjunction evaluation proofs used by equality transport inside `Denotation`.
+
 use super::transport::{DenseIndexSet, ReplacementTable};
 use super::*;
 

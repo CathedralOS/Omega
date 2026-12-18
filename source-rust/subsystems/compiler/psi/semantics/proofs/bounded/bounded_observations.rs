@@ -1,3 +1,5 @@
+// Thread-local counters tracking bounded proof admission and denotation entry counts.
+
 thread_local! {
     static ENTRIES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }

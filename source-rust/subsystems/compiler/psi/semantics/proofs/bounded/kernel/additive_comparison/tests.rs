@@ -1,3 +1,5 @@
+// Tests the bit-serial additive comparison decider against exhaustive 8-bit truth tables, resource limits, and wide carriers up to 4096 bits.
+
 use super::*;
 use crate::{PrimitiveJudgment, decide_primitive};
 use semantic_vocabulary::{PropositionContext, ScalarType};

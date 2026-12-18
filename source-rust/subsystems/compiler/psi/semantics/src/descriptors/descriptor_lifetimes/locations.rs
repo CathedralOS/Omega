@@ -1,3 +1,5 @@
+// Support for descriptor_lifetimes: indexes structural type declarations and resolves descriptor paths, view prefixes, and fixed-element alternatives.
+
 use super::{DescriptorLocation, DescriptorPathSegment};
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
@@ -119,8 +121,8 @@ pub(crate) struct ReusableStructuralTypeIndex {
 /// Descriptor dataflow looks up contiguous type IDs directly and sparse
 /// IDs by binary search. Both paths distinguish first and unique matches.
 pub struct StructuralTypeIndex<'a> {
-    types: &'a [StructuralTypeDeclaration],
-    slots: TypeSlots,
+    types: &'a [StructuralTypeDeclaration], // Module declarations in source order; TypeSlot positions index into this slice.
+    slots: TypeSlots, // Direct table when IDs are dense, sorted binary-search slice when sparse.
     /// Indices of declarations whose shape can match `StructuralFieldType::declares_leaf`.
     leaf_indices: std::sync::OnceLock<Vec<usize>>,
     /// Lazily populated per-type slot inventory templates keyed by
@@ -178,6 +180,9 @@ impl<'a> StructuralTypeIndex<'a> {
             min_id = min_id.min(raw_id);
             max_id = max_id.max(raw_id);
         }
+        // Only allocate a direct-indexed table when the ID span fits within
+        // 4 * len + 64 slots; wider gaps fall back to a sorted sparse slice
+        // so a single large ID cannot force a huge allocation.
         let dense_limit = types.len().saturating_mul(4).saturating_add(64) as u64;
         let slots = if !types.is_empty() && max_id - min_id <= dense_limit {
             let mut slots = vec![TypeSlot::default(); (max_id - min_id) as usize + 1];
@@ -365,6 +370,9 @@ impl<'a> StructuralTypeIndex<'a> {
             return false;
         };
         let cell = &self.borrow_flags_table()[position];
+        // Relaxed ordering is sound here because every cached predicate is a
+        // pure function of immutable `self.types`, so racing threads compute
+        // the same bit and `fetch_or` is idempotent.
         let bits = cell.load(std::sync::atomic::Ordering::Relaxed);
         if bits & known_bit != 0 {
             return bits & value_bit != 0;
@@ -834,6 +842,8 @@ pub(crate) fn fixed_element_paths<'path>(
     let prefix_type = descriptor_location_type(types, root_type, &prefix_location.path)?;
     let length = indexed_carrier_length(types, prefix_type)?;
     let interval = interval.unwrap_or(0..length);
+    // Cap runtime-index expansion at 4096 elements so huge fixed arrays
+    // cannot explode path enumeration.
     if interval.is_empty() || interval.end > length || interval.end - interval.start > 4096 {
         return None;
     }

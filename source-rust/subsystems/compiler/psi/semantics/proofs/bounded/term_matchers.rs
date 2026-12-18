@@ -1,3 +1,5 @@
+// Extractor helpers that match binary integer `ScalarTerm` and `IntegerMathTerm` shapes.
+
 use semantic_vocabulary::{IntegerMathTerm, IntegerType, ScalarTerm};
 
 pub(crate) type TermMatcher = fn(&ScalarTerm) -> Option<(&IntegerType, &ScalarTerm, &ScalarTerm)>;

@@ -1,12 +1,27 @@
-//! Share completed callee summaries across machine checks in one module.
-//!
-//! Only successful analyses publish a summary. If a recursive call is still
-//! in progress or traversal hits the depth bound, the caller fails too.
-//! Each entry records which callees it needed and how deep those calls went.
-//! A caller can reuse the summary only when its own analysis would reach
-//! the same result (`DescriptorDataflow::adopted_summary`).
-//!
-//! Callers share the summary through an `Arc`.
+// Anchor module for sharing completed per-machine borrowed-storage summaries,
+// validated flow graphs, precise write frames, and prepared flows across analyses
+// within one `TerminalModule` (including across parallel worker threads).
+//
+// Each table indexes machines by dense rank in a sorted `machines` Vec and stores
+// per-machine `OnceLock` cells so the first worker to complete a machine publishes
+// its `Arc` without locking on subsequent reads. Every `PublishedSummary` records
+// its sorted `callees` and call-graph `height` so `DescriptorDataflow::adopted_summary`
+// only reuses an entry when the caller's remaining depth budget and local cache
+// state would reach the exact same result.
+//
+// When a module edits a subset of machine bodies in place, `into_reusable` /
+// `from_reusable` detaches the lifetime-free caches, runs a reverse-edge BFS
+// (`propagate_invalidated_callers_bfs`) over published callee edges to clear
+// mutated machines and their transitive callers, and drops write frames and
+// prepared flows (which depend on direct callees outside dataflow summaries).
+
+// Scope boundary: `ModuleSummaries` only serves `DescriptorSlotKind::BorrowedStorage`
+// over unedited rows of the exact row family (or pointer-equal types/nominal-calls
+// slice) it was built from, and refuses closures containing dynamic-call machines
+// whose adapted rows vary by closure.
+
+// Provenance: unit tests for adoption, depth bounds, and permission-history sharing
+// live in `module_summaries/tests.rs` and `module_summaries/bundle_tests.rs`.
 
 use super::StorageWriteTarget;
 use super::engine::Summary;
@@ -33,8 +48,8 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
 pub(crate) struct ReusableSummaries {
-    machines: Vec<MachineId>,
-    dynamic: Vec<MachineId>,
+    machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into all parallel `OnceLock` tables below.
+    dynamic: Vec<MachineId>, // Sorted machine IDs containing dynamic calls; excluded from cross-closure sharing.
     published: Vec<OnceLock<PublishedSummary>>,
     validated_graphs: Vec<OnceLock<Option<Arc<super::case_flow::ValidatedGraph>>>>,
     precise_write_frames: Vec<OnceLock<Arc<Option<Vec<StorageWriteTarget>>>>>,

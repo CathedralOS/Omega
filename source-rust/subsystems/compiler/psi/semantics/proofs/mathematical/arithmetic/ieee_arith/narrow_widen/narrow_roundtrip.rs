@@ -1,3 +1,5 @@
+// Proves `narrow_mag (widen_mag mag) = NFin mag` and lifts it to `ieee_narrow_widen_32`.
+
 use super::bitlist_lemmas::BitlistLemmas;
 use super::*;
 

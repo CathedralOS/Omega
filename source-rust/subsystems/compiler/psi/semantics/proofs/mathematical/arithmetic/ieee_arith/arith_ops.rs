@@ -1,3 +1,5 @@
+// Emits checked IEEE-754 binary32/binary64 rounding, add, sub, mul, fma, and integer conversion definitions.
+
 use super::*;
 
 /// Emit checked bit-exact IEEE-754 binary32/binary64 arithmetic operations

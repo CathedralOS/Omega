@@ -1,37 +1,14 @@
-/*
-    The integer model's laws are assumptions the kernel believes without a
-    proof (kernel_metatheory.md, "Assumed laws of the integer model"). These
-    tests check every one of them against computed arithmetic, so a law whose
-    statement is wrong fails here instead of letting the kernel accept a false
-    integer goal.
-
-    The tests read the statement the kernel actually receives: each law is
-    declared through `Denotation::law`, and its declared type is evaluated,
-    not the formula text it was built from. An arithmetic model gives every
-    integer declaration its computed meaning (the carrier is the integers,
-    `double(x) = 2x`, `odd(x) = 2x + 1`, `negate(x) = -x`, the order relations
-    and `+ - *` are the integers' own, a fixed carrier's exact division is the
-    truncating quotient and a widening or exact cast is the identity) and the
-    law must hold at every assignment of its integer variables:
-
-    - over the integers in `-8..=8`, which exercises signs and zero on every
-      side of every law;
-    - for each division law, over every value of the 4-bit carriers (and of
-      the 8-bit carriers for the two-variable laws), with
-      the quotient computed by the carrier's own `IntegerType::exact_div`
-      (an assignment whose division the carrier refuses has no computed value
-      and is skipped);
-    - for each cast law, over every value of the source carrier, with the
-      result computed by `IntegerType::widen_value_to` or
-      `IntegerType::exact_cast_value_to`.
-
-    Each positive check has a negative twin. A law with premises is checked
-    again with one premise at a time replaced by a premise that always holds;
-    the model must then find an assignment where the weakened statement fails
-    or has no value, which shows the law states every side condition it
-    depends on. A law with no premise is paired with a wrong statement of the
-    same shape, built by the same formula builder, that must fail.
-*/
+// Arithmetic model tests that check every assumed integer law (and its weakened negative twin) against computed values.
+//
+// The integer model's laws are assumptions the kernel believes without a proof
+// (`kernel_metatheory.md`, "Assumed laws of the integer model"). We read the
+// exact declared type `Denotation::law` hands the kernel and evaluate it over:
+// - integers in `-8..=8` (signs and zero on every side),
+// - every value of 4-bit carriers (and 8-bit carriers for two-variable division
+//   laws) using `IntegerType::exact_div`, skipping assignments the carrier refuses,
+// - every value of the source carrier for widening and exact cast laws.
+// Each law with premises is re-checked with one premise weakened to `Empty -> Empty`
+// at a time so missing side conditions fail; premise-free laws pair with wrong twins.
 
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 

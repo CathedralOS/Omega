@@ -1,8 +1,11 @@
+// Emits unary `Nat` integer square root (`nat_isqrt_rem`) via a rollover counter at `2*s`,
+// together with its specification and uniqueness theorems (`NatIsqrtOps`).
+
 use super::nat_div::NatDivOps;
 use super::*;
 
 pub(super) struct NatIsqrtOps {
-    pub(super) nat_isqrt_rem: u32,
+    pub(super) nat_isqrt_rem: u32, // Counter on `a`: rolls over `(s, r)` to `(S s, 0)` when `r == 2*s`.
     pub(super) nat_isqrt_rem_unique: u32,
 }
 

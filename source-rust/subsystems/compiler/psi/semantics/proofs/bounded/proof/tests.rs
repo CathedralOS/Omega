@@ -1,3 +1,5 @@
+// Integration and unit tests for bounded proof-evidence verification, DAG sharing, trust-closure recording, and default-stack deep derivations.
+
 use crate::bounded_observations::bounded_verification_entries;
 use crate::proof::{assumption_proof, semantic_axiom_proof};
 use semantic_vocabulary::{

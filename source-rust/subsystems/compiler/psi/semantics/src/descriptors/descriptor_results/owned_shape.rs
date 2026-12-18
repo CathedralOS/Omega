@@ -1,3 +1,5 @@
+// Support for descriptor_results: classifies structural types by whether their storage is plain owned, carries only shared byte views, or restricts mutable referents to plain owned shapes.
+
 use arena::IdSet;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::ByteSequenceCarrier;
@@ -87,6 +89,9 @@ pub(crate) fn plain_owned_shape_indexed(
             }
         };
         active.pop();
+        // Only memoize when no cycle was hit during this traversal: a cycle
+        // returns `false` conservatively depending on entry order and must not
+        // poison the shared cache for another entry point.
         if local_cycle {
             *cycle_hit = true;
         } else {

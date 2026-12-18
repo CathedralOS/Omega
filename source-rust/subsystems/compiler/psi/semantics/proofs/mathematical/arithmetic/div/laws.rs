@@ -1,3 +1,10 @@
+// Orchestrates the three-stage emission of `IntegerDivLaws` over `IntegerDivOps`.
+//
+// The stages build bottom-up:
+//   1. `core_rem.rs`: `nat_div_rem_spec`, `int_quot_rem_eq`, remainder signs, and dividend bounds.
+//   2. `bounds.rs`: remainder `< |b|` bounds and non-strict quotient interval bounds.
+//   3. `strict_mul.rs`: strict quotient interval bounds and `int_rem (k * b) b = 0`, assembling `IntegerDivLaws`.
+
 use super::*;
 
 mod bounds;

@@ -1,3 +1,5 @@
+// Unit tests for `Id`, `Refl`, and `IdElim` formation, computation on `Refl`, stuck conversion, and motive/endpoint rejections.
+
 use super::{
     apply, default_budget, id, id_elim, lambda, pi, refl, strict_sort, symmetry_motive, two,
     two_zero, type_sort, variable,

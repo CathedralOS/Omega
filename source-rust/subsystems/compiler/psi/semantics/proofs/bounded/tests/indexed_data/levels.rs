@@ -1,7 +1,6 @@
-//! Universe-polymorphic native inductive families: a single declaration
-//! `Vec[u] : Π(E : Type u). Π(n : Nat). Type u` checked once at level arity 1
-//! and instantiated at `u = 0` (`Type 0` vector of `Two`) and `u = 1`
-//! (`Type 1` vector of `Type 0`) inside one judgment.
+// Integration tests for universe-polymorphic native inductive families (`Vec[u]`),
+// verifying instantiation at `u = 0` and `u = 1` and refusal of wrong universes,
+// level arities, and impredicative fields.
 
 use crate::common::*;
 use proof_admission::{

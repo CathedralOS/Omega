@@ -1,13 +1,25 @@
-/*
-    Explicit `ProofNode` proof evidence traversal, local rule verification,
-    trust-closure recording (`ProofEvidenceAcceptance`), and mathematical-core
-    re-decision.
+// Explicit `ProofNode` proof-evidence checker, trust-closure recorder (`ProofEvidenceAcceptance`),
+// and mathematical-core re-decision entry point.
+//
+// `accept_proof_evidence_with_machine_parameters` and `accept_proof_evidence_over_data` run
+// a two-phase verification pipeline. First, we validate the goal, assumptions, and semantic
+// axioms against `PropositionContext`, then walk the `ProofNode` DAG in scoped postorder
+// (`traversal::check_node`), calling `check_node_locally` on each rule while recording used
+// rules in a 64-bit `AcceptedRuleSet` bitset and deduplicated ambient assumptions / semantic
+// axioms in `PremiseRoster`. Second, after confirming `proof.conclusion == goal`, we re-decide
+// the full derivation in the common mathematical core (`verify_bounded_proof_evidence_receipt_only`
+// or `verify_bounded_proof_evidence_over_data`) to obtain the `MathematicalJudgmentReceipt`.
 
-    We walk bounded proof evidence in scoped postorder on an explicit work stack,
-    verify propositional, equality, integer-order, and integer-bound rules
-    against their cited premises, and require agreement from the common
-    mathematical core on every covered proof_evidence.
-*/
+// Scope boundary: we verify supplied proof evidence and never search for proofs. Local
+// assumptions introduced by `ImplicationIntroduction` or `DisjunctionElimination` are checked
+// in scope but excluded from `ProofEvidenceAcceptance.assumptions` (`index < ambient_assumption_count`).
+// Sum-type `StructuralCaseExhaustion` is discharged only via `accept_proof_evidence_over_data`,
+// where `data_subjects` bind sum inputs to their declarations.
+
+// Local rule checkers live in `propositional_rules.rs`, `equality_rules.rs`,
+// `integer_bound_rules.rs`, `integer_math_normalization.rs`, and `integer_order/`;
+// scoped DAG traversal lives in `traversal.rs`; tests live in `tests.rs`,
+// `disjunction_elimination.rs`, and `integer_order/substitution_tests.rs`.
 
 pub use terminal_psi::{ProofNode, ProofRule};
 
@@ -98,9 +110,9 @@ pub struct AcceptedPremise {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofEvidenceAcceptance {
-    pub rules: Vec<AcceptedProofRule>,
-    pub assumptions: Vec<AcceptedPremise>,
-    pub semantic_axioms: Vec<AcceptedPremise>,
+    pub rules: Vec<AcceptedProofRule>, // Deduplicated rules used, sorted in `AcceptedProofRule` declaration order.
+    pub assumptions: Vec<AcceptedPremise>, // Cited ambient assumptions only (discharged local hypotheses excluded).
+    pub semantic_axioms: Vec<AcceptedPremise>, // Cited semantic axioms in first-seen order.
     pub mathematical_core: MathematicalCoreDecision,
 }
 
@@ -123,6 +135,8 @@ pub struct MathematicalJudgmentReceipt {
 pub(crate) struct AcceptedRuleSet(u64);
 
 impl AcceptedRuleSet {
+    // @Volatile: `ALL` and `bit_index` must stay in exact 1:1 declaration order with
+    // `AcceptedProofRule` so `into_vec` yields the same order as `BTreeSet<AcceptedProofRule>`.
     const ALL: [AcceptedProofRule; 39] = [
         AcceptedProofRule::Primitive,
         AcceptedProofRule::SemanticAxiom,
@@ -229,7 +243,7 @@ impl AcceptedRuleSet {
 
 #[derive(Default)]
 struct AcceptanceBuilder {
-    ambient_assumption_count: usize,
+    ambient_assumption_count: usize, // Cutoff separating ambient assumptions (< count) from scoped locals (>= count).
     rules: AcceptedRuleSet,
     assumptions: PremiseRoster,
     semantic_axioms: PremiseRoster,
@@ -261,12 +275,12 @@ const PREMISE_ROSTER_INLINE_THRESHOLD: usize = 16;
 #[derive(Debug, Default)]
 pub(crate) struct PremiseRoster {
     pub(crate) premises: Vec<AcceptedPremise>,
-    next_same_index: Vec<u32>,
+    next_same_index: Vec<u32>, // Intrusive singly-linked list (`u32::MAX` = end) for shadowed propositions sharing one `index`.
     /// Open-addressed power-of-two bucket table storing `head_pos + 1` (0 = empty)
     /// keyed by `self.premises[head_pos].index`. Replaces `HashMap<usize, usize>`
     /// with zero separate key storage and zero heap allocation at <= 16 premises.
     index_buckets: Vec<u32>,
-    distinct_indices: usize,
+    distinct_indices: usize, // Count of occupied slots in `index_buckets`, driving the 75% load-factor rehash.
 }
 
 impl PremiseRoster {
@@ -356,6 +370,7 @@ impl PremiseRoster {
             self.index_buckets[hit_slot] = (position + 1) as u32;
         } else {
             self.next_same_index.push(u32::MAX);
+            // Keep open-addressed probe chains short by doubling at 75% load without float math.
             if (self.distinct_indices + 1) * 4 >= self.index_buckets.len() * 3 {
                 let next_cap = self.index_buckets.len() * 2;
                 self.rebuild_buckets(next_cap);
@@ -508,19 +523,17 @@ pub(crate) mod integer_order_rules;
 #[path = "integer_order/discreteness.rs"]
 pub(crate) mod order_discreteness;
 mod propositional_rules;
-/*
-`c <= k |- 2^c <= 2^k` for a nonnegative literal `c`, stated with `2^x` as
-`1 << x`. A parameter width's range endpoints are powers of two of the width
-(`wiki/spec/language/numeric_values.md`, "Width-indexed integers"), and the
-width's declared lower bound orders them: from `1 <= N`, `2 <= 2^N`, so
-positive one inhabits `u<N>`; nothing orders `2^(N-1)` above one, so it need
-not inhabit `i<N>`. With `c` nonnegative, `k` is too, and both powers are
-the ordinary ones. The premise may be a scalar order, cited in its
-mathematical reading.
-
-The mathematical core derives this row directly from the checked inductive
-`int_pow2_mono` theorem and checked binary power-of-two evaluation.
-*/
+// `c <= k |- 2^c <= 2^k` for a nonnegative literal `c`, stated with `2^x` as
+// `1 << x`. A parameter width's range endpoints are powers of two of the width
+// (`wiki/spec/language/numeric_values.md`, "Width-indexed integers"), and the
+// width's declared lower bound orders them: from `1 <= N`, `2 <= 2^N`, so
+// positive one inhabits `u<N>`; nothing orders `2^(N-1)` above one, so it need
+// not inhabit `i<N>`. With `c` nonnegative, `k` is too, and both powers are
+// the ordinary ones. The premise may be a scalar order, cited in its
+// mathematical reading.
+//
+// The mathematical core derives this row directly from the checked inductive
+// `int_pow2_mono` theorem and checked binary power-of-two evaluation.
 #[path = "integer_order/power_of_two.rs"]
 pub(crate) mod power_of_two_order;
 #[path = "integer_order/strict_transitivity.rs"]
@@ -555,8 +568,8 @@ pub(crate) fn cites_validated_premise_split(
 
 #[derive(Clone, Copy)]
 struct AssumptionScope<'a> {
-    ambient: &'a [Proposition],
-    local: &'a [&'a Proposition],
+    ambient: &'a [Proposition],   // Indices `0..ambient.len()`.
+    local: &'a [&'a Proposition], // Indices `ambient.len()..`, pushed by enclosing implications/disjunctions.
 }
 
 impl<'a> AssumptionScope<'a> {

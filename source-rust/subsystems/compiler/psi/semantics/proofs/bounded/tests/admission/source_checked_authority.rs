@@ -1,4 +1,5 @@
-//! The source cut belongs to operation formation, never general proof authority.
+// Integration tests ensuring `EvidenceRoute::SourceChecked` stays restricted to
+// operation formation and never discharges general proof obligations.
 
 use proof_admission::{
     EvidenceError, EvidenceRoute, Obligation, ObligationClass, verify_obligation,

@@ -1,3 +1,5 @@
+// Computes unconditional `[min, max]` target bounds from a checked affine form whose endpoint steps pass through a total-image operation.
+
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
 use crate::integer_rules::integer_affine::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError,
@@ -16,6 +18,10 @@ pub fn integer_affine_truth_bounds(
         .maximum_big()
         .ok_or(IntegerAffineBoundConversionError::MappedBoundOutsideCarrier)?;
     let (mut minimum, mut maximum) = (carrier_minimum.clone(), carrier_maximum.clone());
+    // We require at least one step that maps the entire carrier into a bounded
+    // total image (e.g., saturating add, division, remainder, right shift,
+    // bitwise mask, or multiply by zero); pure exact shifts/additions do not
+    // independently prove their own overflow-free image from `Truth`.
     let mut saw_total_image = false;
     for step in &form.endpoint_steps {
         match step {

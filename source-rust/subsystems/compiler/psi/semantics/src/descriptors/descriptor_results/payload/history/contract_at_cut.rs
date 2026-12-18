@@ -1,4 +1,4 @@
-//! Block-order descriptor dataflow up to a selected operation cut.
+// Support for descriptor_results::payload::history: runs the forward worklist dataflow up to a requested operation cut, retiring overwritten facts and restoring mutable call contracts.
 
 use super::*;
 
@@ -31,6 +31,9 @@ pub(super) fn payload_contract_at_cut(
         };
         let premises = &mut dataflow.premises;
         let previous = dataflow.prior_cut.take();
+        // When a later cut extends the previous cut's backward reachability
+        // slice without invalidating already-converged predecessors, resume
+        // from the compatible frontier instead of re-running from entry.
         let frontier = previous
             .as_ref()
             .and_then(|previous| relevant.compatible_frontier(&previous.relevant, &machine.flow));
@@ -336,6 +339,9 @@ pub(super) fn payload_contract_at_cut(
                     stores.push((destination, selected, strong));
                 }
             }
+            // If two derivations in the same step write overlapping destinations
+            // on the same root, neither can perform a strong replacement, so
+            // downgrade both to weak retirement only.
             for index in 0..stores.len() {
                 let destination = &stores[index].0;
                 if stores.iter().enumerate().any(|(other, (candidate, _, _))| {

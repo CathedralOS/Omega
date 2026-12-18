@@ -1,3 +1,5 @@
+// Unit tests for `IntegerOrderSubstitution` strictness preservation, endpoint/carrier checks, and literal-width inheritance.
+
 use super::{
     ProofError, ProofNode, ProofRule, Proposition, PropositionContext, ValueId,
     check_proof_evidence, lift_fixed_integer_relation,

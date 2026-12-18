@@ -1,3 +1,16 @@
+// Witness-verified Euclidean division (`pos_div_rem`) and integer square root
+// (`pos_isqrt_rem`) on `BinPos`.
+//
+// Computing division and isqrt directly by structural recursion on `BinPos` would
+// require proving termination over binary bit-lengths. Instead, we define both
+// operations through unary rollover counters on `Nat` (`nat_div.rs`, `nat_isqrt.rs`),
+// establish `BinPos -> Int` arithmetic homomorphisms (`pos_homomorphisms.rs`), and
+// lift the unary uniqueness theorems to pure binary hypotheses (`pos_div_sqrt.rs`).
+//
+// The payoff is at proof-check time: callers supply `(q, r)` or `(s, r)` witnesses
+// and discharge `pos_div_rem_unique` / `pos_isqrt_rem_unique` using O(bits) binary
+// `Refl` checks without ever reducing the unary counters.
+
 use super::*;
 
 mod nat_div;

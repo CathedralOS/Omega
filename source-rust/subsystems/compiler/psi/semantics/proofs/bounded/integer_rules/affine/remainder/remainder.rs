@@ -1,3 +1,30 @@
+// Remainder, quotient-at-most-dividend, and polynomial multiple-divisibility
+// witness checkers and bound mappers for `IntegerAffineBound`.
+//
+// We handle four witness forms here:
+// 1. Correlated remainder (`check_witness` / `map_bound`): `dividend % divisor < divisor`
+//    rooted at variable `divisor`, requiring `0 < divisor` (or `1 <= divisor`) for
+//    unsigned carriers and `0 <= dividend /\ 0 < divisor` for signed exact remainder.
+// 2. Remainder-within-dividend (`check_dividend_witness` / `map_dividend_bound`):
+//    `min(L, 0) <= dividend % divisor` and `dividend % divisor <= max(U, 0)` rooted
+//    at `dividend` under `0 < divisor` or `divisor < -1`.
+// 3. Quotient-at-most-dividend (`check_dividend_witness` / `map_quotient_relation`):
+//    `dividend / divisor <= dividend` (under `0 <= dividend /\ 0 < divisor`) or
+//    `< dividend` (under `0 < dividend /\ 1 < divisor`).
+// 4. Multiple remainder (`check_multiple_witness` / `map_multiple_bound` /
+//    `check_multiple_bound`): expands `dividend` over exact add, subtract, multiply,
+//    widen, and exact cast into a normalized sparse polynomial (capped at depth 32,
+//    64 nodes, 64 monomials) and verifies that every monomial either has a
+//    coefficient divisible by the nonzero literal divisor or cites a provably
+//    divisible factor, certifying `result == 0`.
+
+// Scope boundary: signed `-1` divisors are excluded to avoid `MIN % -1` and
+// `MIN / -1` overflow. Inline partial operations inside a multiple-remainder
+// dividend must carry explicit carrier bounds in `root_bound`, and every cited
+// definition or math-equality axiom must actually be consumed by the expansion.
+
+// Provenance: unit tests live in `tests.rs`.
+
 use super::witness_checking::CheckedIntegerEndpointStep;
 use super::{
     CheckedIntegerAffineForm, IntegerAffineBoundConversionError, IntegerAffineWitnessError,

@@ -1,3 +1,5 @@
+// Checks that a placed access view's fields, regions, scalar encodings, and resource profile correspond to its ordinary RAM record schema.
+
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use access_admission::validate_access_resources;
 use access_admission::validate_resource_profile;

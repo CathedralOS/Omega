@@ -1,3 +1,5 @@
+// Lowers plain, mutual, and generic unindexed `data` declarations to native inductive blocks, plus Hedberg set proofs.
+
 //! A plain, unindexed `data` declaration as a unified native inductive family.
 //!
 //! Each case contributes one constructor taking its fields in order: fields

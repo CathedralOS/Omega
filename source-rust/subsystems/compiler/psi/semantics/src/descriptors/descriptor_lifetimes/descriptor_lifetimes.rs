@@ -1,3 +1,18 @@
+// Descriptor lifetimes track how a formed descriptor or borrowed header flows
+// across a machine's per-position graph (`DescriptorFlowStep` and
+// `DescriptorFlowEdge`). Each step records its definitions, consumed moves,
+// value transfers, authority derivations, observed inputs, and successor edges;
+// `live_positions` walks those edges backward to find demanded positions and
+// carriers, `transport` propagates surviving and must-authorized locations
+// forward, `lifetimes` combines both into `DescriptorLifetime` (including
+// recurring view-reborrow handoffs), and `loan_choices` / `residences` resolve
+// joined loan authority and storage residences on top of the same graph.
+//
+// This module owns only graph-level descriptor transport, liveness, and
+// authority queries over already-built `DescriptorFlowStep` maps. Lowering
+// Terminal Psi instructions into flow steps lives in `descriptor_results`, and
+// inter-machine storage/content resolution lives in `dataflow`.
+
 use crate::descriptor_results::FlatIdSet;
 #[cfg(test)]
 use semantic_vocabulary::{EdgeId, ObligationId};
@@ -73,14 +88,14 @@ pub struct DescriptorFlowStep {
     /// The view whose backing this instruction writes. Its current loan
     /// identifies the bytes.
     pub byte_write: Option<super::descriptor_results::DescriptorContentsQuery>,
-    pub definitions: Vec<DescriptorLocation>,
+    pub definitions: Vec<DescriptorLocation>, // Locations overwritten or consumed at this position.
     /// The subset of `definitions` that an owned move consumes rather
     /// than overwrites. Loan liveness treats both alike. Descriptor
     /// dataflow keeps a consumed parameter's entry value readable, so the
     /// machine's summary can still report the caller's storage behind a
     /// reference the parameter held.
     pub consumed: Vec<DescriptorLocation>,
-    pub derivations: Vec<(DescriptorLocation, DescriptorLocation)>,
+    pub derivations: Vec<(DescriptorLocation, DescriptorLocation)>, // `(source, destination)` descriptor-carrying copies and projections.
     /// Exact value copies, including whole records with no descriptor
     /// slots. Backing-preserving projections and content transformations
     /// remain ordinary derivations and cannot transport membership facts.
@@ -88,15 +103,15 @@ pub struct DescriptorFlowStep {
     /// Exact scalar inputs stored by this operation. Expanded numeric terms
     /// can prove equalities but cannot stand in for the copied value.
     pub scalar_value_stores: Vec<(DescriptorLocation, semantic_vocabulary::ValueId)>,
-    pub authority_derivations: Vec<(DescriptorLocation, DescriptorLocation)>,
+    pub authority_derivations: Vec<(DescriptorLocation, DescriptorLocation)>, // `(source, destination)` transfers that preserve loan authority.
     /// A view formation taking a new loan of an existing view's payload.
     pub view_reborrow: Option<terminal_psi::StructuralAccess>,
-    pub inputs: Vec<DescriptorFlowInput>,
-    pub may_escape: bool,
+    pub inputs: Vec<DescriptorFlowInput>, // Observed loan reads and memory accesses at this step, in operand order.
+    pub may_escape: bool, // True when this step can expose live descriptors beyond the machine.
     /// Actual outer borrows local to this invocation. All descriptor contents
     /// behind those addresses retain the call's ordinary escape account.
     pub invocation_addresses: Vec<DescriptorLocation>,
-    pub successors: Vec<DescriptorFlowEdge>,
+    pub successors: Vec<DescriptorFlowEdge>, // Outgoing control edges from this position.
 }
 
 impl DescriptorFlowStep {
@@ -178,9 +193,9 @@ pub struct DescriptorFlowEdge {
         crate::descriptor_results::DescriptorInvocationOwner,
         DescriptorFlowStep,
     )>,
-    pub target: DescriptorPosition,
-    pub parameters: Vec<DescriptorLocation>,
-    pub bindings: Vec<DescriptorFlowBinding>,
+    pub target: DescriptorPosition, // Destination `(BlockId, ordinal)` reached by this edge.
+    pub parameters: Vec<DescriptorLocation>, // Target block parameters overwritten on entry to `target`.
+    pub bindings: Vec<DescriptorFlowBinding>, // Edge argument-to-parameter transfers captured before `definitions` retire.
 }
 
 impl DescriptorFlowEdge {

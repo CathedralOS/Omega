@@ -1,3 +1,5 @@
+// Unit tests for derived quotient identity lemmas, `Box`/`Strict` propositional collapse, and pointwise section uniqueness.
+
 use crate::unit_tests::{
     apply, boxed, default_budget, id, is_set_zero, lambda, pi, quotient_signature, refl, squash,
     squash_intro, two, two_identity, two_quotient, variable,

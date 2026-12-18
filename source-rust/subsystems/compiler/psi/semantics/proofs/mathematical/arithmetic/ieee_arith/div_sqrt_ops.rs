@@ -1,5 +1,9 @@
+// Emits checked IEEE-754 division and square-root operations plus their pure-binary witness evaluation lemmas.
+
 use super::*;
 
+/// Emit checked IEEE-754 division and square-root operations (`ieee_div`,
+/// `ieee_sqrt`) and their witness evaluation lemmas (`ieee_div_fin_eq`,
 /// `ieee_sqrt_fin_eq`) with zero kernel assumptions.
 pub(in crate::arithmetic) fn emit_ieee_div_sqrt_ops(
     arena: &mut TermArena,

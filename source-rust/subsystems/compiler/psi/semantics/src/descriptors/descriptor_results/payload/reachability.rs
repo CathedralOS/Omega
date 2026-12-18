@@ -1,3 +1,6 @@
+// Builds compact CSR incoming/forward flow graphs and runs backward
+// predicate-aware reachability queries over descriptor flow steps.
+
 use super::*;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
 use std::collections::VecDeque;
@@ -5,8 +8,8 @@ use std::collections::VecDeque;
 type Conditions = FlatIdMap<ValueId, bool>;
 
 pub(crate) struct Reachability {
-    positions: Vec<DescriptorPosition>,
-    edges: Vec<(DescriptorPosition, usize)>,
+    positions: Vec<DescriptorPosition>, // Sorted unique reachable positions (binary-searched).
+    edges: Vec<(DescriptorPosition, usize)>, // Sorted unique `(source, successor_ordinal)` feasible edges.
 }
 
 impl Reachability {
@@ -137,17 +140,19 @@ fn merge_sorted_unique<T: Ord>(dst: &mut Vec<T>, src: Vec<T>) {
     *dst = merged;
 }
 
+// Compressed-sparse-row (CSR) index over a `DescriptorMachine`'s flow graph
+// so repeated backward reachability and version queries avoid map lookups.
 pub(crate) struct IncomingFlow {
-    positions: Vec<DescriptorPosition>,
-    offsets: Vec<usize>,
-    edges: Vec<(usize, usize)>,
-    incoming_edge_ids: Vec<usize>,
-    forward_offsets: Vec<usize>,
-    forward_targets: Vec<usize>,
-    def_roots: Vec<semantic_vocabulary::PlaceId>,
-    param_roots: Vec<semantic_vocabulary::PlaceId>,
-    derivation_nodes: Vec<usize>,
-    entry_reachable: std::sync::OnceLock<(DescriptorPosition, Vec<u64>)>,
+    positions: Vec<DescriptorPosition>, // Sorted node coordinates; indices here are the dense node IDs used below.
+    offsets: Vec<usize>, // CSR row offsets into `edges` and `incoming_edge_ids` (len = node_count + 1).
+    edges: Vec<(usize, usize)>, // Incoming `(src_idx, successor_ordinal)` pairs grouped by destination node.
+    incoming_edge_ids: Vec<usize>, // Parallel to `edges`; maps each incoming edge to its forward edge ID.
+    forward_offsets: Vec<usize>,   // CSR row offsets into `forward_targets` (len = node_count + 1).
+    forward_targets: Vec<usize>,   // Destination node index for each forward edge ID.
+    def_roots: Vec<semantic_vocabulary::PlaceId>, // Sorted unique roots appearing in any step's `definitions`.
+    param_roots: Vec<semantic_vocabulary::PlaceId>, // Sorted unique roots appearing in any edge's `parameters`.
+    derivation_nodes: Vec<usize>, // Dense indices of nodes whose step has at least one derivation.
+    entry_reachable: std::sync::OnceLock<(DescriptorPosition, Vec<u64>)>, // Cached forward-reachability bitset for the first queried entry.
 }
 
 impl IncomingFlow {
@@ -660,6 +665,9 @@ impl QueryFlow<'_> {
     }
 }
 
+// Records that `term` must evaluate to `polarity`, peeling up to 64 nested
+// negations and returning `None` on contradiction; non-boolean terms are
+// treated conservatively as satisfiable.
 fn require(conditions: &mut Conditions, mut term: &ScalarTerm, mut polarity: bool) -> Option<()> {
     for _ in 0..64 {
         match term {

@@ -1,13 +1,5 @@
-//! The integer-multiple remainder form of `IntegerAffineBound`, a provisional
-//! rule (`wiki/spec/proofs/foundation.md`, "Admitting an arithmetic rule").
-//!
-//! For an exact remainder by a nonzero literal divisor (excluding signed `-1`),
-//! when the dividend expands over exact add, subtract, multiply, widen and
-//! exact cast into a polynomial whose every coefficient is divisible by the
-//! divisor, the kernel concludes `0 <= remainder` and `remainder <= 0`. The
-//! first test evaluates that statement over every `(value, divisor)` pair of
-//! `i8` and of `u8` against computed arithmetic, including zero divisors,
-//! signed `MIN % -1`, overflowing intermediate products, and non-multiples.
+// Integration tests for the integer-multiple remainder form of `IntegerAffineBound`,
+// exhaustively validating 8-bit arithmetic plus cast chains, aligned sums, and refusals.
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,

@@ -1,3 +1,29 @@
+// Anchor for sum-case tag dataflow over a `DescriptorMachine` graph.
+// We track three pieces of per-cut state inside `CurrentCases`:
+// - `facts`: explicit active `CaseSet`s per canonical storage location
+//   (singletons stored inline, multi-case sets shared via sorted `Arc`).
+// - `zeroed`: symbolic `ZeroedSubtree` roots from `EstablishZeroedStructural`
+//   so large zero-initialized arrays stay O(1) until individual paths are
+//   overwritten and excluded.
+// - `copies`: copy-equivalence classes (`values::Copies`) so narrowing or
+//   establishing a case on one copy propagates to its live equivalents.
+//
+// `validate_graph` checks reachability, predicates, and invocation owners once
+// and builds a postorder `ValidatedGraph` with dense `block_offsets` for O(1)
+// row lookup. At each step, `transport` classifies writes once into `Survival`
+// (plus private-tag preservation through typed call chains), retires overlapping
+// facts/zeroed/copies, and propagates copied/moved facts while using
+// `DestinationOverlapIndex` to detect conflicting destinations in linear time
+// for simple `Field`/`FixedIndex` paths. At joins, `join` intersects explicit
+// facts, synthesizes zeroed defaults when one side is unwritten, and meets copy
+// classes; `result` captures and joins return-value case summaries across exits.
+//
+// Nonsingular indexed subjects (`DescriptorFlowSource::Contents`) validate
+// their carrier and case ID but never narrow individual cells
+// (`Selection::Unknown`). `assume` bypasses prior fact intersection and is only
+// for post-fixpoint snapshots of case-pruned exhaustive arms so borrow checks
+// still observe live outer loans.
+
 use super::engine::{DescriptorDataflow, DescriptorReadDepth, State};
 use super::location_map::sort_and_dedup_last_wins;
 use super::*;
@@ -168,9 +194,9 @@ impl CaseSet {
 
 #[derive(Clone, Default)]
 pub(crate) struct CurrentCases {
-    facts: LocationMap<CaseSet>,
-    zeroed: LocationMap<ZeroedSubtree>,
-    copies: values::Copies,
+    facts: LocationMap<CaseSet>, // Explicit active case sets per canonical storage location.
+    zeroed: LocationMap<ZeroedSubtree>, // Symbolic zero-initialized roots; overridden by `facts` when a descendant is written.
+    copies: values::Copies,             // Equivalence classes of live copied sum values.
     /// `false` guarantees every key currently in `facts` satisfies
     /// `storage.owns_location(key)` for the owning machine's `Storage`.
     /// Excluded from equality so fixpoint convergence is invariant to the hint.
@@ -250,8 +276,8 @@ impl CurrentCases {
 /// Sharing this table avoids rebuilding `block_offsets` or binary-searching
 /// `machine.flow` again when `RankTable` constructs its permutation.
 pub(crate) struct ValidatedGraph {
-    pub(crate) order_rows: Box<[u32]>,
-    pub(crate) block_offsets: Box<[u32]>,
+    pub(crate) order_rows: Box<[u32]>, // Postorder indices into `machine.flow.as_slice()`; length equals `machine.flow.len()`.
+    pub(crate) block_offsets: Box<[u32]>, // Prefix-sum row ranges per dense `BlockId` (1-based), or empty when block IDs are too sparse.
 }
 
 impl ValidatedGraph {

@@ -1,3 +1,5 @@
+// Queries callee result slots, local return backing, forwarded origins, stored-effect destinations, and descriptor-storage preservation.
+
 use super::*;
 
 impl<'a> DescriptorAnalysis<'a> {

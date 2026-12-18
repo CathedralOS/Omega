@@ -1,6 +1,4 @@
-//! Independent test oracle: all encodings of sign:1 / exponent:2 / fraction:2.
-//! Bias is 1. Finite values are exact multiples of 1/4; exponent 3 is special.
-//! No host floating arithmetic, FloatSemantics, or production normalizer is used.
+// Independent 5-bit miniature IEEE float oracle (sign:1, exp:2, frac:2, bias:1) for comparison and chain tests.
 
 use std::cmp::Ordering;
 

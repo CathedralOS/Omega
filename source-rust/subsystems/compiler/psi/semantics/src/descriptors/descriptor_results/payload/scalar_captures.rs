@@ -1,3 +1,6 @@
+// Captures per-operation scalar storage writes, block-edge scalar arrivals,
+// and resident structural value transfers from a terminal machine.
+
 use arena::{IdTable, IdTableBuildError};
 use semantic_vocabulary::{
     PlaceId, ScalarTerm, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
@@ -15,8 +18,8 @@ pub enum CapturedScalarOperand {
     Value {
         id: ValueId,
         scalar_type: ScalarType,
-    },
-    Storage(DescriptorLocation),
+    }, // Ordinary SSA scalar argument passed on a jump or branch edge.
+    Storage(DescriptorLocation), // Case-payload scalar read directly from the dispatched sum's storage.
 }
 
 impl CapturedScalarOperand {
@@ -39,8 +42,8 @@ pub type ScalarArrivalCaptures = Vec<(
 )>;
 
 pub struct TerminalScalarCaptures {
-    pub writes: ScalarWriteCaptures,
-    pub arrivals: ScalarArrivalCaptures,
+    pub writes: ScalarWriteCaptures, // Sorted by `DescriptorPosition` for binary search.
+    pub arrivals: ScalarArrivalCaptures, // Sorted by `DescriptorPosition`; outer Vec aligns with forwarded edge ordinals.
 }
 
 impl TerminalScalarCaptures {
@@ -251,13 +254,13 @@ impl TerminalScalarCaptures {
 
 #[derive(Clone, Debug)]
 pub struct ResidentValueTransfer {
-    pub source: DescriptorLocation,
-    pub destination: DescriptorLocation,
+    pub source: DescriptorLocation, // Storage coordinate read by the transfer operation.
+    pub destination: DescriptorLocation, // Storage coordinate written by the transfer operation.
 }
 
 pub enum ResidentValueCapture {
-    Complete(Vec<ResidentValueTransfer>),
-    Unresolved(&'static str),
+    Complete(Vec<ResidentValueTransfer>), // All resident value transfers at this step resolved to exact coordinates.
+    Unresolved(&'static str), // Step escaped or formed an address rather than copying a resident value.
 }
 
 pub type ResidentValueCaptures = Vec<(DescriptorPosition, ResidentValueCapture)>;

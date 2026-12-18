@@ -1,3 +1,5 @@
+// Integration tests for native inductive soundness rejections, plain/payloaded recursive families, and value-indexed vectors.
+
 //! Option C (Unified Native Inductive Types — Lean 4 / Rocq model)
 //! soundness tests and benchmark suites.
 

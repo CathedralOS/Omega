@@ -1,17 +1,5 @@
-//! The profile's "mutual families" demonstration: a native mutually recursive
-//! `Tree`/`Forest` inductive block checked end-to-end by the kernel.
-//!
-//! ```text
-//! Tree   : Type 0
-//! Forest : Type 0
-//! node   : Π(e : Elem). Π(f : Forest). Tree
-//! fnil   : Forest
-//! fcons  : Π(t : Tree). Π(f : Forest). Forest
-//! ```
-//!
-//! `Elem` is a signature assumption at position 0; the mutual block sits at
-//! positions 1–7 (`Tree`, `Forest`, `node`, `fnil`, `fcons`, `Tree.rec`,
-//! `Forest.rec`).
+// Integration tests for mutually recursive native inductive blocks (`Tree`/`Forest`),
+// verifying mutual elimination, iota-reduction, and non-strict-positivity rejection.
 
 use crate::common::*;
 use proof_admission::{

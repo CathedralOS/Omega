@@ -1,3 +1,24 @@
+// Anchor for placed-access lifecycle validation in `TerminalModule`.
+// We check every `TerminalAccessLifecyclePlan` against its boundary machine
+// declaration, schema record, backing storage owner (`Extent` or typed `Run`),
+// and normalized placement:
+// - Every compiler placement primitive declared on a boundary machine must have
+//   a matching `CompilerPrimitive` lifecycle plan, and `(boundary, target)`
+//   keys must be strictly ordered and unique.
+// - Operation signatures (`View`, `Initialize`, `MoveOut`, `Relocate`) must
+//   preserve exact ownership, multiplicity, profile-borrow, and grant/content
+//   qualification contracts, with result sum shapes checked by `result_contract`.
+// - Nonresident `View` plans run a 3-color DAG walk over `plan.schema` so only
+//   acyclic, total-decoding inline content (integers, IEEE floats, records, and
+//   fixed arrays without linear claims or restrictions) is admitted.
+// - Whole-value `image_fields` must partition the non-zero-byte, non-erased
+//   schema fields and agree with both `access_view_plans` and sibling lifecycle
+//   plans sharing the same `(policy_identity, schema_identity, target)`.
+//
+// This module only validates the declared lifecycle contracts and storage
+// geometry; tracing dynamic call origins or lowering placements to target code
+// lives outside `access_lifecycles`.
+
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::{
     BoundaryDeclarationRole, BoundaryMachineResult, StructuralAccess, StructuralTypeShape,

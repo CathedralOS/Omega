@@ -1,3 +1,5 @@
+// Exact lifting and lowering between fixed-carrier integer relations and mathematical-integer (`IntegerMathTerm`) relations.
+
 use semantic_vocabulary::{
     IntegerCarrier, IntegerMathTerm, IntegerType, Proposition, ScalarTerm, ScalarType,
 };
@@ -320,6 +322,8 @@ fn lift_exact_integer_term_inner(
             Box::new(lift_exact_integer_term_inner(left, allow_applications)?),
             Box::new(lift_exact_integer_term_inner(right, allow_applications)?),
         )),
+        // Unsigned wrapping/saturating division matches exact mathematical quotient whenever
+        // the divisor is non-zero; signed division is excluded because `MIN / -1` overflows.
         ScalarTerm::WrappingIntegerDivide {
             scalar_type,
             left,

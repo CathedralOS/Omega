@@ -1,19 +1,5 @@
-//! Native inductive families at the strict layer: a squashed inductive family
-//! is the profile's *logical inductive relation* — existence of a derivation
-//! without witness access — and this file pins the refusal boundary:
-//!
-//! * `Squash (Leaf i)` is `Strict`-sorted existence over the family.
-//!   `unsq` eliminates it only into a strict proposition; asking it to land in
-//!   relevant data (`Two`), feeding it the un-squashed derivation, treating
-//!   the squashed witness as a derivation, or squashing an already-strict
-//!   carrier are each refused by name.
-//! * `Leaf.rec`'s motive must land in `Type w`. A `Strict`-codomain motive is
-//!   refused; the reference core's route is `Box`: eliminate into
-//!   `Box (Squash P)` and `unbox` to the strict target.
-//! * Negative recursion inside an inductive constructor is refused by the
-//!   kernel's strict-positivity check (`InductiveNotStrictlyPositive`), while
-//!   embedding an already-completed inductive negatively in a later inductive
-//!   is accepted.
+// Integration tests for squashed native inductive relations, pinning `Squash`/`Box`
+// elimination boundaries, `Strict`-codomain motive refusals, and strict positivity.
 
 use crate::common::*;
 use proof_admission::{

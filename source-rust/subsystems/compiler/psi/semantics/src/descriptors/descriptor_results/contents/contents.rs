@@ -1,3 +1,21 @@
+// Descriptor contents queries, transfer construction, and payload membership
+// intersection.
+//
+// We translate structural paths and runtime index terms into
+// `DescriptorContentsQuery` steps, classify where a query stays inside inline
+// storage versus crossing a reference or view boundary (`InlineLayout`), expand
+// copies and leaf stores into `DescriptorContentsTransfer` rows, and intersect
+// `PayloadMembershipContract` domain qualifications across storage targets and
+// incoming element queries (delegating element-view and fixed-array element
+// selection to `incoming_memberships.rs`).
+//
+// Scope boundary: unknown runtime indices stay symbolic `Element` steps rather
+// than expanding into concrete cells, and presentation-changing segments
+// (`FixedRange`, `RepresentationView`, `UnknownContents`, `Extent`) stop inline
+// layout classification because storage coordinates do not establish scalar
+// value equations across a change of presentation. Cut-indexed history and
+// version tracking live in `payload/history/` and `payload/versions.rs`.
+
 use super::*;
 pub(crate) mod incoming_memberships;
 use crate::descriptors::descriptor_lifetimes::{
@@ -13,9 +31,9 @@ use semantic_vocabulary::{ScalarType, ValueId};
 use terminal_psi::StructuralPathQualification;
 
 pub struct DescriptorContentsTransfer {
-    pub source: DescriptorContentsQuery,
-    pub destination: DescriptorContentsQuery,
-    pub removes_source: bool,
+    pub source: DescriptorContentsQuery, // Where the transferred descriptor or opaque value packet is read from.
+    pub destination: DescriptorContentsQuery, // Where it is written; shares the slot suffix with `source`.
+    pub removes_source: bool, // True for moves that consume the source slot rather than copying it.
 }
 
 impl DescriptorFlowStep {
@@ -422,10 +440,10 @@ fn inline_layout_tracks_the_last_crossing_and_address_permissions() {
 /// an address step, so borrow checks track address crossings separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct InlineLayout {
-    pub(crate) tail_start: usize,
-    crosses_referent: bool,
-    crosses_other_address: bool,
-    wildcard_without_positive_extent: bool,
+    pub(crate) tail_start: usize, // First step index that stays inside the selected value; 0 means the whole query is inline.
+    crosses_referent: bool, // True if any step before `tail_start` dereferenced a `Referent` segment.
+    crosses_other_address: bool, // True if any non-`Referent` address step crossed into external storage.
+    wildcard_without_positive_extent: bool, // True if an unindexed `Element` step hit a fixed array without a literal extent >= 1.
 }
 
 impl InlineLayout {
@@ -1862,11 +1880,11 @@ impl DescriptorPayloadTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PayloadMembershipContract {
-    pub scalar_observations: Vec<super::PayloadScalarObservation>,
-    pub scalar_requirements: Vec<semantic_vocabulary::Proposition>,
-    pub carrier: StructuralTypeId,
-    pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
-    pub projected_qualifications: Vec<StructuralPathQualification>,
+    pub scalar_observations: Vec<super::PayloadScalarObservation>, // Observed scalar fields on the payload value, relative to `carrier`.
+    pub scalar_requirements: Vec<semantic_vocabulary::Proposition>, // Scalar propositions required to hold for the payload.
+    pub carrier: StructuralTypeId, // Structural type that owns the qualifications below.
+    pub qualifications: Vec<semantic_vocabulary::StructuralDomainId>, // Sorted, deduplicated whole-value domain memberships.
+    pub projected_qualifications: Vec<StructuralPathQualification>, // Sorted, deduplicated sub-path domain memberships.
 }
 
 impl PayloadMembershipContract {

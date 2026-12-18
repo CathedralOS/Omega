@@ -1,3 +1,5 @@
+// Tests for descriptor_results::payload::history::premise_table: verifies handle ordering across rank renumbering and premise rebinding on edge arrivals.
+
 use super::*;
 use semantic_vocabulary::ScalarType;
 

@@ -1,5 +1,14 @@
-//! Shared term-building helpers for the integration suites: the small
-//! constructor DSL every `indexed_*`/`existence`/`conversion` fixture shares.
+// Shared kernel-term constructor DSL and assertion helpers for the bounded proof
+// integration suite.
+//
+// We wrap `TermArena::insert` in small functions (`pi`, `lambda`, `apply`, `squash`,
+// `boxed`, and the `Nat`/`Elem`/`Vec` family builders) so hand-crafted kernel
+// fixtures stay readable and agree on fixed declaration slots (`NAT = 0`,
+// `NAT_ZERO = 1`, `NAT_SUCC = 2`, `ELEM = 3`).
+//
+// Scope boundary: this module builds raw mathematical-core terms and checks
+// `infer_type`/`check_type` mismatch errors directly; it does not construct
+// surface `Proposition`s or drive bounded proof admission.
 
 #![allow(dead_code)]
 

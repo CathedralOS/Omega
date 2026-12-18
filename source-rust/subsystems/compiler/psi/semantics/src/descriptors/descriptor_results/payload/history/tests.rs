@@ -1,3 +1,5 @@
+// Tests for descriptor_results::payload::history: exercises incremental cut reuse, join meets, copy-on-write detachment, content-independent grant retirement, and runtime-indexed element stores.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorPathSegment,

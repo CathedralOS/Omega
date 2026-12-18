@@ -1,6 +1,5 @@
-//! A sum input of a theorem is one value of its inductive declaration: its
-//! case tests and payload reads denote through the recursor, and an Identity
-//! of two sum inputs is the kernel's identity at the sum.
+// Integration tests for sum-type theorem subjects, covering recursor-backed case tests,
+// payload reads, carrier bounds, structural identity, and case exhaustion.
 
 use proof_admission::{
     BoundedImplicationType, BoundedTheoremError, Budget, Context, DataFieldShape, DataSubject,

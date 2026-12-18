@@ -1,3 +1,5 @@
+// Tests for descriptor_results::payload::entry: verifies disjunction transport, single-branch disjunction introduction, and finite/mathematical integer relation bridges.
+
 use super::*;
 use proof_admission::check_proof_evidence;
 use semantic_vocabulary::{PropositionContext, ScalarTerm, ScalarType, ValueId};

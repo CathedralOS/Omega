@@ -1,3 +1,5 @@
+// Unit tests for the primitive judgment kernel: closed integer evaluation, depth/resource limits, and quotient reconstruction.
+
 use super::{
     ClosedIntegerEvaluationError, KernelError, PrimitiveJudgment, Proposition, PropositionContext,
     ScalarTerm, decide_primitive,

@@ -1,3 +1,6 @@
+// Evaluates observed scalar and byte-sequence predicates to close payload
+// domain memberships, and lazily expands terminal SSA scalar expressions.
+
 use super::PayloadMembershipContract;
 use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 use semantic_vocabulary::ValueId;
@@ -11,16 +14,16 @@ use terminal_psi::{StructuralDomainDeclaration, StructuralTypeDeclaration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PayloadScalarObservation {
-    pub path: Vec<DescriptorPathSegment>,
-    pub value: Option<ScalarTerm>,
-    pub entry: Option<PayloadEntryScalarIdentity>,
+    pub path: Vec<DescriptorPathSegment>, // Relative to the contract's carrier root.
+    pub value: Option<ScalarTerm>, // Known scalar term at `path`, cleared on conflicting joins.
+    pub entry: Option<PayloadEntryScalarIdentity>, // Entry storage identity if `path` still holds an unmodified entry scalar.
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PayloadEntryScalarIdentity {
-    pub root: semantic_vocabulary::PlaceId,
-    pub path: Vec<DescriptorPathSegment>,
-    pub scalar_type: ScalarType,
+    pub root: semantic_vocabulary::PlaceId, // Entry place whose initial value this observation tracks.
+    pub path: Vec<DescriptorPathSegment>,   // Projection within `root` at machine entry.
+    pub scalar_type: ScalarType,            // Declared scalar type at `root` + `path`.
 }
 
 impl PayloadScalarObservation {
@@ -125,6 +128,10 @@ pub(crate) fn closure_may_change(
         })
 }
 
+// Only domains without `content_projection` or `establishment_routes` can be
+// closed from scalar observations alone; the others require explicit
+// establishment. We build `type_index` and `requirements` lazily so contracts
+// with no eligible domains pay zero allocation.
 pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
     types: &[StructuralTypeDeclaration],
     domains: &[StructuralDomainDeclaration],
@@ -397,10 +404,10 @@ const STEP_INLINE_LIMIT: usize = 8;
 /// 8 queried slots inline with zero allocation, and promotes to a 4-byte-per-ID
 /// dense index table referencing a packed `Vec<ScalarTerm>` for larger machines.
 struct StepDenotations {
-    slots: Vec<u32>,
-    small: [(u32, u32); STEP_INLINE_LIMIT],
-    small_len: u8,
-    terms: Vec<ScalarTerm>,
+    slots: Vec<u32>, // Empty while inline; once promoted, indexed by `type_slot` and holds `terms` index or STEP_* sentinel.
+    small: [(u32, u32); STEP_INLINE_LIMIT], // `(slot, tag)` pairs used before promoting to `slots`.
+    small_len: u8,   // Active prefix of `small`; reset to 0 after promotion.
+    terms: Vec<ScalarTerm>, // Append-only pool of non-opaque step denotations referenced by tag.
 }
 
 impl StepDenotations {
@@ -481,8 +488,8 @@ impl StepDenotations {
 
 pub struct TerminalScalarExpressions<'machine> {
     index: crate::MachineScalarIndex<'machine>,
-    types: super::FlatIdMap<ValueId, ScalarType>,
-    step_denotations: std::cell::RefCell<StepDenotations>,
+    types: super::FlatIdMap<ValueId, ScalarType>, // Sorted by `ValueId`; its index is the `slot` key for `step_denotations`.
+    step_denotations: std::cell::RefCell<StepDenotations>, // Memoized single-step denotations; `RefCell` lets `&self` callers expand on demand.
 }
 
 impl<'machine> TerminalScalarExpressions<'machine> {
@@ -501,6 +508,8 @@ impl<'machine> TerminalScalarExpressions<'machine> {
             .map(|(&value, &scalar_type)| (value, scalar_type))
     }
 
+    // Probe the direct offset from the smallest ValueId first so dense
+    // machine-local IDs resolve in O(1) without a binary search.
     fn type_slot(&self, value: ValueId) -> Option<usize> {
         let rows = self.types.as_slice();
         let first = rows.first()?;

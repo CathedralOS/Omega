@@ -1,3 +1,7 @@
+// Derives correlated add/sub/multiply bounds, quotient-at-most-dividend and
+// remainder-within-dividend bounds, four-corner remainder bounds, and
+// `O(bit_length)` `BigInt` binary arithmetic/order proofs in the checked kernel.
+
 use std::borrow::Cow;
 
 use crate::bounded_denotation::vocabulary::fixed_magnitude;

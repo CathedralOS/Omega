@@ -1,19 +1,24 @@
-//! Unified native inductive types (Lean 4 / Rocq model), including mutually
-//! recursive inductive blocks.
-//!
-//! One kernel mechanism handles plain recursive data, payloaded algebraic data
-//! types (including dependent payloads), value-indexed inductive families, and
-//! mutually recursive inductive blocks. A block of `M >= 1` mutual inductives
-//! with `K` total constructors at signature position `base` occupies `2*M + K`
-//! entries:
-//!   - `base + m` (`0 <= m < M`): inductive type former `I_m`
-//!   - `base + M + c` (`0 <= c < K`): constructor `C_c` (tagging its `I_m`)
-//!   - `base + M + K + m` (`0 <= m < M`): recursor `I_m.rec`
-//!
-//! `check_inductive_block` validates universe predicativity, uniform parameter
-//! consistency, mutual strict positivity of every constructor field, and exact
-//! match with each kernel-computed recursor type. `reduce_recursor` performs
-//! 1-step iota-reduction during weak-head normalization.
+// Checks and iota-reduces unified native inductive families, including mutually recursive blocks.
+//
+// One kernel mechanism handles plain recursive data, payloaded algebraic data
+// types (including dependent payloads), value-indexed inductive families, and
+// mutually recursive inductive blocks. A block of `M >= 1` mutual inductives
+// with `K` total constructors at signature position `base` occupies `2*M + K`
+// contiguous entries:
+//   - `base + m` (`0 <= m < M`): inductive type former `I_m`
+//   - `base + M + c` (`0 <= c < K`): constructor `C_c` (tagging its `I_m`)
+//   - `base + M + K + m` (`0 <= m < M`): recursor `I_m.rec`
+//
+// `check_inductive_block` validates universe predicativity, uniform parameter
+// consistency across all `M` formers and `K` constructors, mutual strict
+// positivity of every constructor field, and structural equality with each
+// kernel-computed recursor type. `reduce_recursor` performs 1-step iota
+// reduction during weak-head normalization when a recursor's major premise
+// reduces to a matching constructor application.
+//
+// Higher-level builders (`plain_data` and `indexed_data`) lower user-facing
+// data shapes into these raw declaration blocks; this module only owns the
+// kernel admission check, canonical recursor type synthesis, and iota rule.
 
 use std::sync::Arc;
 
@@ -44,22 +49,22 @@ pub(crate) struct RecursorRule {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ConstructorInfo {
-    pub inductive: u32,
-    pub constructor_index: usize,
-    pub num_params: usize,
-    pub num_fields: usize,
+    pub inductive: u32,           // signature index of the target inductive `I_m`
+    pub constructor_index: usize, // 0-based position `c` within the block's `K` constructors
+    pub num_params: usize,        // uniform parameters shared by the entire block
+    pub num_fields: usize,        // constructor arguments after `num_params`
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct RecursorInfo {
-    pub inductive: u32,
-    pub block_base: u32,
-    pub num_mutual: usize,
-    pub inductive_level_arity: u32,
-    pub num_params: usize,
-    pub num_indices: usize,
-    pub num_minors: usize,
-    pub rules: Arc<Vec<RecursorRule>>,
+    pub inductive: u32,    // signature index of `I_m` eliminated by this recursor
+    pub block_base: u32,   // signature index of `I_0` for this mutual block
+    pub num_mutual: usize, // `M`: number of mutual inductives (and motives) in the block
+    pub inductive_level_arity: u32, // level parameters of `I_m`; recursor takes one extra motive level
+    pub num_params: usize,          // uniform parameters preceding the motives
+    pub num_indices: usize,         // indices of `I_m` preceding the major premise
+    pub num_minors: usize,          // `K`: total constructors across the block
+    pub rules: Arc<Vec<RecursorRule>>, // shared across all `M` recursors in the block; indexed by `constructor_index`
 }
 
 impl RecursorInfo {

@@ -1,3 +1,5 @@
+// Vocabulary enums, table-driven CoreLaw specifications, and scalar/affine matching helpers for bounded denotation.
+
 use super::*;
 
 // ============================================================================

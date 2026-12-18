@@ -1,3 +1,5 @@
+// Integration tests for reinterpreting relevant proof-evidence contexts into `Strict` propositions and rejecting dependent escapes.
+
 use mathematical_kernel::{
     Budget, Context, Declaration, MathematicalProofEvidence, Signature, StrictProofEvidenceError,
     Term, TermArena, abstract_proof_evidence_assumptions, check_type, infer_sort,

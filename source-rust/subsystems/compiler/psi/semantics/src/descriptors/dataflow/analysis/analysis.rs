@@ -7,6 +7,24 @@
 //! - [`flow_preparation`]: prepared per-machine flow graphs, residence flow and copied-field resolution.
 //! - [`invocation_flow`]: invocation effect, result and authority-derivation propagation into flow steps.
 
+// Anchor for the `DescriptorAnalysis` query facade over `DescriptorDataflow`.
+// We wrap the core dataflow engine with two lazy, per-machine query caches:
+// - `StorageQueries` retains per-position unchanged-incoming results and
+//   `IncomingTopology` graphs for machines the caller actually inspects.
+// - `PreparedFlowTable` retains `Arc`-shared prepared `DescriptorFlowStep` maps
+//   so repeated flow queries on the same machine reuse the canonicalized graph.
+// Both tables scan their dense `Vec` linearly up to
+// `ANALYSIS_MACHINE_TABLE_INLINE_LIMIT` (16) entries and then promote to a
+// power-of-two open-addressed `u32` slot index (`EMPTY_SLOT = u32::MAX`), so
+// sparse `MachineId` values never determine allocation size.
+//
+// Storage resolutions themselves are intentionally left out of `StorageQueries`:
+// almost every lookup asks for a new `(position, location)` cut, so caching
+// answers would spend more memory and hash work than it saves. Likewise,
+// `share_summaries` only binds to a module-wide `ModuleSummaries` table when
+// this analysis has no local summaries/snapshots yet and does not enable
+// `follows_current_returns` (`for_native_returned_views`).
+
 use super::engine::{DescriptorReadDepth, EffectObservations, Origin, State, StorageResolution};
 use super::*;
 
@@ -34,8 +52,8 @@ fn machine_id_hash(identity: MachineId) -> u64 {
 
 #[derive(Default)]
 struct StorageQueries {
-    machines: Vec<MachineStorageQueries>,
-    slots: Option<Box<[u32]>>,
+    machines: Vec<MachineStorageQueries>, // Dense storage indexed by row position; order is insertion order.
+    slots: Option<Box<[u32]>>, // Lazily allocated power-of-two open-addressed index once `machines.len() > ANALYSIS_MACHINE_TABLE_INLINE_LIMIT`; `EMPTY_SLOT` marks empty.
 }
 
 type IncomingSources = Option<Vec<DescriptorSourceOrigin>>;
@@ -179,8 +197,8 @@ pub(super) struct PreparedFlowTable {
     rows: Vec<(
         MachineId,
         std::sync::Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>,
-    )>,
-    slots: Option<Box<[u32]>>,
+    )>, // Dense `(machine, prepared_flow)` rows; scanned linearly while <= `ANALYSIS_MACHINE_TABLE_INLINE_LIMIT`.
+    slots: Option<Box<[u32]>>, // Power-of-two open-addressed index into `rows`; `EMPTY_SLOT` marks empty, rehashed at >= 50% load.
 }
 
 impl PreparedFlowTable {
@@ -285,8 +303,8 @@ pub struct DescriptorAnalysis<'a> {
     package_sites: Option<(
         &'a terminal_psi::TerminalModule,
         &'a crate::packages::CheckedPackageSites,
-    )>,
-    storage_queries: StorageQueries,
+    )>, // Only populated when `slot_kind.tracks_references()` and the module has package sites.
+    storage_queries: StorageQueries, // Cleared alongside snapshots by `release_storage_snapshots`.
     flows: PreparedFlowTable,
 }
 

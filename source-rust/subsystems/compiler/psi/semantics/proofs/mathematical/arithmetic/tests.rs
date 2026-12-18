@@ -1,3 +1,5 @@
+// Verifies zero-assumption integer, binary, and IEEE-754 theories, prefix caching, and negative kernel rejection twins.
+
 use super::*;
 use crate::conversion::{Budget, DEFAULT_CONVERSION_STEPS};
 use crate::signature::{

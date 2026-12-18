@@ -1,3 +1,5 @@
+// Tests `PrimitiveJudgment::IntegerCarrierBound` for fixed-width, address, and mathematical integer carrier endpoints and context-mismatch rejections.
+
 use super::{PrimitiveJudgment, Proposition, PropositionContext, ScalarTerm, decide_primitive};
 use semantic_vocabulary::{
     IntegerMathLiteral, IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ScalarType,

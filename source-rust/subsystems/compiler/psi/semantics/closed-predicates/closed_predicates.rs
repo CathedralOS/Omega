@@ -1,6 +1,22 @@
-//! Evaluate published predicates over concrete operands under the same resource
-//! limits during compilation and interpretation. A deciding child ends guard
-//! evaluation, even when another operand is unknown.
+// Evaluates published `Proposition` trees over concrete operands under shared
+// resource limits so compilation and interpretation agree on every closed guard.
+//
+// `walk` implements three-valued Kleene short-circuiting over `Conjunction`,
+// `Disjunction`, and `Implication`: as soon as one child settles the connective
+// (a `false` conjunct, a `true` disjunct, a `false` premise, or a `true`
+// conclusion), we return immediately without visiting remaining siblings, even
+// when another operand is open/unknown. `closed_leaf` then dispatches each
+// atomic proposition to raw float bit-identity, IEEE float semantics (optionally
+// consulting a caller-supplied `FloatMeaning` observer for values whose math
+// meaning is known without fixed representation bits), fixed-width integer
+// comparison, or the bounded `ClosedIntegerEvaluator`.
+//
+// Scope boundary: this crate only decides predicates that reduce to concrete
+// literals, closed integer math terms, or caller-observed float meanings. Open
+// variables, mismatched scalar/float formats, and non-closed declarations return
+// `Ok(None)` so callers fall back to symbolic proving or runtime checks. Budget
+// exhaustion returns `Err(ClosedIntegerEvaluationError::ResourceLimitExceeded)`
+// instead of silently downgrading an oversized predicate to unknown.
 #![forbid(unsafe_code)]
 
 mod budget;
@@ -53,6 +69,10 @@ fn walk<E>(
 ) -> Result<Option<bool>, E> {
     match proposition {
         Proposition::Conjunction(children) | Proposition::Disjunction(children) => {
+            // `identity` is the neutral element (`true` for conjunction, `false` for
+            // disjunction). Any child that disagrees with `identity` is absorbing and
+            // decides the whole node immediately; otherwise we return `Some(identity)`
+            // only if every child resolved without hitting `None`.
             let identity = matches!(proposition, Proposition::Conjunction(_));
             let mut unknown = false;
             for child in children {
@@ -100,6 +120,9 @@ fn closed_leaf(
         }
         Proposition::FloatIntegerConversion(clause) => {
             use numerics::float_semantics::{FloatSemanticEvaluationError, FloatToIntegerError};
+            // Cap endpoint materialization at 4096 bits to match the maximum fixed-width
+            // integer; only materialization exhaustion is a resource error, while other
+            // conversion errors stay unknown (`None`).
             match crate::closed_float_integer_conversion(clause, observe, 4096) {
                 Ok(truth) => truth,
                 Err(FloatSemanticEvaluationError::IntegerConversion(

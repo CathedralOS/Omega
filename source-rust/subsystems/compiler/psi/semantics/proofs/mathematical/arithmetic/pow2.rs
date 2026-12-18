@@ -1,3 +1,5 @@
+// Emits checked power-of-two definitions (`nat_pow2`, `int_pow2`) and their monotonicity, additive, and binary step laws.
+
 use super::*;
 
 pub(super) fn emit_pow2_laws(
@@ -153,10 +155,9 @@ pub(super) fn emit_pow2_laws(
         },
     )?;
 
-    // 5. nat_pow2_mono : Π(k d : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add k d))
-    //    Induct on d? Wait: nat_add k (Succ d) != Succ (nat_add k d) definitionally!
-    //    Even simpler: prove Π(d k : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add d k)) by Nat.rec on d!
-    //    Then nat_add (Succ d) k = Succ (nat_add d k) DEFINITIONALLY!
+    // 5. nat_pow2_mono : Π(d k : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add d k))
+    //    We quantify `d` before `k` so `nat_add (Succ d) k` reduces definitionally
+    //    to `Succ (nat_add d k)` under `Nat.rec` on `d`, avoiding a commutativity rewrite.
     let nat_pow2_mono = push_def(
         arena,
         declarations,

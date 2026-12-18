@@ -1,3 +1,6 @@
+// Instantiates callee `ensures` postconditions into caller scalar propositions
+// and stored-field equalities, and resolves case-payload scalar types.
+
 use crate::runtime_structural_path_tip;
 use crate::substitution;
 use crate::substitution::substitute_proposition_values_with;
@@ -89,8 +92,8 @@ fn instantiate_payload_scalar_guarantees_with(
 }
 
 pub(crate) struct TerminalPostconditions {
-    pub scalar: Vec<Proposition>,
-    pub stored: Vec<(super::DescriptorLocation, ScalarTerm)>,
+    pub scalar: Vec<Proposition>, // Pure scalar `ensures` clauses substituted with caller actuals.
+    pub stored: Vec<(super::DescriptorLocation, ScalarTerm)>, // Caller storage writes implied by field equalities in `ensures`.
 }
 
 /// Per-machine sorted lookup of scalar value types, built once lazily per
@@ -247,6 +250,8 @@ pub(crate) fn terminal_postconditions(
             found
         }
     };
+    // Skip callees with erased scalar/proof formals because their `ensures`
+    // clauses may reference formals that have no runtime actual to substitute.
     if callee.contract.ensures.is_empty()
         || arguments.len() != callee.parameters.len()
         || structural_arguments.len() != callee.structural_parameters.len()
@@ -322,6 +327,8 @@ pub(crate) fn terminal_postconditions(
         {
             return None;
         }
+        // Owned arguments are consumed by the callee, so only borrowed
+        // arguments remain observable in caller storage after the call.
         if actual.access == StructuralAccess::Owned {
             continue;
         }

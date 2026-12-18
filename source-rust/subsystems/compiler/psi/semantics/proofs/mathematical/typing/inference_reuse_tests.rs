@@ -1,3 +1,5 @@
+// Unit tests verifying scope-aware inference reuse, binder isolation, and non-caching of failed judgments.
+
 use super::*;
 
 fn equalities(

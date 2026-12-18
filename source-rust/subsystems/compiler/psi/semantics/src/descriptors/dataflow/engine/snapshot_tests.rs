@@ -1,3 +1,6 @@
+// Unit tests for engine state snapshots, alias tracking, storage resolution,
+// call substitution, write frames, and cleanup sequencing.
+
 use super::state::RootStorage;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};

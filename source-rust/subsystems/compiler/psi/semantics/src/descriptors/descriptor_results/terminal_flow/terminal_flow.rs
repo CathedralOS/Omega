@@ -1,3 +1,21 @@
+// We lower one `TerminalMachine` into a `DescriptorMachine` storage-flow graph
+// in a single pass over its blocks and operations. `adapt_flow` pre-sizes the
+// flat `flow` table to `blocks.len() + sum(block.operations.len())`, seeds
+// `private_storage` (typed-memory and native-write-reach flags, unexposed local
+// homes, and private case-tag roots), and builds an adaptive `BlockLookup`
+// (`Linear` / `Dense` / `Ordered` / `Sorted`) so successor resolution stays
+// allocation-free for already-ordered blocks while still rejecting duplicate
+// `BlockId`s. As we walk each operation (`operations.rs`, `storage_and_writes.rs`,
+// `calls.rs`) and terminator (`terminators.rs`), we thread one mutable
+// `DescriptorGraphError::IncompleteMachine` cursor so any `None` bailout
+// preserves the exact failing position, successor edge, and detail message.
+//
+// This module stops at per-machine flow-graph construction: it records local
+// definitions, derivations, originations, invocations, and payload invalidations,
+// but does not run fixed-point descriptor dataflow, interprocedural summary
+// resolution, or path-version checking (those belong to `descriptors::dataflow`
+// and `descriptor_results::payload`).
+
 //! Adapt one [`TerminalMachine`] into a [`DescriptorMachine`] storage-flow graph.
 //!
 //! - [`storage_and_writes`]: scalar observations, storage uses, payload invalidations and owned consumption.
@@ -22,8 +40,8 @@ pub(crate) use native_borrows::{
 
 #[derive(Clone, Copy)]
 pub(crate) enum RowPurpose {
-    Analysis(DescriptorSlotKind),
-    WriteFrame,
+    Analysis(DescriptorSlotKind), // Full graph build including scalar premises and entry predicates.
+    WriteFrame, // Borrowed-storage graph only; skips scalar premises while still checking formal ID collisions.
 }
 
 impl From<DescriptorSlotKind> for RowPurpose {
@@ -70,10 +88,10 @@ pub(crate) fn adapt(
 /// Descriptor flow and callback write refinement must agree on the
 /// unique block at a program position. Only unordered rows need an index.
 pub(crate) enum BlockLookup<'machine> {
-    Linear(&'machine [Block]),
-    Dense(&'machine [Block]),
-    Ordered(&'machine [Block]),
-    Sorted(Box<[&'machine Block]>),
+    Linear(&'machine [Block]), // <= 8 blocks: linear scan with duplicate detection.
+    Dense(&'machine [Block]),  // Strictly contiguous `BlockId`s: O(1) offset index.
+    Ordered(&'machine [Block]), // Strictly increasing sparse `BlockId`s: binary search.
+    Sorted(Box<[&'machine Block]>), // Unordered input: sorted index that checks adjacent entries for duplicates.
 }
 
 impl<'machine> BlockLookup<'machine> {
@@ -183,14 +201,14 @@ struct FlowAdapter<'a> {
     machine_slots: Option<&'a crate::module_analyses::MachineSlots>,
     blocks_by_id: BlockLookup<'a>,
     scalar_expressions:
-        std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>,
-    scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>,
-    scalar_formals: Vec<ValueId>,
+        std::cell::OnceCell<super::payload_predicates::TerminalScalarExpressions<'a>>, // Built lazily on first scalar-expression query.
+    scalar_value_types: std::cell::OnceCell<super::scalar_contracts::MachineScalarValueTypes>, // Built lazily on first call-postcondition or ProcessExit check.
+    scalar_formals: Vec<ValueId>, // Sorted machine scalar parameter IDs for binary search.
     owned_place_retained: FlatIdMap<PlaceId, bool>,
     graph: DescriptorMachine,
-    local_homes: super::private_parameters::PrivateLocations,
-    private_tags: super::private_parameters::PrivateLocations,
-    failure_position: &'a mut Option<DescriptorPosition>,
+    local_homes: super::private_parameters::PrivateLocations, // Owned homes still unexposed to external addresses.
+    private_tags: super::private_parameters::PrivateLocations, // Sum-tag locations whose address has not escaped.
+    failure_position: &'a mut Option<DescriptorPosition>, // Mutable error cursor updated as each op/terminator runs.
     failure_successor: &'a mut Option<(semantic_vocabulary::EdgeId, semantic_vocabulary::BlockId)>,
     failure_detail: &'a mut Option<&'static str>,
 }

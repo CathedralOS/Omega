@@ -1,3 +1,18 @@
+// We prove whether an actual `StructuralArgument` at an invocation site still
+// holds the exact unchanged value introduced by a `ValueIdentitySeed` (either a
+// structural parameter at machine entry or an earlier operation's structural
+// result). On construction we index every operation's `DescriptorPosition` into
+// a dense `IdTable` (and terminal invocations into `HashIndexMap`), then lazily
+// cache per-observation predecessor cuts (`cuts`), adapted acyclic identity
+// flows (`flows`), normalized actual homes (`actuals`), propagated value
+// locations (`values`), and final verdicts (`results`) so repeated queries at
+// the same observation reuse the adapted flow.
+//
+// Value identity tracks only pure moves, leaf copies, and stores across acyclic
+// predecessor cuts (`flow.rs`). Transformations, ordinary call returns, cyclic
+// flows, and ordered cleanup actions (which share one terminator coordinate with
+// no per-action prefix state) supply no identity and fail closed.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{
     DescriptorFlowSource, descriptor_location, descriptor_location_type, value_locations,
@@ -11,16 +26,16 @@ use flow::{location_type, require_acyclic_relevant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ValueIdentitySeed {
-    Parameter(usize),
-    Result(OperationId),
+    Parameter(usize),    // Structural parameter at `machine.entry`, alive on entry.
+    Result(OperationId), // Structural result of an earlier operation, alive only after that op completes.
 }
 
 type QueryResult<T> = Result<T, &'static str>;
 type IdentityFlow = FlatIdMap<DescriptorPosition, DescriptorFlowStep>;
 
 pub(crate) struct HashIndexMap<K, V> {
-    slots: Vec<Option<(K, V)>>,
-    len: usize,
+    slots: Vec<Option<(K, V)>>, // Power-of-two open-addressed table grown at >= 70% load (`(len + 1) * 10 >= slots.len() * 7`).
+    len: usize,                 // Number of occupied entries in `slots`.
 }
 
 impl<K: Eq + Hash, V> HashIndexMap<K, V> {
@@ -98,19 +113,21 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
 }
 
 pub struct ValueIdentityAnalysis<'a> {
+    // Immutable machine inputs and upfront position indexes.
     module: &'a TerminalModule,
     body: &'a TerminalMachine,
     machine: &'a DescriptorMachine,
     operations: HashIndexMap<DescriptorPosition, &'a Operation>,
-    positions: IdTable<OperationId, Option<DescriptorPosition>>,
-    terminal_positions: HashIndexMap<InvocationSite, DescriptorPosition>,
+    positions: IdTable<OperationId, Option<DescriptorPosition>>, // Dense lookup over the `[first, last]` OperationId span.
+    terminal_positions: HashIndexMap<InvocationSite, DescriptorPosition>, // `InvokeNoNormal` / `ExternalCompletion` terminator sites.
     incoming: QueryResult<payload_reachability::IncomingFlow>,
+    // Lazy per-observation caches populated on demand by `query`.
     analysis: DescriptorAnalysis<'a>,
     cuts: HashIndexMap<DescriptorPosition, QueryResult<payload_reachability::Reachability>>,
     flows: HashIndexMap<DescriptorPosition, QueryResult<IdentityFlow>>,
     actuals:
         HashIndexMap<(DescriptorPosition, StructuralArgument), QueryResult<DescriptorLocation>>,
-    values: HashIndexMap<(ValueIdentitySeed, DescriptorPosition), Vec<DescriptorLocation>>,
+    values: HashIndexMap<(ValueIdentitySeed, DescriptorPosition), Vec<DescriptorLocation>>, // Sorted locations for binary search.
     results: HashIndexMap<(ValueIdentitySeed, InvocationSite, StructuralArgument), QueryResult<()>>,
 }
 

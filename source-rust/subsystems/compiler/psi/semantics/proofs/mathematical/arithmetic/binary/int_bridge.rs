@@ -1,3 +1,6 @@
+// Emits the unary-`Int` to `BinInt` conversion bridge (`pos_to_int`, `bin_to_int`,
+// `int_to_bin`), binary-numeral step lemmas, and the `int_to_bin (bin_to_int z) = z` roundtrip.
+
 use super::*;
 
 /// Emit checked conversions `pos_to_int`, `bin_to_int`, `int_to_bin` and binary-numeral
@@ -1138,6 +1141,8 @@ pub(in crate::arithmetic) fn emit_binary_int_bridge(
         },
     )?;
 
+    // @Cleanup: `pos_succ_pred_double` is emitted into `declarations` but unused by any
+    // downstream proof in this module; remove it if no external consumer relies on its slot.
     let _ = pos_succ_pred_double;
 
     Some(BinaryIntBridge {

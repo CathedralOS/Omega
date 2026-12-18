@@ -1,12 +1,12 @@
-//! Short descriptions of the two statements at a failed proof evidence record check.
+// Compact, byte-bounded descriptions of the required and supplied propositions at a failed proof evidence check.
 use std::fmt::{self, Write};
 
 use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerValue, Proposition, ScalarTerm};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatementMismatch {
-    pub required: String,
-    pub supplied: String,
+    pub required: String, // Truncated to `EXCERPT_LIMIT` bytes (+ ellipsis) so huge premises stay readable.
+    pub supplied: String, // Same bound; falls back to `{:?}` when short forms collide.
 }
 
 impl StatementMismatch {
@@ -118,6 +118,7 @@ fn math_relation(
 }
 
 fn math_term(out: &mut Excerpt, term: &IntegerMathTerm, depth: usize) -> fmt::Result {
+    // Cap nesting depth so pathological trees do not blow the stack before hitting `EXCERPT_LIMIT`.
     if depth == 8 {
         return out.write_char('…');
     }

@@ -141,6 +141,8 @@ fn retained_debts<'a>(
                 }
                 Some(())
             })?;
+            // Bound total retained debts per formal so nested symbolic arrays
+            // cannot blow up summary size; exceeding the cap fails closed.
             if (debts.len() - start).checked_add(pending.len())? > 4096 {
                 return None;
             }

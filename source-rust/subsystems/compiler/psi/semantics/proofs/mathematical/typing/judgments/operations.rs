@@ -1,3 +1,5 @@
+// Single-step `Operation` dispatcher for iterative type inference, checking, and conversion in `judgments`.
+
 //! Single-step operation dispatch for iterative typing and conversion judgments.
 
 use super::*;

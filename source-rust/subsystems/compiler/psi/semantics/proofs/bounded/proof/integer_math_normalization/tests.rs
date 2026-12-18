@@ -1,3 +1,5 @@
+// Unit tests for exact integer lifting/lowering across casts, address arithmetic, widenings, shifts, and closed literal restatements.
+
 use super::*;
 use crate::check_proof_evidence;
 use semantic_vocabulary::{

@@ -1,3 +1,5 @@
+// Support for descriptor_results::invocation: classifies boundary-call write effects, descriptor-storage preservation, and unique checked provider bodies.
+
 use super::{
     Operation, OperationKind, ProviderWriteEffect, StructuralAccess, StructuralTypeShape,
     TerminalMachine, TerminalModule,
@@ -639,6 +641,9 @@ fn checked_candidate_body(
         .parameters
         .iter()
         .any(|actual| matches!(actual.scalar_type, ScalarType::Integer(int) if int.is_address()));
+    // An address parameter lets a provider body reach arbitrary caller memory
+    // unless its service ceiling excludes native writes and no operation uses
+    // native borrow authority or port/register writes.
     let address_parameters_isolated = || {
         use semantic_vocabulary::dependency_reach::UnsafeAtom::{
             BorrowMutabilityUpgrade, RawMemoryWrite,

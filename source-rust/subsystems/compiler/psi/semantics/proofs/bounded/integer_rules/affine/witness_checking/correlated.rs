@@ -1,3 +1,5 @@
+// Checks single-step correlated inverse witnesses where `target` is an exact add, subtract, or multiply whose root is defined by the inverse operation against an endpoint.
+
 use super::*;
 use std::borrow::Cow;
 

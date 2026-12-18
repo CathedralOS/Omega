@@ -1,3 +1,7 @@
+// Derives `IntegerCorrelatedForbiddenRoots` by splitting on the divisor
+// (`<= -2`, `-1`, `0`, `>= 1`), inverting the divisor's affine chain at `0` and
+// `-1`, and refuting or bounding the correlated dividend.
+
 use super::*;
 
 // ============================================================================
@@ -6,8 +10,8 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct ChainStep {
-    pub(super) definition: TermHandle,
-    pub(super) literal: Option<TermHandle>,
+    pub(super) definition: TermHandle, // Equality `current = next op sibling`.
+    pub(super) literal: Option<TermHandle>, // Optional equality `sibling = literal_term` when the literal is landed in a local.
     pub(super) op: BinaryOp,
     pub(super) next: TermHandle,
     pub(super) sibling: TermHandle,

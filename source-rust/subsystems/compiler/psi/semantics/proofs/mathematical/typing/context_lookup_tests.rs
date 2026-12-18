@@ -1,3 +1,5 @@
+// Unit tests for `Context::lookup` De Bruijn shifting and `binding_position` overflow bounds.
+
 use super::*;
 
 #[test]

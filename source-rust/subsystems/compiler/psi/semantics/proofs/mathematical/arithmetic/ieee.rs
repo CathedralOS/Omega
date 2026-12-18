@@ -1,5 +1,10 @@
+// Emits the `BinInt`-backed `IeeeMeaning` carrier, `IeeeOrderVal` projection (collapsing
+// `NegZero` into `OFinite BZero`), `Two`-valued IEEE-754 comparisons (`IeeeOps`), and
+// symmetry, weakening, transitivity, and nonzero-finite identity laws (`IeeeOrderLaws`).
+
 use super::*;
 
+// @Copypasta: `two_disc` is duplicated across `compare.rs`, `ieee.rs`, and `binary.rs`.
 fn two_disc(b: &Builder<'_>, left_is_one: bool, goal: TermHandle, eq: TermHandle) -> TermHandle {
     let two = b.two();
     let z = b.two_zero();
@@ -28,7 +33,7 @@ fn two_disc(b: &Builder<'_>, left_is_one: bool, goal: TermHandle, eq: TermHandle
 
 #[derive(Clone, Copy)]
 struct OrdInd {
-    ty: u32,
+    ty: u32, // `IeeeOrderVal := ONaN | ONegInf | OPosInf | OFinite BinInt`.
     nan: u32,
     neg_inf: u32,
     pos_inf: u32,

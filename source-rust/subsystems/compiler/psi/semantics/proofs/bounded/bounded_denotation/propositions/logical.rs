@@ -1,3 +1,5 @@
+// Iterative syntax interning and bottom-up proposition denotation for logical connectives.
+
 use super::denotation::{FlatIndexMap, flat_index_hash};
 use super::*;
 
@@ -23,15 +25,16 @@ struct LogicalEntry {
 #[derive(Default)]
 pub(super) struct LogicalTable {
     atoms: FlatIndexMap<Proposition, SyntaxKey>,
-    key_pool: Vec<SyntaxKey>,
+    key_pool: Vec<SyntaxKey>, // Flat pool of child `SyntaxKey` slices referenced by `LogicalEntry`.
     logical_entries: Vec<LogicalEntry>,
-    logical_buckets: Vec<u32>,
-    terms: Vec<Option<TermHandle>>,
+    logical_buckets: Vec<u32>, // Power-of-two table storing 1-based indices into `logical_entries` (0 = empty); grown at 70% load.
+    terms: Vec<Option<TermHandle>>, // Indexed by `SyntaxKey.0`; populated once on first denotation.
 }
 
 impl LogicalTable {
     pub(super) fn clear(&mut self) {
         self.atoms.clear();
+        // Release oversized scratch buffers so one wide proposition does not pin memory across proofs.
         if self.key_pool.capacity() > 512 {
             self.key_pool = Vec::new();
         } else {

@@ -1,3 +1,5 @@
+// Validates the placed-access view and accessor catalog, per-field boundary signatures, canonical `access_view_inputs` ordering, and access-carrier containment.
+
 use semantic_vocabulary::AuthoredFieldStorage;
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::StructuralFieldType;
@@ -26,9 +28,9 @@ fn find_declaration(
 
 #[derive(Default)]
 struct SmallU64Set {
-    inline_words: [u64; 4],
-    overflow_slots: Option<Box<[u64]>>,
-    overflow_count: usize,
+    inline_words: [u64; 4], // 256-bit inline bitmap for IDs in 0..256; avoids heap allocation for small dense IDs.
+    overflow_slots: Option<Box<[u64]>>, // Open-addressed power-of-two table for IDs >= 256; 0 is the empty sentinel.
+    overflow_count: usize, // Populated entries in `overflow_slots`; grows when `(overflow_count + 1) * 4 >= capacity * 3`.
     total_count: usize,
 }
 

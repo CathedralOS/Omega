@@ -1,3 +1,18 @@
+// Relative additive translation form of `IntegerAffineBound`.
+//
+// When a witness starts from a reflexive premise `root <= root` on a
+// non-literal `root` and walks only additive steps (`Add`, `Subtract`,
+// `WrappingAdd`, `WrappingAddBackward`) with a nonzero net displacement, we
+// certify `target < root` (negative displacement) or `root < target` (positive
+// displacement). Every wrapping step records a headroom guard, and `map`
+// requires the caller's provided conjuncts to match the required guards exactly.
+
+// Scope boundary: refuses zero net displacement (`NonProgressingTranslation`),
+// any non-translation step such as multiply/divide/shift
+// (`StrictBoundNotTranslation`), and missing or extraneous wrapping guards.
+
+// Provenance: unit tests live in `tests.rs`.
+
 use super::{
     CheckedIntegerAffineForm, CheckedIntegerEndpointStep, IntegerAffineBoundConversionError,
     Proposition, ScalarTerm, push_wrapping_evidence,

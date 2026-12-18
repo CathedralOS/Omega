@@ -1,3 +1,36 @@
+// Core syntax (`Level`, `Sort`, `Term`) and hash-consed arena (`TermArena`) for
+// the mathematical proof kernel.
+//
+// `TermArena` stores terms in two tiers: an optional immutable `FrozenTermPrefix`
+// occupying 1-based generation-1 handles `1..=base_len`, followed by a local
+// `Arena<Term>` delta whose handles are offset by `base_len`. Forking a delta
+// over a sealed prefix shares all prefix terms, binding summaries, and intern
+// tables in O(1) without copying per proof.
+//
+// While `all_valid_and_interned` holds, every inserted term is deduplicated
+// through three specialized layers: direct leaf caches (`cached_*` and
+// `zero_level_constants`), `BinaryInternTable` (12-byte `[first, second,
+// kind|result]` slots for the six hot binary constructors so hits never touch
+// the 40-byte `Term` vector), and `TermInternTable` (8-byte `[tag, index]`
+// slots for all other constructors). Each slot also records a packed
+// `BindingSummary` (`required_bindings` plus `has_level_params` and
+// `has_constants` bits) so `shift`, `substitute`, `contains_free_variable`, and
+// assumption-closure walks skip closed or constant-free subtrees in O(1).
+
+// Scope boundary: `TermArena` owns term storage, hash-consing, binding
+// summaries, and structural/shifted equality only. It does not enforce typing,
+// universe scoping, or conversion (those live in `typing/` and `conversion/`).
+// Inserting `Term::Dummy` or a term with an unresolved child permanently clears
+// `all_valid_and_interned` and `prefix_id` on that arena, forcing structural
+// equality and lookup paths to fall back to full DAG walks rather than trusting
+// handle identity.
+
+// Companion files: `levels.rs` implements iterative `Level` traits and normal
+// forms; `substitution.rs` implements shifting, substitution, and instantiation;
+// `shifted_correspondence_tests.rs` and the inline `intern_table_tests` module
+// at the bottom of this file cover shifted equality, cycle rejection, and
+// delta-over-prefix interning.
+
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -376,7 +409,7 @@ const MAX_DIRECT_CONSTANTS: usize = 8192;
 
 #[derive(Clone, Copy)]
 struct BindingSummary {
-    required_bindings: u32,
+    required_bindings: u32, // Strict upper bound on free De Bruijn indices (`0` means closed).
     /// `0` when absent/invalid. Otherwise bits `0..30` hold the 1-based handle
     /// generation (`< 2^30`), bit 30 holds `has_constants`, and bit 31 holds
     /// `has_level_params`.
@@ -758,12 +791,12 @@ const fn intern_tag(hash: u64) -> u32 {
 struct TermInternTable {
     /// `[tag, index]` where `tag == 0` marks an empty slot and `index` is the
     /// 1-based `arena_index` of an append-only interned `TermHandle` (gen 1).
-    slots: Vec<[u32; 2]>,
-    len: usize,
+    slots: Vec<[u32; 2]>, // Always power-of-2 length (or empty); kept <= 70% load.
+    len: usize, // Count of occupied slots in `slots`.
     /// Slot positions dirtied since the last clear when sparse clearing beats
     /// zeroing the whole table (`dirty_limit > 0`).
     dirty: Vec<u32>,
-    dirty_limit: usize,
+    dirty_limit: usize, // `0` disables sparse tracking and falls back to full `slots.fill`.
 }
 
 impl TermInternTable {
@@ -1001,12 +1034,12 @@ const fn hash_binary_key(kind: u32, first: u32, second: u32) -> usize {
 #[derive(Clone, Default)]
 struct BinaryInternTable {
     /// `[first, second, kind_and_result]` where `first == 0` marks an empty slot.
-    slots: Vec<[u32; 3]>,
-    len: usize,
+    slots: Vec<[u32; 3]>, // Always power-of-2 length (or empty); kept <= 50% load.
+    len: usize, // Count of occupied slots in `slots`.
     /// Slot positions dirtied since the last clear when sparse clearing beats
     /// zeroing the whole table (`dirty_limit > 0`).
     dirty: Vec<u32>,
-    dirty_limit: usize,
+    dirty_limit: usize, // `0` disables sparse tracking and falls back to full `slots.fill`.
 }
 
 impl BinaryInternTable {
@@ -2813,12 +2846,12 @@ impl FlatKey for (TermHandle, TermHandle, u32) {
 /// comparisons and supporting O(1) LIFO removal via backward-shift deletion.
 enum FlatSmallSet<K: FlatKey> {
     Inline {
-        items: [K; FLAT_SMALL_SET_INLINE],
+        items: [K; FLAT_SMALL_SET_INLINE], // Unordered stack buffer scanned linearly up to `len`.
         len: u8,
     },
     Spilled {
-        items: Vec<K>,
-        buckets: Vec<u32>,
+        items: Vec<K>, // Insertion-ordered keys; `pop_expected` relies on LIFO removal from the back.
+        buckets: Vec<u32>, // Power-of-2 open-addressed index table storing 1-based indices into `items` (`0` = empty).
     },
 }
 

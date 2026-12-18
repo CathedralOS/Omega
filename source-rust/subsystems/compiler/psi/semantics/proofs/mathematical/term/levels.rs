@@ -1,3 +1,5 @@
+// Iterative universe-level operations, normal-form canonicalization, and ordering/equality checks for `Level`.
+
 use super::Level;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -141,6 +143,10 @@ fn map_parameters<E>(
     Ok(values.pop().expect("a level has one rebuilt root"))
 }
 
+// All compound `Level` traversals (`Clone`, `PartialEq`, `Hash`, `Debug`, `Drop`,
+// `parameter_arity`, and `map_parameters`) use explicit worklists rather than
+// recursion so deeply nested `Successor`/`Maximum` trees cannot overflow the call stack,
+// while leaf `Constant`/`Parameter` cases stay inline on the fast path.
 impl Clone for Level {
     #[inline]
     fn clone(&self) -> Self {
@@ -372,11 +378,11 @@ impl Drop for Level {
 const INLINE_LEVEL_PARAMS: usize = 4;
 
 struct NormalLevel {
-    constant: u64,
-    max_param_offset: u64,
-    inline: [(u32, u64); INLINE_LEVEL_PARAMS],
-    inline_len: usize,
-    spill: Vec<(u32, u64)>,
+    constant: u64, // Constant floor; zeroed in `normal_form` when dominated by `max_param_offset` so equal levels compare identically.
+    max_param_offset: u64, // Largest `+k` offset seen on any parameter; tracks whether parameters dominate `constant`.
+    inline: [(u32, u64); INLINE_LEVEL_PARAMS], // Sorted `(param, max_offset)` pairs; active only while `spill.is_empty()`.
+    inline_len: usize, // Valid prefix length of `inline` (`0..=INLINE_LEVEL_PARAMS`).
+    spill: Vec<(u32, u64)>, // Sorted `(param, max_offset)` pairs once distinct parameters exceed `INLINE_LEVEL_PARAMS`.
 }
 
 impl NormalLevel {
@@ -544,6 +550,8 @@ fn normal_form(root: &Level) -> NormalLevel {
             None => break,
         }
     }
+    // Because every parameter ranges over >= 0, `max(p + k, c)` equals `p + k`
+    // whenever `k >= c`. Clearing the dominated constant makes normal forms unique.
     if !form.offsets().is_empty() && form.max_param_offset >= form.constant {
         form.constant = 0;
     }

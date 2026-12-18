@@ -1,3 +1,5 @@
+// Support for descriptor_results::payload::history: collects initial `PayloadScalarObservation` entry identities for owned structural parameters within a finite walk budget.
+
 use super::super::payload_predicates::observation_type_indexed;
 use super::super::{PayloadEntryScalarIdentity, PayloadScalarObservation};
 use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, StructuralTypeIndex};
@@ -59,6 +61,8 @@ fn for_parameter(
             });
         }
 
+        // Cap traversal at 4096 nodes, depth 64, and acyclic types so cyclic or
+        // huge structural declarations fail closed rather than blowing up.
         fn visit(&mut self, carrier: StructuralTypeId) -> Option<()> {
             self.remaining = self.remaining.checked_sub(1)?;
             if self.ancestors.len() > 64 || self.ancestors.contains(&carrier) {

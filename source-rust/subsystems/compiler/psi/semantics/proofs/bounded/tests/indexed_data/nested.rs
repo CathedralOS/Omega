@@ -1,15 +1,5 @@
-//! The profile's "nested strictly-positive families" demonstration: a native
-//! level-indexed rose tree whose constructor payload carries the previously
-//! declared native `Vec k` family and whose children are ω-branching over `Nat`:
-//!
-//! ```text
-//! Rose  : Π(n : Nat). Type 0
-//! leaf  : Rose zeroN
-//! rnode : Π(k : Nat). Π(v : Vec k). Π(g : Π(_ : Nat). Rose (succN k)). Rose k
-//! ```
-//!
-//! `Nat`, `zeroN`, `succN`, `Elem` sit at 0–3; `Vec`..`Vec.rec` sit at 4–7;
-//! `Rose`, `leaf`, `rnode`, `Rose.rec` sit at 8–11.
+// Integration tests for nested strictly-positive native inductive families (a
+// level-indexed `Rose` tree carrying `Vec k` payloads and `Nat`-branching children).
 
 use crate::common::*;
 use proof_admission::{

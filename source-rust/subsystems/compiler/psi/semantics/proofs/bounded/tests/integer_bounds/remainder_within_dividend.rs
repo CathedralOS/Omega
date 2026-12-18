@@ -1,14 +1,5 @@
-//! The remainder-within-dividend form of `IntegerAffineBound`, a provisional
-//! rule (`wiki/spec/proofs/foundation.md`, "Admitting an arithmetic rule").
-//!
-//! For `result = dividend % divisor`, an exact remainder whose divisor is a
-//! value and not a literal, the kernel concludes
-//! `min(dividend, 0) <= result <= max(dividend, 0)` once the divisor is
-//! proved positive or proved below minus one. The first test evaluates that
-//! statement against computed arithmetic for every pair of `i8` and of `u8`
-//! operands, including the pairs the side conditions exclude (a zero divisor,
-//! and every divisor of minus one, which covers `MIN % -1`); the kernel must
-//! refuse those. The rest remove one condition at a time.
+// Integration tests for the remainder-within-dividend form of `IntegerAffineBound`,
+// exhaustively checking 8-bit signed/unsigned pairs and divisor/dividend side conditions.
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, PrimitiveJudgment, ProofNode, ProofRule,

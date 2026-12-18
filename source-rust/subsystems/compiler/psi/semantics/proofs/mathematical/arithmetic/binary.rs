@@ -1,27 +1,41 @@
-//! Checked binary positive/signed integer arithmetic and order theory inside the
-//! mathematical kernel.
-//!
-//! `BinPos` (`POne | PX0 BinPos | PX1 BinPos`) and `BinInt` (`BZero | BPos BinPos | BNeg BinPos`)
-//! represent arbitrary integers in O(log |n|) constructors so comparisons, bit shifts,
-//! addition, subtraction, multiplication, division, and integer square root compute directly
-//! inside WHNF without unfolding unary `Nat`.
+// Binary positive and signed integer arithmetic, order theory, unary bridging,
+// and witness-checked division/square-root inside the mathematical kernel.
+//
+// `BinPos` (`POne | PX0 BinPos | PX1 BinPos`) and `BinInt`
+// (`BZero | BPos BinPos | BNeg BinPos`) represent integers in O(log |n|)
+// constructors so comparisons, shifts, addition, subtraction, multiplication,
+// and witness-checked division/isqrt reduce directly in WHNF without unfolding
+// unary `Nat`.
+//
+// We split the emitted declarations into five staged handle structs so callers
+// only pull in what they need:
+//   - `BinaryOps` (`ops.rs`): `Cmp3`, `BinPos`, `BinInt`, and O(bits) comparisons.
+//   - `BinaryOrderLaws` (`order_laws.rs`): symmetry, identity, weakening, transitivity.
+//   - `BinaryArithOps` (`arith_ops.rs`): paired-carry/borrow `add`/`sub`, `mul`, shifts.
+//   - `BinaryIntBridge` (`int_bridge.rs`): `pos_to_int`/`bin_to_int`/`int_to_bin` roundtrips.
+//   - `BinaryDivSqrtOps` (`div_sqrt.rs`): witness-verified `pos_div_rem` and `pos_isqrt_rem`.
+
+// Every declaration here is emitted as a closed kernel definition with zero
+// assumptions. Unary `Nat` evaluation only happens inside the definitions of
+// `pos_div_rem` and `pos_isqrt_rem`; their uniqueness theorems take pure binary
+// equalities and comparisons so proof-checking stays O(bits).
 
 use super::*;
 
 /// Declaration indices for `Cmp3`, `BinPos`, `BinInt`, and their O(bits) comparison operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinaryOps {
-    pub cmp3: u32,
+    pub cmp3: u32, // 3-way ordering inductive: `CLt | CEq | CGt`.
     pub cmp_lt: u32,
     pub cmp_eq: u32,
     pub cmp_gt: u32,
     pub cmp3_rec: u32,
-    pub bin_pos: u32,
+    pub bin_pos: u32, // Positive binary integers: `POne | PX0 BinPos | PX1 BinPos` (LSB first).
     pub pos_one: u32,
     pub pos_x0: u32,
     pub pos_x1: u32,
     pub pos_rec: u32,
-    pub bin_int: u32,
+    pub bin_int: u32, // Signed binary integers: `BZero | BPos BinPos | BNeg BinPos` (unique zero).
     pub bin_zero: u32,
     pub bin_pos_ctor: u32,
     pub bin_neg_ctor: u32,
@@ -29,7 +43,7 @@ pub struct BinaryOps {
     pub cmp3_flip: u32,
     pub cmp3_is_lt: u32,
     pub cmp3_is_eq: u32,
-    pub pos_cmp_acc: u32,
+    pub pos_cmp_acc: u32, // Single-pass LSB-to-MSB comparison with tie-breaker accumulator.
     pub pos_eq: u32,
     pub pos_lt: u32,
     pub pos_le: u32,
@@ -59,12 +73,12 @@ pub struct BinaryOrderLaws {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinaryArithOps {
     pub pos_succ: u32,
-    pub pos_pred_double: u32,
-    pub pos_pred_int: u32,
-    pub pos_add_pair: u32,
+    pub pos_pred_double: u32, // `2*a - 1` on `BinPos`, staying positive without a sign split.
+    pub pos_pred_int: u32,    // `a - 1` returning `BinInt` (`POne` maps to `BZero`).
+    pub pos_add_pair: u32,    // Paired `(λy. x + y, λy. x + y + 1)` so carry stays O(bits).
     pub pos_add: u32,
     pub pos_add_carry: u32,
-    pub pos_sub_pair: u32,
+    pub pos_sub_pair: u32, // Paired `(λy. x - y, λy. x - y - 1)` so borrow stays O(bits).
     pub pos_sub_int: u32,
     pub pos_sub_pos: u32,
     pub pos_mul: u32,
@@ -78,8 +92,8 @@ pub struct BinaryArithOps {
     pub pos_sub_add_cancel: u32,
 }
 
-/// Checked bridge from unary `Int` (`IntegerCore`) to `BinInt` with binary-numeral step lemmas
-/// plus witness-checked division (`pos_div_rem`) and integer square root (`pos_isqrt`).
+/// Checked bridge from unary `Int` (`IntegerCore`) to `BinInt` with binary-numeral
+/// step lemmas and a `BinInt -> Int -> BinInt` roundtrip theorem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinaryIntBridge {
     pub pos_to_int: u32,
@@ -149,6 +163,8 @@ fn bin_nonzero_ne_zero(
     let pos = b.c0(ops.bin_pos);
     let two = b.two();
     let empty = b.empty();
+    // We wrap `Empty` in `Box` so both branches of the large-elimination
+    // discriminator land in `Type 0` alongside `Two`.
     let box_empty = b.boxed(empty);
     let t0 = b.type_n(0);
     let rec1 = b.c_level(ops.bin_int_rec, 1);

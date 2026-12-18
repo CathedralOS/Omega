@@ -1,3 +1,5 @@
+// Unit tests verifying incremental `extend_signature` checking and global declaration-index error attribution.
+
 use super::{default_budget, type_sort};
 use crate::{CoreError, Declaration, Term, TermArena, check_signature, extend_signature};
 

@@ -1,3 +1,6 @@
+// Emits `2^k` block-splitting theorems (`int_and_split_pow2`, `int_or_split_pow2`) and
+// signed-left range bounds, assembling the complete `IntegerBitwiseLaws` bundle.
+
 use super::comm_zero::CommZeroLaws;
 use super::nat_bits::NatBitLemmas;
 use super::order_pow2::OrderPow2Laws;

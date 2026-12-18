@@ -1,3 +1,7 @@
+// Derives constant-divisor quotient bounds, exact and saturating subtraction
+// order/antitonicity, multiply/power-of-two/translated order rules, cast-chain
+// bounds, and integer-to-float exactness witnesses.
+
 use super::*;
 
 fn cmp_integer_values(lo: IntegerValue, hi: IntegerValue) -> std::cmp::Ordering {

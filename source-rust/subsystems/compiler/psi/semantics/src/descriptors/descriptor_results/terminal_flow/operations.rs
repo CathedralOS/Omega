@@ -1,3 +1,6 @@
+// Lowers each `TerminalMachine` operation into a `DescriptorFlowStep` with its
+// result definitions, descriptor derivations, views, transports, stores, and constructors.
+
 use super::storage_and_writes::record_owned_consumption;
 use super::*;
 use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;

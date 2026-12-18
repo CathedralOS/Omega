@@ -1,6 +1,4 @@
-//! A theorem's scalar inputs are arbitrary, rather than globally fixed values.
-//! Bind those inputs and their carrier bounds before closing its logical
-//! premises. The existing kernels check both the source and closed judgments.
+// Abstraction of bounded proofs and implication types over scalar subjects, data subjects, carrier bounds, and closed hypotheses.
 
 use super::{
     BoundedDenotation, BoundedDenotationError, Budget, DataSubject, Denotation, Elaboration,
@@ -20,9 +18,7 @@ pub struct BoundedImplicationType {
 
 pub struct BoundedTheorem {
     pub denotation: BoundedDenotation,
-    /// The source signature's grants keep this exact association after inputs
-    /// become binders and their dependent definitions are expanded.
-    pub retained_declarations: Vec<Option<u32>>,
+    pub retained_declarations: Vec<Option<u32>>, // Maps each source signature slot to its surviving slot after input abstraction.
     pub subjects: Vec<(ValueId, ScalarType)>,
 }
 

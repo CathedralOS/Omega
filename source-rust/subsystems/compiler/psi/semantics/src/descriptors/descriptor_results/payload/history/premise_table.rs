@@ -1,3 +1,5 @@
+// Support for descriptor_results::payload::history: interns propositions into order-preserving `SharedPremise` handles with sparse monotonic ranks for O(1) comparison and edge rebinding.
+
 use semantic_vocabulary::{Proposition, ScalarTerm, ValueId};
 use std::borrow::Borrow;
 use std::sync::Arc;
@@ -6,17 +8,18 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use crate::descriptors::descriptor_results::FlatIdMap;
 use crate::substitution::{substitute_proposition_values, substitute_scalar_term_values};
 
+// Leave ~1M rank values between neighbors so midpoint insertions rarely trigger a full renumber.
 const RANK_SPACING: u64 = 1 << 20;
 
 #[derive(Clone)]
 pub(crate) struct SharedPremise(Arc<PremiseRow>);
 
 struct PremiseRow {
-    proposition: Proposition,
-    values: Vec<ValueId>,
-    closed: bool,
-    substitution_stable: bool,
-    rank: AtomicU64,
+    proposition: Proposition, // Canonical interned proposition; unique within its `PremiseTable`.
+    values: Vec<ValueId>,     // Sorted, deduplicated `ValueId`s mentioned in `proposition`.
+    closed: bool, // False when `proposition` contains a non-enumerable value form, so retirement fails closed.
+    substitution_stable: bool, // True when empty substitution is a no-op, allowing unchanged premises to be cloned without re-interning.
+    rank: AtomicU64, // Sparse monotonic rank matching `Proposition` order so `Ord` on `SharedPremise` is O(1).
 }
 
 impl SharedPremise {

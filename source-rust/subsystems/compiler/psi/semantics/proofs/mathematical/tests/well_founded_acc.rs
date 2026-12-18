@@ -1,3 +1,5 @@
+// Integration tests proving well-founded `Nat` division/modulo and soundness rejections via native `Acc` inductives with zero assumptions.
+
 //! Option C Well-Founded Recursion via Accessibility (`Acc`) — Zero New Kernel Rules, Zero Assumptions.
 //!
 //! Directly tests whether Option C's unified native inductives support:
@@ -29,7 +31,7 @@ const WF_BUDGET: u32 = 20_000_000;
 /// and prevent de Bruijn index arithmetic errors.
 struct B<'a> {
     arena: &'a mut TermArena,
-    scope: Vec<&'static str>,
+    scope: Vec<&'static str>, // Active binder names outermost-first; `var()` resolves the innermost match to De Bruijn index `len - 1 - pos`.
 }
 
 impl<'a> B<'a> {

@@ -1,3 +1,5 @@
+// Bound-mapping tests for correlated, direct, shift, remainder, bitwise, wrapping, and saturating affine forms.
+
 use super::{literal, unsigned_literal, value};
 use crate::integer_rules::integer_affine::witness_checking::CheckedIntegerEndpointStep;
 use crate::integer_rules::integer_affine::{

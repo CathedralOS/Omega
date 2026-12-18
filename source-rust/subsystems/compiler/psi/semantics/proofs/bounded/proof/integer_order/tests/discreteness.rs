@@ -1,3 +1,5 @@
+// Unit tests for `IntegerOrderDiscreteness` over compact, open mathematical, and >128-bit wide carriers.
+
 use super::{IntegerValue, Proposition, ScalarTerm, adjacent};
 use crate::proof::semantic_axiom_proof;
 use crate::{

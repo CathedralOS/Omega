@@ -1,36 +1,5 @@
-//! Kernel tests that tell proved existence apart from chosen witnesses
-//! (`wiki/spec/proofs/foundation.md`'s migration acceptance and
-//! `wiki/spec/proofs/mathematical_bindings.md`'s `boundary let choose`):
-//! squashed existence composes through a logical hypothesis with *no*
-//! axiom, while reaching a relevant witness requires an admitted choice
-//! assumption with an exact statement — and the admission is recorded in
-//! the judgment's assumption closure so a refusing receiver sees exactly
-//! what the proof committed to.
-//!
-//! * `transfer` is a *proved* declaration — the spec's squash-
-//!   elimination example: from `Squash (Σ(x:A). Box (P x))` ("present")
-//!   and a hypothesis `Π(x:A). Π(_ : P x). Squash (Σ(y:A). Box (Q y))`
-//!   ("step") it derives `Squash (Σ(y:A). Box (Q y))`. `unsq` accepts
-//!   because the target is itself a squash — a strict proposition — and
-//!   the boxed premise is opened by `unbox` at a strict motive, the
-//!   reference core's plain projection `Box A → A`. The witness never
-//!   escapes; choice is unnecessary, and the closure is empty.
-//! * `choice` is an *assumption* — the pinned
-//!   `choose<u, A : Type u>(inhabited : Squash A) : A` — and `chosen`
-//!   applies it at `Subset P := Σ(x : U32). Box (P x)`: a chosen member
-//!   of a nonempty subset of `u32`, with `fst`/`snd` projecting the
-//!   member and its boxed membership evidence. The member is a neutral
-//!   `fst (choice …)` — an exact mathematical witness with no algorithm.
-//! * The refusals: `unsq` into the relevant `Subset P` is
-//!   unauthorized strict elimination (`SquashTargetNotStrict`), `fst`
-//!   on a squash is `NotAPair`, and the derivable projection lands only
-//!   in `Squash U32` — squashed relations yield only squashed evidence.
-//!
-//! Everything is re-decided as `MathematicalProofEvidence` judgments with
-//! exact closures; the canonical wire already carries the strict layer
-//! and assumption-bearing signatures (terminal-codec's
-//! `mathematical_proof_evidence`/`theorem_proof_evidence` tests), so no wire test
-//! is added here.
+// Integration tests separating squashed existence (proved without axioms via `unsq`/`unbox`)
+// from witness extraction (requiring an explicit `choice` assumption recorded in the closure).
 
 use crate::common::*;
 use proof_admission::{

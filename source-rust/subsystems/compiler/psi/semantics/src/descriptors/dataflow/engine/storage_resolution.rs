@@ -5,15 +5,15 @@ use super::*;
 const EMPTY_STORAGE_FAMILY: &str = "captured storage family is empty";
 
 pub(crate) struct StorageExpansion {
-    equation: DescriptorLocation,
-    remaining: usize,
+    equation: DescriptorLocation, // Storage place or reference prefix currently being expanded on this branch.
+    remaining: usize, // Suffix length left at that equation; re-entering with >= remaining means a cycle.
 }
 
 // A branch borrows all ancestor bounds. Only rows from its own start onward
 // can change, so even an early return restores the caller's history.
 struct ExpansionBranch<'a> {
-    entries: &'a mut Vec<StorageExpansion>,
-    start: usize,
+    entries: &'a mut Vec<StorageExpansion>, // Shared ancestor stack; `Drop` truncates back to `start` on return or `?`.
+    start: usize, // Watermark owned by this branch so sibling branches stay isolated.
 }
 
 impl<'a> ExpansionBranch<'a> {

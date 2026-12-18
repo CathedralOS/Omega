@@ -1,3 +1,5 @@
+// Local checker for `IntegerOrderDiscreteness`, bridging strict (`<`) and non-strict (`<=`) integer bounds via +/-1 adjacency or open `+ 1` math terms.
+
 use semantic_vocabulary::{IntegerMathTerm, IntegerValue, Proposition, ScalarTerm};
 
 use super::ProofError;
@@ -63,6 +65,9 @@ fn same_carrier(left: &ScalarTerm, right: &ScalarTerm) -> Result<(), ProofError>
         ))
 }
 
+// Checks whether `candidate` is `literal + 1` (when `increasing`) or `literal - 1` on the
+// same computational carrier without wrapping. Uses checked native arithmetic for compact
+// literals and falls back to `BigInt` + `integer_literal` round-tripping for >128-bit carriers.
 fn is_adjacent(literal: &ScalarTerm, candidate: &ScalarTerm, increasing: bool) -> bool {
     if literal.scalar_type() != candidate.scalar_type() {
         return false;

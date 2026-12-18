@@ -1,3 +1,5 @@
+// Unit tests for arena binding summaries, worklist shifting and substitution, universe instantiation, and DAG cache isolation.
+
 use super::{default_budget, pi, two, type_sort, variable};
 use crate::substitution::{instantiate_levels, shift, substitute};
 use crate::{Context, Level, Sort, Term, TermArena, TermHandle, check_type};

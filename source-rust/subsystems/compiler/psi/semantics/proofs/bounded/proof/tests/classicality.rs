@@ -1,3 +1,5 @@
+// Unit tests auditing `AcceptedProofRule::foundation` and `cites_semantic_axioms` across all admitted proof rules.
+
 use super::{AcceptedProofRule, ProofRuleFoundation};
 
 const ALL: [AcceptedProofRule; 39] = [

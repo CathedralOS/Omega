@@ -1,3 +1,7 @@
+// Parses an `IntegerAffineWitness` definition chain into canonical `ParsedStep`
+// operations paired with kernel equality proofs linking each normalized
+// expression (including inverse exact and wrapping additions) to the next scalar.
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

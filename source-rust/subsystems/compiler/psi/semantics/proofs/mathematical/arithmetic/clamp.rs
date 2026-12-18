@@ -1,3 +1,6 @@
+// Emits `int_clamp_nonneg`, `int_clamp_range`, and their order, identity, and
+// monotonicity theorems (`IntegerClampLaws`).
+
 use super::*;
 
 pub(super) fn emit_clamp_laws(

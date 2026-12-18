@@ -1,13 +1,5 @@
-//! The bitwise-within-prefix form of `IntegerAffineBound`, derived in the
-//! checked mathematical kernel via power-of-two bitwise block splitting.
-//!
-//! For `result = operand & literal` or `result = operand | literal` with a
-//! nonnegative literal, the kernel bounds the result from both bounds of the
-//! operand, `L <= operand` and `operand <= U` with `0 <= L <= U`. The first
-//! test checks every conclusion against computed arithmetic for every range
-//! and literal of `i8` and of `u8`, including the ranges the side conditions
-//! exclude. The rest check whole proof evidence records and remove one condition at a
-//! time.
+// Integration tests for the bitwise-within-prefix form of `IntegerAffineBound`,
+// exhaustively validating `i8`/`u8` ranges and literals plus side-condition refusals.
 
 use proof_admission::{
     AcceptedProofRule, IntegerAffineWitness, ProofNode, ProofRule, accept_proof_evidence,

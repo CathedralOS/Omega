@@ -1,3 +1,11 @@
+// Orchestrates the four-stage emission of `IntegerBitwiseLaws` over `IntegerBitwiseOps`.
+//
+// The stages build strictly bottom-up:
+//   1. `nat_bits.rs`: `nat_lsb`/`nat_half`/`nat_bit_cons` roundtrips and `nat_bit_op` fuel independence.
+//   2. `comm_zero.rs`: commutativity, zero identities, and 1-bit `int_double`/`int_odd` step laws.
+//   3. `order_pow2.rs`: non-negative `int_and`/`int_or` range bounds and `int_or_lt_pow2`.
+//   4. `split_signed.rs`: `2^k` block-splitting and signed-left range bounds, assembling `IntegerBitwiseLaws`.
+
 use super::*;
 
 mod comm_zero;

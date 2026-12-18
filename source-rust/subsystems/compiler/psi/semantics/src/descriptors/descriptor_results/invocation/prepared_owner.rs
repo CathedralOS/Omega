@@ -1,5 +1,4 @@
-//! An execution owner keeps both its input loan obligations and the identity
-//! of its caller-supplied stack. Only a returning step releases that stack.
+// Support for descriptor_results::invocation: builds descriptor invocations for owned-activation lifecycle calls (prepare, step, resume, lease) that carry an execution owner's loans and caller-supplied stack.
 use super::*;
 use crate::calls::owned_activation::{
     self, OpenLeaseShape, PreparationShape, ResumeLeaseShape, ResumeShape, StepShape,
@@ -327,6 +326,9 @@ pub(super) fn invocation(
     } else {
         dataflow::WorkerResultTable::default()
     };
+    // `Prepare` snapshots the worker's future result slots via `PrepareWorker`
+    // because the worker has not run yet; later `Step` calls release the
+    // returned stack and value from `OwnerBacking`.
     let bind_worker_result = preparing && !worker_result.is_empty();
     if let Transfer::Step(shape) = &transfer {
         let returned_stack = field(shape.returned, shape.retained);

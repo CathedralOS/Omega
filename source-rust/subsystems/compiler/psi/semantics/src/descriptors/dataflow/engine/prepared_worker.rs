@@ -1,9 +1,12 @@
+// Builds a call `Summary` for `PrepareWorker` targets by validating that every
+// worker result slot only retains entry-argument or independent origins.
+
 use super::*;
 
 struct WorkerPacket<'a> {
-    slot_index: usize,
-    origin_index: usize,
-    backing: &'a ActivationBacking<DescriptorStoredOrigin>,
+    slot_index: usize, // Index into `PrepareWorker::contents` holding the activation packet.
+    origin_index: usize, // Index into that slot's `origins` pointing to the `ProducedContents` owner.
+    backing: &'a ActivationBacking<DescriptorStoredOrigin>, // Declared worker-result table whose rows must all be populated by the worker body.
 }
 
 fn find_worker_packet(contents: &[DescriptorResultSlot]) -> Option<WorkerPacket<'_>> {

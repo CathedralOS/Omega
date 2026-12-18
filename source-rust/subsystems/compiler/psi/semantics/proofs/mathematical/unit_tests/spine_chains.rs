@@ -1,6 +1,9 @@
+// Unit tests verifying that deep lambda, pair, application, projection, case, and binder spines type-check off the call stack.
+
 use super::{apply, default_budget, lambda, pair, pi, sigma, snd, two, two_zero, variable};
 use crate::{Context, CoreError, Term, TermArena, TermHandle, check_type, infer_type};
 
+// Deep enough to blow a default OS thread stack if traversal recursed on Rust frames instead of the heap worklist.
 const DEEP: usize = 131_072;
 const SHALLOW: usize = 4_096;
 

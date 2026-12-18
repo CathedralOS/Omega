@@ -116,6 +116,8 @@ impl OriginSet {
         }
         let mut right_index = 0usize;
         for (left_index, item) in left.iter().enumerate() {
+            // Both slices are strictly sorted, so once fewer elements remain in `right`
+            // than in `left`, no suffix of `right` can contain the rest of `left`.
             if left.len() - left_index > right.len() - right_index {
                 return false;
             }

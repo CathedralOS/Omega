@@ -1,3 +1,5 @@
+// Negative-control unit tests confirming the kernel rejects equality reflection, K/UIP, and function extensionality.
+
 use super::{apply, default_budget, id, lambda, pi, refl, type_sort, variable};
 use crate::{Context, CoreError, TermArena, check_type, convertible};
 

@@ -1,3 +1,5 @@
+// Congruence, widening-roundtrip, catalog-evaluation, and miniature-oracle tests for float meaning normalization.
+
 use super::*;
 use crate::{
     AcceptedProofRule, MathematicalCoreDecision, ProofNode, ProofRule, accept_proof_evidence,

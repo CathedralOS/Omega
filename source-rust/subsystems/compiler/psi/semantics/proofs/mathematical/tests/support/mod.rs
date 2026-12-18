@@ -1,3 +1,19 @@
+// Shared term-construction helpers for the native and mutual inductive
+// integration test suites (`tests/native_inductives.rs` and
+// `tests/mutual_inductives.rs`).
+//
+// Each helper wraps `TermArena::insert` in a terse builder so tests can
+// assemble dependent `Pi`, `Lambda`, `Sigma`, `Id`, and `Apply` spines directly
+// in De Bruijn form. `prod` shifts its right operand by 1 so callers can write
+// non-dependent pairs without manual shifting. `scalar_theory` seeds a
+// three-assumption signature (`0: Scalar`, `1: le`, `2: le_trans`) used as an
+// abstract ordered payload carrier across the AST and bounds-monotonicity
+// benchmarks.
+
+// Scope boundary: these helpers intentionally stay raw De Bruijn constructors
+// with no named-scope tracking; proofs that need named binders to stay readable
+// (such as `tests/well_founded_acc.rs`) use their own local named builder.
+
 //! Term builders shared by the native and mutual inductive test suites.
 
 use mathematical_kernel::{Declaration, Level, Sort, Term, TermArena, TermHandle, shift};

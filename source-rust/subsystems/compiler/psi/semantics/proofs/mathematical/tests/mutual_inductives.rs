@@ -1,3 +1,5 @@
+// Integration tests and stress probes for mutual/nested native inductives, 50-case ASTs, and unary vs. binary natural arithmetic.
+
 //! Option C Stress Probes:
 //!   0. Mutual Soundness Negative Tests
 //!   1. Stress 1 — Mutual Inductives (`Expr` + `Stmt`)
@@ -29,8 +31,8 @@ enum FieldKind {
 }
 
 struct MutualCtorSpec {
-    target_m: usize,
-    fields: Vec<FieldKind>,
+    target_m: usize, // Index (`0..num_mutual`) of the mutual inductive type this constructor produces.
+    fields: Vec<FieldKind>, // Constructor fields in binder order; recursive fields generate induction hypotheses in the same order.
 }
 
 fn field_type(arena: &mut TermArena, base: u32, scalar: TermHandle, kind: FieldKind) -> TermHandle {

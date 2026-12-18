@@ -1,3 +1,5 @@
+// Validates and extracts the exact sum-type result contract and projected qualifications for `View`, `Initialize`, `MoveOut`, and `Relocate` lifecycle boundaries.
+
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use semantic_vocabulary::{IntegerSign, StructuralDomainId, StructuralTypeId};
 use terminal_psi::{
@@ -12,7 +14,7 @@ pub enum AccessResultContract<'module> {
         result: &'module BoundaryStructuralResultDeclaration,
         ready: &'module StructuralCaseDeclaration,
         rejected: &'module StructuralCaseDeclaration,
-        failures: &'module [StructuralCaseDeclaration; 3],
+        failures: &'module [StructuralCaseDeclaration; 3], // Always `[range, alignment, incompatible]`.
         carrier: StructuralTypeId,
         access: terminal_psi::StructuralAccess,
     },
@@ -20,8 +22,8 @@ pub enum AccessResultContract<'module> {
         result: &'module BoundaryStructuralResultDeclaration,
         ready: &'module StructuralCaseDeclaration,
         rejected: &'module StructuralCaseDeclaration,
-        returned: &'module [StructuralFieldDeclaration; 2],
-        failures: &'module [StructuralCaseDeclaration; 3],
+        returned: &'module [StructuralFieldDeclaration; 2], // `[storage, value]` returned on rejection.
+        failures: &'module [StructuralCaseDeclaration; 3], // Always `[range, alignment, incompatible]`.
     },
     MoveOut {
         result: &'module BoundaryStructuralResultDeclaration,
@@ -31,9 +33,9 @@ pub enum AccessResultContract<'module> {
         result: &'module BoundaryStructuralResultDeclaration,
         ready: &'module StructuralCaseDeclaration,
         rejected: &'module StructuralCaseDeclaration,
-        moved: &'module [StructuralFieldDeclaration; 2],
-        returned: &'module [StructuralFieldDeclaration; 2],
-        failures: &'module [StructuralCaseDeclaration; 3],
+        moved: &'module [StructuralFieldDeclaration; 2], // `[live_run, vacated_backing]` returned on success.
+        returned: &'module [StructuralFieldDeclaration; 2], // Original `[run, destination]` returned on rejection.
+        failures: &'module [StructuralCaseDeclaration; 3], // Always `[range, alignment, incompatible]`.
     },
 }
 

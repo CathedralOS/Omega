@@ -1,3 +1,5 @@
+// Integration tests for abstracting global assumptions and definition parameters into explicit binders on proof evidence.
+
 use mathematical_kernel::{
     Budget, Context, Declaration, Level, MathematicalJudgmentType, MathematicalProofEvidence,
     ProofEvidenceAbstractionError, Sort, Term, TermArena, TermHandle, abstract_judgment_type,

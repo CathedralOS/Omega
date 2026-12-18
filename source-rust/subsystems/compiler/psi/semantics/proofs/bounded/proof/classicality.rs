@@ -1,19 +1,13 @@
-/*
-    Constructive and classical foundation classification for admitted proof
-    rules.
-
-    We assign each `AcceptedProofRule` its `ProofRuleFoundation` so consumers
-    can audit whether a proof evidence remains within the constructive core.
-*/
+// Constructive vs. classical foundation classification for each `AcceptedProofRule` so auditors can verify derivations stay in the constructive core.
 
 use crate::proof::AcceptedProofRule;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProofRuleFoundation {
-    Constructive,
-    ConstructiveDecidable,
-    TrustedAdmission,
-    Classical,
+    Constructive, // Pure intuitionistic/structural rules with no decision procedure.
+    ConstructiveDecidable, // Decidable arithmetic/denotation procedures over bounded inputs.
+    TrustedAdmission, // External `SemanticAxiom` citations admitted by the caller.
+    Classical,    // Non-constructive principles; no admitted rule currently sits here.
 }
 
 impl AcceptedProofRule {

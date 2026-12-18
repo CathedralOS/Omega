@@ -1,3 +1,5 @@
+// Tests the pointwise bitwise relation decider against exhaustive 3-bit signed/unsigned tables, opaque atom identity, complement identities, and budget limits.
+
 use super::*;
 use crate::bounded_denotation::test_utilities::{assert_refused, verify_and_assert_forged};
 use crate::{PrimitiveJudgment, ProofNode, ProofRule, decide_primitive};

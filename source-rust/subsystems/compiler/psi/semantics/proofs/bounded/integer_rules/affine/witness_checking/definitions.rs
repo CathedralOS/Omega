@@ -1,3 +1,5 @@
+// Matches individual equality axioms in an integer affine definition chain against forward, inverse, shift, and literal-bitwise endpoint steps.
+
 use super::*;
 
 pub(super) fn apply_definition<'a>(
@@ -464,6 +466,9 @@ pub(super) fn match_definition_equality<'a>(
     index: usize,
 ) -> Result<(&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>
 {
+    // Equality axioms are symmetric, so we probe both `(left, right)` and
+    // `(right, left)` and fail closed with `AmbiguousDefinition` if more than
+    // one orientation or forward/inverse reading matches.
     let mut matched: Option<DefinitionStep<'a>> = None;
     let mut record =
         |candidate: Option<DefinitionStep<'a>>| -> Result<(), IntegerAffineWitnessError> {

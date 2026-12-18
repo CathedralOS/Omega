@@ -1,3 +1,5 @@
+// Signed/unsigned progress, intermediate wrapping-guard, inverse-step, and refusal tests for relative additive translations.
+
 use crate::{
     IntegerAffineBoundConversionError, IntegerAffineWitness, PrimitiveJudgment, ProofNode,
     ProofRule, affine_witness, check_integer_affine_witness, check_proof_evidence,

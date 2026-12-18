@@ -1,3 +1,6 @@
+// Unit tests for backward predicate-aware reachability, parameter rebinding,
+// and history-extension frontiers over descriptor flow graphs.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::DescriptorFlowEdge;
 use semantic_vocabulary::BlockId;

@@ -1,3 +1,5 @@
+// Support for descriptor_lifetimes: tracks live positions for descriptor residences and captured scalar addresses across control flow.
+
 use super::{DescriptorFlowStep, DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::FlatIdMap;
 
@@ -10,7 +12,7 @@ pub(crate) struct DescriptorResidenceRules {
         DescriptorLocation,
         DescriptorLocation,
     )>,
-    pub captures: Vec<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>,
+    pub captures: Vec<(DescriptorPosition, DescriptorLocation, DescriptorLocation)>, // Sorted and deduplicated for binary search in contains_capture().
 }
 
 impl DescriptorResidenceRules {
@@ -73,9 +75,9 @@ const EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct OccurrenceInterner {
-    entries: Vec<ResidenceOccurrence>,
-    hashes: Vec<u64>,
-    slots: Option<Box<[u32]>>,
+    entries: Vec<ResidenceOccurrence>, // Append-only table indexed by occurrence ID.
+    hashes: Vec<u64>, // Parallel to entries so probes reject mismatches before comparing locations.
+    slots: Option<Box<[u32]>>, // None while entries.len() <= 16 (linear scan); power-of-two table using EMPTY_SLOT once promoted.
 }
 
 impl OccurrenceInterner {
@@ -158,9 +160,9 @@ impl OccurrenceInterner {
 
 #[derive(Default)]
 struct SeenEscapePositions {
-    inline: Vec<DescriptorPosition>,
-    slots: Option<Box<[Option<DescriptorPosition>]>>,
-    occupied: usize,
+    inline: Vec<DescriptorPosition>, // Linear buffer used until INLINE_LIMIT is exceeded.
+    slots: Option<Box<[Option<DescriptorPosition>]>>, // Power-of-two open-addressed set once promoted.
+    occupied: usize, // Count of live entries across whichever storage is active.
 }
 
 impl SeenEscapePositions {
@@ -242,6 +244,9 @@ pub(crate) fn descriptor_residence_live_positions(
     observes: impl Fn(DescriptorPosition, &DescriptorLocation) -> bool,
 ) -> Vec<DescriptorPosition> {
     let mut occurrences = OccurrenceInterner::default();
+    // Intrusive singly-linked predecessor lists (u32::MAX terminates each list)
+    // avoid per-occurrence Vec allocations during forward discovery and drive
+    // the backward reachability walk from observed occurrences.
     let mut pred_head: Vec<u32> = Vec::new();
     let mut pred_src: Vec<u32> = Vec::new();
     let mut pred_next: Vec<u32> = Vec::new();

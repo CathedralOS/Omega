@@ -1,3 +1,6 @@
+// Unit tests verifying indexed zeroed-case predicate resolution against
+// declaration-list scans across nested sums, empty arrays, and target tag layouts.
+
 //! `zeroed_case_predicates` resolves each selected case path through a type
 //! index. It must give the predicates that resolving the same paths over the
 //! declaration list gives.

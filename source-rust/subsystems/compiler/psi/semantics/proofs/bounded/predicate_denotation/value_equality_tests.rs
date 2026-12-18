@@ -1,3 +1,5 @@
+// Unit tests for value-equality substitution, budget charging, cycle rejection, and IEEE predicate preservation.
+
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm,
     ScalarType, ValueId,

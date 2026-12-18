@@ -1,3 +1,5 @@
+// Tests open-term polynomial normalization, constant-difference ordering, opaque non-ring operations, and exact vs. wrapping embeds.
+
 use super::{constant_difference, constant_difference_ordering};
 use bignum::BigInt;
 use semantic_vocabulary::{IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, ValueId};

@@ -1,3 +1,5 @@
+// Local checkers for equality symmetry, equality transitivity, predicate denotation, and value-equality transport rules.
+
 use super::dispatched_rule;
 use super::integer_math_normalization::propositions_match_under_integer_math_normalization;
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, RuleScope};
@@ -71,8 +73,8 @@ pub(crate) struct IntegerComparisonBridge<'a> {
     pub ty: semantic_vocabulary::IntegerType,
     pub left: &'a semantic_vocabulary::ScalarTerm,
     pub right: &'a semantic_vocabulary::ScalarTerm,
-    pub comparison_first: bool,
-    pub truth_on_left: bool,
+    pub comparison_first: bool, // True when converting `IntegerEqual == true` -> `DeclarationIdentity`.
+    pub truth_on_left: bool,    // True when the comparison proposition spelled `true == (x == y)`.
 }
 
 pub(crate) fn predicate_denotation_relation<'a>(
@@ -176,6 +178,9 @@ pub(crate) fn value_equality_transport_relation<'a>(
     equalities: impl Iterator<Item = &'a Proposition> + Clone,
     conclusion: &Proposition,
 ) -> Result<(), ProofError> {
+    // Float projection identities are `DeclarationIdentity` clauses rather than scalar
+    // `Equal` equations, so we discharge them by substituting literals into a closed IEEE
+    // comparison instead of running general value-equality denotation.
     if equalities
         .clone()
         .any(|eq| matches!(eq, Proposition::DeclarationIdentity(_)))
@@ -263,6 +268,8 @@ pub(crate) fn equality_transitivity_relation(
             {
                 return Err(ProofError::EqualityAlgebraMismatch);
             }
+            // Content equations are stored in canonical `left <= right` order, so the
+            // shared middle term can sit on either side of either premise; check all 4 pairs.
             let left_terms = [left_equation.left(), left_equation.right()];
             let right_terms = [right_equation.left(), right_equation.right()];
             let mut shared_middle = false;

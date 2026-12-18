@@ -1,3 +1,25 @@
+// Budgeted commutative-ring normalizer for open `IntegerMathTerm` expressions
+// over Z (exact arithmetic) and Z/2^N Z (modular wrapping equality).
+//
+// We expand `+`, `-`, and `*` into a canonical `NormalForm` consisting of a
+// `constant: BigInt` plus sorted non-constant `(Monomial, BigInt)` pairs with
+// nonzero coefficients, charging every accumulated monomial against
+// `MAXIMUM_MONOMIALS` (4,096) after checking AST size bounds. Degree-0 and
+// degree-1 monomials avoid heap allocation (`Monomial::Constant` / `Single`),
+// and up to four non-constant terms stay inline in `TermStorage::Inline`
+// because linear/affine proof obligations dominate. Two terms have a constant
+// difference (`constant_difference`) when `normalize(left - right)` cancels
+// every non-constant monomial; `compare_modulo` runs the same normalizer with
+// `modulus = Some(2^bits)` to decide modular congruence (and optionally
+// opposite-sign congruence `left + right == 0 (mod 2^bits)`).
+
+// Scope boundary: only ring operations (`+`, `-`, `*`) and embedded exact
+// integer terms are expanded; shifts, division, remainder, and wrapping embeds
+// remain opaque atoms unless they evaluate closed via `ClosedIntegerEvaluator`.
+// No nonlinear inequalities or factorization are attempted here.
+
+// Provenance: unit tests live in `tests.rs`.
+
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
@@ -237,8 +259,8 @@ impl<'a> Iterator for TermStorageIntoIter<'a> {
 /// non-constant monomials.
 #[derive(Debug, Clone)]
 struct NormalForm<'a> {
-    constant: BigInt,
-    terms: TermStorage<'a>,
+    constant: BigInt, // Degree-0 coefficient; reduced modulo `Normalizer::modulus` when modular.
+    terms: TermStorage<'a>, // Strictly ascending non-constant monomials with nonzero (reduced) coefficients.
 }
 
 impl<'a> NormalForm<'a> {
@@ -362,8 +384,8 @@ fn multiply_monomials<'a>(
 
 #[derive(Default)]
 struct Normalizer {
-    monomials: usize,
-    modulus: Option<BigInt>,
+    monomials: usize, // Total monomial operations charged so far; fails closed above `MAXIMUM_MONOMIALS`.
+    modulus: Option<BigInt>, // `None` for exact Z; `Some(2^bits)` for modular ring normalization.
 }
 
 impl Normalizer {
@@ -736,6 +758,9 @@ impl Normalizer {
                 self.merge(acc, prod, negate)
             }
             _ => {
+                // Expand embedded exact arithmetic when it lifts cleanly so
+                // `Embed(x + 1)` cancels against `x + 1`, while leaving
+                // wrapping or saturating embeds opaque (or closed-evaluated).
                 if let IntegerMathTerm::Embed(scalar) = term
                     && let Some(expanded) =
                         crate::proof::integer_math_normalization::lift_exact_integer_term_with_applications(

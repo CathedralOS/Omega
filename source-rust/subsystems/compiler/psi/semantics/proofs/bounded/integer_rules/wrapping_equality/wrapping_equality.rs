@@ -1,3 +1,23 @@
+// Modular equality and equality-implication decider for fixed-width wrapping
+// integer expressions over Z/2^N Z.
+//
+// `equal` projects two same-carrier fixed-width (non-address) `ScalarTerm`s
+// into `IntegerMathTerm`s under explicit node (`MAXIMUM_NODES = 8,192`) and
+// depth (`MAXIMUM_DEPTH = 128`) budgets, then asks `open_terms::compare_modulo`
+// whether their polynomial normal forms agree modulo `2^bits`. `implies` checks
+// `(a == b) => (c == d)` by testing whether `a - b` equals `c - d` or
+// `-(c - d)` modulo `2^bits`, since negating zero preserves zero without ever
+// dividing by non-units.
+
+// Scope boundary: decides only equality and equality-to-equality implications
+// on a single fixed-width non-address integer carrier. Order relations (`<`,
+// `<=`), saturating operations, mixed-width terms, and exact-outer terms are
+// refused; exact `+`/`-`/`*` subterms project only when nested inside a
+// wrapping operation (`under_wrapping == true`), because an outer wrapping
+// operation already reduces its exact inner value modulo `2^bits`.
+
+// Provenance: unit tests live in `tests.rs`.
+
 use semantic_vocabulary::{IntegerMathTerm, IntegerType, ScalarTerm, ScalarType};
 
 use super::{closed_integer::ClosedIntegerEvaluationError, open_terms};
@@ -99,6 +119,8 @@ fn project_with_context(
         ScalarTerm::IntegerBitwiseNot { operand, .. } => {
             // Complement flips every bit, so x + ~x is the all-ones
             // residue for both signed and unsigned interpretations.
+            // We reset `under_wrapping` to `false` so an exact arithmetic term
+            // directly under `~` is not silently treated as modular.
             return Ok(
                 project_with_context(operand, carrier, remaining, depth + 1, false)?.map(
                     |operand| {

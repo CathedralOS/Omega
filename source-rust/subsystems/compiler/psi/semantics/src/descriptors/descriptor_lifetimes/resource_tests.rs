@@ -1,3 +1,5 @@
+// Tests for descriptor_lifetimes: exercises escape boundaries, joined loan choices, loop reborrows, cleanup edge transport, and compact vs. unindexed lifetime parity.
+
 use super::*;
 use crate::descriptor_results::{FlatIdMap, FlatIdSet};
 use semantic_vocabulary::{BlockId, PlaceId};

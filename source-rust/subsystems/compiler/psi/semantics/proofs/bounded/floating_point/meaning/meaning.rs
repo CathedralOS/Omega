@@ -1,8 +1,24 @@
-//! Check equations between float meanings using the actual cited equations.
-//! Congruence and closed catalog evaluation preserve their complete formats
-//! and contracts. The provisional arithmetic law cancels conversion out of
-//! an exact widening; it never cancels arbitrary narrowing or supplies a fact
-//! about a future result. IEEE comparison and raw identity remain separate.
+// Bounded congruence-closure normalizer for floating-point meaning equations.
+//
+// We import the goal and cited `ClauseIdentity` premises into flat union-by-size
+// e-classes (`Normalization`), indexing canonical application keys in an
+// open-addressed table with backward-shift deletion and tracking reverse
+// dependencies in intrusive singly-linked user lists so merging two classes
+// splices their users in O(1). Draining the worklist enforces congruence,
+// expands `multiply_then_add` into nested `add(multiply(..), ..)`, cancels
+// `convert(narrow, convert(wide, x))` when `x` is represented in a format that
+// widens exactly, and discharges closed catalog applications via
+// `FloatSemanticOperation::kernel_discharge`. Every operation bills against
+// `VALUE_LIMIT` (4096) and `WORK_LIMIT` (65,536).
+
+// Scope boundary: only explicitly cited equations equate meanings. We never
+// merge across permanent formats, never cancel arbitrary narrowing, never equate
+// `fused_multiply_add` with separate multiply-then-add, and keep IEEE comparison
+// and raw bit identity separate. Exceeding either budget fails closed with
+// `ValueLimit` or `WorkLimit` instead of publishing a partial result.
+
+// Provenance: independent miniature-format roundtrip oracle and proof-evidence
+// tests live in `model.rs` and `tests.rs`.
 
 use std::collections::VecDeque;
 use std::hash::BuildHasher;
@@ -122,30 +138,25 @@ impl Value {
 
 const NO_USER_NODE: u32 = u32::MAX;
 
-/// Dense indexes belong only to this invocation's scratch vectors. A queue
-/// revisits applications whose operands changed, not the whole equation set.
-/// Union by size bounds movement of each reverse dependency logarithmically.
+// Dense indexes belong only to this invocation's scratch vectors. A queue
+// revisits applications whose operands changed, not the whole equation set.
+// Union by size bounds movement of each reverse dependency logarithmically.
 struct Normalization {
     values: Vec<Value>,
     parents: Vec<usize>,
     sizes: Vec<usize>,
-    /// Flat intrusive singly-linked user lists per e-class root, eliminating
-    /// per-node `Vec<usize>` heap allocations and enabling O(1) splice on join.
-    user_head: Vec<u32>,
+    user_head: Vec<u32>, // Intrusive singly-linked user list per e-class root (`NO_USER_NODE` = empty).
     user_tail: Vec<u32>,
-    user_len: Vec<usize>,
+    user_len: Vec<usize>, // Cached per-root length so `join` bills exact work before walking users.
     user_nodes: Vec<(usize, u32)>,
-    literals: Vec<Option<IeeeFloatValue>>,
-    represented: Vec<bool>,
-    /// Open-addressed power-of-two bucket table storing `id + 1` (0 = empty),
-    /// keyed by `self.active_keys[id]`. Replaces `BTreeMap<Value, usize>` with
-    /// zero duplicate key storage and backward-shift deletion.
-    key_buckets: Vec<u32>,
+    literals: Vec<Option<IeeeFloatValue>>, // Canonical literal representative per e-class root, if closed.
+    represented: Vec<bool>, // True once the class holds a literal or source projection in its format.
+    key_buckets: Vec<u32>, // Power-of-two open-addressed table storing `id + 1` (0 = empty) with backward-shift deletion.
     key_count: usize,
-    active_keys: Vec<Value>,
+    active_keys: Vec<Value>, // Current canonical key per node; indexed by `key_buckets` without duplicating keys.
     pending: VecDeque<usize>,
     queued: Vec<bool>,
-    work: usize,
+    work: usize, // Monotonic step counter capped at `WORK_LIMIT`.
     catalog: &'static FloatSemanticsCatalog,
 }
 

@@ -1,3 +1,5 @@
+// Capture-avoiding De Bruijn shifting, substitution, telescope instantiation, and universe-level instantiation over `TermArena`.
+
 use std::cell::RefCell;
 use std::hash::Hasher;
 
@@ -431,9 +433,9 @@ impl DagTableSlot {
 /// 1024 slots so hot remaps stay L1-resident regardless of `TermArena::len()`),
 /// and `reset()` clears only the slot indices recorded in `dirty`.
 struct DirtyDagTable {
-    slots: Vec<DagTableSlot>,
-    shift: u32,
-    dirty: Vec<u32>,
+    slots: Vec<DagTableSlot>, // Power-of-2 open-addressed table; empty slots have `term.arena_index() == 0`.
+    shift: u32, // Right-shift count (`32 - log2(slots.len())`) for Fibonacci slot hashing.
+    dirty: Vec<u32>, // Occupied slot indices written since the last `reset()`, keeping resets O(dirty).
 }
 
 impl Default for DirtyDagTable {
@@ -534,10 +536,10 @@ impl DirtyDagTable {
 /// Reusable per-query traversal workspace with O(dirty) DAG table resets.
 #[derive(Default)]
 struct RemapScratch {
-    pending: Vec<Work>,
-    values: Vec<TermHandle>,
-    dag_table: DirtyDagTable,
-    shifted_argument: Vec<Option<TermHandle>>,
+    pending: Vec<Work>,       // Explicit traversal stack for spilled DAG remaps.
+    values: Vec<TermHandle>, // Post-order rebuilt child handles paired with `Work::Finish*` frames.
+    dag_table: DirtyDagTable, // Memoizes `(term, scope) -> remapped` within one query.
+    shifted_argument: Vec<Option<TermHandle>>, // Caches `shift(argument, 0, depth)` per binder depth during `Substitute`.
 }
 
 impl RemapScratch {

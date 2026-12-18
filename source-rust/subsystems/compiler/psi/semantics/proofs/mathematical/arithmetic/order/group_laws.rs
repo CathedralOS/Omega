@@ -1,9 +1,14 @@
+// Emits checked successor/predecessor, step-induction, and additive group laws over `IntegerCore`.
+
 use super::*;
 
 pub(super) struct GroupLaws {
-    pub(super) int_succ_pred: u32,
-    pub(super) int_pred_succ: u32,
-    pub(super) int_step_ind: u32,
+    // Successor/predecessor roundtrips and bidirectional induction
+    pub(super) int_succ_pred: u32, // succ (pred x) = x
+    pub(super) int_pred_succ: u32, // pred (succ x) = x
+    pub(super) int_step_ind: u32,  // two-sided induction from 0 via succ and pred
+
+    // Additive abelian group and subtraction laws
     pub(super) int_add_zero_right: u32,
     pub(super) int_add_succ_right: u32,
     pub(super) int_add_pred_right: u32,
@@ -23,9 +28,11 @@ pub(super) struct GroupLaws {
     pub(super) int_add_cancel_sub: u32,
     pub(super) int_add_right_inv: u32,
     pub(super) int_sub_right_inv: u32,
-    pub(super) int_add_nonneg_add: u32,
-    pub(super) int_nonneg_succ_ne_zero: u32,
-    pub(super) int_add_nonneg_succ_ne_self: u32,
+
+    // Non-negative witness discrimination used by irreflexivity and antisymmetry
+    pub(super) int_add_nonneg_add: u32, // NonNeg m + NonNeg k = NonNeg (m + k)
+    pub(super) int_nonneg_succ_ne_zero: u32, // NonNeg (Succ k) = 0 -> Empty
+    pub(super) int_add_nonneg_succ_ne_self: u32, // a + NonNeg (Succ k) = a -> Empty
 }
 
 pub(super) fn emit_group_laws(

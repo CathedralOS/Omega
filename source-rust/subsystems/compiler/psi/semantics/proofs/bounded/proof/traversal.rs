@@ -1,3 +1,5 @@
+// Iterative DAG traversal and scope-aware memoization for local bounded proof checking.
+
 use std::sync::Arc;
 
 use super::{
@@ -7,16 +9,16 @@ use super::{
 
 const FLAT_SCOPE_PTR_INLINE_CAP: usize = 16;
 
-/// Inline-16 + open-addressed set of `(scope_id, node_ptr)` keys for proof DAG
-/// traversal. Avoids heap allocation on small proofs and replaces `HashSet`.
+// We start inline with 16 slots so small proof DAGs never heap-allocate, and
+// spill to an open-addressed table once a proof exceeds that threshold.
 enum FlatScopePtrSet {
     Inline {
         keys: [(u64, usize); FLAT_SCOPE_PTR_INLINE_CAP],
-        len: u8,
+        len: u8, // Valid entries occupy `keys[..len]`; `len <= FLAT_SCOPE_PTR_INLINE_CAP`.
     },
     Table {
         keys: Vec<(u64, usize)>,
-        buckets: Vec<u32>,
+        buckets: Vec<u32>, // Power-of-two length; 0 means empty, otherwise `stored - 1` indexes `keys`.
     },
 }
 
@@ -80,6 +82,8 @@ impl FlatScopePtrSet {
                 true
             }
             Self::Table { keys, buckets } => {
+                // Grow before load crosses 3/4 so linear-probe runs stay short; multiplying
+                // avoids a floating-point or integer division on every insertion.
                 if (keys.len() + 1) * 4 >= buckets.len() * 3 {
                     let next_cap = buckets.len() * 2;
                     *buckets = Self::build_buckets(keys, next_cap);
@@ -146,6 +150,8 @@ pub(super) fn check_node(
     proof: &ProofNode,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
+    // Leaf proofs have no children and never open a local scope, so we check
+    // them directly without allocating the traversal stack or memoization set.
     if is_leaf_rule(&proof.rule) {
         let assumptions = AssumptionScope {
             ambient: ambient_assumptions,
@@ -168,11 +174,11 @@ pub(super) fn check_node(
     let ambient_count = ambient_assumptions.len();
     let mut local_assumptions: Vec<&Proposition> = Vec::new();
     let mut pending = vec![Action::Enter(proof)];
-    // Shared `Arc<ProofNode>` sub-DAGs that cite only ambient assumptions
-    // remain valid in every scope, even when first verified inside a branch.
-    // Nodes that depend on a local hypothesis stay keyed to their active scope.
-    // `AcceptanceBuilder` records deduplicated sets, so skipping verified nodes
-    // preserves both soundness and accepted-premise tracking.
+    // Shared `Arc<ProofNode>` sub-DAGs that cite only ambient assumptions are
+    // valid in every scope, so we key them under scope 0 even if we first verify
+    // them inside a branch. Nodes that depend on a local hypothesis stay keyed
+    // to their active scope ID. `AcceptanceBuilder` deduplicates recorded sets,
+    // so skipping already-verified nodes preserves soundness and premise tracking.
     let mut scope_stack: Vec<u64> = vec![0];
     let mut next_scope: u64 = 1;
     let mut verified_in_scope = FlatScopePtrSet::new();
@@ -279,6 +285,7 @@ pub(super) fn check_node(
     Ok(())
 }
 
+// Pushes child actions in reverse evaluation order because `pending` is a LIFO stack.
 fn schedule_children<'proof>(
     proof: &'proof ProofNode,
     pending: &mut Vec<Action<'proof>>,

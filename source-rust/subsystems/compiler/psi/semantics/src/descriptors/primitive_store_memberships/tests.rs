@@ -1,3 +1,6 @@
+// Unit tests for byte-predicate store bounds (`ValidUtf8` vs `AsciiOnly`) and
+// `IntrinsicMemberships` precomputed entailment plans.
+
 use super::*;
 use semantic_vocabulary::{ScalarType, StructuralTypeId};
 use terminal_psi::{ArrayExtent, TerminalIdentityIndex};

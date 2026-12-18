@@ -1,3 +1,5 @@
+// Unit tests for squashed quotient relations, effectivity equivalence premises, and receiver assumption-closure policies.
+
 use std::collections::BTreeSet;
 
 use crate::unit_tests::{

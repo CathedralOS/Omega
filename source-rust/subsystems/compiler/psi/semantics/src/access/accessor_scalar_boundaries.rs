@@ -1,3 +1,5 @@
+// Resolves region leaf projections and builds `AccessorScalarBoundaryDemand` records (offset, width, observation, value) for sealed accessor boundaries.
+
 use semantic_vocabulary::BoundaryMachineId;
 use terminal_psi::{
     AccessorValue, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeDeclaration,

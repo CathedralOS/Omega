@@ -1,12 +1,29 @@
+// Call-site `DescriptorInvocation` construction for direct machine calls and
+// public-contract calls.
+//
+// We match actual arguments against callee signatures, resolve exact locations
+// and `DescriptorContentsQuery` entries for each structural argument, record
+// indexed inline argument storage in `DescriptorMachine::indexed_call_storage`,
+// bind native-address scalar actuals whenever the callee can publish a
+// reference, and expand public `ReferenceResultShape` contracts into
+// `DescriptorResultSlot` frontiers (`public_result_slots_indexed`). Sibling
+// files handle boundary write-effect classification (`boundary.rs`), provider
+// calls (`provider.rs`), owned-activation execution owners (`prepared_owner.rs`),
+// and private caller storage (`private_parameters.rs`).
+//
+// Scope boundary: this module constructs per-call-site descriptors and static
+// slot/write classifications; propagating origins and invalidations across the
+// interprocedural call graph lives in `super::dataflow`.
+
 use super::*;
 use crate::descriptors::descriptor_lifetimes::StructuralTypeIndex;
 use terminal_psi::BoundaryMachineResult;
 use terminal_psi::TerminalDynamicReferenceOrigin;
 
 pub struct DescriptorMachineSignature<'a> {
-    pub machine: MachineId,
-    pub structural_parameters: &'a [terminal_psi::StructuralParameterDeclaration],
-    pub result: Option<&'a terminal_psi::StructuralResultDeclaration>,
+    pub machine: MachineId, // Callee machine identity placed in `DescriptorInvocationTarget::Machine`.
+    pub structural_parameters: &'a [terminal_psi::StructuralParameterDeclaration], // Positional structural formals; must match actual count and access.
+    pub result: Option<&'a terminal_psi::StructuralResultDeclaration>, // Declared structural return contract, if any.
 }
 
 pub(crate) fn machine_invocation(

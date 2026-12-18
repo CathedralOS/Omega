@@ -1,3 +1,6 @@
+// Rewrites structural domain memberships from a source carrier to an unchanged
+// borrowed-referent destination carrier when both share an identical acyclic theory.
+
 use semantic_vocabulary::{StructuralDomainId, StructuralTypeId};
 use terminal_psi::{StructuralDomainDeclaration, StructuralPathQualification};
 
@@ -80,12 +83,12 @@ pub(crate) fn present_structural_membership_contract<'types, 'domains>(
 
 struct DomainPresentationIndex<'domains> {
     rows: Vec<&'domains StructuralDomainDeclaration>,
-    dense_by_id: Option<(u64, Vec<usize>)>,
-    sparse_by_id: Vec<(StructuralDomainId, usize)>,
+    dense_by_id: Option<(u64, Vec<usize>)>, // `(min_id, row_index_or_MAX)` used when ID span <= `4 * len + 64`.
+    sparse_by_id: Vec<(StructuralDomainId, usize)>, // Sorted fallback when `dense_by_id` is `None`.
     by_semantic_carrier: Vec<(
         (semantic_vocabulary::DomainSemanticId, StructuralTypeId),
         usize,
-    )>,
+    )>, // Sorted by `(semantic_domain, carrier)` for binary-searched range scans.
 }
 
 impl<'domains> DomainPresentationIndex<'domains> {
@@ -180,11 +183,11 @@ impl<'domains> DomainPresentationIndex<'domains> {
 }
 
 struct TheorySearchScratch {
-    pending: Vec<(usize, usize, bool)>,
-    active_stack: Vec<usize>,
-    active_marks: Vec<bool>,
-    visited_marks: Vec<bool>,
-    touched_visited: Vec<usize>,
+    pending: Vec<(usize, usize, bool)>, // Iterative DFS stack of `(source_idx, dest_idx, post_order_exit)`.
+    active_stack: Vec<usize>, // Currently open `source_idx` frames for cycle detection and cleanup.
+    active_marks: Vec<bool>,  // Indexed by `source_idx`; true while on `active_stack`.
+    visited_marks: Vec<bool>, // Indexed by `source_idx`; true once fully verified.
+    touched_visited: Vec<usize>, // Indices set in `visited_marks` so `clear_marks` resets in O(touched).
 }
 
 impl TheorySearchScratch {

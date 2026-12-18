@@ -1,3 +1,5 @@
+// Public source-level content and integer theories, signature adoption, and assumption-driven arithmetic proofs.
+
 use super::*;
 
 // ============================================================================
@@ -46,7 +48,7 @@ pub struct SourceIntegerVocabulary {
 /// The integer carrier and the nine arithmetic declarations that follow its definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceIntegerPositions {
-    pub vocabulary: SourceIntegerVocabulary,
+    pub vocabulary: SourceIntegerVocabulary, // Contiguous after `carrier` (offset 1 for legacy abstract carrier, 5 for inductive).
     pub numeral_zero: u32,
     pub numeral_double: u32,
     pub numeral_odd: u32,
@@ -322,6 +324,8 @@ impl SourceIntegerTheory {
 }
 
 impl Denotation {
+    // Temporarily swap the caller's arena and declarations into `self` so source
+    // theories reuse all `Denotation` builders without copying either table.
     pub(super) fn with_external<T>(
         &mut self,
         arena: &mut TermArena,
@@ -417,6 +421,8 @@ impl Denotation {
         ) {
             return Ok(term);
         }
+        // Fast-path: avoid cloning `self.declarations` into a `Signature` when the
+        // weak head is already a retained arithmetic symbol or an opaque assumption.
         let mut head = term;
         while let Term::Apply { function, .. } = self.arena.get(head) {
             head = function;

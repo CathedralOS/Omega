@@ -1,6 +1,28 @@
-//! Carry and borrow each retain one bit between adjacent positions in a fixed
-//! word. Explore the reachable states from low bit to high bit. Input bits at
-//! one position may vary independently of all earlier ones.
+// Bit-serial reachability decider for guarded wrapping-addition and
+// wrapping-subtraction order implications on a single fixed-width non-address
+// integer carrier.
+//
+// Each wrapping `+` or `-` retains one carry/borrow bit between adjacent bit
+// positions, and each comparison (`==`, `<`, `<=`) retains one running order
+// bit. We compile the premise guards and conclusion into a deduplicated DAG of
+// `Word` terms, allocate at most `MAX_STATE_BITS` (10) bits in a `u16` state,
+// and sweep from bit `0` to `width - 1` exploring every reachable state across
+// all `2^atoms` input-bit combinations at each position. On the most
+// significant bit of a signed carrier, XORing both comparison operands by
+// `sign_bit` turns signed two's-complement order into unsigned order. After
+// bit `width - 1`, the implication holds iff every reachable state satisfying
+// all `required` premise bits also sets the `goal` bit.
+
+// Scope boundary: decides only implications whose conclusion is `<` or `<=`
+// involving at least one wrapping add/subtract on a fixed-width non-address
+// carrier, bounded to `MAX_GUARDED_WORD_INPUTS` (6) variables,
+// `MAX_STATE_BITS` (10) total carry/comparison bits, `MAX_TERMS` (128),
+// `MAX_DEPTH` (32), and `MAX_WORK` (262,144) transitions. Returns `None`
+// whenever a term falls outside this fragment or exhausts the budget.
+
+// Provenance: unit tests live in `tests.rs`, including an exhaustive 8-bit
+// signed/unsigned reference check and wide-carrier (up to 4096-bit) tests.
+
 use semantic_vocabulary::{IntegerSign, IntegerType, Proposition, ScalarTerm, ValueId};
 
 pub const MAX_GUARDED_WORD_INPUTS: usize = 6;
@@ -27,22 +49,22 @@ enum OrderingTest {
 }
 
 struct Comparison {
-    left: usize,
-    right: usize,
-    bit: usize,
-    test: OrderingTest,
+    left: usize,        // Index into `Decision::terms` for the left operand.
+    right: usize,       // Index into `Decision::terms` for the right operand.
+    bit: usize,         // Single-bit mask in the `u16` automaton state tracking this relation.
+    test: OrderingTest, // Equality, strict `<`, or non-strict `<=`.
 }
 
 struct Decision {
-    carrier: IntegerType,
-    literal_stride: usize,
-    terms: Vec<(Word, usize)>,
-    atoms: Vec<ValueId>,
-    literals: Vec<u8>,
-    literal_count: usize,
-    visits: usize,
-    state_bits: usize,
-    comparisons: Vec<Comparison>,
+    carrier: IntegerType, // Shared fixed-width non-address integer carrier for every term.
+    literal_stride: usize, // Bytes per literal row (`ceil(width / 8)`), little-endian two's complement.
+    terms: Vec<(Word, usize)>, // Deduplicated topological term list paired with its carry-bit mask (0 for non-adders).
+    atoms: Vec<ValueId>,       // Distinct input variables (at most `MAX_GUARDED_WORD_INPUTS`).
+    literals: Vec<u8>, // Flat table of `literal_count * literal_stride` two's-complement bytes.
+    literal_count: usize, // Number of deduplicated literal rows in `literals`.
+    visits: usize,     // Remaining term-visit budget (starts at `MAX_TERMS`).
+    state_bits: usize, // Next free bit index in the `u16` state (`<= MAX_STATE_BITS`).
+    comparisons: Vec<Comparison>, // Goal comparison followed by all premise guard comparisons.
 }
 
 impl Decision {
@@ -243,6 +265,8 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
         }
         p => required = decision.compare(p)? as u16,
     }
+    // Before bit 0, two empty bit-prefixes are equal (`==` and `<=` hold, `<`
+    // does not) and all carry/borrow inputs are 0.
     let initial = decision
         .comparisons
         .iter()

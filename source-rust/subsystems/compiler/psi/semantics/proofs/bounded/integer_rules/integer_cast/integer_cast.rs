@@ -1,3 +1,26 @@
+// Integer cast-chain witness checker and bound transport: validates an
+// `IntegerCastChainWitness` over strictly ascending `IntegerExactCast` and
+// `IntegerWiden` equality axioms and checks that bounds transport unchanged
+// across the resulting `CheckedIntegerCastChain`.
+//
+// Each step must link `current` to a fresh `ScalarTerm::Value` (acyclic with
+// respect to both previously visited targets and any `ValueId` nested inside
+// `witness.root`) while intersecting each carrier's `[min, max]` interval into
+// `surviving_root_interval`. Exact casts must be strictly partial (or target a
+// parameter width); widenings must be strict widens. Because every step
+// preserves the mathematical integer value, `check_integer_cast_bound_conversion`
+// accepts matching mathematical order relations or equal fixed-carrier literals,
+// and `integer_cast_truth_bounds` projects `surviving_root_interval` onto the
+// target carrier.
+
+// Scope boundary: only fixed native (8/16/32/64-bit) non-address carriers,
+// unbounded integer carriers, and exact casts into parameter widths are
+// admitted here. Lossy/wrapping casts and address carriers are rejected, and
+// multi-step arithmetic chains belong to `integer_affine`.
+
+// Provenance: unit tests live in `tests.rs` (value roots, carrier intersections,
+// cycle/order rejections) and `expression_roots.rs` (admitted expression roots).
+
 pub use terminal_psi::IntegerCastChainWitness;
 
 use crate::integer_rules::fixed_integer::{
@@ -9,11 +32,11 @@ use semantic_vocabulary::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedIntegerCastChain {
-    root: ScalarTerm,
-    target: ScalarTerm,
-    carriers: Vec<IntegerType>,
-    definition_axioms: Vec<usize>,
-    surviving_root_interval: Option<(i128, i128)>,
+    root: ScalarTerm,              // Starting value or expression of the cast chain.
+    target: ScalarTerm,            // Final `ScalarTerm::Value` produced by the last cast axiom.
+    carriers: Vec<IntegerType>, // Sequence of carriers from `root` through every step (`len == definition_axioms.len() + 1`).
+    definition_axioms: Vec<usize>, // Strictly ascending indices into `semantic_axioms`.
+    surviving_root_interval: Option<(i128, i128)>, // Non-empty intersection of all bounded carrier intervals along the chain, if both endpoints are finite.
 }
 
 impl CheckedIntegerCastChain {
@@ -64,6 +87,8 @@ pub fn check_integer_cast_chain_witness(
     let mut current_type = root_type;
     let mut carriers = Vec::with_capacity(witness.definition_axioms.len() + 1);
     carriers.push(root_type);
+    // Most cast chains have only a few hops, so we track visited target IDs in
+    // a 16-element stack array before spilling to `seen_overflow`.
     let mut seen_inline = [0_u64; 16];
     let mut seen_inline_len = 0_usize;
     let mut seen_overflow = Vec::new();

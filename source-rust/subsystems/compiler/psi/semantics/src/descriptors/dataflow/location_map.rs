@@ -1,9 +1,23 @@
-//! Checking a later write must preserve the storage origins remembered for
-//! earlier operations. Share unchanged groups of roots between saved states
-//! so a write copies its group instead of the entire machine's map. Large
-//! aggregates (such as `AccessPlan` with hundreds of projected slots) split
-//! into independently shared chunks so a single-slot or neighbor-root update
-//! copies only one small chunk rather than the entire aggregate.
+// Anchor module for the persistent copy-on-write `LocationMap<Value>` keyed by
+// `DescriptorLocation` (sorted by `(root, path)`).
+//
+// Dataflow snapshots must preserve earlier operations' slot origins when later
+// writes mutate a few roots. We group up to `ROOTS_PER_PAGE` (4) contiguous
+// `PlaceId`s into an `Arc<PageData<Value>>` stored in a radix-split `Directory`
+// (`directory.rs`) so untouched branches and pages stay shared across states.
+// Small pages (<= `CHUNK_SPLIT_THRESHOLD` = 32 rows) live in a single sorted
+// `PageData::Flat` Vec; larger pages (such as big structs with hundreds of
+// projected fields) split into `Arc`-shared `PageData::Chunked` slices of
+// ~`CHUNK_TARGET` (16) rows, isolating large roots from neighboring scalar roots
+// so a single-slot edit copies only one ~16-row chunk.
+//
+// Diffs (`for_each_difference_shared`) and intersections (`intersect_with`)
+// short-circuit on `Arc::ptr_eq` at directory branches, pages, chunks, and
+// individual `Arc<V>` entries.
+
+// Scope boundary: `LocationMap` is a pure ordered CoW map over `DescriptorLocation`
+// keys with subtree-replacement primitives; it knows nothing about alias indices,
+// descriptor types, or dataflow lattice semantics (those live in `engine/state.rs`).
 
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -369,9 +383,7 @@ impl<'a, Value> Iterator for PageRowsIter<'a, Value> {
 
 #[derive(Clone, Debug)]
 pub(crate) struct LocationMap<Value> {
-    // Sorted page coordinates preserve ordinary location ordering. Keeping
-    // only actual pages also bounds storage for sparse, untrusted root IDs.
-    pages: Directory<Value>,
+    pages: Directory<Value>, // Radix-split CoW directory of non-empty pages keyed by `(root - 1) / ROOTS_PER_PAGE`; sparse IDs allocate only occupied pages.
 }
 
 impl<Value: PartialEq> PartialEq for LocationMap<Value> {
@@ -1825,7 +1837,7 @@ fn extend_sorted_page<Value: Clone + PartialEq>(
 /// Depth zero is a whole-root replacement, distinct from no coverage.
 #[derive(Default)]
 struct SubtreeCoverage {
-    depth: Option<usize>,
+    depth: Option<usize>, // Path length of an active subtree replacement crossing into the next chunk (`Some(0)` = whole root; `None` = no active replacement).
 }
 
 impl SubtreeCoverage {

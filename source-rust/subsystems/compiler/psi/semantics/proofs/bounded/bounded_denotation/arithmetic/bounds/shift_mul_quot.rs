@@ -1,3 +1,7 @@
+// Derives direct shift, four-corner multiply (exact, saturating, wrapping), and
+// four-corner quotient bounds, plus signed `BigInt` add/sub evaluation and
+// no-wrap range identities.
+
 use super::*;
 
 impl Denotation {

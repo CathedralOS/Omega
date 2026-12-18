@@ -1,3 +1,5 @@
+// Unit tests verifying that predicate denotation leaves open IEEE float relations unchanged.
+
 use super::check_predicate_denotations;
 use semantic_vocabulary::{
     IeeeFloatComparisonKind, IeeeFloatFormat, Proposition, PropositionContext, ScalarTerm,

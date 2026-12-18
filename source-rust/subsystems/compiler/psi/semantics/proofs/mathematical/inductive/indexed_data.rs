@@ -1,3 +1,5 @@
+// Lowers value-indexed `data` declarations to native inductive families and builds their constructors and induction principles.
+
 //! A value-indexed `data` declaration as a unified native inductive family.
 //!
 //! This module lowers a description of a value-indexed declaration such as

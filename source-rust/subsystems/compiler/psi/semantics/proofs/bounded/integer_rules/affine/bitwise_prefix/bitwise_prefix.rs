@@ -1,13 +1,19 @@
-/*
-    The bitwise-within-prefix form of `IntegerAffineBound`: one bitwise AND
-    or OR with a nonnegative literal, over an operand proved between two
-    nonnegative literals.
+// Bitwise-within-prefix form of `IntegerAffineBound`: one bitwise AND or OR
+// with a nonnegative literal over an operand proved between two nonnegative
+// literals (`L <= root` and `root <= U`).
+//
+// Every value in `L..=U` shares the high prefix `P = L & !low` above the
+// highest differing bit `k = bit_len(L ^ U)` (where `low = 2^k - 1`). Those
+// shared prefix bits pass through `& m` or `| c` unchanged, giving tight lower
+// and upper images where one-endpoint steps know only `0 <= x & m <= m` and
+// `x <= x | c`.
 
-    Every value between `L` and `U` shares the bits `L` and `U` share above
-    their highest differing bit. Those bits pass through the operation
-    unchanged, so the result is bounded on both sides, where the one-endpoint
-    steps know only `0 <= x & m <= m` and `x <= x | c`.
-*/
+// Scope boundary: applies only to a single bitwise AND/OR literal step paired
+// with a 2-member nonstrict literal conjunction on the root. Negative bounds,
+// empty ranges (`U < L`), strict bounds, negative literals, and masks past
+// `i128::MAX` are refused so the bit arithmetic never overflows.
+
+// Provenance: exhaustive `u8` range-and-literal oracle tests live in `tests.rs`.
 
 use super::witness_checking::CheckedIntegerEndpointStep;
 use super::{

@@ -1,3 +1,5 @@
+// Local checker for `IntegerPowerOfTwoOrder`: `c <= k |- (1 << c) <= (1 << k)` for a nonnegative literal exponent `c`.
+
 use semantic_vocabulary::{IntegerMathTerm, IntegerValue, Proposition};
 
 use super::ProofError;
@@ -28,6 +30,8 @@ pub(crate) fn check(order: &Proposition, conclusion: &Proposition) -> Result<(),
             "power-of-two order from a literal exponent",
         ));
     };
+    // Requiring a nonnegative literal `low` ensures `0 <= low <= high`, so both powers
+    // `1 << low` and `1 << high` denote ordinary nonnegative mathematical powers of two.
     if literal.negative() {
         return Err(ProofError::RulePremiseMismatch(
             "power-of-two order from a negative exponent",

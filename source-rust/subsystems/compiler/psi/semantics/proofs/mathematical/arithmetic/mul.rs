@@ -1,3 +1,5 @@
+// Emits checked integer multiplication ring laws, sign-aware order monotonicity, interval bounds, and binary step lemmas.
+
 use super::*;
 
 pub(super) fn emit_mul_laws(

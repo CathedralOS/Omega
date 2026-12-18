@@ -1,3 +1,5 @@
+// Unit tests for `IntegerPowerOfTwoOrder`, parameterized width carrier bounds, and open-term discreteness.
+
 use super::power;
 use crate::proof::assumption_proof;
 use crate::{PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};

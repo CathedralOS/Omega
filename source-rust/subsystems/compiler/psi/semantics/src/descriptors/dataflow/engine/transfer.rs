@@ -1896,7 +1896,7 @@ impl DestinationWrites {
 
 #[derive(Default)]
 struct RootDestinations {
-    rows: Vec<(Vec<DescriptorPathSegment>, DestinationWrites)>,
+    rows: Vec<(Vec<DescriptorPathSegment>, DestinationWrites)>, // Sorted unique paths written under one root place.
     /// Sorted positions in `rows`. A strong path is stored only once.
     strong_rows: Vec<usize>,
 }
@@ -2015,9 +2015,12 @@ impl WriteDestination {
     }
 }
 
+// Detects overlapping strong/weak writes across a single call's effects. Stays
+// in a flat list through `OVERLAP_INDEX_THRESHOLD` (8) accepted writes, then
+// promotes to per-root sorted path tables to avoid O(N^2) overlap checks.
 enum DestinationOverlapTracker {
     Small {
-        first: Option<WriteDestination>,
+        first: Option<WriteDestination>, // Stored inline so a 1-effect call allocates no Vec at all.
         remaining: Vec<WriteDestination>,
     },
     /// Sorted by place. Each root indexes the paths written through its arguments.

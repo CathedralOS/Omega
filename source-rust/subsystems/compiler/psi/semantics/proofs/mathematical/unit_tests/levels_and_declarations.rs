@@ -1,3 +1,5 @@
+// Unit tests for universe-polymorphic declarations, forward-reference rejection, unfolding, and retained-alias conversion.
+
 use super::{
     constant, default_budget, lambda, pi, polymorphic_identity_declaration, sort_level, type_sort,
     variable,

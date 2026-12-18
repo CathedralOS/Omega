@@ -1,3 +1,19 @@
+// Structural place definition resolution for `DescriptorMachine` adaptation.
+//
+// `adapt_places` sorts and deduplicates a `TerminalMachine`'s `structural_places`
+// and resolves each place into a `DescriptorPlace`, its `place_types` entry, and
+// whether its owned storage is retained (non-unrestricted multiplicity). To keep
+// adaptation linear in machine size, `Definitions::new` scans the machine's
+// operations at most once — and only when the machine actually declares
+// `OperationResult` or `ByteSequenceLiteral` places — then indexes parameters,
+// blocks, producers, and literals in `DefinitionRows`. Contiguous ID sequences
+// address the backing vector directly; sparse or repeated IDs sort stably so
+// declaration order is preserved among duplicate owners.
+//
+// Provenance: unit tests in `definitions/tests.rs` verify linear operation-scan
+// scaling, setup-error refusals for missing or ambiguous owners, and
+// declaration-order tie-breaking.
+
 use super::{DescriptorDefinition, DescriptorMachine, DescriptorPlace};
 use arena::NumericId;
 use semantic_vocabulary::{BlockId, OperationId, PlaceId, StructuralPlaceKind, StructuralTypeId};
@@ -10,8 +26,8 @@ use terminal_psi::{
 /// Dense identities address the body-local vector directly. Sparse or repeated
 /// identities need a sorted lookup. Both representations retain every match.
 struct DefinitionRows<Id, T> {
-    rows: Vec<(Id, T)>,
-    dense_start: Option<u64>,
+    rows: Vec<(Id, T)>, // Direct-indexed when `dense_start` is Some; stably sorted by `Id` otherwise.
+    dense_start: Option<u64>, // Starting raw ID when rows form a contiguous 1-per-ID sequence.
 }
 
 impl<Id: NumericId, T> DefinitionRows<Id, T> {
@@ -51,12 +67,12 @@ impl<Id: NumericId, T> DefinitionRows<Id, T> {
 }
 
 struct Definitions<'a> {
-    entry: BlockId,
-    result: Option<&'a StructuralResultDeclaration>,
-    parameters: DefinitionRows<PlaceId, (Option<usize>, &'a StructuralParameterDeclaration)>,
-    blocks: DefinitionRows<BlockId, &'a Block>,
-    producers: DefinitionRows<OperationId, Option<&'a StructuralOperationResult>>,
-    literals: DefinitionRows<PlaceId, ()>,
+    entry: BlockId, // Machine entry block; entry block parameters are not retained arrival places.
+    result: Option<&'a StructuralResultDeclaration>, // Declared structural return place, if any.
+    parameters: DefinitionRows<PlaceId, (Option<usize>, &'a StructuralParameterDeclaration)>, // `Some(ordinal)` for machine parameters, `None` for block parameters.
+    blocks: DefinitionRows<BlockId, &'a Block>, // Populated only when the machine declares at least one `BlockParameter`.
+    producers: DefinitionRows<OperationId, Option<&'a StructuralOperationResult>>, // Includes non-structural ops as `None` so duplicate IDs fail closed.
+    literals: DefinitionRows<PlaceId, ()>, // Destinations of `EstablishByteSequenceLiteral` operations.
 }
 
 impl<'a> Definitions<'a> {

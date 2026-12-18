@@ -1,3 +1,5 @@
+// Unit tests verifying default-stack iterative `Level` operations, derived `Debug`/`Hash` parity, and syntactic vs. semantic level equality.
+
 use super::default_budget;
 use crate::{Context, CoreError, Level, Sort, Term, TermArena, infer_type};
 

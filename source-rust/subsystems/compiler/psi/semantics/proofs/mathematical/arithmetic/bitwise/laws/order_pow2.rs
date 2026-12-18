@@ -1,3 +1,6 @@
+// Emits non-negative range bounds for `int_and`/`int_or`, `nat_pow2_nat`, and
+// `int_or_lt_pow2` (`OrderPow2Laws`).
+
 use super::comm_zero::CommZeroLaws;
 use super::nat_bits::NatBitLemmas;
 use super::*;
@@ -10,7 +13,7 @@ pub(super) struct OrderPow2Laws {
     pub(super) int_or_ge_right: u32,
     pub(super) int_or_ge_left: u32,
     pub(super) nat_half_lt_of_lt_double: u32,
-    pub(super) nat_pow2_nat: u32,
+    pub(super) nat_pow2_nat: u32, // Structural `2^k` on `Nat`, matching `NonNeg (nat_pow2_nat k) = int_pow2 (NonNeg k)`.
     pub(super) nonneg_nat_pow2_nat: u32,
     pub(super) int_or_lt_pow2: u32,
 }

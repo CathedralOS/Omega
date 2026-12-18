@@ -1,3 +1,5 @@
+// Traces placed-access boundary receivers backward through descriptor dataflow and reverse call edges to their establishing RAM, provider, or private-entry origins.
+
 use crate::descriptors::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptors::descriptor_results::{
     DescriptorAnalysis, DescriptorCallOrigin, DescriptorDefinition, DescriptorInvocationOwner,
@@ -170,8 +172,8 @@ pub struct AccessRamOriginAnalysis<'a> {
     analysis: DescriptorAnalysis<'a>,
     reachable: &'a MachineReachability<'a>,
     entry: MachineId,
-    private_entry_roots: Vec<terminal_psi::TerminalAccessViewInput>,
-    callers_by_callee: Option<Vec<CalleeCallerEdge>>,
+    private_entry_roots: Vec<terminal_psi::TerminalAccessViewInput>, // Entry parameters allowed to resolve as `PrivateEntry` if also in `module.access.access_view_inputs`.
+    callers_by_callee: Option<Vec<CalleeCallerEdge>>, // Lazily built from reachable callers and sorted by callee `MachineId` for `callee_caller_range` binary search.
 }
 impl<'a> AccessRamOriginAnalysis<'a> {
     pub fn new(

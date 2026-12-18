@@ -1,6 +1,10 @@
+// Emits checked bit-list primitives, IEEE-754 negate/min/max, and binary32/binary64 widen/narrow operations.
+
 use super::*;
 
-/// `narrow_64_to_32`) and the zero-axiom theorem `ieee_narrow_widen_32`.
+/// Emit checked IEEE-754 bit-manipulation helpers, negate/min/max, and
+/// binary32/binary64 widening and narrowing operations (`ieee_widen_32_to_64`,
+/// `ieee_narrow_64_to_32`).
 pub(in crate::arithmetic) fn emit_ieee_basic_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,

@@ -1,3 +1,5 @@
+// Unit tests for `DisjunctionElimination` arity, branch conclusions, and local-assumption scoping.
+
 use super::{
     ProofError, ProofEvidenceAcceptance, ProofNode, ProofRule, Proposition, PropositionContext,
     accept_proof_evidence,

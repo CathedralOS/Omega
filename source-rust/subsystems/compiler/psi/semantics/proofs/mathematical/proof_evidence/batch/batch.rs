@@ -1,3 +1,18 @@
+// Verifies batches of proof evidence across caller arenas while sharing checked signature prefixes.
+//
+// Each batch item is imported into a single destination `TermArena` via
+// `ImportedTerms`, reusing the source-to-destination handle map when consecutive
+// items share the same source arena pointer. Checked signatures are indexed in
+// `SignaturePrefixTable`, a flat child/sibling trie with zero hash maps, so
+// shared declaration prefixes are checked once and only the divergent suffix is
+// extended via `check_signature_extension_with_scratch`.
+//
+// `SignaturePrefixTable` marks `is_block_end` only at atomic declaration
+// boundaries (never inside a multi-entry inductive block), preventing a
+// truncated signature from reusing a partial inductive block prefix.
+// `share_proof_evidence_in_place` provides the same bottom-up DAG deduplication
+// for single-item verification when the caller's arena is not already interned.
+
 use super::{MathematicalProofEvidence, verify_proof_evidence_judgment_with_scratch};
 use crate::signature::{DeclarationKind, check_signature_extension_with_scratch};
 use crate::term::MAX_SUBTERMS;
@@ -8,8 +23,8 @@ use crate::{Budget, CoreError, Declaration, Signature, Term, TermArena, TermHand
 /// `TermArena` without cloning `Term` nodes into hash-map keys.
 #[derive(Default)]
 struct TermSyntaxTable {
-    entries: Vec<(u64, TermHandle)>,
-    buckets: Vec<u32>,
+    entries: Vec<(u64, TermHandle)>, // `(fast_hash, interned_handle)` pairs; 1-indexed by `buckets`
+    buckets: Vec<u32>, // power-of-two linear-probe table storing `entry_index + 1` (0 = empty)
 }
 
 impl TermSyntaxTable {
@@ -99,9 +114,9 @@ struct PrefixTrieNode {
 /// end on a valid atomic declaration block boundary.
 #[derive(Default)]
 struct SignaturePrefixTable {
-    root_first_child: u32,
-    nodes: Vec<PrefixTrieNode>,
-    signatures: Vec<Signature>,
+    root_first_child: u32, // head of root sibling list, or `NO_NODE` when empty
+    nodes: Vec<PrefixTrieNode>, // flat trie arena indexed by `u32` node IDs
+    signatures: Vec<Signature>, // checked full signatures referenced by `owner_signature`
 }
 
 impl SignaturePrefixTable {
@@ -393,11 +408,11 @@ pub(super) fn share_proof_evidence_in_place(
 
 struct ImportedTerms<'arena> {
     arena: &'arena mut TermArena,
-    by_syntax: TermSyntaxTable,
-    visited: Vec<u8>,
-    dirty_visited: Vec<u32>,
-    mapped: Vec<TermHandle>,
-    pending: Vec<(TermHandle, bool)>,
+    by_syntax: TermSyntaxTable, // fallback dedup table when `arena` is not self-interning
+    visited: Vec<u8>,           // 0 = unvisited, 1 = on stack (cycle guard), 2 = mapped
+    dirty_visited: Vec<u32>,    // touched slots in `visited`, cleared in O(touched) between arenas
+    mapped: Vec<TermHandle>,    // destination handle per visited source arena slot
+    pending: Vec<(TermHandle, bool)>, // iterative postorder worklist `(handle, leaving)`
 }
 impl<'arena> ImportedTerms<'arena> {
     fn new(arena: &'arena mut TermArena) -> Self {

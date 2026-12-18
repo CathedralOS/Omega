@@ -1,3 +1,5 @@
+// Shared kernel verification, forged-goal rejection, and refusal helpers for bounded denotation tests.
+
 use mathematical_kernel::{Budget, DEFAULT_CONVERSION_STEPS, verify_mathematical_proof_evidence};
 use semantic_vocabulary::{Proposition, PropositionContext};
 

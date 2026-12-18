@@ -1,3 +1,5 @@
+// Abstracts selected global assumptions in proof evidence and types into Pi/Lambda binders, inlining dependent definitions.
+
 //! A theorem must hold for arbitrary supplied subjects, not fixed global
 //! constants. Turn explicitly selected assumptions into ordinary Pi/Lambda
 //! binders, retaining every independent assumption and checking both judgments.
@@ -69,9 +71,9 @@ enum Binding {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Scope {
-    available: u32,
-    context: u32,
-    depth: u32,
+    available: u32, // how many selected assumptions are in scope at this binder prefix
+    context: u32,   // original proof context binders between selected assumptions and `depth`
+    depth: u32,     // local binders entered inside the term currently being rewritten
 }
 
 impl Scope {

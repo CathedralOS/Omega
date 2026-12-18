@@ -1,3 +1,21 @@
+// Infinite two's-complement bitwise operations (`int_and`, `int_or`) and their
+// supporting natural-number bit decomposition (`nat_lsb`, `nat_half`, `nat_bit_cons`,
+// `nat_bit_op`) inside the mathematical kernel.
+//
+// Because `nat_half` is not structurally smaller than its argument for `Nat`
+// recursion, `nat_bit_op` takes an explicit fuel parameter and `nat_and`/`nat_or`/
+// `nat_and_not` pass `a + y` as fuel. `laws/nat_bits.rs` then proves fuel
+// independence once fuel exceeds `max(a, y)`.
+//
+// On `Int`, `NonNeg a` represents non-negative integers and `NegSucc a` represents
+// `-(a + 1) = ~a`. Splitting `int_and` and `int_or` across the four sign pairs
+// expresses exact infinite-width two's-complement bitwise ops (agreeing with every
+// fixed bit width) using only `nat_and`, `nat_or`, and `nat_and_not`.
+//
+// Submodules:
+//   - `binary_add_laws.rs`: parity-based binary addition step lemmas (`int_add_{dd,do,od,oo}`).
+//   - `laws.rs`: commutativity, zero laws, range bounds, and `2^k` block-splitting theorems.
+
 use super::*;
 
 pub(super) fn emit_bitwise_ops(

@@ -1,3 +1,17 @@
+// Packages self-contained mathematical proof evidence records for single and batched kernel verification.
+//
+// A `MathematicalProofEvidence` bundles a signature, universe-level arity,
+// local context, proof term, and expected type against one `TermArena`. When
+// the caller's arena is already valid and hash-consed, single-item verification
+// authenticates only the root handles before checking the signature and
+// judgment in place; otherwise it deduplicates reachable terms in place via
+// `batch::share_proof_evidence_in_place` so error handles stay caller-owned.
+//
+// This module also owns assumption-closure queries and
+// `proof_evidence_type_signature_prefix`, which computes the shortest valid
+// signature prefix covering the context and expected type without splitting any
+// referenced inductive block.
+
 #[path = "batch/batch.rs"]
 mod batch;
 pub use batch::{MathematicalProofEvidenceBatchError, verify_mathematical_proof_evidence_batch};
@@ -13,11 +27,11 @@ use super::typing::{Context, CoreError, InferredTypes, JudgmentStack, VerifyScra
 /// the proof term must have the expected type. Handles refer to one term arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MathematicalProofEvidence {
-    pub signature: Vec<Declaration>,
-    pub level_arity: u32,
-    pub context: Vec<TermHandle>,
-    pub term: TermHandle,
-    pub expected: TermHandle,
+    pub signature: Vec<Declaration>, // global declarations checked in order before the judgment
+    pub level_arity: u32, // universe parameters bound across `context`, `term`, and `expected`
+    pub context: Vec<TermHandle>, // local binder types in outermost-to-innermost order
+    pub term: TermHandle, // proof term checked against `expected` under `signature` and `context`
+    pub expected: TermHandle, // target proposition/type that `term` must inhabit
 }
 
 impl MathematicalProofEvidence {

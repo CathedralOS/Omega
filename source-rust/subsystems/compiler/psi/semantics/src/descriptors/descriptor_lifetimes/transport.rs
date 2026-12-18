@@ -1,5 +1,4 @@
-//! Forward transport of descriptor locations and authorization bitsets through
-//! control-flow steps and edges.
+// Support for descriptor_lifetimes: runs forward may-transport and must-refinement dataflow over compact descriptor location bitsets.
 
 use super::lifetimes::{FlowPredecessors, root_bit};
 use super::live_positions::{DeadTailCutoff, DescriptorStart, LocationsByPosition};
@@ -34,8 +33,8 @@ pub(super) fn transported_locations(
 
 #[derive(Clone)]
 pub(crate) enum LocSet {
-    Small(u64),
-    Large(Vec<u64>),
+    Small(u64), // Inline bitset for location IDs 0..64; avoids heap allocation in the common case.
+    Large(Vec<u64>), // Multi-word fallback once any location ID reaches 64.
 }
 
 impl Default for LocSet {
@@ -352,11 +351,11 @@ fn overflow_entry_mut(
 }
 
 struct TransportLocTable {
-    locs: Vec<DescriptorLocation>,
-    loc_root_bits: Vec<u64>,
-    loc_hashes: Vec<u64>,
-    loc_buckets: Vec<u32>,
-    loc_table_active: bool,
+    locs: Vec<DescriptorLocation>, // Interned locations indexed by dense u32 ID.
+    loc_root_bits: Vec<u64>, // 64-bit Bloom bit per location root so steps not touching that root skip path matching.
+    loc_hashes: Vec<u64>,    // Cached hashes, populated once the open-addressed table activates.
+    loc_buckets: Vec<u32>, // Power-of-two bucket table storing location IDs or EMPTY_LOCATION_BUCKET.
+    loc_table_active: bool, // False while locs.len() <= SMALL_LOC_LINEAR_LIMIT (linear scan).
 }
 
 impl TransportLocTable {
@@ -380,6 +379,8 @@ impl TransportLocTable {
         }
     }
 
+    // Drop buffers that grew past 16k entries so one giant function does not
+    // pin megabytes in thread-local scratch for the rest of the thread's life.
     fn release_oversized(&mut self) {
         self.reset();
         if self.locs.capacity() > 16_384 {
@@ -508,16 +509,16 @@ impl TransportLocTable {
 }
 
 struct TransportScratch {
-    pos_count: usize,
-    stamp: u32,
+    pos_count: usize, // Position count the per-position arrays are currently sized for.
+    stamp: u32, // Generation counter so reset() clears established sets in O(1) without zeroing the whole Vec.
     loc_table: TransportLocTable,
-    established: Vec<LocSet>,
+    established: Vec<LocSet>, // Indexed by position; valid only when established_stamp[i] == stamp.
     established_stamp: Vec<u32>,
-    touched: Vec<u32>,
-    in_worklist: Vec<bool>,
+    touched: Vec<u32>, // Position indices written in the current stamp so materialization skips untouched positions.
+    in_worklist: Vec<bool>, // Deduplicates worklist pushes in O(1).
     worklist: VecDeque<u32>,
-    must_seeds: Vec<u32>,
-    candidates: Vec<DescriptorLocation>,
+    must_seeds: Vec<u32>, // Positions with multi-predecessor joins or multi-derivation steps that need must-refinement.
+    candidates: Vec<DescriptorLocation>, // Reused scratch buffer for derived locations within a single step.
 }
 
 impl TransportScratch {
@@ -564,6 +565,8 @@ impl TransportScratch {
         }
     }
 
+    // Drop buffers that grew past 16k entries so one giant function does not
+    // pin megabytes in thread-local scratch for the rest of the thread's life.
     fn release_oversized(&mut self) {
         self.loc_table.release_oversized();
         self.candidates.clear();
@@ -1219,6 +1222,8 @@ fn transported_locations_compact_with_scratch(
         start,
         invalidate_containers,
     );
+    // When no join or multi-derivation step was reached, `may` and `must`
+    // coincide, so we skip the refinement pass and return the `may` sets directly.
     if !needs_must_pass {
         return (take_compact_loc_sets(scratch, overflow), None);
     }
@@ -1258,6 +1263,8 @@ fn transported_locations_with_scratch(
         start,
         invalidate_containers,
     );
+    // When no join or multi-derivation step was reached, `may` and `must`
+    // coincide, so we skip the refinement pass and return the `may` sets directly.
     if !needs_must_pass {
         let authorized =
             materialize_loc_sets(index, scratch, &overflow, steps, pad_empty_positions);

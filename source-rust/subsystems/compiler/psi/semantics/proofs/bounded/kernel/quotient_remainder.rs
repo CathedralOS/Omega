@@ -1,5 +1,4 @@
-//! Sound kernel decision rules for mathematical integer quotient and remainder
-//! bounds (`unconditional_remainder_bound` and `quotient_or_remainder_implication`).
+// Sound kernel decision rules for mathematical integer quotient/remainder bounds, monotonicity/antitonicity implications, and truncating division reconstruction (`x == (x / d) * d + x % d`).
 
 use bignum::BigInt;
 use closed_predicates::ClosedIntegerEvaluator;
@@ -263,11 +262,11 @@ pub(crate) fn reconstruction(proposition: &Proposition) -> Result<bool, KernelEr
 }
 
 pub(crate) struct Reconstruction<'term> {
-    pub dividend: &'term IntegerMathTerm,
-    pub divisor: &'term IntegerMathTerm,
-    pub dividend_first: bool,
-    pub remainder_first: bool,
-    pub divisor_first: bool,
+    pub dividend: &'term IntegerMathTerm, // Dividend term `x` appearing identically across `x`, `x / d`, and `x % d`.
+    pub divisor: &'term IntegerMathTerm, // Divisor term `d`; caller must separately check that it evaluates closed and nonzero.
+    pub dividend_first: bool,            // True when `x` is on the LHS of `IntegerMathEqual`.
+    pub remainder_first: bool,           // True when `x % d` is the first operand of `Add`.
+    pub divisor_first: bool, // True when `d` is the first operand of `Multiply` (`d * (x / d)`).
 }
 
 /// Preserve the written orientation for elaboration. The caller separately

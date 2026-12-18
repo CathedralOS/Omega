@@ -1,3 +1,5 @@
+// Test module entry and shared literal helpers for integer affine rules.
+
 mod bound_mapping;
 mod witness_checking;
 mod wrapping_bounds;

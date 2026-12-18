@@ -1,10 +1,17 @@
-/*
-    Independently checked integer affine forms, witness replay, bound mapping,
-    wrapping evidence, and remainder bounds.
+// Independently checked integer affine forms, witness replay, bound mapping,
+// wrapping evidence, bitwise prefix images, and remainder bounds.
+//
+// We replay cited SSA definition and literal-landing axioms into canonical
+// `CheckedIntegerAffineForm` chains (`witness_checking`), then map root bounds
+// (`bound_mapping`), total truth bounds (`truth_bounds`), bitwise prefix images
+// (`bitwise_prefix`), and remainder/quotient/multiple-divisibility bounds
+// (`remainder`).
 
-    We replay cited SSA definition and literal equality axioms into canonical
-    affine combinations and verify affine bound conversions without search.
-*/
+// Scope boundary: this module checks submitted witnesses and bound conversions
+// without proof search; every SSA definition and literal landing must be cited
+// explicitly in canonical order.
+
+// Provenance: unit tests live in `tests/tests.rs` and per-submodule `tests.rs` files.
 
 #[path = "bitwise_prefix/bitwise_prefix.rs"]
 mod bitwise_prefix;

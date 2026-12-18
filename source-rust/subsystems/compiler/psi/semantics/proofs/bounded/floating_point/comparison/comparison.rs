@@ -1,7 +1,20 @@
-//! IEEE proof rules keep comparison meaning separate from stored-bit equality.
-//! Closed judgments compute the selected permanent format's exact semantics.
-//! Ordered chains cite actual premises and join complete subjects; NaN-inclusive
-//! complements supply no positive order edge.
+// Positive IEEE floating-point order and equality chain checker (`<`, `<=`, `==`).
+//
+// We walk the caller's cited premises in order, verifying that every step stays
+// in the goal's permanent `IeeeFloatFormat` and joins complete `ScalarTerm`
+// subjects end-to-end. Because IEEE equality is symmetric and implies both
+// `a <= b` and `b <= a` (for non-NaN values), we track both forward and reverse
+// frontiers when the conclusion is symmetric and allow equality edges to traverse
+// in either direction. A strict `<` conclusion requires at least one strict edge.
+
+// Scope boundary: comparison meaning is kept separate from stored-bit identity
+// (`-0.0 == +0.0` holds; `NaN == NaN` is false). An empty chain establishes
+// nothing — in particular, never reflexivity for a possibly-NaN operand.
+// NaN-inclusive complements (`!=`, `!<`, `!<=`) supply no positive order edge,
+// and an `Equal` conclusion accepts equality premises only, never `<=` or `<`.
+
+// Provenance: exhaustive 32-encoding / 32,768-triple miniature IEEE oracle and
+// proof-evidence controls live in `model.rs` and `tests.rs`.
 
 use semantic_vocabulary::{
     IeeeFloatComparisonKind, IeeeFloatFormat, Proposition, ScalarTerm, ScalarType,
@@ -16,8 +29,8 @@ struct Order<'a> {
     format: IeeeFloatFormat,
     left: &'a ScalarTerm,
     right: &'a ScalarTerm,
-    strict: bool,
-    symmetric: bool,
+    strict: bool, // True only for `<`; at least one strict edge is needed for a `<` goal.
+    symmetric: bool, // True only for `==`; allows traversing the edge in either direction.
 }
 
 fn order(proposition: &Proposition) -> Option<Order<'_>> {

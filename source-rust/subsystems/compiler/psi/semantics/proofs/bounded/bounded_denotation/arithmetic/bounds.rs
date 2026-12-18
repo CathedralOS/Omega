@@ -1,3 +1,21 @@
+// Entry point for arithmetic bound proofs in the checked mathematical kernel:
+// direct binary (`+`, `-`), saturating, non-wrapping additive, and exact
+// definition bounds, together with closed clamp and wrap numeral helpers.
+//
+// `BINARY_BOUND_SPECS` parameterizes exact addition (monotone in both operands)
+// and exact subtraction (antitone in the right operand) over one shared
+// `binary_bound_chain` / `binary_bound_order` pipeline. Closed clamp and wrap
+// equalities (`clamp_nonneg_numeral_eq`, `clamp_range_numeral_eq`,
+// `wrap_range_numeral_eq`) evaluate endpoints via `BigInt` binary lemmas and
+// bound-variable definitions so kernel WHNF never unfolds unary `Nat` recursion
+// or closed `int_rem` on wide numerals.
+//
+// Scope boundary: this file owns direct binary/saturating/wrapping bounds and
+// shared clamp/wrap helpers. Multi-step chains live in `bounds/chain.rs` and
+// `bounds/chain_parse.rs`, correlated remainder/add/mul bounds in
+// `bounds/correlated_rem.rs`, shifts/mul/quot in `bounds/shift_mul_quot.rs`, and
+// cast/order translation in `bounds/order_cast.rs`.
+
 use super::*;
 
 // ============================================================================
@@ -8,7 +26,7 @@ pub(super) struct BinaryBoundSpec {
     pub(super) op: BinaryOp,
     pub(super) target: TermMatcher,
     pub(super) is_target_math: fn(&IntegerMathTerm) -> bool,
-    pub(super) right_antitone: bool,
+    pub(super) right_antitone: bool, // True for subtraction, where a lower bound needs the right operand's upper bound.
     pub(super) monotone_law: CoreLaw,
 }
 

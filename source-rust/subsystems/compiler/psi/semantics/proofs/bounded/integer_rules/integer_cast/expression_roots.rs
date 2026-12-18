@@ -1,3 +1,5 @@
+// Tests `IntegerCastChainWitness` when the chain root is an admitted scalar expression rather than a bare `ScalarTerm::Value`.
+
 use super::{
     IntegerCastChainWitness, IntegerCastChainWitnessError, check_integer_cast_chain_witness,
 };

@@ -1,3 +1,5 @@
+// Integration test verifying `EqualitySymmetry` refuses non-equality premises.
+
 use proof_admission::{ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::{Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId};
 

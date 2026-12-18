@@ -1,3 +1,5 @@
+// Unit tests for core typing, conversion budgets, dependent pairs, typed eta, and `CaseTwo` elimination.
+
 use super::{
     apply, branching_family, case_two, default_budget, fst, lambda, pair, pi, sigma, snd,
     strict_sort, two, two_one, two_zero, type_sort, universe_motive, variable,

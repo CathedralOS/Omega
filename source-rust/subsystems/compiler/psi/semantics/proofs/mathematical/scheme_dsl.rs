@@ -1,3 +1,5 @@
+// Named-binder syntax DSL that lowers readable theorem and assumption schemes into de Bruijn `TermArena` nodes.
+
 use super::signature::Declaration;
 use super::term::{Level, Sort, Term, TermArena, TermHandle};
 

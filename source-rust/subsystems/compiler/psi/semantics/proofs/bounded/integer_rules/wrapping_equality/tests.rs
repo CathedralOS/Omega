@@ -1,3 +1,5 @@
+// Tests modular wrapping polynomial equality, zero-difference implications, non-unit cancellation refusals, and budget limits.
+
 use crate::bounded_denotation::test_utilities::{assert_refused, verify_and_assert_forged};
 use crate::{PrimitiveJudgment, ProofNode, ProofRule, check_proof_evidence};
 use semantic_vocabulary::{

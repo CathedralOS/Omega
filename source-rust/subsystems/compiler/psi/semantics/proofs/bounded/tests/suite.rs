@@ -1,4 +1,5 @@
-//! Integration tests for bounded proof admission, built as one test binary.
+// Single-binary integration test harness for bounded proof admission, grouping
+// admission, indexed-data, integer-bounds, logic, predicate, and theorem suites.
 
 mod common;
 
