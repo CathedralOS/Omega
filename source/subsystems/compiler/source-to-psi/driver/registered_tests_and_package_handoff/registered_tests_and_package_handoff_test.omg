@@ -237,22 +237,18 @@ public machine test_package_handoff_into_exceed_legacy_16_caps()
     mutable incoming: [|handoff|::RetainedProviderEntry; 24];
     fill_handoff_entries(@mutable incoming[..], 0u64);
     mutable defaults_out: [|handoff|::RetainedProviderEntry; 24];
-    let ext_ok: |handoff|::HandoffCollectionOutcome = |handoff|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[..], 0u64);
+    let ext_ok: |handoff|::HandoffCollectionOutcome = |ep|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[..], 0u64);
     require_true(ext_ok.status == |handoff|::HANDOFF_OK && ext_ok.count == 24u64);
     require_true(defaults_out[0u64].selection_id == 100u64 && defaults_out[23u64].selection_id == 123u64);
 
     // Undersized 23-slot slice and legacy fixed-16 wrapper both fail closed.
-    let ext_short: |handoff|::HandoffCollectionOutcome = |handoff|::extend_interpreter_package_defaults_into(
-        @incoming[..],
-        @mutable defaults_out[0u64..23u64],
-        0u64
-    );
+    let ext_short: |handoff|::HandoffCollectionOutcome = |ep|::extend_interpreter_package_defaults_into(@incoming[..], @mutable defaults_out[0u64..23u64], 0u64);
     require_true(ext_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && ext_short.count == 23u64);
 
     // Collect 24 sorted unique required base source paths (> MAX_REQUIRED_PATHS = 16).
     let sorted_build_paths: [u64; 1] = [10u64];
     mutable req_paths_out: [u64; 24];
-    let paths_ok: |handoff|::HandoffCollectionOutcome = |handoff|::collect_required_handoff_source_paths_into(
+    let paths_ok: |handoff|::HandoffCollectionOutcome = |ep|::collect_required_handoff_source_paths_into(
         @incoming[0u64..0u64],
         @defaults_out[..],
         @sorted_build_paths[..],
@@ -261,7 +257,7 @@ public machine test_package_handoff_into_exceed_legacy_16_caps()
     require_true(paths_ok.status == |handoff|::HANDOFF_OK && paths_ok.count == 24u64);
     require_true(req_paths_out[0u64] == 500u64 && req_paths_out[23u64] == 523u64);
 
-    let paths_short: |handoff|::HandoffCollectionOutcome = |handoff|::collect_required_handoff_source_paths_into(
+    let paths_short: |handoff|::HandoffCollectionOutcome = |ep|::collect_required_handoff_source_paths_into(
         @incoming[0u64..0u64],
         @defaults_out[..],
         @sorted_build_paths[..],
@@ -270,7 +266,7 @@ public machine test_package_handoff_into_exceed_legacy_16_caps()
     require_true(paths_short.status == |handoff|::HANDOFF_CAPACITY_EXCEEDED && paths_short.count == 23u64);
 
     mutable legacy_paths: |handoff|::RequiredSourcePathTable;
-    require_true(|handoff|::collect_required_handoff_source_paths(@incoming[0u64..0u64], @defaults_out[..], @sorted_build_paths[..], @mutable legacy_paths) == |handoff|::HANDOFF_CAPACITY_EXCEEDED);
+    require_true(|ep|::collect_required_handoff_source_paths(@incoming[0u64..0u64], @defaults_out[..], @sorted_build_paths[..], @mutable legacy_paths) == |handoff|::HANDOFF_CAPACITY_EXCEEDED);
     require_true(legacy_paths.count == 16u64);
 
     machine fill_handoff_entries(
