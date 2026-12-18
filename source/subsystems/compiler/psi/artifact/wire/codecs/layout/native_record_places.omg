@@ -286,7 +286,8 @@ public data Locals {
     wire_base: u64;
     result_place: u64;
     open_reference: u64;
-    returned_parameters: |sets|::PlaceSet;
+    return_sources: |sets|::PlaceSet;
+    forwards_result: bool;
     returned_access: u8;
     slots: [Place; |sets|::CAPACITY];
     // One bit per machine-local place. Copies, moves and cleanups can affect
@@ -361,7 +362,8 @@ public machine declarations(
     locals.wire_base = first;
     locals.result_place = 0;
     locals.open_reference = 0;
-    locals.returned_parameters = |sets|::PlaceSet { .. };
+    locals.return_sources = |sets|::PlaceSet { .. };
+    locals.forwards_result = false;
     locals.returned_access = 0;
     locals.arrival_count = 0;
     locals.count = n.value as u64;
@@ -1456,7 +1458,8 @@ public machine finish_reference(
                     match returning {
                         true -> {
                             locals.returned_access = home.access;
-                            locals.returned_parameters = |sets|::set(locals.returned_parameters, home.origin, true);
+                            locals.forwards_result = locals.forwards_result || home.origin == place;
+                            locals.return_sources = |sets|::set(locals.return_sources, home.origin, true);
                         },
                         false -> {}
                     };
