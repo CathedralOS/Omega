@@ -306,8 +306,10 @@ pub(crate) fn rematerialize_local_batch_with_headroom(
             environment,
             budget,
             dominance,
-            &batch_ctx,
-            &mut batch_uses,
+            admission::BatchAdmitState {
+                context: &batch_ctx,
+                uses: &mut batch_uses,
+            },
         ) else {
             continue;
         };
@@ -340,8 +342,10 @@ pub(crate) fn rematerialize_local_batch_with_headroom(
                 environment,
                 budget,
                 dominance,
-                &batch_ctx,
-                &mut batch_uses,
+                admission::BatchAdmitState {
+                    context: &batch_ctx,
+                    uses: &mut batch_uses,
+                },
             ) else {
                 continue;
             };

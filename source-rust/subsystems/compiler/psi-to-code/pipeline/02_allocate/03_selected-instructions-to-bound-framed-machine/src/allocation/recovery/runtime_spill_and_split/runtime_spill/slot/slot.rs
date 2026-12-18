@@ -636,17 +636,28 @@ struct WindowUse {
     reload: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn assign(
-    function: &SelectedFunction,
-    victim: VirtualRegisterId,
-    definitions: &[StorageDefinition],
-    uses: &[BlockUsePositions],
-    shared_reload: &[bool],
-    span_closes: &super::derivation::SparseBlockLists<usize>,
-    reuse_slots: bool,
-    excluded_slots: &[LocalStorageSlotId],
-) -> Assignment {
+pub(crate) struct SlotAssignmentRequest<'a> {
+    pub(crate) function: &'a SelectedFunction,
+    pub(crate) victim: VirtualRegisterId,
+    pub(crate) definitions: &'a [StorageDefinition],
+    pub(crate) uses: &'a [BlockUsePositions],
+    pub(crate) shared_reload: &'a [bool],
+    pub(crate) span_closes: &'a super::derivation::SparseBlockLists<usize>,
+    pub(crate) reuse_slots: bool,
+    pub(crate) excluded_slots: &'a [LocalStorageSlotId],
+}
+
+pub(crate) fn assign(request: SlotAssignmentRequest<'_>) -> Assignment {
+    let SlotAssignmentRequest {
+        function,
+        victim,
+        definitions,
+        uses,
+        shared_reload,
+        span_closes,
+        reuse_slots,
+        excluded_slots,
+    } = request;
     let private = LocalStorageSlotId::Spill { register: victim };
     let block_count = function.blocks.len();
     let mut candidate_slots: Vec<LocalStorageSlotId> = Vec::new();
@@ -1038,16 +1049,18 @@ pub(crate) fn assign(
             let classified = classified_slots
                 .get_or_insert_with(|| RawCandidateSlots::scan(function, &candidate_slots));
             summarize_window(
-                function,
-                &boundary,
-                &anchored,
-                &def_blocks,
-                &touched_load_blocks,
-                &touched_end_blocks,
+                &WindowSummaryInputs {
+                    function,
+                    boundary: &boundary,
+                    anchored: &anchored,
+                    def_blocks: &def_blocks,
+                    touched_load_blocks: &touched_load_blocks,
+                    touched_end_blocks: &touched_end_blocks,
+                    window_definitions,
+                    load_marks: &load_marks,
+                    end_marks: &end_marks,
+                },
                 &mut summary_blocks,
-                window_definitions,
-                &load_marks,
-                &end_marks,
                 &mut summary,
             );
             // Prefer existing spill slots connected to this window by a
@@ -1212,17 +1225,16 @@ pub(crate) fn assign(
         }
     }
     if let Some(classified) = classified_slots.as_mut() {
-        plan_same_slot_elisions(
+        let elision_context = SameSlotElisionContext {
             function,
             victim,
             definitions,
-            &anchored,
+            anchored: &anchored,
             shared_reload,
             span_closes,
-            &window_uses,
-            classified,
-            &mut assignment,
-        );
+            window_uses: &window_uses,
+        };
+        plan_same_slot_elisions(&elision_context, classified, &mut assignment);
     }
     assignment
 }
@@ -1242,20 +1254,34 @@ fn find(parent: &mut [u32], member: usize) -> usize {
     root
 }
 
-#[allow(clippy::too_many_arguments)]
+struct WindowSummaryInputs<'a> {
+    function: &'a SelectedFunction,
+    boundary: &'a SparseBlockTable<usize>,
+    anchored: &'a SparseBlockTable<(usize, usize)>,
+    def_blocks: &'a [usize],
+    touched_load_blocks: &'a [usize],
+    touched_end_blocks: &'a [usize],
+    window_definitions: &'a [usize],
+    load_marks: &'a BlockLoadMarks,
+    end_marks: &'a [bool],
+}
+
 fn summarize_window(
-    function: &SelectedFunction,
-    boundary: &SparseBlockTable<usize>,
-    anchored: &SparseBlockTable<(usize, usize)>,
-    def_blocks: &[usize],
-    touched_load_blocks: &[usize],
-    touched_end_blocks: &[usize],
+    inputs: &WindowSummaryInputs<'_>,
     summary_blocks: &mut Vec<usize>,
-    window_definitions: &[usize],
-    load_marks: &BlockLoadMarks,
-    end_marks: &[bool],
     summary: &mut WindowSummary,
 ) {
+    let WindowSummaryInputs {
+        function,
+        boundary,
+        anchored,
+        def_blocks,
+        touched_load_blocks,
+        touched_end_blocks,
+        window_definitions,
+        load_marks,
+        end_marks,
+    } = *inputs;
     summary.reset();
     summary_blocks.clear();
     summary_blocks.extend_from_slice(def_blocks);
@@ -2412,7 +2438,6 @@ fn find_surviving_binding_replacement(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 fn find_backward_spill_load_chain(
     function: &SelectedFunction,
     block_index: usize,
@@ -2644,18 +2669,30 @@ fn chain_has_protected_origin(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn plan_same_slot_elisions(
-    function: &SelectedFunction,
+struct SameSlotElisionContext<'a> {
+    function: &'a SelectedFunction,
     victim: VirtualRegisterId,
-    definitions: &[StorageDefinition],
-    anchored: &SparseBlockTable<(usize, usize)>,
-    shared_reload: &[bool],
-    span_closes: &super::derivation::SparseBlockLists<usize>,
-    window_uses: &[WindowUse],
+    definitions: &'a [StorageDefinition],
+    anchored: &'a SparseBlockTable<(usize, usize)>,
+    shared_reload: &'a [bool],
+    span_closes: &'a super::derivation::SparseBlockLists<usize>,
+    window_uses: &'a [WindowUse],
+}
+
+fn plan_same_slot_elisions(
+    context: &SameSlotElisionContext<'_>,
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
 ) {
+    let SameSlotElisionContext {
+        function,
+        victim,
+        definitions,
+        anchored,
+        shared_reload,
+        span_closes,
+        window_uses,
+    } = *context;
     let settlement_blocks = (!function.boundary_settlements.is_empty()).then(|| {
         let mut flags = vec![false; function.blocks.len()];
         for settlement in &function.boundary_settlements {

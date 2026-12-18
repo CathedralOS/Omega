@@ -1330,7 +1330,6 @@ pub(super) fn step_dominance<'step>(
     built.as_ref().ok_or_else(mismatch)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn admissible_split_indexed(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,
@@ -1403,7 +1402,6 @@ pub(super) fn admissible_split_indexed(
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn admissible_rematerialization_indexed(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,

@@ -1354,14 +1354,16 @@ mod tests {
             // Negative twin: with ColdCallLiveRangeSplitting disabled (empty selection),
             // ordinary spilling puts spills/reloads in the hot loop.
             let baseline = recover_single_function(
-                0,
-                program.clone(),
-                facts.clone(),
-                initial_err.clone(),
-                pressure.clone(),
-                &env,
-                &availability,
-                budget,
+                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                    function_index: 0,
+                    initial_program: program.clone(),
+                    initial_facts: facts.clone(),
+                    initial_failure: initial_err.clone(),
+                    pending_pressure: pressure.clone(),
+                    environment: &env,
+                    availability: &availability,
+                    budget,
+                },
             )
             .unwrap();
             let baseline_hot_spills: usize = [1usize, 3usize]
@@ -1381,14 +1383,16 @@ mod tests {
 
             // Positive twin: explicit ColdCallLiveRangeSplitting keeps hot loop blocks spill-free.
             let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function_with_search(
-                0,
-                program.clone(),
-                facts,
-                initial_err,
-                pressure,
-                &env,
-                &availability,
-                budget,
+                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                    function_index: 0,
+                    initial_program: program.clone(),
+                    initial_facts: facts,
+                    initial_failure: initial_err,
+                    pending_pressure: pressure,
+                    environment: &env,
+                    availability: &availability,
+                    budget,
+                },
                 selected_instruction_analyses::RecoverySearch {
                     cold_call_split: true,
                     ..Default::default()
@@ -1593,14 +1597,17 @@ mod tests {
 
         let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
         let recovered = recover_single_function(
-            0,
-            program.clone(),
-            facts,
-            initial_err,
-            pressure,
-            &env,
-            &availability,
-            OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20).unwrap(),
+            crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                function_index: 0,
+                initial_program: program.clone(),
+                initial_facts: facts,
+                initial_failure: initial_err,
+                pending_pressure: pressure,
+                environment: &env,
+                availability: &availability,
+                budget: OptimizationWorkBudget::new(1 << 20, 1 << 20, 1 << 30, 1 << 20, 1 << 20)
+                    .unwrap(),
+            },
         )
         .expect("saturated cold-call loop must recover via PerUse fallback");
 

@@ -1267,14 +1267,16 @@ fn aarch64_intra_block_shared_reload_pressure_recovers_via_per_use_spills() {
         &liveness, &ranges, &legality,
     );
     let recovered = crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-        0,
-        selected,
-        initial_facts,
-        initial_err,
-        Vec::new(),
-        &environment,
-        &availability,
-        budget(),
+        crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+            function_index: 0,
+            initial_program: selected,
+            initial_facts,
+            initial_failure: initial_err,
+            pending_pressure: Vec::new(),
+            environment: &environment,
+            availability: &availability,
+            budget: budget(),
+        },
     );
     assert!(
         recovered.is_ok(),
@@ -7675,14 +7677,16 @@ fn forty_live_scalar_float_scratch_registers_recover_via_direct_float_frame_spil
         );
         let recovered =
                 crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                    0,
-                    selected,
-                    initial_facts,
-                    initial_err,
-                    Vec::new(),
-                    &environment,
-                    &availability,
-                    budget(),
+                    crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                        function_index: 0,
+                        initial_program: selected,
+                        initial_facts,
+                        initial_failure: initial_err,
+                        pending_pressure: Vec::new(),
+                        environment: &environment,
+                        availability: &availability,
+                        budget: budget(),
+                    },
                 )
                 .unwrap_or_else(|err| {
                     panic!("{target:?}: 40 live scalar float scratch registers must recover without NoCompatibleHome, got {err:?}")
@@ -7837,14 +7841,16 @@ fn check_packed_pressure(zeros: bool) {
         );
         let recovered =
             crate::allocation::assignment::runtime_spill::recovery::recover_single_function(
-                0,
-                selected,
-                initial_facts,
-                initial_err,
-                Vec::new(),
-                &environment,
-                &availability,
-                budget(),
+                crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+                    function_index: 0,
+                    initial_program: selected,
+                    initial_facts,
+                    initial_failure: initial_err,
+                    pending_pressure: Vec::new(),
+                    environment: &environment,
+                    availability: &availability,
+                    budget: budget(),
+                },
             )
             .unwrap_or_else(|err| {
                 panic!("{target:?}: 40 live Vector128 registers must recover cleanly, got {err:?}")
@@ -7961,14 +7967,16 @@ fn recover_full_pressure(
     pressure.pop();
     let facts = UnsealedRecoveryFacts::from_validated(&liveness, &ranges, &legality);
     let recovered = recover_single_function(
-        0,
-        selected.clone(),
-        facts,
-        failure,
-        pressure,
-        environment,
-        &availability,
-        budget(),
+        crate::allocation::assignment::runtime_spill::recovery::SingleFunctionRecoveryInput {
+            function_index: 0,
+            initial_program: selected.clone(),
+            initial_facts: facts,
+            initial_failure: failure,
+            pending_pressure: pressure,
+            environment,
+            availability: &availability,
+            budget: budget(),
+        },
     )
     .unwrap();
     (failure_count, recovered)
