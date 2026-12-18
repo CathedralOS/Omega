@@ -848,9 +848,7 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     require_true(lk50.found && lk50.alias.sequence_place_id == 500u64 && lk50.alias.base_offset == 11u32);
     require_true(lk90.found && lk90.alias.sequence_place_id == 500u64 && lk90.alias.base_offset == 10u32);
     require_true(plan.elidable_read_len == 4u64);
-    require_true(
-        plan.elidable_reads[0u64] == 55u32 && plan.elidable_reads[1u64] == 66u32 && plan.elidable_reads[2u64] == 77u32 && plan.elidable_reads[3u64] == 88u32
-    );
+    require_true(plan.elidable_reads[0u64] == 55u32 && plan.elidable_reads[1u64] == 66u32 && plan.elidable_reads[2u64] == 77u32 && plan.elidable_reads[3u64] == 88u32);
     require_true(|sal|::plan_is_elidable_read(@plan, 55u32));
     require_true(|sal|::plan_is_elidable_read(@plan, 88u32));
     require_true(!|sal|::plan_is_elidable_read(@plan, 89u32));
@@ -870,4 +868,359 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     require_true(!|sal|::plan_is_aliased_array(@partial, 90u32));
     require_true(partial.elidable_read_len == 3u64);
     require_true(!|sal|::plan_is_elidable_read(@partial, 88u32));
+}
+
+machine insert_high_place_range_loop(
+    hdr: @mutable |sal|::ImmutableByteSeqSetHeader,
+    entries: @mutable [u64],
+    slots: @mutable [u32],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= 1000000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let res: |sal|::ImmutableSetInsertResult = |ep|::scalar_array_immutable_set_insert_slices(hdr, entries, slots, 1000u64 + idx * 3u64);
+            match res.ok && res.inserted {
+                false -> false,
+                true -> insert_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+machine check_high_place_range_loop(
+    hdr: @|sal|::ImmutableByteSeqSetHeader,
+    entries: @[u64],
+    slots: @[u32],
+    idx: u64,
+    count: u64
+) -> bool
+    requires count <= 1000000u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true ->
+            match |ep|::scalar_array_immutable_set_contains_slices(hdr, entries, slots, 1000u64 + idx * 3u64) {
+                false -> false,
+                true -> check_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
+            }
+    }
+}
+
+machine fill_large_alias_workload(
+    rows: @mutable [|sal|::SaInstructionRow],
+    elem_pool: @mutable [u32],
+    step: u64
+)
+    requires rows.length == 770u64 && elem_pool.length == 356u64 && step <= 280u64
+    terminates by 280u64 - step
+{
+    transition step < 280u64 {
+        false -> {},
+        true -> {
+            let s32: u32 = step as u32;
+            // Rows 0..279: 280 ConstantUnsigned (value_id = 1000 + step, constant = step)
+            mutable c_row: |sal|::SaInstructionRow = make_empty_sa_row();
+            c_row.operation_id = 1000u32 + s32;
+            c_row.has_result = true;
+            c_row.result_value_id = 1000u32 + s32;
+            c_row.kind = |sal|::SaInstructionKind::ConstantUnsigned;
+            c_row.constant_u64 = step;
+            rows[step] = c_row;
+
+            // Rows 280..419 (for step < 140): 140 ByteSequenceSubslice chain from place 500 -> 501 -> ... -> 640
+            match step < 140u64 {
+                true -> {
+                    mutable e_row: |sal|::SaInstructionRow = make_empty_sa_row();
+                    e_row.operation_id = 2000u32 + s32;
+                    e_row.kind = |sal|::SaInstructionKind::ByteSequenceSubslice;
+                    e_row.source_place_id = 500u64 + step;
+                    e_row.place_id = 501u64 + step;
+                    rows[280u64 + step] = e_row;
+                },
+                false -> {}
+            };
+
+            // Rows 420..699: 280 ByteSequenceRead from tail derived place 640 (op = 3000 + step, val = 4000 + step)
+            mutable r_row: |sal|::SaInstructionRow = make_empty_sa_row();
+            r_row.operation_id = 3000u32 + s32;
+            r_row.has_result = true;
+            r_row.result_value_id = 4000u32 + s32;
+            r_row.result_is_u8 = true;
+            r_row.kind = |sal|::SaInstructionKind::ByteSequenceRead;
+            r_row.source_place_id = 640u64;
+            r_row.index_value_id = 1000u32 + s32;
+            r_row.length_value_id = 1u32;
+            rows[420u64 + step] = r_row;
+
+            // Elem pool 0..275: 69 arrays x 4 elements (offsets step*4..step*4+3)
+            // Elem pool 276..355: 1 array x 80 elements (offsets 200..279)
+            match step < 276u64 {
+                true -> {
+                    elem_pool[step] = 4000u32 + s32;
+                },
+                false -> {}
+            };
+            match step >= 200u64 {
+                true -> {
+                    elem_pool[276u64 + (step - 200u64)] = 4000u32 + s32;
+                },
+                false -> {}
+            };
+
+            // Rows 700..768 (for step < 69): 69 EstablishScalarArray ops of 4 elements
+            match step < 69u64 {
+                true -> {
+                    mutable a_row: |sal|::SaInstructionRow = make_empty_sa_row();
+                    a_row.operation_id = 5000u32 + s32;
+                    a_row.kind = |sal|::SaInstructionKind::EstablishScalarArray;
+                    a_row.place_id = 2000u64 + step;
+                    a_row.elem_start = step * 4u64;
+                    a_row.elem_len = 4u64;
+                    a_row.element_is_u8 = true;
+                    a_row.shape_byte_size = 4u64;
+                    a_row.shape_alignment = 1u64;
+                    rows[700u64 + step] = a_row;
+                },
+                false -> {}
+            };
+
+            // Row 769 (on step == 0): 1 EstablishScalarArray of 80 elements (> former 64 read_ops cap)
+            match step == 0u64 {
+                true -> {
+                    mutable big_row: |sal|::SaInstructionRow = make_empty_sa_row();
+                    big_row.operation_id = 5999u32;
+                    big_row.kind = |sal|::SaInstructionKind::EstablishScalarArray;
+                    big_row.place_id = 2999u64;
+                    big_row.elem_start = 276u64;
+                    big_row.elem_len = 80u64;
+                    big_row.element_is_u8 = true;
+                    big_row.shape_byte_size = 80u64;
+                    big_row.shape_alignment = 1u64;
+                    rows[769u64] = big_row;
+                },
+                false -> {}
+            };
+
+            fill_large_alias_workload(rows, elem_pool, step + 1u64)
+        }
+    }
+}
+
+machine fill_large_emit_values(
+    values: @mutable [|sal|::SaValueBinding],
+    elems: @mutable [u32],
+    idx: u64
+)
+    requires values.length == 80u64 && elems.length == 80u64 && idx <= 80u64
+    terminates by 80u64 - idx
+{
+    transition idx < 80u64 {
+        false -> {},
+        true -> {
+            let v: u32 = 10u32 + (idx as u32);
+            values[idx] = |sal|::SaValueBinding {
+                value_id: v,
+                is_wide: false,
+                reg_or_slot: 500u32 + (idx as u32),
+                scalar_type_id: 2u32
+            };
+            elems[idx] = v;
+            fill_large_emit_values(values, elems, idx + 1u64)
+        }
+    }
+}
+
+public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // 1. ImmutableByteSeqSet slices: 300 high place IDs (> former 256 cap, rehashes to 1024 slots > former 512 cap).
+    mutable set_hdr: |sal|::ImmutableByteSeqSetHeader = |sal|::immutable_byte_seq_set_header_new();
+    mutable set_entries: [u64; 512];
+    mutable set_slots: [u32; 1024];
+    require_true(insert_high_place_range_loop(@mutable set_hdr, @mutable set_entries[..], @mutable set_slots[..], 0u64, 300u64));
+    require_true(set_hdr.overflow_len == 300u64 && set_hdr.overflow_slot_count == 1024u64);
+    require_true(check_high_place_range_loop(@set_hdr, @set_entries[..], @set_slots[..], 0u64, 300u64));
+    require_true(!|ep|::scalar_array_immutable_set_contains_slices(@set_hdr, @set_entries[..], @set_slots[..], 1001u64));
+
+    // Negative twin: undersized slot slice (32 slots) fails cleanly once >16 entries need 64 slots.
+    mutable small_hdr: |sal|::ImmutableByteSeqSetHeader = |sal|::immutable_byte_seq_set_header_new();
+    mutable small_entries: [u64; 32];
+    mutable small_slots: [u32; 32];
+    require_true(!insert_high_place_range_loop(@mutable small_hdr, @mutable small_entries[..], @mutable small_slots[..], 0u64, 20u64));
+
+    // 2. analyze_byte_slice_array_aliases_slices beyond every former cap:
+    //    280 constants (>256), 140 derived edges (>128), 280 block reads (>128),
+    //    70 aliases (>64) including an 80-element array (>64), 280 elidable reads (>256).
+    let params: [|sal|::SaStructuralParam; 1] = [|sal|::SaStructuralParam { place_id: 500u64, param_access: |sal|::SaStructuralAccess::SharedBorrow, carrier: |sal|::SaByteSeqCarrier::BorrowedView, has_carrier_access: true, carrier_access: |sal|::SaStructuralAccess::SharedBorrow }];
+    let func_param_vals: [u32; 1] = [999u32];
+    mutable rows: [|sal|::SaInstructionRow; 770];
+    mutable elem_pool: [u32; 356];
+    fill_large_alias_workload(@mutable rows[..], @mutable elem_pool[..], 0u64);
+    let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 770u64 }];
+
+    mutable aliases: [|sal|::ByteSliceArrayAlias; 128];
+    mutable elidable_reads: [u32; 512];
+    mutable ovf_entries: [u64; 512];
+    mutable ovf_slots: [u32; 1024];
+    mutable constants: [|sal|::ValueConstEntry; 512];
+    mutable edges: [|sal|::PlaceEdge64; 256];
+    mutable written: [u64; 32];
+    mutable block_reads: [|sal|::BlockRead64; 512];
+    mutable read_ops: [u32; 128];
+
+    let plan_hdr: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable_reads[..],
+        @mutable ovf_entries[..],
+        @mutable ovf_slots[..],
+        @mutable constants[..],
+        @mutable edges[..],
+        @mutable written[..],
+        @mutable block_reads[..],
+        @mutable read_ops[..]
+    );
+    require_true(!plan_hdr.overflowed);
+    require_true(plan_hdr.alias_len == 70u64);
+    require_true(plan_hdr.elidable_read_len == 280u64);
+    let lk_first: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5000u32);
+    let lk_last: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5068u32);
+    let lk_big: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5999u32);
+    require_true(lk_first.found && lk_first.alias.sequence_place_id == 640u64 && lk_first.alias.base_offset == 0u32);
+    require_true(lk_last.found && lk_last.alias.sequence_place_id == 640u64 && lk_last.alias.base_offset == 272u32);
+    require_true(lk_big.found && lk_big.alias.sequence_place_id == 640u64 && lk_big.alias.base_offset == 200u32);
+    require_true(|ep|::scalar_array_plan_is_aliased_array_slices(plan_hdr, @aliases[..], 5999u32));
+    require_true(|ep|::scalar_array_plan_is_elidable_read_slices(plan_hdr, @elidable_reads[..], 3000u32));
+    require_true(|ep|::scalar_array_plan_is_elidable_read_slices(plan_hdr, @elidable_reads[..], 3279u32));
+
+    // Negative twin 1: undersized block_reads_scratch fails closed instead of silently dropping reads.
+    mutable tiny_reads: [|sal|::BlockRead64; 64];
+    let ovf_reads: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable_reads[..],
+        @mutable ovf_entries[..],
+        @mutable ovf_slots[..],
+        @mutable constants[..],
+        @mutable edges[..],
+        @mutable written[..],
+        @mutable tiny_reads[..],
+        @mutable read_ops[..]
+    );
+    require_true(ovf_reads.overflowed && ovf_reads.alias_len == 0u64 && ovf_reads.elidable_read_len == 0u64);
+    require_true(!|ep|::scalar_array_plan_is_aliased_array_slices(ovf_reads, @aliases[..], 5000u32));
+    require_true(!|ep|::scalar_array_plan_is_elidable_read_slices(ovf_reads, @elidable_reads[..], 3000u32));
+
+    // Negative twin 2: undersized read_ops_scratch fails closed when the 80-element array exceeds 32 slots.
+    mutable tiny_read_ops: [u32; 32];
+    let ovf_ops: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable_reads[..],
+        @mutable ovf_entries[..],
+        @mutable ovf_slots[..],
+        @mutable constants[..],
+        @mutable edges[..],
+        @mutable written[..],
+        @mutable block_reads[..],
+        @mutable tiny_read_ops[..]
+    );
+    require_true(ovf_ops.overflowed && ovf_ops.alias_len == 0u64);
+
+    // 3. emit_scalar_array_establish_slices: 80-element local-slot array (80 values > 32, 81 insts > 64).
+    mutable st_hdr: |sal|::SaEmitStateHeader = |sal|::sa_emit_state_header_new();
+    st_hdr.value_len = 80u64;
+    mutable emitted: [|sal|::SaEmittedInstruction; 128];
+    mutable local_slots: [|sal|::SaLocalSlot; 32];
+    mutable pointers: [|sal|::SaPointerBinding; 64];
+    let empty_views: [|sal|::SaTransportView; 0] = [];
+    mutable values: [|sal|::SaValueBinding; 80];
+    mutable elems: [u32; 80];
+    fill_large_emit_values(@mutable values[..], @mutable elems[..], 0u64);
+    mutable pending_ops: [u32; 32];
+    let empty_plan_hdr: |sal|::ByteSliceArrayAliasPlanHeader = |sal|::byte_slice_alias_plan_header_empty();
+    let empty_aliases: [|sal|::ByteSliceArrayAlias; 0] = [];
+
+    let est_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
+        operation_id: 9001u32,
+        established_place_id: 8888u64,
+        shape_byte_size: 80u32,
+        shape_alignment: 1u16,
+        element_scalar_type_id: 2u32,
+        element_byte_stride: 1u32,
+        element_scalar_width: 1u32,
+        unsliced_payload_offset: 0u32,
+        work_count: 1u32,
+        literal: |sal|::SaByteLiteral {
+            present: false,
+            place_id: 0u64,
+            byte_len: 0u32,
+            alignment: 0u16
+        }
+    };
+    let st_ok: |sal|::SaEstablishStatus = |ep|::scalar_array_emit_establish_slices(
+        est_in,
+        @elems[..],
+        empty_plan_hdr,
+        @empty_aliases[..],
+        @mutable st_hdr,
+        @mutable emitted[..],
+        @mutable local_slots[..],
+        @mutable pointers[..],
+        @empty_views[..],
+        @values[..],
+        @mutable pending_ops[..]
+    );
+    let ok_is_ok: bool = match st_ok {
+        |sal|::SaEstablishStatus::Ok -> true,
+        _ -> false
+    };
+    require_true(ok_is_ok);
+    require_true(st_hdr.inst_len == 81u64 && st_hdr.local_slot_len == 1u64 && st_hdr.pointer_len == 1u64);
+    require_true(emitted[80u64].byte_offset == 79u32 && emitted[80u64].src_reg == 579u32);
+
+    // Negative twin 3: undersized insts slice returns CapacityError cleanly.
+    mutable st_small: |sal|::SaEmitStateHeader = |sal|::sa_emit_state_header_new();
+    st_small.value_len = 80u64;
+    mutable tiny_emitted: [|sal|::SaEmittedInstruction; 32];
+    let st_cap: |sal|::SaEstablishStatus = |ep|::scalar_array_emit_establish_slices(
+        est_in,
+        @elems[..],
+        empty_plan_hdr,
+        @empty_aliases[..],
+        @mutable st_small,
+        @mutable tiny_emitted[..],
+        @mutable local_slots[..],
+        @mutable pointers[..],
+        @empty_views[..],
+        @values[..],
+        @mutable pending_ops[..]
+    );
+    let cap_is_err: bool = match st_cap {
+        |sal|::SaEstablishStatus::CapacityError -> true,
+        _ -> false
+    };
+    require_true(cap_is_err);
 }
