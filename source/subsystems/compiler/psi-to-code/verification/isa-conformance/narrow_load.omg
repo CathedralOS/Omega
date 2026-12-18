@@ -61,6 +61,16 @@ public data InvalidOffsetSpec [copy] {
     byte_offset: u32;
 }
 
+public data NarrowLoadExactHeader [copy] {
+    base_operand: u16;
+    destination_operand: u16;
+    expected_width1: |harness|::ByteStream;
+    expected_width2: |harness|::ByteStream;
+    signed_opcode_index: u64;
+    signed_opcode_width1: u8;
+    signed_opcode_width2: u8;
+}
+
 public data NarrowLoadExact [copy] {
     base_operand: u16;
     destination_operand: u16;
@@ -316,71 +326,77 @@ public machine validate_narrow_load(
     }
 }
 
-// 1:1 port of `narrow_load::conformance`.
-public machine run_narrow_load_conformance(
+// 1:1 port of `narrow_load::conformance` over caller-owned slices of arbitrary length.
+public machine run_narrow_load_conformance_slice(
     architecture: u8,
-    roster: NarrowLoadRoster,
-    exact: NarrowLoadExact
+    bases: @[u16],
+    destination: u16,
+    offsets_width1: @[u32],
+    offsets_width2: @[u32],
+    exact: NarrowLoadExactHeader,
+    invalid_views: @[u16],
+    invalid_offsets: @[InvalidOffsetSpec]
 ) -> |harness|::ConformanceVerdict
     reaches none
 {
     match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
         true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
-        false ->
-            match roster.base_count > MAX_NARROW_BASES || roster.offsets_width1_count > MAX_NARROW_OFFSETS || roster.offsets_width2_count > MAX_NARROW_OFFSETS
-                    || exact.invalid_view_count > MAX_INVALID_VIEWS || exact.invalid_offset_count > MAX_INVALID_OFFSETS {
-                true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ROSTER_CAPACITY, 0u64, 0u64, 0u8, 0u64, 0u64),
-                false -> {
-                    let width1_verdict: |harness|::ConformanceVerdict = check_width_offsets(architecture, 1u16, roster, 0u64, 0u64, 0u64);
-                    match width1_verdict.passed {
-                        false -> width1_verdict,
-                        true -> {
-                            let width2_verdict: |harness|::ConformanceVerdict = check_width_offsets(
+        false -> {
+            let width1_verdict: |harness|::ConformanceVerdict = check_width_offsets(architecture, 1u16, bases, destination, offsets_width1, 0u64, 0u64, 0u64);
+            match width1_verdict.passed {
+                false -> width1_verdict,
+                true -> {
+                    let width2_verdict: |harness|::ConformanceVerdict = check_width_offsets(
+                        architecture,
+                        2u16,
+                        bases,
+                        destination,
+                        offsets_width2,
+                        0u64,
+                        width1_verdict.checked_cases,
+                        width1_verdict.checked_mutations
+                    );
+                    match width2_verdict.passed {
+                        false -> width2_verdict,
+                        true ->
+                            check_exact_and_invalid(
                                 architecture,
-                                2u16,
-                                roster,
-                                0u64,
-                                width1_verdict.checked_cases,
-                                width1_verdict.checked_mutations
-                            );
-                            match width2_verdict.passed {
-                                false -> width2_verdict,
-                                true -> check_exact_and_invalid(architecture, exact, width2_verdict.checked_cases, width2_verdict.checked_mutations)
-                            }
-                        }
+                                exact,
+                                invalid_views,
+                                invalid_offsets,
+                                width2_verdict.checked_cases,
+                                width2_verdict.checked_mutations
+                            )
                     }
                 }
             }
+        }
     }
 
     machine check_width_offsets(
         target_arch: u8,
         width: u16,
-        target_roster: NarrowLoadRoster,
+        target_bases: @[u16],
+        target_dest: u16,
+        offsets: @[u32],
         offset_index: u64,
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires offset_index <= MAX_NARROW_OFFSETS
-        terminates by MAX_NARROW_OFFSETS - offset_index
+        requires offset_index <= offsets.length
+        terminates by offsets.length - offset_index
     {
-        let offset_count: u64 = match width == 1u16 {
-            true -> target_roster.offsets_width1_count,
-            false -> target_roster.offsets_width2_count
-        };
-        match offset_index < offset_count && offset_index < MAX_NARROW_OFFSETS {
+        match offset_index < offsets.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let byte_offset: u32 = match width == 1u16 {
-                    true -> target_roster.offsets_width1[offset_index],
-                    false -> target_roster.offsets_width2[offset_index]
-                };
+                let byte_offset: u32 = offsets[offset_index];
                 let bases_verdict: |harness|::ConformanceVerdict = check_bases_for_offset(
                     target_arch,
                     width,
                     byte_offset,
-                    target_roster,
+                    target_bases,
+                    target_dest,
                     0u64,
                     checked_cases,
                     checked_mutations
@@ -391,7 +407,9 @@ public machine run_narrow_load_conformance(
                         check_width_offsets(
                             target_arch,
                             width,
-                            target_roster,
+                            target_bases,
+                            target_dest,
+                            offsets,
                             offset_index + 1u64,
                             bases_verdict.checked_cases,
                             bases_verdict.checked_mutations
@@ -405,20 +423,21 @@ public machine run_narrow_load_conformance(
         target_arch: u8,
         width: u16,
         byte_offset: u32,
-        target_roster: NarrowLoadRoster,
+        target_bases: @[u16],
+        target_dest: u16,
         base_index: u64,
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires base_index <= MAX_NARROW_BASES
-        terminates by MAX_NARROW_BASES - base_index
+        requires base_index <= target_bases.length
+        terminates by target_bases.length - base_index
     {
-        match base_index < target_roster.base_count && base_index < MAX_NARROW_BASES {
+        match base_index < target_bases.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let base: u16 = target_roster.bases[base_index];
-                let destination: u16 = target_roster.destination;
+                let base: u16 = target_bases[base_index];
+                let destination: u16 = target_dest;
                 let family: u8 = family_for_width(width);
                 let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family, variant: 0u16 };
                 let kind: SelectedLoadKind = load_kind_for_width(width, byte_offset);
@@ -475,7 +494,8 @@ public machine run_narrow_load_conformance(
                                                     target_arch,
                                                     width,
                                                     byte_offset,
-                                                    target_roster,
+                                                    target_bases,
+                                                    target_dest,
                                                     base_index + 1u64,
                                                     |harness|::saturating_add_u64(mut_verdict.checked_cases, 1u64),
                                                     mut_verdict.checked_mutations
@@ -856,20 +876,29 @@ public machine run_narrow_load_conformance(
 
     machine check_exact_and_invalid(
         target_arch: u8,
-        spec: NarrowLoadExact,
+        spec: NarrowLoadExactHeader,
+        invalid_views: @[u16],
+        invalid_offsets: @[InvalidOffsetSpec],
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
     {
-        let exact_w1: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 1u16, spec, checked_cases, checked_mutations);
+        let exact_w1: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 1u16, spec, invalid_views, checked_cases, checked_mutations);
         match exact_w1.passed {
             false -> exact_w1,
             true -> {
-                let exact_w2: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 2u16, spec, exact_w1.checked_cases, exact_w1.checked_mutations);
+                let exact_w2: |harness|::ConformanceVerdict = check_one_exact_width(
+                    target_arch,
+                    2u16,
+                    spec,
+                    invalid_views,
+                    exact_w1.checked_cases,
+                    exact_w1.checked_mutations
+                );
                 match exact_w2.passed {
                     false -> exact_w2,
-                    true -> check_invalid_offsets(target_arch, spec, 0u64, exact_w2.checked_cases, exact_w2.checked_mutations)
+                    true -> check_invalid_offsets(target_arch, spec, invalid_offsets, 0u64, exact_w2.checked_cases, exact_w2.checked_mutations)
                 }
             }
         }
@@ -878,7 +907,8 @@ public machine run_narrow_load_conformance(
     machine check_one_exact_width(
         target_arch: u8,
         width: u16,
-        spec: NarrowLoadExact,
+        spec: NarrowLoadExactHeader,
+        invalid_views: @[u16],
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
@@ -922,6 +952,7 @@ public machine run_narrow_load_conformance(
                             kind,
                             alternative,
                             spec,
+                            invalid_views,
                             0u64,
                             |harness|::saturating_add_u64(checked_cases, 1u64),
                             |harness|::saturating_add_u64(checked_mutations, 1u64)
@@ -935,19 +966,20 @@ public machine run_narrow_load_conformance(
         target_arch: u8,
         kind: SelectedLoadKind,
         alternative: |harness|::MachineAlternativeKey,
-        spec: NarrowLoadExact,
+        spec: NarrowLoadExactHeader,
+        invalid_views: @[u16],
         view_index: u64,
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires view_index <= MAX_INVALID_VIEWS
-        terminates by MAX_INVALID_VIEWS - view_index
+        requires view_index <= invalid_views.length
+        terminates by invalid_views.length - view_index
     {
-        match view_index < spec.invalid_view_count && view_index < MAX_INVALID_VIEWS {
+        match view_index < invalid_views.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let bad_view: u16 = spec.invalid_views[view_index];
+                let bad_view: u16 = invalid_views[view_index];
                 let bad_first: bool = encode_narrow_load(
                     target_arch,
                     kind,
@@ -964,6 +996,7 @@ public machine run_narrow_load_conformance(
                             kind,
                             alternative,
                             spec,
+                            invalid_views,
                             view_index + 1u64,
                             checked_cases,
                             |harness|::saturating_add_u64(checked_mutations, 2u64)
@@ -975,26 +1008,78 @@ public machine run_narrow_load_conformance(
 
     machine check_invalid_offsets(
         target_arch: u8,
-        spec: NarrowLoadExact,
+        spec: NarrowLoadExactHeader,
+        invalid_offsets: @[InvalidOffsetSpec],
         offset_index: u64,
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires offset_index <= MAX_INVALID_OFFSETS
-        terminates by MAX_INVALID_OFFSETS - offset_index
+        requires offset_index <= invalid_offsets.length
+        terminates by invalid_offsets.length - offset_index
     {
-        match offset_index < spec.invalid_offset_count && offset_index < MAX_INVALID_OFFSETS {
+        match offset_index < invalid_offsets.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
-                let entry: InvalidOffsetSpec = spec.invalid_offsets[offset_index];
+                let entry: InvalidOffsetSpec = invalid_offsets[offset_index];
                 let kind: SelectedLoadKind = load_kind_for_width(entry.width, entry.byte_offset);
                 let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family_for_width(entry.width), variant: 0u16 };
                 let operands: |harness|::RegisterViewList = |harness|::register_view_list_two(spec.base_operand, spec.destination_operand);
                 match encode_narrow_load(target_arch, kind, alternative, operands, entry.byte_offset as i64).ok {
                     true -> |harness|::verdict_fail(NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED, offset_index, 0u64, 0u8, checked_cases, checked_mutations),
                     false ->
-                        check_invalid_offsets(target_arch, spec, offset_index + 1u64, checked_cases, |harness|::saturating_add_u64(checked_mutations, 1u64))
+                        check_invalid_offsets(
+                            target_arch,
+                            spec,
+                            invalid_offsets,
+                            offset_index + 1u64,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Legacy fixed-capacity wrapper (delegates to `run_narrow_load_conformance_slice`).
+public machine run_narrow_load_conformance(
+    architecture: u8,
+    roster: NarrowLoadRoster,
+    exact: NarrowLoadExact
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
+        true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
+        false -> {
+            let bc: u64 = roster.base_count;
+            let o1c: u64 = roster.offsets_width1_count;
+            let o2c: u64 = roster.offsets_width2_count;
+            let ivc: u64 = exact.invalid_view_count;
+            let ioc: u64 = exact.invalid_offset_count;
+            match bc <= MAX_NARROW_BASES && o1c <= MAX_NARROW_OFFSETS && o2c <= MAX_NARROW_OFFSETS && ivc <= MAX_INVALID_VIEWS && ioc <= MAX_INVALID_OFFSETS {
+                false -> |harness|::verdict_fail(NARROW_LOAD_ERR_ROSTER_CAPACITY, 0u64, 0u64, 0u8, 0u64, 0u64),
+                true -> {
+                    let hdr: NarrowLoadExactHeader = NarrowLoadExactHeader {
+                        base_operand: exact.base_operand,
+                        destination_operand: exact.destination_operand,
+                        expected_width1: exact.expected_width1,
+                        expected_width2: exact.expected_width2,
+                        signed_opcode_index: exact.signed_opcode_index,
+                        signed_opcode_width1: exact.signed_opcode_width1,
+                        signed_opcode_width2: exact.signed_opcode_width2
+                    };
+                    run_narrow_load_conformance_slice(
+                        architecture,
+                        @roster.bases[0u64..bc],
+                        roster.destination,
+                        @roster.offsets_width1[0u64..o1c],
+                        @roster.offsets_width2[0u64..o2c],
+                        hdr,
+                        @exact.invalid_views[0u64..ivc],
+                        @exact.invalid_offsets[0u64..ioc]
+                    )
                 }
             }
         }
