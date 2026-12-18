@@ -5,7 +5,7 @@
 //   - `select_conditional_boolean_source`: Conditional condition source precedence
 //   - `conditional_branch_clone_plan`: zero-clone fast path for trivial conditional successors
 
-use control_flow_and_calls.omg as cfc;
+use model/control_flow_model.omg as cfc;
 
 public const CLEANUP_RETIRE_HOME: u8 = 0u8;
 public const CLEANUP_DISCARD_ROOT: u8 = 1u8;

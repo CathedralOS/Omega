@@ -1,8 +1,8 @@
-use call_routing.omg as cr;
-use control_flow_and_calls.omg as cfc;
-use roster_and_borrowed_calls.omg as rbc;
-use terminator.omg as term;
-use control_flow_and_calls_entrypoints.omg as cfce;
+use lowering/call_routing.omg as cr;
+use model/control_flow_model.omg as cfc;
+use lowering/roster_and_borrowed_calls.omg as rbc;
+use lowering/terminator.omg as term;
+use control_flow_and_calls.omg as cfce;
 
 public trait ControlFlowAndCallsTests {
     machine run()
