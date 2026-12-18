@@ -1443,44 +1443,35 @@ public machine insert_sorted_edge(
 
 machine sift_down_digests(
     items: @mutable [|dep_graph|::PackageKeyDigest],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= items.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= items.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match |dep_graph|::digest_cmp(@items[left_child], @items[right_child]) < 0i8 {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && |dep_graph|::digest_cmp(@items[root_index], @items[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match |dep_graph|::digest_cmp(@items[left], @items[right]) < 0i8 {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match |dep_graph|::digest_cmp(@items[root], @items[best_child]) < 0i8 {
-                                true -> {
-                                    let saved: |dep_graph|::PackageKeyDigest = items[root];
-                                    items[root] = items[best_child];
-                                    items[best_child] = saved;
-                                    sift_down_digests(items, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
-                    }
+                    let saved_digest: |dep_graph|::PackageKeyDigest = items[root_index];
+                    items[root_index] = items[largest_child];
+                    items[largest_child] = saved_digest;
+                    sift_down_digests(items, heap_size, largest_child)
                 }
             }
         }
@@ -1499,7 +1490,7 @@ machine build_digest_heap(
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_digests(items, count, node_index, 64u64);
+            sift_down_digests(items, count, node_index);
             build_digest_heap(items, count, node_index)
         }
     }
@@ -1507,19 +1498,19 @@ machine build_digest_heap(
 
 machine drain_digest_heap(
     items: @mutable [|dep_graph|::PackageKeyDigest],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= items.length
-    terminates by heap_len
+    requires heap_size <= items.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_item: |dep_graph|::PackageKeyDigest = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_item;
-            sift_down_digests(items, last_index, 0u64, 64u64);
+            sift_down_digests(items, last_index, 0u64);
             drain_digest_heap(items, last_index)
         }
     }
@@ -1570,44 +1561,35 @@ machine sort_dedup_digests_heapsort(
 machine sift_down_edges(
     items: @mutable [|dep_graph|::PackageDependencyEdge],
     pool: @[u8],
-    heap_len: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_len <= items.length && root < heap_len
-    terminates by fuel
+    requires heap_size <= items.length && root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let half_limit: u64 = 9223372036854775807u64;
-            match root < half_limit {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match edge_less_than(pool, items[left_child], items[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && edge_less_than(pool, items[root_index], items[largest_child]) {
                 false -> {},
                 true -> {
-                    let left: u64 = (root * 2u64) + 1u64;
-                    match left < heap_len {
-                        false -> {},
-                        true -> {
-                            let right: u64 = left + 1u64;
-                            let best_child: u64 = match right < heap_len {
-                                true ->
-                                    match edge_less_than(pool, items[left], items[right]) {
-                                        true -> right,
-                                        false -> left
-                                    },
-                                false -> left
-                            };
-                            match edge_less_than(pool, items[root], items[best_child]) {
-                                true -> {
-                                    let saved: |dep_graph|::PackageDependencyEdge = items[root];
-                                    items[root] = items[best_child];
-                                    items[best_child] = saved;
-                                    sift_down_edges(items, pool, heap_len, best_child, fuel - 1u64)
-                                },
-                                false -> {}
-                            }
-                        }
-                    }
+                    let saved_edge: |dep_graph|::PackageDependencyEdge = items[root_index];
+                    items[root_index] = items[largest_child];
+                    items[largest_child] = saved_edge;
+                    sift_down_edges(items, pool, heap_size, largest_child)
                 }
             }
         }
@@ -1627,7 +1609,7 @@ machine build_edge_heap(
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_edges(items, pool, count, node_index, 64u64);
+            sift_down_edges(items, pool, count, node_index);
             build_edge_heap(items, pool, count, node_index)
         }
     }
@@ -1636,19 +1618,19 @@ machine build_edge_heap(
 machine drain_edge_heap(
     items: @mutable [|dep_graph|::PackageDependencyEdge],
     pool: @[u8],
-    heap_len: u64
+    heap_size: u64
 )
-    requires heap_len <= items.length
-    terminates by heap_len
+    requires heap_size <= items.length
+    terminates by heap_size
 {
-    transition heap_len > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_size - 1u64;
             let max_item: |dep_graph|::PackageDependencyEdge = items[0u64];
             items[0u64] = items[last_index];
             items[last_index] = max_item;
-            sift_down_edges(items, pool, last_index, 0u64, 64u64);
+            sift_down_edges(items, pool, last_index, 0u64);
             drain_edge_heap(items, pool, last_index)
         }
     }

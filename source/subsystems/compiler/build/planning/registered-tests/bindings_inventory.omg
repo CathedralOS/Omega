@@ -110,38 +110,36 @@ machine bindings_is_sorted(
 
 machine sift_down_bindings(
     rows: @mutable [BindingInventoryRow],
-    heap_count: u64,
-    root: u64,
-    fuel: u64
+    heap_size: u64,
+    root_index: u64
 )
-    requires heap_count <= rows.length
-    terminates by fuel
+    requires heap_size <= rows.length
+    requires root_index < heap_size
+    terminates by heap_size - root_index
 {
-    transition fuel > 0u64 && root < heap_count && root < 1073741824u64 {
+    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+    transition root_index < remaining_after_root {
         false -> {},
         true -> {
-            let left: u64 = (root * 2u64) + 1u64;
-            match left < heap_count && left < rows.length {
+            let tail_count: u64 = remaining_after_root - root_index;
+            let left_child: u64 = heap_size - tail_count;
+            let largest_child: u64 = match tail_count > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_size - (tail_count - 1u64);
+                    match binding_less(rows[left_child], rows[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition heap_size - largest_child < heap_size - root_index && binding_less(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = match right < heap_count && right < rows.length {
-                        true ->
-                            match binding_less(rows[left], rows[right]) {
-                                true -> right,
-                                false -> left
-                            },
-                        false -> left
-                    };
-                    match best < rows.length && binding_less(rows[root], rows[best]) {
-                        true -> {
-                            let tmp: BindingInventoryRow = rows[root];
-                            rows[root] = rows[best];
-                            rows[best] = tmp;
-                            sift_down_bindings(rows, heap_count, best, fuel - 1u64)
-                        },
-                        false -> {}
-                    }
+                    let saved_row: BindingInventoryRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = saved_row;
+                    sift_down_bindings(rows, heap_size, largest_child)
                 }
             }
         }
@@ -150,39 +148,39 @@ machine sift_down_bindings(
 
 machine build_bindings_heap(
     rows: @mutable [BindingInventoryRow],
-    heap_count: u64,
+    heap_size: u64,
     remaining: u64
 )
-    requires heap_count <= rows.length
-    requires remaining <= heap_count
+    requires heap_size <= rows.length
+    requires remaining <= heap_size
     terminates by remaining
 {
     transition remaining > 0u64 {
         false -> {},
         true -> {
-            let root: u64 = remaining - 1u64;
-            sift_down_bindings(rows, heap_count, root, 64u64);
-            build_bindings_heap(rows, heap_count, root)
+            let root_index: u64 = remaining - 1u64;
+            sift_down_bindings(rows, heap_size, root_index);
+            build_bindings_heap(rows, heap_size, root_index)
         }
     }
 }
 
 machine drain_bindings_heap(
     rows: @mutable [BindingInventoryRow],
-    remaining: u64
+    heap_size: u64
 )
-    requires remaining <= rows.length
-    terminates by remaining
+    requires heap_size <= rows.length
+    terminates by heap_size
 {
-    transition remaining > 1u64 {
+    transition heap_size > 1u64 {
         false -> {},
         true -> {
-            let last: u64 = remaining - 1u64;
-            let top: BindingInventoryRow = rows[0u64];
-            rows[0u64] = rows[last];
-            rows[last] = top;
-            sift_down_bindings(rows, last, 0u64, 64u64);
-            drain_bindings_heap(rows, last)
+            let last_index: u64 = heap_size - 1u64;
+            let top_row: BindingInventoryRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_bindings(rows, last_index, 0u64);
+            drain_bindings_heap(rows, last_index)
         }
     }
 }
