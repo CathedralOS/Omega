@@ -8,6 +8,14 @@ public trait RuntimeSpillSlotsTests {
         crashes? Trap;
 }
 
+public data RuntimeSpillSlotsTestFn = machine() crashes? Trap;
+
+public machine run_runtime_spill_slots_test<const Test: RuntimeSpillSlotsTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

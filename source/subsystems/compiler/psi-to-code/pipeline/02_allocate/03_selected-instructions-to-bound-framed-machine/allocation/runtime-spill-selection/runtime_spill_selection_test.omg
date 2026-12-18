@@ -5,6 +5,14 @@ public trait RuntimeSpillSelectionTests {
         crashes? Trap;
 }
 
+public data RuntimeSpillSelectionTestFn = machine() crashes? Trap;
+
+public machine run_runtime_spill_selection_test<const Test: RuntimeSpillSelectionTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

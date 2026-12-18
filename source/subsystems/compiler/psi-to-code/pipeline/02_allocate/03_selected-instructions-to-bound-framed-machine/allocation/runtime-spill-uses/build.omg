@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "runtime_spill_uses" };
-    _ = builder.tests.group::<|test|::RuntimeSpillUsesTests::run>();
+    _ = builder.tests.group::<|test|::RuntimeSpillUsesTests::run, |test|::run_runtime_spill_uses_test>();
 }

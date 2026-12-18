@@ -7,6 +7,14 @@ public trait PostAllocationManifestTests {
         crashes? Trap;
 }
 
+public data PostAllocationManifestTestFn = machine() crashes? Trap;
+
+public machine run_post_allocation_manifest_test<const Test: PostAllocationManifestTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )

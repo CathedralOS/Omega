@@ -7,5 +7,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_runtime_split" };
-    _ = builder.tests.group::<|test_mod|::Stage03RuntimeSplitTests::run>();
+    _ = builder.tests.group::<|test_mod|::Stage03RuntimeSplitTests::run, |test_mod|::run_runtime_split_test>();
 }

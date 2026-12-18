@@ -7,5 +7,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "runtime_spill_recovery" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
-    _ = builder.tests.group::<|test|::RuntimeSpillRecoveryTests::run>();
+    _ = builder.tests.group::<|test|::RuntimeSpillRecoveryTests::run, |test|::run_runtime_spill_recovery_test>();
 }

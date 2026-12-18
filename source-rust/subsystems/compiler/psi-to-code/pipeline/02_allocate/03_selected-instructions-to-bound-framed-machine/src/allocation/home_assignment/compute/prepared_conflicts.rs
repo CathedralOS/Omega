@@ -345,7 +345,9 @@ impl NeighborRelations {
             self.masks[neighbor] |= (edge.0 & 7) as u8;
         }
 
-        self.touched_words.sort_unstable();
+        if self.touched_words.len() > 1 && !self.touched_words.is_sorted() {
+            self.touched_words.sort_unstable();
+        }
         let mut written = 0;
         for word in self.touched_words.drain(..) {
             let mut bits = std::mem::take(&mut self.occupied[word]);

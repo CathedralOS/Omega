@@ -5,6 +5,14 @@ public trait RuntimeSpillSpansTests {
         crashes? Trap;
 }
 
+public data RuntimeSpillSpansTestFn = machine() crashes? Trap;
+
+public machine run_runtime_spill_spans_test<const Test: RuntimeSpillSpansTestFn>()
+    crashes? Trap
+{
+    Test();
+}
+
 machine require_ok(
     cond: bool
 )
