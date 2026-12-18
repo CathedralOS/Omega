@@ -251,9 +251,9 @@ public machine validate_callable_catalog_and_envelopes(
                         match len <= 64u64 {
                             true -> {
                                 mutable scratch: [BoundaryDeclSpec; 64];
-                                width_loop_scratch(buf, @mutable scratch[..], len, 1u64, 64u64)
+                                width_loop_scratch(buf, @mutable scratch[..], len, 1u64)
                             },
-                            false -> width_loop_in_place(buf, len, 1u64, 64u64)
+                            false -> width_loop_in_place(buf, len, 1u64)
                         }
                 }
         }
@@ -351,14 +351,13 @@ public machine validate_callable_catalog_and_envelopes(
             scratch: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64,
-            lo: u64,
-            fuel: u64
+            lo: u64
         )
             requires count <= arr.length && count <= scratch.length && lo <= count && width >= 1u64
-            terminates by fuel
+            terminates by count - lo
         {
             let rem: u64 = count - lo;
-            transition fuel > 0u64 && rem > width {
+            transition rem > width {
                 false -> {},
                 true -> {
                     let right_rem: u64 = rem - width;
@@ -370,7 +369,7 @@ public machine validate_callable_catalog_and_envelopes(
                                 true -> {
                                     let tail_after: u64 = right_rem - width;
                                     let hi: u64 = count - tail_after;
-                                    match lo <= hi && mid < hi && hi <= count {
+                                    match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                         false -> {},
                                         true -> {
                                             match arr[mid].id < arr[mid - 1u64].id {
@@ -380,7 +379,7 @@ public machine validate_callable_catalog_and_envelopes(
                                                     copy_slice(arr, @scratch[..], lo, hi);
                                                 }
                                             };
-                                            merge_pass_scratch(arr, scratch, count, width, hi, fuel - 1u64)
+                                            merge_pass_scratch(arr, scratch, count, width, hi)
                                         }
                                     }
                                 },
@@ -402,21 +401,23 @@ public machine validate_callable_catalog_and_envelopes(
             arr: @mutable [BoundaryDeclSpec],
             scratch: @mutable [BoundaryDeclSpec],
             count: u64,
-            width: u64,
-            fuel: u64
+            width: u64
         )
-            requires count <= arr.length && count <= scratch.length && width >= 1u64
-            terminates by fuel
+            requires count <= arr.length && count <= scratch.length && width >= 1u64 && width <= count
+            terminates by count - width
         {
-            transition fuel > 0u64 && width < count {
+            transition width < count {
                 false -> {},
                 true -> {
-                    merge_pass_scratch(arr, scratch, count, width, 0u64, count);
+                    merge_pass_scratch(arr, scratch, count, width, 0u64);
                     let next_width: u64 = match width <= count - width {
                         true -> width + width,
                         false -> count
                     };
-                    width_loop_scratch(arr, scratch, count, next_width, fuel - 1u64)
+                    match next_width <= count && count - next_width < count - width {
+                        true -> width_loop_scratch(arr, scratch, count, next_width),
+                        false -> {}
+                    }
                 }
             }
         }
@@ -468,22 +469,35 @@ public machine validate_callable_catalog_and_envelopes(
 
         machine bound_lower(
             arr: @[BoundaryDeclSpec],
-            lo: u64,
-            hi: u64,
-            key_id: u64,
-            fuel: u64
+            low_index: u64,
+            upper_bound: u64,
+            remaining_span: u64,
+            key_id: u64
         ) -> u64
-            requires lo <= hi && hi <= arr.length
-            ensures result >= lo && result <= hi
-            terminates by fuel
+            requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+            ensures result >= low_index && result <= upper_bound
+            terminates by remaining_span
         {
-            transition fuel > 0u64 && lo < hi {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match arr[mid].id < key_id {
-                        true -> bound_lower(arr, mid + 1u64, hi, key_id, fuel - 1u64),
-                        false -> bound_lower(arr, lo, mid, key_id, fuel - 1u64)
+            transition remaining_span == 0u64 {
+                true -> low_index,
+                false -> {
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < upper_bound - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            match arr[mid].id < key_id {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> bound_lower(arr, next_low, upper_bound, next_span, key_id),
+                                        false -> low_index
+                                    }
+                                },
+                                false -> bound_lower(arr, low_index, upper_bound, half_span, key_id)
+                            }
+                        }
                     }
                 }
             }
@@ -491,22 +505,35 @@ public machine validate_callable_catalog_and_envelopes(
 
         machine bound_upper(
             arr: @[BoundaryDeclSpec],
-            lo: u64,
-            hi: u64,
-            key_id: u64,
-            fuel: u64
+            low_index: u64,
+            upper_bound: u64,
+            remaining_span: u64,
+            key_id: u64
         ) -> u64
-            requires lo <= hi && hi <= arr.length
-            ensures result >= lo && result <= hi
-            terminates by fuel
+            requires upper_bound <= arr.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+            ensures result >= low_index && result <= upper_bound
+            terminates by remaining_span
         {
-            transition fuel > 0u64 && lo < hi {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + (hi - lo) / 2u64;
-                    match key_id < arr[mid].id {
-                        true -> bound_upper(arr, lo, mid, key_id, fuel - 1u64),
-                        false -> bound_upper(arr, mid + 1u64, hi, key_id, fuel - 1u64)
+            transition remaining_span == 0u64 {
+                true -> low_index,
+                false -> {
+                    let half_span: u64 = remaining_span / 2u64;
+                    transition half_span < remaining_span && half_span < upper_bound - low_index {
+                        false -> low_index,
+                        true -> {
+                            let mid: u64 = low_index + half_span;
+                            match key_id < arr[mid].id {
+                                true -> bound_upper(arr, low_index, upper_bound, half_span, key_id),
+                                false -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> bound_upper(arr, next_low, upper_bound, next_span, key_id),
+                                        false -> low_index
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -542,7 +569,7 @@ public machine validate_callable_catalog_and_envelopes(
                                         true -> {
                                             let m1: u64 = lo + left_len / 2u64;
                                             let pivot_id: u64 = arr[m1].id;
-                                            let m2: u64 = bound_lower(@arr[..], mid, hi, pivot_id, 64u64);
+                                            let m2: u64 = bound_lower(@arr[..], mid, hi, hi - mid, pivot_id);
                                             rotate_ranges(arr, m1, mid, m2);
                                             let left_gap: u64 = mid - m1;
                                             match left_gap <= m2 {
@@ -577,7 +604,7 @@ public machine validate_callable_catalog_and_envelopes(
                                                 false -> merge_in_place_step(arr, lo_stk, mid_stk, hi_stk, top, fuel - 1u64),
                                                 true -> {
                                                     let pivot_id: u64 = arr[m2].id;
-                                                    let m1: u64 = bound_upper(@arr[..], lo, mid, pivot_id, 64u64);
+                                                    let m1: u64 = bound_upper(@arr[..], lo, mid, mid - lo, pivot_id);
                                                     let m2_next: u64 = m2 + 1u64;
                                                     rotate_ranges(arr, m1, mid, m2_next);
                                                     let left_gap: u64 = mid - m1;
@@ -638,14 +665,13 @@ public machine validate_callable_catalog_and_envelopes(
             arr: @mutable [BoundaryDeclSpec],
             count: u64,
             width: u64,
-            lo: u64,
-            fuel: u64
+            lo: u64
         )
             requires count <= arr.length && lo <= count && width >= 1u64
-            terminates by fuel
+            terminates by count - lo
         {
             let rem: u64 = count - lo;
-            transition fuel > 0u64 && rem > width {
+            transition rem > width {
                 false -> {},
                 true -> {
                     let right_rem: u64 = rem - width;
@@ -657,11 +683,11 @@ public machine validate_callable_catalog_and_envelopes(
                                 true -> {
                                     let tail_after: u64 = right_rem - width;
                                     let hi: u64 = count - tail_after;
-                                    match lo <= hi && mid < hi && hi <= count {
+                                    match lo < hi && mid < hi && hi <= count && count - hi < count - lo {
                                         false -> {},
                                         true -> {
                                             merge_in_place(arr, lo, mid, hi);
-                                            merge_pass_in_place(arr, count, width, hi, fuel - 1u64)
+                                            merge_pass_in_place(arr, count, width, hi)
                                         }
                                     }
                                 },
@@ -675,21 +701,23 @@ public machine validate_callable_catalog_and_envelopes(
         machine width_loop_in_place(
             arr: @mutable [BoundaryDeclSpec],
             count: u64,
-            width: u64,
-            fuel: u64
+            width: u64
         )
-            requires count <= arr.length && width >= 1u64
-            terminates by fuel
+            requires count <= arr.length && width >= 1u64 && width <= count
+            terminates by count - width
         {
-            transition fuel > 0u64 && width < count {
+            transition width < count {
                 false -> {},
                 true -> {
-                    merge_pass_in_place(arr, count, width, 0u64, count);
+                    merge_pass_in_place(arr, count, width, 0u64);
                     let next_width: u64 = match width <= count - width {
                         true -> width + width,
                         false -> count
                     };
-                    width_loop_in_place(arr, count, next_width, fuel - 1u64)
+                    match next_width <= count && count - next_width < count - width {
+                        true -> width_loop_in_place(arr, count, next_width),
+                        false -> {}
+                    }
                 }
             }
         }

@@ -262,21 +262,34 @@ machine sorted_u64_lower_bound_loop(
     items: @[u64],
     target_value: u64,
     low_index: u64,
-    high_index: u64,
-    remaining_steps: u64
+    upper_bound: u64,
+    remaining_span: u64
 ) -> u64
-    requires low_index <= high_index && high_index <= items.length
-    ensures result <= high_index
+    requires upper_bound <= items.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
     reaches none
-    terminates by remaining_steps
+    terminates by remaining_span
 {
-    transition low_index < high_index && remaining_steps > 0u64 {
-        false -> low_index,
-        true -> {
-            let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
-            match items[middle_index] < target_value {
-                true -> sorted_u64_lower_bound_loop(items, target_value, middle_index + 1u64, high_index, remaining_steps - 1u64),
-                false -> sorted_u64_lower_bound_loop(items, target_value, low_index, middle_index, remaining_steps - 1u64)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match items[middle_index] < target_value {
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> sorted_u64_lower_bound_loop(items, target_value, next_low, upper_bound, next_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> sorted_u64_lower_bound_loop(items, target_value, low_index, upper_bound, half_span)
+                    }
+                }
             }
         }
     }
