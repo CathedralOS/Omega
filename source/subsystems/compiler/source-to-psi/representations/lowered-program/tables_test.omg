@@ -3,6 +3,7 @@
 use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
 use lowered_program_ir.omg as lpir;
+use lowered_program_entrypoints.omg as lpe;
 
 public data TablesTestBufs {
     mk: |kn|::MachineKnowledge;
@@ -29,18 +30,14 @@ public machine with_tables_bufs<const Test: TablesTestFn>()
 machine require_true(
     ok: bool
 )
+    ensures ok
     crashes? Trap
 {
-    transition ok {
-        true -> pass(),
-        _ -> fail()
-    }
-    machine pass() {
-    }
-    machine fail()
-        crashes? Trap
-    {
-        crash Trap;
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
     }
 }
 
@@ -525,4 +522,290 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     require_true(|lpir|::first_boundary_requires_for_member(@bufs.program, 5u32) == 0u64);
     require_true(|lpir|::first_boundary_crash_for_member(@bufs.program, 5u32) == 0u64);
     require_true(|lpir|::first_boundary_result_range_for_member(@bufs.program, 5u32) == 0u64);
+}
+
+public machine test_place_projection_slices_unbounded_prime_and_sorted(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+{
+    |bnd|::place_table_init(@mutable bufs.places);
+
+    // 98 places (> legacy 64 cap) with 50 children on root (> legacy 16 cap) and 97 prime slots at 100% load.
+    mutable meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
+    mutable nodes: [|bnd|::PlaceNode; 98];
+    mutable slots: [u64; 97];
+    dirty_slots(@mutable slots[..], 0u64);
+    |lpe|::lp_place_slice_clear_slots(@mutable slots[..]);
+
+    let root: u64 = |lpe|::lp_place_push_root_slices(@mutable meta, @mutable nodes[..], 10u64);
+    require_true(root == 1u64 && meta.len == 1u64);
+
+    // Insert 20 odd fields in descending order (39, 37, ..., 1), 20 even fields (0, 2, ..., 38),
+    // and 10 monotonic tail fields (40..49) -> 50 children total on root 1.
+    intern_odd_desc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 0u64);
+    intern_even_asc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 0u64);
+    intern_tail_asc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 40u64, 50u64);
+    require_true(meta.len == 51u64 && nodes[0u64].child_count == 50u64);
+
+    // Collect sorted children of root 1 and verify exact ascending segment values 0..49.
+    mutable sorted_children: [u64; 50];
+    let collected: u64 = |lpe|::lp_place_collect_sorted_children_slices(@meta, @nodes[..], root, @mutable sorted_children[..]);
+    require_true(collected == 50u64);
+    verify_sorted_root_children(@meta, @nodes[..], @slots[..], root, @sorted_children[..], 0u64);
+
+    // Add 47 nested projections on sorted_children[0] to fill all 98 nodes and all 97 prime slots to 100% load.
+    let first_child_id: u64 = sorted_children[0u64];
+    require_true(first_child_id > 0u64 && first_child_id <= 98u64);
+    intern_nested(@mutable meta, @mutable nodes[..], @mutable slots[..], first_child_id, 0u64, 47u64);
+    require_true(meta.len == 98u64 && nodes[first_child_id - 1u64].child_count == 47u64);
+    verify_nested(@meta, @nodes[..], @slots[..], first_child_id, 0u64, 47u64);
+
+    // At 100% load: miss lookup returns 0, duplicate interning returns existing id, new intern/root fail closed.
+    let miss_seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 999u64 };
+    require_true(|lpe|::lp_place_child_slices(@meta, @nodes[..], @slots[..], root, miss_seg) == 0u64);
+    let dup_id: u64 = |lpe|::lp_intern_projection_slices(
+        @mutable meta,
+        @mutable nodes[..],
+        @mutable slots[..],
+        root,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 25u64 }
+    );
+    require_true(dup_id == sorted_children[25u64] && meta.len == 98u64);
+    require_true(|lpe|::lp_intern_projection_slices(@mutable meta, @mutable nodes[..], @mutable slots[..], root, miss_seg) == 0u64);
+    require_true(|lpe|::lp_place_push_root_slices(@mutable meta, @mutable nodes[..], 20u64) == 0u64);
+    require_true(meta.len == 98u64);
+
+    // Negative twin: slot table full while nodes still have space fails closed without advancing meta.len.
+    mutable small_meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
+    mutable small_nodes: [|bnd|::PlaceNode; 6];
+    mutable small_slots: [u64; 2];
+    |lpe|::lp_place_slice_clear_slots(@mutable small_slots[..]);
+    let sr: u64 = |lpe|::lp_place_push_root_slices(@mutable small_meta, @mutable small_nodes[..], 1u64);
+    require_true(sr == 1u64);
+    require_true(|lpe|::lp_intern_projection_slices(
+        @mutable small_meta,
+        @mutable small_nodes[..],
+        @mutable small_slots[..],
+        sr,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 1u64 }
+    ) == 2u64);
+    require_true(|lpe|::lp_intern_projection_slices(
+        @mutable small_meta,
+        @mutable small_nodes[..],
+        @mutable small_slots[..],
+        sr,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 2u64 }
+    ) == 3u64);
+    require_true(|lpe|::lp_intern_projection_slices(
+        @mutable small_meta,
+        @mutable small_nodes[..],
+        @mutable small_slots[..],
+        sr,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 3u64 }
+    ) == 0u64);
+    require_true(small_meta.len == 3u64);
+    require_true(|lpe|::lp_intern_projection_slices(
+        @mutable small_meta,
+        @mutable small_nodes[..],
+        @mutable small_slots[..0u64],
+        sr,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 }
+    ) == 0u64);
+    require_true(|lpe|::lp_intern_projection_slices(
+        @mutable small_meta,
+        @mutable small_nodes[..],
+        @mutable small_slots[..],
+        0u64,
+        |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 }
+    ) == 0u64);
+    require_true(|lpe|::lp_entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, true, true, false, 0u64));
+    require_true(!|lpe|::lp_entry_snapshot_segment(|bnd|::SEG_RUNTIME_INDEX, |bnd|::OWNER_LOCAL, 0u64, false, true, false, 0u64));
+
+    machine dirty_slots(
+        buf: @mutable [u64],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        match idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = 777u64;
+                dirty_slots(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine intern_odd_desc(
+        m: @mutable |bnd|::PlaceSliceMeta,
+        ns: @mutable [|bnd|::PlaceNode],
+        sl: @mutable [u64],
+        parent: u64,
+        step: u64
+    )
+        requires step <= 20u64
+        terminates by 20u64 - step
+        crashes? Trap
+    {
+        match step < 20u64 {
+            false -> {},
+            true -> {
+                let v: u64 = (19u64 - step) * 2u64 + 1u64;
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                require_true(cid > 0u64);
+                require_true(|lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg) == cid);
+                intern_odd_desc(m, ns, sl, parent, step + 1u64)
+            }
+        }
+    }
+
+    machine intern_even_asc(
+        m: @mutable |bnd|::PlaceSliceMeta,
+        ns: @mutable [|bnd|::PlaceNode],
+        sl: @mutable [u64],
+        parent: u64,
+        step: u64
+    )
+        requires step <= 20u64
+        terminates by 20u64 - step
+        crashes? Trap
+    {
+        match step < 20u64 {
+            false -> {},
+            true -> {
+                let v: u64 = step * 2u64;
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                require_true(cid > 0u64);
+                intern_even_asc(m, ns, sl, parent, step + 1u64)
+            }
+        }
+    }
+
+    machine intern_tail_asc(
+        m: @mutable |bnd|::PlaceSliceMeta,
+        ns: @mutable [|bnd|::PlaceNode],
+        sl: @mutable [u64],
+        parent: u64,
+        cur: u64,
+        limit: u64
+    )
+        requires cur <= limit && limit <= 50u64
+        terminates by limit - cur
+        crashes? Trap
+    {
+        match cur < limit {
+            false -> {},
+            true -> {
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: cur };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                require_true(cid > 0u64);
+                intern_tail_asc(m, ns, sl, parent, cur + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_sorted_root_children(
+        m: @|bnd|::PlaceSliceMeta,
+        ns: @[|bnd|::PlaceNode],
+        sl: @[u64],
+        parent: u64,
+        sorted: @[u64],
+        idx: u64
+    )
+        requires sorted.length == 50u64 && idx <= 50u64
+        terminates by 50u64 - idx
+        crashes? Trap
+    {
+        match idx < 50u64 {
+            false -> {},
+            true -> {
+                let cid: u64 = sorted[idx];
+                match cid > 0u64 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let node_idx: u64 = cid - 1u64;
+                        match node_idx < ns.length {
+                            false -> {
+                                crash Trap;
+                            },
+                            true -> {
+                                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: idx };
+                                require_true(ns[node_idx].segment.kind == |bnd|::SEG_FIELD && ns[node_idx].segment.value == idx);
+                                require_true(|lpe|::lp_place_child_slices(m, ns, sl, parent, seg) == cid);
+                                verify_sorted_root_children(m, ns, sl, parent, sorted, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine intern_nested(
+        m: @mutable |bnd|::PlaceSliceMeta,
+        ns: @mutable [|bnd|::PlaceNode],
+        sl: @mutable [u64],
+        parent: u64,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 47u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                require_true(cid > 0u64);
+                intern_nested(m, ns, sl, parent, step + 1u64, limit)
+            }
+        }
+    }
+
+    machine verify_nested(
+        m: @|bnd|::PlaceSliceMeta,
+        ns: @[|bnd|::PlaceNode],
+        sl: @[u64],
+        parent: u64,
+        step: u64,
+        limit: u64
+    )
+        requires step <= limit && limit <= 47u64
+        terminates by limit - step
+        crashes? Trap
+    {
+        match step < limit {
+            false -> {},
+            true -> {
+                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
+                let cid: u64 = |lpe|::lp_place_child_slices(m, ns, sl, parent, seg);
+                match cid > 0u64 {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        let node_idx: u64 = cid - 1u64;
+                        match node_idx < ns.length {
+                            false -> {
+                                crash Trap;
+                            },
+                            true -> {
+                                require_true(ns[node_idx].parent_exact_id == parent && ns[node_idx].segment.value == step);
+                                verify_nested(m, ns, sl, parent, step + 1u64, limit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

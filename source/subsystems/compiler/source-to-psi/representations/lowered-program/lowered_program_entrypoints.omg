@@ -269,6 +269,76 @@ public machine lp_place_segment_cmp(
     |sub|::lp_place_segment_cmp(a, b)
 }
 
+public machine lp_entry_snapshot_segment(
+    segment_kind: u8,
+    owner_kind: u8,
+    owner_block: u64,
+    selector_is_integer: bool,
+    selector_is_machine_param: bool,
+    selector_is_block_param: bool,
+    selector_block: u64
+) -> bool {
+    |sub|::lp_entry_snapshot_segment(
+        segment_kind,
+        owner_kind,
+        owner_block,
+        selector_is_integer,
+        selector_is_machine_param,
+        selector_is_block_param,
+        selector_block
+    )
+}
+
+public machine lp_place_slice_meta_init(
+) -> |lp_bind|::PlaceSliceMeta {
+    |sub|::lp_place_slice_meta_init()
+}
+
+public machine lp_place_slice_clear_slots(
+    slots: @mutable [u64]
+) {
+    |sub|::lp_place_slice_clear_slots(slots);
+}
+
+public machine lp_place_push_root_slices(
+    meta: @mutable |lp_bind|::PlaceSliceMeta,
+    nodes: @mutable [|lp_bind|::PlaceNode],
+    root_place_id: u64
+) -> u64 {
+    |sub|::lp_place_push_root_slices(meta, nodes, root_place_id)
+}
+
+public machine lp_place_child_slices(
+    meta: @|lp_bind|::PlaceSliceMeta,
+    nodes: @[|lp_bind|::PlaceNode],
+    slots: @[u64],
+    parent_id: u64,
+    segment: |lp_bind|::PlaceSegment
+) -> u64 {
+    |sub|::lp_place_child_slices(meta, nodes, slots, parent_id, segment)
+}
+
+public machine lp_intern_projection_slices(
+    meta: @mutable |lp_bind|::PlaceSliceMeta,
+    nodes: @mutable [|lp_bind|::PlaceNode],
+    slots: @mutable [u64],
+    parent_id: u64,
+    segment: |lp_bind|::PlaceSegment
+) -> u64 {
+    |sub|::lp_intern_projection_slices(meta, nodes, slots, parent_id, segment)
+}
+
+public machine lp_place_collect_sorted_children_slices(
+    meta: @|lp_bind|::PlaceSliceMeta,
+    nodes: @[|lp_bind|::PlaceNode],
+    parent_id: u64,
+    out_children: @mutable [u64]
+) -> u64
+    ensures result <= out_children.length
+{
+    |sub|::lp_place_collect_sorted_children_slices(meta, nodes, parent_id, out_children)
+}
+
 public machine lp_machine_value_is_storage_observation(
     row: |lp_mv|::ValueRow
 ) -> bool {
