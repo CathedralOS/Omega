@@ -153,12 +153,11 @@ machine probe_transport_lookup_loop(
     entries: @[TransportedProofEntry],
     entry_count: u64,
     buckets: @[u32],
-    bucket_mask: u64,
     source_node_address: u64,
     bucket_index: u64,
     remaining_probes: u64
 ) -> TransportedProofLookup
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -175,16 +174,11 @@ machine probe_transport_lookup_loop(
                             match entry.source_node_address == source_node_address {
                                 true -> TransportedProofLookup { found: true, transported_node_id: entry.transported_node_id },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
-                                    probe_transport_lookup_loop(
-                                        entries,
-                                        entry_count,
-                                        buckets,
-                                        bucket_mask,
-                                        source_node_address,
-                                        next_bucket_index,
-                                        remaining_probes - 1u64
-                                    )
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
+                                    probe_transport_lookup_loop(entries, entry_count, buckets, source_node_address, next_bucket_index, remaining_probes - 1u64)
                                 }
                             }
                         },
@@ -207,12 +201,11 @@ public machine transported_proof_index_get(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match entry_count == 0u64 || bucket_capacity == 0u64 {
         true -> TransportedProofLookup { found: false, transported_node_id: 0u32 },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_node_address(source_node_address) & bucket_mask;
-            probe_transport_lookup_loop(entries, entry_count, buckets, bucket_mask, source_node_address, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_node_address(source_node_address) % bucket_capacity;
+            probe_transport_lookup_loop(entries, entry_count, buckets, source_node_address, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -221,13 +214,12 @@ machine probe_transport_insert_loop(
     entries: @mutable [TransportedProofEntry],
     entry_count: u64,
     buckets: @mutable [u32],
-    bucket_mask: u64,
     source_node_address: u64,
     transported_node_id: u32,
     bucket_index: u64,
     remaining_probes: u64
 ) -> TableInsertOutcome
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
     terminates by remaining_probes
@@ -259,12 +251,14 @@ machine probe_transport_insert_loop(
                                     TableInsertOutcome { inserted: true, entry_count: entry_count }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_transport_insert_loop(
                                         entries,
                                         entry_count,
                                         buckets,
-                                        bucket_mask,
                                         source_node_address,
                                         transported_node_id,
                                         next_bucket_index,
@@ -294,21 +288,11 @@ public machine transported_proof_index_insert(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_node_address(source_node_address) & bucket_mask;
-            probe_transport_insert_loop(
-                entries,
-                entry_count,
-                buckets,
-                bucket_mask,
-                source_node_address,
-                transported_node_id,
-                start_bucket_index,
-                bucket_capacity
-            )
+            let start_bucket_index: u64 = hash_node_address(source_node_address) % bucket_capacity;
+            probe_transport_insert_loop(entries, entry_count, buckets, source_node_address, transported_node_id, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -317,12 +301,11 @@ machine probe_relation_lookup_loop(
     entries: @[RelationTableEntry],
     entry_count: u64,
     buckets: @[u32],
-    bucket_mask: u64,
     target_key: RelationTableKey,
     bucket_index: u64,
     remaining_probes: u64
 ) -> RelationTableLookup
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -339,16 +322,11 @@ machine probe_relation_lookup_loop(
                             match relation_keys_equal(entry.key, target_key) {
                                 true -> RelationTableLookup { found: true, proved: entry.proved },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
-                                    probe_relation_lookup_loop(
-                                        entries,
-                                        entry_count,
-                                        buckets,
-                                        bucket_mask,
-                                        target_key,
-                                        next_bucket_index,
-                                        remaining_probes - 1u64
-                                    )
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
+                                    probe_relation_lookup_loop(entries, entry_count, buckets, target_key, next_bucket_index, remaining_probes - 1u64)
                                 }
                             }
                         },
@@ -371,12 +349,11 @@ public machine oracle_relation_table_get(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match entry_count == 0u64 || bucket_capacity == 0u64 {
         true -> RelationTableLookup { found: false, proved: false },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_relation_key(target_key) & bucket_mask;
-            probe_relation_lookup_loop(entries, entry_count, buckets, bucket_mask, target_key, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_relation_key(target_key) % bucket_capacity;
+            probe_relation_lookup_loop(entries, entry_count, buckets, target_key, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -385,13 +362,12 @@ machine probe_relation_insert_loop(
     entries: @mutable [RelationTableEntry],
     entry_count: u64,
     buckets: @mutable [u32],
-    bucket_mask: u64,
     target_key: RelationTableKey,
     proved: bool,
     bucket_index: u64,
     remaining_probes: u64
 ) -> TableInsertOutcome
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
     terminates by remaining_probes
@@ -420,17 +396,11 @@ machine probe_relation_insert_loop(
                                     TableInsertOutcome { inserted: true, entry_count: entry_count }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
-                                    probe_relation_insert_loop(
-                                        entries,
-                                        entry_count,
-                                        buckets,
-                                        bucket_mask,
-                                        target_key,
-                                        proved,
-                                        next_bucket_index,
-                                        remaining_probes - 1u64
-                                    )
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
+                                    probe_relation_insert_loop(entries, entry_count, buckets, target_key, proved, next_bucket_index, remaining_probes - 1u64)
                                 }
                             }
                         },
@@ -455,12 +425,11 @@ public machine oracle_relation_table_insert(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_relation_key(target_key) & bucket_mask;
-            probe_relation_insert_loop(entries, entry_count, buckets, bucket_mask, target_key, proved, start_bucket_index, bucket_capacity)
+            let start_bucket_index: u64 = hash_relation_key(target_key) % bucket_capacity;
+            probe_relation_insert_loop(entries, entry_count, buckets, target_key, proved, start_bucket_index, bucket_capacity)
         }
     }
 }
@@ -469,13 +438,12 @@ machine probe_fixed_index_lookup_loop(
     entries: @[FixedIndexTableEntry],
     entry_count: u64,
     buckets: @[u32],
-    bucket_mask: u64,
     target_key: FixedIndexTableKey,
     extent: u64,
     bucket_index: u64,
     remaining_probes: u64
 ) -> FixedIndexTableLookup
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     reaches none
     terminates by remaining_probes
 {
@@ -502,17 +470,11 @@ machine probe_fixed_index_lookup_loop(
                                     }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
-                                    probe_fixed_index_lookup_loop(
-                                        entries,
-                                        entry_count,
-                                        buckets,
-                                        bucket_mask,
-                                        target_key,
-                                        extent,
-                                        next_bucket_index,
-                                        remaining_probes - 1u64
-                                    )
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
+                                    probe_fixed_index_lookup_loop(entries, entry_count, buckets, target_key, extent, next_bucket_index, remaining_probes - 1u64)
                                 }
                             }
                         },
@@ -542,12 +504,11 @@ public machine oracle_fixed_index_table_get(
         true -> FixedIndexTableLookup { cached: true, within_extent: false, constant_index: 0u64 },
         _ -> {
             let bucket_capacity: u64 = buckets.length;
-            match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+            match entry_count == 0u64 || bucket_capacity == 0u64 {
                 true -> FixedIndexTableLookup { cached: false, within_extent: false, constant_index: 0u64 },
                 _ -> {
-                    let bucket_mask: u64 = bucket_capacity - 1u64;
-                    let start_bucket_index: u64 = hash_fixed_index_key(target_key) & bucket_mask;
-                    probe_fixed_index_lookup_loop(entries, entry_count, buckets, bucket_mask, target_key, extent, start_bucket_index, bucket_capacity)
+                    let start_bucket_index: u64 = hash_fixed_index_key(target_key) % bucket_capacity;
+                    probe_fixed_index_lookup_loop(entries, entry_count, buckets, target_key, extent, start_bucket_index, bucket_capacity)
                 }
             }
         }
@@ -558,14 +519,13 @@ machine probe_fixed_index_insert_loop(
     entries: @mutable [FixedIndexTableEntry],
     entry_count: u64,
     buckets: @mutable [u32],
-    bucket_mask: u64,
     target_key: FixedIndexTableKey,
     has_constant_index: bool,
     constant_index: u64,
     bucket_index: u64,
     remaining_probes: u64
 ) -> TableInsertOutcome
-    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
     terminates by remaining_probes
@@ -599,12 +559,14 @@ machine probe_fixed_index_insert_loop(
                                     TableInsertOutcome { inserted: true, entry_count: entry_count }
                                 },
                                 _ -> {
-                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    let next_bucket_index: u64 = match bucket_index + 1u64 < buckets.length {
+                                        true -> bucket_index + 1u64,
+                                        _ -> 0u64
+                                    };
                                     probe_fixed_index_insert_loop(
                                         entries,
                                         entry_count,
                                         buckets,
-                                        bucket_mask,
                                         target_key,
                                         has_constant_index,
                                         constant_index,
@@ -636,22 +598,11 @@ public machine oracle_fixed_index_table_insert(
     reaches none
 {
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    match bucket_capacity == 0u64 {
         true -> TableInsertOutcome { inserted: false, entry_count: entry_count },
         _ -> {
-            let bucket_mask: u64 = bucket_capacity - 1u64;
-            let start_bucket_index: u64 = hash_fixed_index_key(target_key) & bucket_mask;
-            probe_fixed_index_insert_loop(
-                entries,
-                entry_count,
-                buckets,
-                bucket_mask,
-                target_key,
-                has_constant_index,
-                constant_index,
-                start_bucket_index,
-                bucket_capacity
-            )
+            let start_bucket_index: u64 = hash_fixed_index_key(target_key) % bucket_capacity;
+            probe_fixed_index_insert_loop(entries, entry_count, buckets, target_key, has_constant_index, constant_index, start_bucket_index, bucket_capacity)
         }
     }
 }
