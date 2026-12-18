@@ -44,6 +44,27 @@ public machine pa_decide_wrapping_equality_into(
     |wft|::decide_wrapping_equality_into(nodes, left, right, bits, table)
 }
 
+public machine pa_project_wrap_ring_poly_into(
+    nodes: @[|wft|::WrapRingNode],
+    root: u16,
+    bits: u16,
+    table: @mutable [|wft|::ModPoly4]
+) -> |wft|::ModPoly4 {
+    |wft|::project_wrap_ring_poly_into(nodes, root, bits, table)
+}
+
+public machine pa_decide_wrapping_implication_into(
+    nodes: @[|wft|::WrapRingNode],
+    prem_l: u16,
+    prem_r: u16,
+    conc_l: u16,
+    conc_r: u16,
+    bits: u16,
+    table: @mutable [|wft|::ModPoly4]
+) -> bool {
+    |wft|::decide_wrapping_implication_into(nodes, prem_l, prem_r, conc_l, conc_r, bits, table)
+}
+
 public machine pa_check_float_meaning_congruence_into(
     init_nodes: @[|fmd|::FloatMeaningNode],
     premises: @[|fmd|::FloatMeaningEq],
@@ -174,6 +195,184 @@ public machine pa_monomial_single(
     |oto|::monomial_single(var_id)
 }
 
+public machine pa_monomial_span_mul_into(
+    a_vars: @[u32],
+    a_exps: @[u32],
+    a: |oto|::MonomialSpan,
+    b_vars: @[u32],
+    b_exps: @[u32],
+    b: |oto|::MonomialSpan,
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32],
+    out_start: u64
+) -> |oto|::MonomialSpanResult {
+    |oto|::monomial_span_mul_into(a_vars, a_exps, a, b_vars, b_exps, b, out_vars, out_exps, out_start)
+}
+
+public machine pa_nf_merge_into(
+    left_terms: @[|oto|::MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[|oto|::MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    negate: bool,
+    has_modulus: bool,
+    modulus: i64,
+    max_monomials: u64,
+    out_terms: @mutable [|oto|::MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> |oto|::PolySliceResult {
+    |oto|::nf_merge_into(
+        left_terms,
+        left_coeffs,
+        left_vars,
+        left_exps,
+        right_terms,
+        right_coeffs,
+        right_vars,
+        right_exps,
+        negate,
+        has_modulus,
+        modulus,
+        max_monomials,
+        out_terms,
+        out_coeffs,
+        out_vars,
+        out_exps
+    )
+}
+
+public machine pa_nf_product_into(
+    left_terms: @[|oto|::MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[|oto|::MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    has_modulus: bool,
+    modulus: i64,
+    max_monomials: u64,
+    out_terms: @mutable [|oto|::MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> |oto|::PolySliceResult {
+    |oto|::nf_product_into(
+        left_terms,
+        left_coeffs,
+        left_vars,
+        left_exps,
+        right_terms,
+        right_coeffs,
+        right_vars,
+        right_exps,
+        has_modulus,
+        modulus,
+        max_monomials,
+        out_terms,
+        out_coeffs,
+        out_vars,
+        out_exps
+    )
+}
+
+public machine pa_nf_eq_slice(
+    a_terms: @[|oto|::MonomialSpan],
+    a_coeffs: @[i64],
+    a_vars: @[u32],
+    a_exps: @[u32],
+    b_terms: @[|oto|::MonomialSpan],
+    b_coeffs: @[i64],
+    b_vars: @[u32],
+    b_exps: @[u32]
+) -> bool {
+    |oto|::nf_eq_slice(a_terms, a_coeffs, a_vars, a_exps, b_terms, b_coeffs, b_vars, b_exps)
+}
+
+public machine pa_nf_constant_difference_into(
+    left_terms: @[|oto|::MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[|oto|::MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    max_monomials: u64,
+    out_terms: @mutable [|oto|::MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> |oto|::ConstDiffResult {
+    |oto|::nf_constant_difference_into(
+        left_terms,
+        left_coeffs,
+        left_vars,
+        left_exps,
+        right_terms,
+        right_coeffs,
+        right_vars,
+        right_exps,
+        max_monomials,
+        out_terms,
+        out_coeffs,
+        out_vars,
+        out_exps
+    )
+}
+
+public machine pa_nf_compare_modulo_into(
+    left_terms: @[|oto|::MonomialSpan],
+    left_coeffs: @[i64],
+    left_vars: @[u32],
+    left_exps: @[u32],
+    right_terms: @[|oto|::MonomialSpan],
+    right_coeffs: @[i64],
+    right_vars: @[u32],
+    right_exps: @[u32],
+    modulus: i64,
+    allow_opposite: bool,
+    max_monomials: u64,
+    out_terms: @mutable [|oto|::MonomialSpan],
+    out_coeffs: @mutable [i64],
+    out_vars: @mutable [u32],
+    out_exps: @mutable [u32]
+) -> bool {
+    |oto|::nf_compare_modulo_into(
+        left_terms,
+        left_coeffs,
+        left_vars,
+        left_exps,
+        right_terms,
+        right_coeffs,
+        right_vars,
+        right_exps,
+        modulus,
+        allow_opposite,
+        max_monomials,
+        out_terms,
+        out_coeffs,
+        out_vars,
+        out_exps
+    )
+}
+
+public machine pa_nf_subject_offset_slice(
+    terms: @[|oto|::MonomialSpan],
+    coeffs: @[i64],
+    vars: @[u32],
+    exps: @[u32]
+) -> |oto|::SubjectOffsetResult {
+    |oto|::nf_subject_offset_slice(terms, coeffs, vars, exps)
+}
+
 public machine pa_check_reflexive_equality(
     conclusion: |eor|::BinaryRelation
 ) -> u8 {
@@ -200,4 +399,72 @@ public machine pa_roster_record(
     ensures result <= indices.length
 {
     |pat|::roster_record(indices, props, count, index, prop_id)
+}
+
+public machine pa_prop_eq_slice(
+    props: @[|pat|::PropRecord],
+    prop_children: @[u32],
+    left_id: u32,
+    right_id: u32,
+    lhs_stack: @mutable [u32],
+    rhs_stack: @mutable [u32],
+    max_steps: u64
+) -> bool
+    requires lhs_stack.length == rhs_stack.length
+{
+    |pat|::prop_eq_slice(props, prop_children, left_id, right_id, lhs_stack, rhs_stack, max_steps)
+}
+
+public machine pa_verify_proof_dag_slice(
+    props: @[|pat|::PropRecord],
+    prop_children: @[u32],
+    steps: @[|pat|::ProofStep],
+    proof_children: @[u32],
+    goal: u32,
+    ambient: @[u32],
+    semantic_axioms: @[u32],
+    root_node: u32,
+    amb_idx: @mutable [u32],
+    amb_prop: @mutable [u32],
+    ax_idx: @mutable [u32],
+    ax_prop: @mutable [u32],
+    local_assumptions: @mutable [u32],
+    scope_stack: @mutable [u32],
+    verified_global: @mutable [bool],
+    verified_scope: @mutable [u32],
+    uses_local_stack: @mutable [bool],
+    pending: @mutable [|pat|::PendingAction],
+    prop_lhs_stack: @mutable [u32],
+    prop_rhs_stack: @mutable [u32],
+    max_steps: u64,
+    prop_max_steps: u64
+) -> |pat|::TraversalAcceptance
+    requires amb_idx.length == amb_prop.length
+    requires ax_idx.length == ax_prop.length
+    requires prop_lhs_stack.length == prop_rhs_stack.length
+{
+    |pat|::verify_proof_dag_slice(
+        props,
+        prop_children,
+        steps,
+        proof_children,
+        goal,
+        ambient,
+        semantic_axioms,
+        root_node,
+        amb_idx,
+        amb_prop,
+        ax_idx,
+        ax_prop,
+        local_assumptions,
+        scope_stack,
+        verified_global,
+        verified_scope,
+        uses_local_stack,
+        pending,
+        prop_lhs_stack,
+        prop_rhs_stack,
+        max_steps,
+        prop_max_steps
+    )
 }
