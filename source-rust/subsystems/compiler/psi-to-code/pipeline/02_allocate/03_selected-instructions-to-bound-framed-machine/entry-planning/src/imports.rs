@@ -149,6 +149,31 @@ pub fn plan_function_body(
     })
 }
 
+const fn select_nonempty_import_recipe(
+    object_format: ObjectFormat,
+    architecture: Architecture,
+) -> Result<ImportRecipe, &'static str> {
+    match (object_format, architecture) {
+        (ObjectFormat::Coff | ObjectFormat::MachO, Architecture::X86_64) => {
+            Ok(ImportRecipe::X86Indirect)
+        }
+        // Mach-O and PE both branch through a loader-filled pointer slot.
+        (ObjectFormat::Coff | ObjectFormat::MachO, Architecture::Aarch64) => {
+            Ok(ImportRecipe::Aarch64Indirect)
+        }
+        (ObjectFormat::Elf, Architecture::X86_64) => Ok(ImportRecipe::X86Elf),
+        (ObjectFormat::Elf, Architecture::Aarch64) => Ok(ImportRecipe::Aarch64Elf),
+        (_, Architecture::Riscv64) => Err("RISC-V static images do not support dynamic imports"),
+        (ObjectFormat::AlphaTape, _) | (_, Architecture::Alpha) => {
+            Err("Alpha tapes do not use native import recipes")
+        }
+        (ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _)
+        | (_, Architecture::Wasm32 | Architecture::Wasm64) => {
+            Err("WebAssembly target imports do not use native import recipes")
+        }
+    }
+}
+
 pub fn plan_import_program(
     target: NativeTarget,
     imports: impl IntoIterator<Item = NormalizedImportLocator>,
@@ -164,93 +189,91 @@ pub fn plan_import_program(
         ]) as usize
     }
 
+    let nonempty_recipe = select_nonempty_import_recipe(target.object_format, target.architecture);
     let mut retained = Vec::<NormalizedImportLocator>::new();
-    let mut retained_digests = Vec::<target::ImportLocatorIdentityDigest>::new();
-    let mut buckets = Vec::<u32>::new();
-
-    for import in imports {
-        if import.target().native_target() != target {
-            return Err("physical import locator belongs to another target");
-        }
-        if buckets.is_empty() {
-            if retained.iter().any(|existing| existing == &import) {
-                continue;
-            }
-            retained.push(import);
-            if retained.len() > LINEAR_THRESHOLD {
-                retained_digests.reserve(retained.len());
-                for existing in &retained {
-                    retained_digests.push(existing.identity_digest());
+    let recipe = match nonempty_recipe {
+        Err(recipe_error) => {
+            let mut saw_import = false;
+            for import in imports {
+                if import.target().native_target() != target {
+                    return Err("physical import locator belongs to another target");
                 }
-                let cap = 32usize;
-                buckets.resize(cap, EMPTY_SLOT);
-                let mask = cap - 1;
-                for (index, &digest) in retained_digests.iter().enumerate() {
-                    let mut slot = digest_hash(digest) & mask;
-                    while buckets[slot] != EMPTY_SLOT {
-                        slot = (slot + 1) & mask;
+                saw_import = true;
+            }
+            if saw_import {
+                return Err(recipe_error);
+            }
+            ImportRecipe::Empty
+        }
+        Ok(nonempty_recipe) => {
+            let mut retained_digests = Vec::<target::ImportLocatorIdentityDigest>::new();
+            let mut buckets = Vec::<u32>::new();
+
+            for import in imports {
+                if import.target().native_target() != target {
+                    return Err("physical import locator belongs to another target");
+                }
+                if buckets.is_empty() {
+                    if retained.iter().any(|existing| existing == &import) {
+                        continue;
                     }
-                    buckets[slot] = index as u32;
-                }
-            }
-            continue;
-        }
-
-        let digest = import.identity_digest();
-        let mask = buckets.len() - 1;
-        let mut slot = digest_hash(digest) & mask;
-        loop {
-            let candidate = buckets[slot];
-            if candidate == EMPTY_SLOT {
-                let retained_index = retained.len();
-                retained.push(import);
-                retained_digests.push(digest);
-                if retained.len() * 10 > buckets.len() * 7 {
-                    let new_cap = buckets.len() * 2;
-                    let mut new_buckets = vec![EMPTY_SLOT; new_cap];
-                    let new_mask = new_cap - 1;
-                    for (index, &existing_digest) in retained_digests.iter().enumerate() {
-                        let mut new_slot = digest_hash(existing_digest) & new_mask;
-                        while new_buckets[new_slot] != EMPTY_SLOT {
-                            new_slot = (new_slot + 1) & new_mask;
+                    retained.push(import);
+                    if retained.len() > LINEAR_THRESHOLD {
+                        retained_digests.reserve(retained.len());
+                        for existing in &retained {
+                            retained_digests.push(existing.identity_digest());
                         }
-                        new_buckets[new_slot] = index as u32;
+                        let cap = 32usize;
+                        buckets.resize(cap, EMPTY_SLOT);
+                        let mask = cap - 1;
+                        for (index, &digest) in retained_digests.iter().enumerate() {
+                            let mut slot = digest_hash(digest) & mask;
+                            while buckets[slot] != EMPTY_SLOT {
+                                slot = (slot + 1) & mask;
+                            }
+                            buckets[slot] = index as u32;
+                        }
                     }
-                    buckets = new_buckets;
-                } else {
-                    buckets[slot] = retained_index as u32;
+                    continue;
                 }
-                break;
+
+                let digest = import.identity_digest();
+                let mask = buckets.len() - 1;
+                let mut slot = digest_hash(digest) & mask;
+                loop {
+                    let candidate = buckets[slot];
+                    if candidate == EMPTY_SLOT {
+                        let retained_index = retained.len();
+                        retained.push(import);
+                        retained_digests.push(digest);
+                        if retained.len() * 10 > buckets.len() * 7 {
+                            let new_cap = buckets.len() * 2;
+                            let mut new_buckets = vec![EMPTY_SLOT; new_cap];
+                            let new_mask = new_cap - 1;
+                            for (index, &existing_digest) in retained_digests.iter().enumerate() {
+                                let mut new_slot = digest_hash(existing_digest) & new_mask;
+                                while new_buckets[new_slot] != EMPTY_SLOT {
+                                    new_slot = (new_slot + 1) & new_mask;
+                                }
+                                new_buckets[new_slot] = index as u32;
+                            }
+                            buckets = new_buckets;
+                        } else {
+                            buckets[slot] = retained_index as u32;
+                        }
+                        break;
+                    }
+                    let idx = candidate as usize;
+                    if retained_digests[idx] == digest && retained[idx] == import {
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
             }
-            let idx = candidate as usize;
-            if retained_digests[idx] == digest && retained[idx] == import {
-                break;
-            }
-            slot = (slot + 1) & mask;
-        }
-    }
-    let recipe = if retained.is_empty() {
-        ImportRecipe::Empty
-    } else {
-        match (target.object_format, target.architecture) {
-            (ObjectFormat::Coff | ObjectFormat::MachO, Architecture::X86_64) => {
-                ImportRecipe::X86Indirect
-            }
-            // Mach-O and PE both branch through a loader-filled pointer slot.
-            (ObjectFormat::Coff | ObjectFormat::MachO, Architecture::Aarch64) => {
-                ImportRecipe::Aarch64Indirect
-            }
-            (ObjectFormat::Elf, Architecture::X86_64) => ImportRecipe::X86Elf,
-            (ObjectFormat::Elf, Architecture::Aarch64) => ImportRecipe::Aarch64Elf,
-            (_, Architecture::Riscv64) => {
-                return Err("RISC-V static images do not support dynamic imports");
-            }
-            (ObjectFormat::AlphaTape, _) | (_, Architecture::Alpha) => {
-                return Err("Alpha tapes do not use native import recipes");
-            }
-            (ObjectFormat::WasmModule | ObjectFormat::WasmComponent, _)
-            | (_, Architecture::Wasm32 | Architecture::Wasm64) => {
-                return Err("WebAssembly target imports do not use native import recipes");
+            if retained.is_empty() {
+                ImportRecipe::Empty
+            } else {
+                nonempty_recipe
             }
         }
     };
@@ -335,4 +358,21 @@ fn plans_windows_companion_only_for_imports_it_can_supply() {
             "{label}"
         );
     });
+}
+
+#[test]
+fn riscv64_and_alpha_allow_empty_imports_and_refuse_dynamic_recipes() {
+    assert_eq!(
+        select_nonempty_import_recipe(ObjectFormat::Elf, Architecture::X86_64),
+        Ok(ImportRecipe::X86Elf)
+    );
+    assert_eq!(
+        select_nonempty_import_recipe(ObjectFormat::Elf, Architecture::Aarch64),
+        Ok(ImportRecipe::Aarch64Elf)
+    );
+    assert!(select_nonempty_import_recipe(ObjectFormat::Elf, Architecture::Riscv64).is_err());
+    assert!(select_nonempty_import_recipe(ObjectFormat::AlphaTape, Architecture::Alpha).is_err());
+    let empty_rv = plan_import_program(NativeTarget::linux_riscv64(), []).unwrap();
+    assert_eq!(empty_rv.recipe(), ImportRecipe::Empty);
+    assert!(empty_rv.into_imports().is_empty());
 }

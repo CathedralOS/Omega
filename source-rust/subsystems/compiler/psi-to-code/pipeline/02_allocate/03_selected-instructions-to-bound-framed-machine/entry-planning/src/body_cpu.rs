@@ -410,3 +410,21 @@ pub fn plan(
         preemption,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn riscv64_and_alpha_planned_call_effects_are_empty() {
+        let expected = StateEffectsEvidence::new(
+            RegisterSet::default(),
+            RegisterSet::default(),
+            MachineStateSet::empty(),
+            MachineStateSet::empty(),
+        );
+        for arch in [target::Architecture::Riscv64, target::Architecture::Alpha] {
+            assert_eq!(planned_call_effects(arch), expected);
+        }
+    }
+}

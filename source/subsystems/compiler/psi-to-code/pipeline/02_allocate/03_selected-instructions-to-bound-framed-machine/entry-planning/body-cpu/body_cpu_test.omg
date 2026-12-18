@@ -550,6 +550,10 @@ public machine test_body_cpu_entrypoints_wiring()
 {
     let x64_call: |cpu|::StateEffectsMask = |ep|::body_cpu_planned_call_effects(|cpu|::ARCH_X86_64);
     let a64_call: |cpu|::StateEffectsMask = |ep|::body_cpu_planned_call_effects(|cpu|::ARCH_AARCH64);
+    let rv64_call: |cpu|::StateEffectsMask = |ep|::body_cpu_planned_call_effects(|cpu|::ARCH_RISCV64);
+    let alpha_call: |cpu|::StateEffectsMask = |ep|::body_cpu_planned_call_effects(|cpu|::ARCH_ALPHA);
+    assert_true(rv64_call.reg_reads == 0u64 && rv64_call.reg_writes == 0u64 && rv64_call.state_reads == 0u64 && rv64_call.state_writes == 0u64);
+    assert_true(alpha_call.reg_reads == 0u64 && alpha_call.reg_writes == 0u64 && alpha_call.state_reads == 0u64 && alpha_call.state_writes == 0u64);
     let merged: |cpu|::StateEffectsMask = |ep|::body_cpu_compose_effects(x64_call, a64_call);
     assert_true((merged.reg_writes & |cpu|::REG_X86_RSP) != 0u64);
     assert_true((merged.reg_writes & |cpu|::REG_AARCH64_X30) != 0u64);
