@@ -247,25 +247,37 @@ machine validate_abi_rows_and_hash_slice(
 
 machine bsearch_abi_range(
     abis: @[FunctionAbiContractRow],
-    lo: u64,
-    hi: u64,
-    target_machine: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64,
+    target_machine: u64
 ) -> u64
-    requires lo <= hi && hi <= abis.length
+    requires low_index <= abis.length && remaining_span <= abis.length - low_index
     ensures result <= abis.length
-    terminates by remaining
+    terminates by remaining_span
 {
-    transition lo < hi && remaining > 0u64 {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let m: u64 = abis[mid].machine_id;
-            transition m == target_machine {
-                true -> mid,
-                _ -> {
-                    transition m < target_machine {
-                        true -> bsearch_abi_range(abis, mid + 1u64, hi, target_machine, remaining - 1u64),
-                        _ -> bsearch_abi_range(abis, lo, mid, target_machine, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < abis.length - low_index {
+                false -> abis.length,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let m: u64 = abis[mid].machine_id;
+                    transition m == target_machine {
+                        true -> mid,
+                        _ -> {
+                            transition m < target_machine {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
+                                        true -> bsearch_abi_range(abis, next_low, next_span, target_machine),
+                                        false -> abis.length
+                                    }
+                                },
+                                _ -> bsearch_abi_range(abis, low_index, half_span, target_machine)
+                            }
+                        }
                     }
                 }
             }
@@ -327,7 +339,7 @@ public machine contracts_seal_slice(
                                         _ -> {
                                             let entry_ok: bool = match header.has_execution {
                                                 true ->
-                                                    bsearch_abi_range(function_abis, 0u64, function_abis.length, header.execution_entry, function_abis.length) < function_abis.length,
+                                                    bsearch_abi_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
                                                 _ -> true
                                             };
                                             transition entry_ok {
@@ -439,7 +451,7 @@ public machine contracts_find_function_abi_slice(
     ensures result <= function_abis.length
 {
     transition check_strictly_ordered_abis_slice(function_abis, 0u64) {
-        true -> bsearch_abi_range(function_abis, 0u64, function_abis.length, machine_id, function_abis.length),
+        true -> bsearch_abi_range(function_abis, 0u64, function_abis.length, machine_id),
         _ -> function_abis.length
     }
 }
@@ -490,22 +502,35 @@ machine inlined_record_lt(
 
 machine inlined_callee_lower_bound(
     rows: @[InlinedCalleeRecord],
-    low: u64,
-    high: u64,
-    target: InlinedCalleeRecord,
-    remaining: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    target: InlinedCalleeRecord
 ) -> u64
-    requires low <= high && high <= rows.length
-    ensures result <= high
-    terminates by remaining
+    requires low_index <= upper_bound && upper_bound <= rows.length && remaining_span <= upper_bound - low_index
+    ensures result <= upper_bound
+    terminates by remaining_span
 {
-    transition low < high && remaining > 0u64 {
-        false -> low,
+    transition remaining_span > 0u64 {
+        false -> low_index,
         true -> {
-            let mid: u64 = low + (high - low) / 2u64;
-            match inlined_record_lt(rows[mid], target) {
-                true -> inlined_callee_lower_bound(rows, mid + 1u64, high, target, remaining - 1u64),
-                false -> inlined_callee_lower_bound(rows, low, mid, target, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> low_index,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    match inlined_record_lt(rows[mid], target) {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let next_span: u64 = remaining_span - half_span - 1u64;
+                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                true -> inlined_callee_lower_bound(rows, next_low, upper_bound, next_span, target),
+                                false -> low_index
+                            }
+                        },
+                        false -> inlined_callee_lower_bound(rows, low_index, upper_bound, half_span, target)
+                    }
+                }
             }
         }
     }
@@ -539,7 +564,7 @@ public machine contracts_record_inlined_callee_slice(
     match cur <= inlined_callees.length {
         false -> false,
         true -> {
-            let position: u64 = inlined_callee_lower_bound(@inlined_callees[..], 0u64, cur, record, cur);
+            let position: u64 = inlined_callee_lower_bound(@inlined_callees[..], 0u64, cur, cur, record);
             match position < cur && inlined_record_eq(inlined_callees[position], record) {
                 true -> true,
                 false ->
@@ -577,7 +602,7 @@ public machine contracts_contains_inlined_callee_slice(
     match count <= inlined_callees.length {
         false -> false,
         true -> {
-            let position: u64 = inlined_callee_lower_bound(inlined_callees, 0u64, count, record, count);
+            let position: u64 = inlined_callee_lower_bound(inlined_callees, 0u64, count, count, record);
             position < count && inlined_record_eq(inlined_callees[position], record)
         }
     }
@@ -719,26 +744,38 @@ machine validate_abi_rows_and_hash_csr(
 
 machine bsearch_abi_csr_range(
     abis: @[FunctionAbiContractRowCsr],
-    lo: u64,
-    hi: u64,
-    target_machine: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64,
+    target_machine: u64
 ) -> u64
-    requires lo <= hi && hi <= abis.length
+    requires low_index <= abis.length && remaining_span <= abis.length - low_index
     ensures result <= abis.length
-    terminates by remaining
+    terminates by remaining_span
 {
-    transition lo < hi && remaining > 0u64 {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let m: u64 = abis[mid].machine_id;
-            match m == target_machine {
-                true -> mid,
-                _ ->
-                    match m < target_machine {
-                        true -> bsearch_abi_csr_range(abis, mid + 1u64, hi, target_machine, remaining - 1u64),
-                        _ -> bsearch_abi_csr_range(abis, lo, mid, target_machine, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < abis.length - low_index {
+                false -> abis.length,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let m: u64 = abis[mid].machine_id;
+                    match m == target_machine {
+                        true -> mid,
+                        _ ->
+                            match m < target_machine {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
+                                        true -> bsearch_abi_csr_range(abis, next_low, next_span, target_machine),
+                                        false -> abis.length
+                                    }
+                                },
+                                _ -> bsearch_abi_csr_range(abis, low_index, half_span, target_machine)
+                            }
                     }
+                }
             }
         },
         _ -> abis.length
@@ -799,13 +836,7 @@ public machine contracts_seal_csr(
                                         _ -> {
                                             let entry_ok: bool = match header.has_execution {
                                                 true ->
-                                                    bsearch_abi_csr_range(
-                                                        function_abis,
-                                                        0u64,
-                                                        function_abis.length,
-                                                        header.execution_entry,
-                                                        function_abis.length
-                                                    ) < function_abis.length,
+                                                    bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
                                                 _ -> true
                                             };
                                             match entry_ok {
@@ -848,7 +879,7 @@ public machine contracts_find_function_abi_csr(
     ensures result <= function_abis.length
 {
     match check_strictly_ordered_abis_csr(function_abis, 0u64) {
-        true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, machine_id, function_abis.length),
+        true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, machine_id),
         _ -> function_abis.length
     }
 }

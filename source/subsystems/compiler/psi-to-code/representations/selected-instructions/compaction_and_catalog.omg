@@ -518,24 +518,36 @@ public machine prune_and_renumber_vregs_u32(
 machine slot_binary_search(
     sorted_live_slots: @[u64],
     target: u64,
-    lo: u64,
-    hi: u64,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64
 ) -> bool
-    requires lo <= hi && hi <= sorted_live_slots.length
-    terminates by remaining
+    requires low_index <= sorted_live_slots.length && remaining_span <= sorted_live_slots.length - low_index
+    terminates by remaining_span
 {
-    transition lo < hi && remaining > 0u64 {
+    transition remaining_span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let val: u64 = sorted_live_slots[mid];
-            match val == target {
-                true -> true,
-                _ ->
-                    match val < target {
-                        true -> slot_binary_search(sorted_live_slots, target, mid + 1u64, hi, remaining - 1u64),
-                        _ -> slot_binary_search(sorted_live_slots, target, lo, mid, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span < sorted_live_slots.length - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let val: u64 = sorted_live_slots[mid];
+                    match val == target {
+                        true -> true,
+                        _ ->
+                            match val < target {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    transition next_low <= sorted_live_slots.length && next_span <= sorted_live_slots.length - next_low && next_span < remaining_span {
+                                        true -> slot_binary_search(sorted_live_slots, target, next_low, next_span),
+                                        false -> false
+                                    }
+                                },
+                                _ -> slot_binary_search(sorted_live_slots, target, low_index, half_span)
+                            }
                     }
+                }
             }
         },
         _ -> false
@@ -556,7 +568,7 @@ machine prune_slots_sorted_loop(
     transition idx < len {
         true -> {
             let s: LocalSlotRow = slots[idx];
-            match !s.is_prunable || slot_binary_search(sorted_live_slots, s.slot_id, 0u64, sorted_live_slots.length, 64u64) {
+            match !s.is_prunable || slot_binary_search(sorted_live_slots, s.slot_id, 0u64, sorted_live_slots.length) {
                 true -> {
                     slots[written] = s;
                     prune_slots_sorted_loop(slots, len, sorted_live_slots, idx + 1u64, written + 1u64)

@@ -177,27 +177,39 @@ machine empty_opt_value_range(
 
 machine binary_search_entries_slice(
     entries: @[RegisterRangeEntry],
-    start: u64,
-    end: u64,
-    register: u32,
-    remaining: u64
+    low_index: u64,
+    upper_bound: u64,
+    remaining_span: u64,
+    register: u32
 ) -> OptValueRange
-    requires end <= entries.length && start <= end
-    terminates by remaining
+    requires upper_bound <= entries.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
+    terminates by remaining_span
 {
-    match start < end && remaining > 0u64 {
+    match remaining_span > 0u64 {
         false -> empty_opt_value_range(),
         true -> {
-            let half: u64 = (end - start) / 2u64;
-            let mid: u64 = start + half;
-            let entry: RegisterRangeEntry = entries[mid];
-            match entry.register == register {
-                true -> OptValueRange { some: true, value: entry.range },
-                false ->
-                    match entry.register < register {
-                        true -> binary_search_entries_slice(entries, mid + 1u64, end, register, remaining - 1u64),
-                        false -> binary_search_entries_slice(entries, start, mid, register, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < upper_bound - low_index {
+                false -> empty_opt_value_range(),
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let entry: RegisterRangeEntry = entries[mid];
+                    match entry.register == register {
+                        true -> OptValueRange { some: true, value: entry.range },
+                        false ->
+                            match entry.register < register {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                        true -> binary_search_entries_slice(entries, next_low, upper_bound, next_span, register),
+                                        false -> empty_opt_value_range()
+                                    }
+                                },
+                                false -> binary_search_entries_slice(entries, low_index, upper_bound, half_span, register)
+                            }
                     }
+                }
             }
         }
     }
@@ -218,10 +230,10 @@ public machine register_range_slice(
             let candidate: RegisterRangeEntry = entries[direct_idx];
             match candidate.register == register {
                 true -> OptValueRange { some: true, value: candidate.range },
-                false -> binary_search_entries_slice(entries, 0u64, count, register, 64u64)
+                false -> binary_search_entries_slice(entries, 0u64, count, count, register)
             }
         },
-        false -> binary_search_entries_slice(entries, 0u64, count, register, 64u64)
+        false -> binary_search_entries_slice(entries, 0u64, count, count, register)
     }
 }
 
@@ -292,7 +304,7 @@ public machine range_at_block_slices(
     let base_range: OptValueRange = register_range_slice(register_ranges, register_range_count, register);
     let span: BlockRangeSpan = block_refinements_slices(block_offsets, block_offset_count, block_entry_count, block_id);
     let refinement: OptValueRange = match span.start <= span.end && span.end <= block_entry_count {
-        true -> binary_search_entries_slice(block_entries, span.start, span.end, register, 64u64),
+        true -> binary_search_entries_slice(block_entries, span.start, span.end, span.end - span.start, register),
         false -> empty_opt_value_range()
     };
     match base_range.some {
@@ -490,27 +502,38 @@ machine u32_slice_strictly_sorted(
 
 machine binary_search_u32_slice(
     ids: @[u32],
-    start: u64,
-    end: u64,
-    target: u32,
-    remaining: u64
+    low_index: u64,
+    remaining_span: u64,
+    target: u32
 ) -> bool
-    requires end <= ids.length && start <= end
-    terminates by remaining
+    requires low_index <= ids.length && remaining_span <= ids.length - low_index
+    terminates by remaining_span
 {
-    match start < end && remaining > 0u64 {
+    match remaining_span > 0u64 {
         false -> false,
         true -> {
-            let half: u64 = (end - start) / 2u64;
-            let mid: u64 = start + half;
-            let cur: u32 = ids[mid];
-            match cur == target {
-                true -> true,
-                false ->
-                    match cur < target {
-                        true -> binary_search_u32_slice(ids, mid + 1u64, end, target, remaining - 1u64),
-                        false -> binary_search_u32_slice(ids, start, mid, target, remaining - 1u64)
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < ids.length - low_index {
+                false -> false,
+                true -> {
+                    let mid: u64 = low_index + half_span;
+                    let cur: u32 = ids[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> {
+                                    let next_low: u64 = mid + 1u64;
+                                    let next_span: u64 = remaining_span - half_span - 1u64;
+                                    match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
+                                        true -> binary_search_u32_slice(ids, next_low, next_span, target),
+                                        false -> false
+                                    }
+                                },
+                                false -> binary_search_u32_slice(ids, low_index, half_span, target)
+                            }
                     }
+                }
             }
         }
     }
@@ -548,7 +571,7 @@ machine register_declared_slice(
         true -> (register as u64) < virtual_register_count,
         false ->
             match vregs_sorted {
-                true -> binary_search_u32_slice(virtual_register_ids, 0u64, virtual_register_count, register, 64u64),
+                true -> binary_search_u32_slice(virtual_register_ids, 0u64, virtual_register_count, register),
                 false -> linear_contains_u32_slice(virtual_register_ids, 0u64, virtual_register_count, register)
             }
     }
