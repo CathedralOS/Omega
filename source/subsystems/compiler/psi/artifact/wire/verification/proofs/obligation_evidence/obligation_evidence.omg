@@ -978,44 +978,111 @@ machine build_sorted_machine_order(
         table: @ModuleEvidenceTable,
         order: @mutable [u64],
         mc: u64,
-        i: u64
+        _i: u64
     )
-        requires mc <= order.length, i >= 1, i <= mc
-        terminates by mc - i
+        requires mc <= order.length
     {
-        transition i < mc {
+        match mc > 1u64 {
             true -> {
-                let key_idx: u64 = order[i];
-                shift(table, order, i, key_idx);
-                sort_order(table, order, mc, i + 1)
+                build_heap(table, order, mc, mc / 2u64);
+                drain_heap(table, order, mc)
             },
             _ -> {}
         }
-        machine shift(
+
+        machine order_lt(
+            table: @ModuleEvidenceTable,
+            a_idx: u64,
+            b_idx: u64
+        ) -> bool {
+            match a_idx < MAX_MACHINES && b_idx < MAX_MACHINES {
+                true -> {
+                    let a_id: u64 = table.machines[a_idx].machine_id;
+                    let b_id: u64 = table.machines[b_idx].machine_id;
+                    a_id < b_id || (a_id == b_id && a_idx < b_idx)
+                },
+                _ -> a_idx < b_idx
+            }
+        }
+
+        machine sift_down(
             table: @ModuleEvidenceTable,
             order: @mutable [u64],
-            j: u64,
-            key_idx: u64
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
         )
-            requires j < order.length
-            terminates by j
+            requires heap_count <= order.length
+            terminates by steps
         {
-            transition j > 0 {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
                 true -> {
-                    let prev_idx: u64 = order[j - 1];
-                    match key_idx < MAX_MACHINES && prev_idx < MAX_MACHINES && table.machines[key_idx].machine_id < table.machines[prev_idx].machine_id {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < order.length {
                         true -> {
-                            order[j] = prev_idx;
-                            shift(table, order, j - 1, key_idx)
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < order.length {
+                                true ->
+                                    match order_lt(table, order[left], order[right]) {
+                                        true -> right,
+                                        _ -> left
+                                    },
+                                _ -> left
+                            };
+                            match best < order.length && order_lt(table, order[root_index], order[best]) {
+                                true -> {
+                                    let tmp: u64 = order[root_index];
+                                    order[root_index] = order[best];
+                                    order[best] = tmp;
+                                    sift_down(table, order, heap_count, best, steps - 1u64)
+                                },
+                                _ -> {}
+                            }
                         },
-                        _ -> {
-                            order[j] = key_idx;
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                    order[0] = key_idx;
-                }
+                _ -> {}
+            }
+        }
+
+        machine build_heap(
+            table: @ModuleEvidenceTable,
+            order: @mutable [u64],
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= order.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down(table, order, heap_count, next_root, 64u64);
+                    build_heap(table, order, heap_count, next_root)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_heap(
+            table: @ModuleEvidenceTable,
+            order: @mutable [u64],
+            remaining: u64
+        )
+            requires remaining <= order.length
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: u64 = order[0u64];
+                    order[0u64] = order[last];
+                    order[last] = top;
+                    sift_down(table, order, last, 0u64, 64u64);
+                    drain_heap(table, order, last)
+                },
+                _ -> {}
             }
         }
     }
@@ -1158,44 +1225,107 @@ machine build_sorted_seal_order(
         bundle: @EvidenceBundle,
         order: @mutable [u64],
         sc: u64,
-        i: u64
+        _i: u64
     )
-        requires sc <= order.length, i >= 1, i <= sc
-        terminates by sc - i
+        requires sc <= order.length
     {
-        transition i < sc {
+        match sc > 1u64 {
             true -> {
-                let key_idx: u64 = order[i];
-                shift(bundle, order, i, key_idx);
-                sort_order(bundle, order, sc, i + 1)
+                build_heap(bundle, order, sc, sc / 2u64);
+                drain_heap(bundle, order, sc)
             },
             _ -> {}
         }
-        machine shift(
+
+        machine seal_order_lt(
+            bundle: @EvidenceBundle,
+            a_idx: u64,
+            b_idx: u64
+        ) -> bool {
+            match a_idx < MAX_SEALS && b_idx < MAX_SEALS {
+                true -> seal_coord_lt(bundle.seals[a_idx], a_idx, bundle.seals[b_idx], b_idx),
+                _ -> a_idx < b_idx
+            }
+        }
+
+        machine sift_down(
             bundle: @EvidenceBundle,
             order: @mutable [u64],
-            j: u64,
-            key_idx: u64
+            heap_count: u64,
+            root_index: u64,
+            steps: u64
         )
-            requires j < order.length
-            terminates by j
+            requires heap_count <= order.length
+            terminates by steps
         {
-            transition j > 0 {
+            transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
                 true -> {
-                    let prev_idx: u64 = order[j - 1];
-                    match key_idx < MAX_SEALS && prev_idx < MAX_SEALS && seal_coord_lt(bundle.seals[key_idx], key_idx, bundle.seals[prev_idx], prev_idx) {
+                    let left: u64 = root_index * 2u64 + 1u64;
+                    match left < heap_count && left < order.length {
                         true -> {
-                            order[j] = prev_idx;
-                            shift(bundle, order, j - 1, key_idx)
+                            let right: u64 = left + 1u64;
+                            let best: u64 = match right < heap_count && right < order.length {
+                                true ->
+                                    match seal_order_lt(bundle, order[left], order[right]) {
+                                        true -> right,
+                                        _ -> left
+                                    },
+                                _ -> left
+                            };
+                            match best < order.length && seal_order_lt(bundle, order[root_index], order[best]) {
+                                true -> {
+                                    let tmp: u64 = order[root_index];
+                                    order[root_index] = order[best];
+                                    order[best] = tmp;
+                                    sift_down(bundle, order, heap_count, best, steps - 1u64)
+                                },
+                                _ -> {}
+                            }
                         },
-                        _ -> {
-                            order[j] = key_idx;
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                    order[0] = key_idx;
-                }
+                _ -> {}
+            }
+        }
+
+        machine build_heap(
+            bundle: @EvidenceBundle,
+            order: @mutable [u64],
+            heap_count: u64,
+            cursor: u64
+        )
+            requires heap_count <= order.length
+            terminates by cursor
+        {
+            transition cursor > 0u64 {
+                true -> {
+                    let next_root: u64 = cursor - 1u64;
+                    sift_down(bundle, order, heap_count, next_root, 64u64);
+                    build_heap(bundle, order, heap_count, next_root)
+                },
+                _ -> {}
+            }
+        }
+
+        machine drain_heap(
+            bundle: @EvidenceBundle,
+            order: @mutable [u64],
+            remaining: u64
+        )
+            requires remaining <= order.length
+            terminates by remaining
+        {
+            transition remaining > 1u64 {
+                true -> {
+                    let last: u64 = remaining - 1u64;
+                    let top: u64 = order[0u64];
+                    order[0u64] = order[last];
+                    order[last] = top;
+                    sift_down(bundle, order, last, 0u64, 64u64);
+                    drain_heap(bundle, order, last)
+                },
+                _ -> {}
             }
         }
     }

@@ -901,50 +901,124 @@ machine filter_case_loop(
     }
 }
 
-machine sort_declared(
-    arr: @mutable [DeclaredFact],
+machine declared_fact_lt(
+    a: DeclaredFact,
+    b: DeclaredFact
+) -> bool {
+    a.root_place < b.root_place || (a.root_place == b.root_place && a.domain_id < b.domain_id)
+}
+
+machine declared_sorted(
+    arr: @[DeclaredFact],
     len: u64,
-    i: u64
-) -> u64
-    requires len <= arr.length && i <= len
-    terminates by len - i
+    idx: u64
+) -> bool
+    requires len <= arr.length && idx >= 1u64 && idx <= len
+    terminates by len - idx
 {
-    match i >= len {
-        true -> 0u64,
-        _ -> {
-            let key: DeclaredFact = arr[i];
-            _ = insert_declared(arr, key, i);
-            sort_declared(arr, len, i + 1u64)
+    transition idx == len {
+        true -> true,
+        false -> {
+            match declared_fact_lt(arr[idx], arr[idx - 1u64]) {
+                true -> false,
+                false -> declared_sorted(arr, len, idx + 1u64)
+            }
         }
     }
 }
 
-machine insert_declared(
+machine sift_down_declared(
     arr: @mutable [DeclaredFact],
-    key: DeclaredFact,
-    pos: u64
-) -> u64
-    requires pos < arr.length
-    terminates by pos
+    heap_count: u64,
+    root_index: u64,
+    steps: u64
+)
+    requires heap_count <= arr.length
+    terminates by steps
 {
-    match pos == 0u64 {
+    transition steps > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
         true -> {
-            arr[0u64] = key;
+            let left: u64 = root_index * 2u64 + 1u64;
+            match left < heap_count && left < arr.length {
+                true -> {
+                    let right: u64 = left + 1u64;
+                    let best: u64 = match right < heap_count && right < arr.length {
+                        true ->
+                            match declared_fact_lt(arr[left], arr[right]) {
+                                true -> right,
+                                false -> left
+                            },
+                        false -> left
+                    };
+                    match best < arr.length && declared_fact_lt(arr[root_index], arr[best]) {
+                        true -> {
+                            let tmp: DeclaredFact = arr[root_index];
+                            arr[root_index] = arr[best];
+                            arr[best] = tmp;
+                            sift_down_declared(arr, heap_count, best, steps - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_declared_heap(
+    arr: @mutable [DeclaredFact],
+    heap_count: u64,
+    cursor: u64
+)
+    requires heap_count <= arr.length
+    terminates by cursor
+{
+    transition cursor > 0u64 {
+        true -> {
+            let next_root: u64 = cursor - 1u64;
+            sift_down_declared(arr, heap_count, next_root, 64u64);
+            build_declared_heap(arr, heap_count, next_root)
+        },
+        false -> {}
+    }
+}
+
+machine drain_declared_heap(
+    arr: @mutable [DeclaredFact],
+    remaining: u64
+)
+    requires remaining <= arr.length
+    terminates by remaining
+{
+    transition remaining > 1u64 {
+        true -> {
+            let last: u64 = remaining - 1u64;
+            let top: DeclaredFact = arr[0u64];
+            arr[0u64] = arr[last];
+            arr[last] = top;
+            sift_down_declared(arr, last, 0u64, 64u64);
+            drain_declared_heap(arr, last)
+        },
+        false -> {}
+    }
+}
+
+machine sort_declared(
+    arr: @mutable [DeclaredFact],
+    len: u64,
+    _i: u64
+) -> u64
+    requires len <= arr.length
+{
+    match len > 1u64 && !declared_sorted(arr, len, 1u64) {
+        true -> {
+            build_declared_heap(arr, len, len / 2u64);
+            drain_declared_heap(arr, len);
             0u64
         },
-        _ -> {
-            let prev: DeclaredFact = arr[pos - 1u64];
-            match key.root_place < prev.root_place {
-                true -> {
-                    arr[pos] = prev;
-                    insert_declared(arr, key, pos - 1u64)
-                },
-                _ -> {
-                    arr[pos] = key;
-                    0u64
-                }
-            }
-        }
+        false -> 0u64
     }
 }
 

@@ -716,3 +716,60 @@ public machine test_membership_analysis_unbounded_slices()
         }
     }
 }
+
+public machine test_filter_case_declared_roots_heapsort_48_reverse()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    mutable facts: [|ma|::DeclaredFact; 48];
+    mutable out: [|ma|::DeclaredFact; 48];
+    fill_rev_facts(@mutable facts[..], 0u64);
+
+    let n: u64 = |ma|::filter_case_declared_roots(@facts[..], @mutable out[..]);
+    require_true(n == 48u64);
+    verify_asc_facts(@out[..], 0u64);
+
+    // Re-running on already sorted input takes the O(N) fast path and preserves exact order.
+    mutable out2: [|ma|::DeclaredFact; 48];
+    let n2: u64 = |ma|::filter_case_declared_roots(@out[..], @mutable out2[..]);
+    require_true(n2 == 48u64);
+    verify_asc_facts(@out2[..], 0u64);
+
+    machine fill_rev_facts(
+        buf: @mutable [|ma|::DeclaredFact],
+        idx: u64
+    )
+        requires buf.length >= 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                buf[idx] = |ma|::DeclaredFact {
+                    root_place: rev / 2u64 + 1u64,
+                    domain_id: rev % 2u64 + 10u64,
+                    has_case_projection: true
+                };
+                fill_rev_facts(buf, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_asc_facts(
+        buf: @[|ma|::DeclaredFact],
+        idx: u64
+    )
+        requires buf.length >= 48u64 && idx <= 48u64
+        terminates by 48u64 - idx
+        crashes? Trap
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                require_true(buf[idx].root_place == idx / 2u64 + 1u64 && buf[idx].domain_id == idx % 2u64 + 10u64);
+                verify_asc_facts(buf, idx + 1u64)
+            }
+        }
+    }
+}

@@ -875,3 +875,88 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
     let val_oob: |oe|::ValidationOutcome = |oe|::validate_all_seals_sorted_zero_scratch(@machines[..], @sites[..], @goals[..], @seals[0..6], false);
     require_true(val_oob.status == |oe|::VALIDATE_CAPACITY_EXCEEDED && val_oob.machine_id == 30);
 }
+
+public machine test_heapsort_machine_and_seal_orders_reverse()
+    satisfies ObligationEvidenceTests::run
+    crashes? Trap
+    reaches none
+{
+    mutable table: |oe|::ModuleEvidenceTable;
+    table.module_identity = 505;
+    table.machine_count = 24;
+    fill_rev_machines(@mutable table, 0u64);
+
+    mutable bundle: |oe|::EvidenceBundle;
+    bundle.module_identity = 505;
+    bundle.seal_count = 48;
+    fill_rev_seals(@mutable bundle, 0u64);
+
+    // Positive twin: 24 reverse-ordered machines and 48 reverse-ordered seals validate cleanly.
+    let ok: |oe|::ValidationOutcome = |oe|::validate_all_seals(@table, @bundle, false);
+    require_true(ok.status == |oe|::VALIDATE_OK);
+
+    // Fingerprint lookup hits a middle machine/obligation cleanly after heapsort.
+    let mid_site: |oe|::ExecutionSite = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 };
+    let hit: |oe|::FingerprintLookup = |oe|::lookup_fingerprint(@table, @bundle, 12u64, mid_site, 2u64);
+    require_true(hit.status == |oe|::VALIDATE_OK && hit.found && hit.fingerprint == 1202u64);
+
+    // Negative twin: duplicate seal inserted at the end is detected after heapsort.
+    bundle.seal_count = 49;
+    bundle.seals[48] = bundle.seals[0];
+    let dup: |oe|::ValidationOutcome = |oe|::validate_all_seals(@table, @bundle, false);
+    require_true(dup.status == |oe|::VALIDATE_DUPLICATE_SEAL);
+
+    machine fill_rev_machines(
+        t: @mutable |oe|::ModuleEvidenceTable,
+        idx: u64
+    )
+        requires idx <= 24u64
+        terminates by 24u64 - idx
+        reaches none
+    {
+        transition idx < 24u64 {
+            false -> {},
+            true -> {
+                let mid: u64 = 24u64 - idx;
+                t.machines[idx].machine_id = mid;
+                t.machines[idx].site_count = 1u64;
+                t.machines[idx].sites[0u64] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 };
+                t.machines[idx].goal_count = 2u64;
+                t.machines[idx].goals[0u64] = |oe|::ExecutionEvidenceGoal {
+                    site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 },
+                    obligation_id: 1u64,
+                    has_proposition: true,
+                    proposition_digest: mid * 10u64 + 1u64
+                };
+                t.machines[idx].goals[1u64] = |oe|::ExecutionEvidenceGoal {
+                    site: |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1u64 },
+                    obligation_id: 2u64,
+                    has_proposition: true,
+                    proposition_digest: mid * 10u64 + 2u64
+                };
+                fill_rev_machines(t, idx + 1u64)
+            }
+        }
+    }
+
+    machine fill_rev_seals(
+        b: @mutable |oe|::EvidenceBundle,
+        idx: u64
+    )
+        requires idx <= 48u64
+        terminates by 48u64 - idx
+        reaches none
+    {
+        transition idx < 48u64 {
+            false -> {},
+            true -> {
+                let rev: u64 = 47u64 - idx;
+                let mid: u64 = rev / 2u64 + 1u64;
+                let oid: u64 = rev % 2u64 + 1u64;
+                let fp: u64 = mid * 100u64 + oid;
+                b.seals[idx] = make_seal(mid, oid, mid * 10u64 + oid, 1u64, 0u64, fp, fp);
+                fill_rev_seals(b, idx + 1u64)
+            }
+        }
+    }
+}
