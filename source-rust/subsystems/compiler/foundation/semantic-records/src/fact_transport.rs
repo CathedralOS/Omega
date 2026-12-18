@@ -697,7 +697,6 @@ impl FactBoundaryLedger {
 
     /// Appends a fact with dense `fact_id == self.facts.len() as u32` and
     /// returns the assigned `fact_id`.
-    #[allow(clippy::too_many_arguments)]
     pub fn push_fact(
         &mut self,
         origin_stage: FactOriginStage,
