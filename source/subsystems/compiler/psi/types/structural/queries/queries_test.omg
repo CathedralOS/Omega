@@ -442,7 +442,7 @@ machine fill_chain_records_step(
     count: u64
 )
     requires idx <= count
-    requires count < 68u64
+    requires count < 128u64
     requires count + 1u64 <= types.length
     requires count <= fields.length
     terminates by count - idx
@@ -565,4 +565,184 @@ public machine test_wired_structural_queries_entrypoints()
     let r_z: |ao|::AtomicOnceResultSummary = zero_value::<|ao|::AtomicOnceResultSummary>();
     let c_z: |ao|::AtomicOnceCustody = zero_value::<|ao|::AtomicOnceCustody>();
     require_true(|sqe|::sq_atomic_once_result_is_plain(r_z, c_z) || !|sqe|::sq_atomic_once_result_is_plain(r_z, c_z));
+}
+
+machine poison_bools_sq(
+    dst: @mutable [bool],
+    val: bool,
+    idx: u64
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
+{
+    transition idx < dst.length {
+        true -> {
+            dst[idx] = val;
+            poison_bools_sq(dst, val, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_unbounded_structural_queries_with_scratch()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+{
+    let empty_cases: [|f|::StructuralCaseDecl; 0] = [];
+
+    // 1. 120-node chain (> legacy 64-node WalkScratch cap): plain leaf returns false on all 3 modes.
+    mutable chain_types: [|f|::StructuralTypeDecl; 120];
+    mutable chain_fields: [|f|::StructuralFieldDecl; 120];
+    fill_chain_records_step(@mutable chain_types[..], @mutable chain_fields[..], 0u64, 119u64);
+    chain_types[119u64] = empty_decl(120u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+
+    mutable pending120: [u64; 120];
+    mutable visited120: [bool; 120];
+    poison_bools_sq(@mutable visited120[..], true, 0u64);
+
+    require_true(!|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    poison_bools_sq(@mutable visited120[..], true, 0u64);
+    require_true(!|sqe|::sq_structural_type_contains_concrete_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    poison_bools_sq(@mutable visited120[..], true, 0u64);
+    require_true(!|sqe|::sq_structural_type_has_borrowed_storage_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+
+    // Contrast: legacy 64-cap wrapper overflows on the same 120-node plain chain and fails closed (true).
+    require_true(|q|::structural_type_contains_reference(@chain_types[..], 120u64, @empty_cases[..], @chain_fields[..], 1u64));
+
+    // 2. Cyclic 120-node chain (node 120 points back to node 1) terminates cleanly with false.
+    chain_fields[119u64] = struct_field(120u64, 120u32, 1u64);
+    chain_types[119u64] = record_decl(120u64, 119u64, 1u64);
+    require_true(!|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+
+    // 3. Placing a concrete reference at the tail (node 120) is detected on all 3 modes.
+    chain_types[119u64] = empty_decl(120u64, |f|::SHAPE_REFERENCE);
+    require_true(|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    require_true(|sqe|::sq_structural_type_contains_concrete_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    require_true(|sqe|::sq_structural_type_has_borrowed_storage_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+
+    // Type parameter at tail: reference=true, concrete_reference=false, borrowed_storage=true.
+    chain_types[119u64] = empty_decl(120u64, |f|::SHAPE_TYPE_PARAMETER);
+    require_true(|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    require_true(!|sqe|::sq_structural_type_contains_concrete_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+    require_true(|sqe|::sq_structural_type_has_borrowed_storage_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[..]
+    ));
+
+    // 4. Wide record with 120 duplicate fields pointing to scalar type 1 succeeds even with pending[2]
+    //    because O(1) push-time visited deduplication enqueues type 1 only once.
+    mutable wide_types: [|f|::StructuralTypeDecl; 2];
+    mutable wide_fields: [|f|::StructuralFieldDecl; 120];
+    wide_types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    fill_plain_fields_step(@mutable wide_fields[..], 0u64, 120u64, 1u64);
+    wide_types[1u64] = record_decl(2u64, 0u64, 120u64);
+    mutable tiny_pending: [u64; 2];
+    mutable tiny_visited: [bool; 2];
+    require_true(!|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @wide_types[..],
+        2u64,
+        @empty_cases[..],
+        @wide_fields[..],
+        2u64,
+        @mutable tiny_pending[..],
+        @mutable tiny_visited[..]
+    ));
+
+    // 5. Fail-closed negative twins: undersized visited or pending slices return conservative true.
+    chain_types[119u64] = empty_decl(120u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    require_true(|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[..],
+        @mutable visited120[0u64..119u64]
+    ));
+    require_true(|sqe|::sq_structural_type_contains_reference_with_scratch(
+        @chain_types[..],
+        120u64,
+        @empty_cases[..],
+        @chain_fields[..],
+        1u64,
+        @mutable pending120[0u64..0u64],
+        @mutable visited120[..]
+    ));
 }
