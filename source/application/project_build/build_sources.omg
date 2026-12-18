@@ -109,7 +109,7 @@ machine copy_into(
 // A bound Product always reads its own members through the issuing
 // Build. Only a registered Product also borrows the command's library.
 public data Access<'library> [copy] {
-    case Local(frozen: bool);
+    case Local(frozen: bool, author: |custody|::SourceFile);
     case Registered(library: @'library |bundled|::Workspace, author: |custody|::SourceFile);
 }
 
@@ -132,9 +132,9 @@ machine owner_file<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> |custody|::SourceFile {
     match origin {
-        Origin::Bound { inputs, access } ->
+        Origin::Bound { access,.. } ->
             match access {
-                Access::Local { .. } -> inputs.files[0],
+                Access::Local { author,.. } -> author,
                 Access::Registered { author,.. } -> author
             },
         _ -> |custody|::SourceFile { .. }
@@ -276,7 +276,7 @@ public machine read<'stage, 'library>(
                     let stored: bool = match origin {
                         Origin::Bound { inputs, access } ->
                             match access {
-                                Access::Local { frozen } -> owner == 0 && blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
+                                Access::Local { frozen,.. } -> owner == 0 && blocks? bound_file(inputs, frozen, name, inventory, prefix, pool, captured, slot),
                                 Access::Registered { library,.. } ->
                                     match owner == 0 {
                                         true -> blocks? bound_file(inputs, false, name, inventory, prefix, pool, captured, slot),

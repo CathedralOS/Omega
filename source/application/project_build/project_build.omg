@@ -3254,7 +3254,7 @@ public machine prepare_application(
                                     ..
                                 }
                             },
-                        false -> |build_sources|::Access::Local { frozen: child.library_count != 0 }
+                        false -> |build_sources|::Access::Local { frozen: child.library_count != 0, author: inputs.files[0] }
                     };
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound { inputs: inputs, access: access };
                     let ready: bool = match stage.is_successor {
@@ -3580,7 +3580,7 @@ machine prepare_registered_test_product(
                 _ -> {
                     let origin: |build_sources|::Origin = |build_sources|::Origin::Bound {
                         inputs: inputs,
-                        access: |build_sources|::Access::Local { frozen: frozen }
+                        access: |build_sources|::Access::Local { frozen: frozen, author: inputs.files[0] }
                     };
                     product.files.used = 0;
                     product.files.product = true;
