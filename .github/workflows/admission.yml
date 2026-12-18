@@ -6,6 +6,7 @@ name: Admission
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
     paths:
@@ -46,3 +47,41 @@ jobs:
           refuse_matches -e 'omega[[:space:]]+run[[:space:]]+([^`[:space:]]+[[:space:]]+)*--(both|engine)([^[:alnum:]_-]|$)' -- \
             '*.md' '*.omg' '.github/workflows/*.yml'
           refuse_matches -e '"--(both|engine)"' -- source-rust/application/tests
+      - name: Check PR title and metadata
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          failed=0
+          if [[ ! "$PR_TITLE" =~ ^[a-z0-9-]+:\ [a-z0-9] ]]; then
+            echo "::error::PR title '$PR_TITLE' must match '^[a-z0-9-]+: [a-z0-9]' (AGENTS.md 'Commit naming')."
+            failed=1
+          fi
+          if (( ${#PR_TITLE} > 85 )); then
+            echo "::error::PR title is ${#PR_TITLE} characters; the limit is 85 (AGENTS.md 'Commit naming')."
+            failed=1
+          fi
+          if [[ "$PR_TITLE" == *. ]]; then
+            echo "::error::PR title must not end with a trailing period (AGENTS.md 'Commit naming')."
+            failed=1
+          fi
+
+          body="${PR_BODY//$'\r'/}"
+          if ! grep -Eq '^Agent: (Claude Code|Codex|ChatGPT|Cursor|Devin|Antigravity|Dot|Human)([[:space:]]*\|.*)?$' <<< "$body"; then
+            echo "::error::PR body must contain a canonical 'Agent: <name>' provenance line (AGENTS.md 'Explain the change')."
+            failed=1
+          fi
+
+          lane="${PR_TITLE%%:*}"
+          if [[ "$lane" =~ ^(psi|omega|backend|compiler|build|packages|library)$ ]]; then
+            for field in Gate Spec Proof; do
+              if ! grep -Eq "^${field}: .+" <<< "$body"; then
+                echo "::error::Compiler-lane ($lane) PR body must contain a '${field}:' line (AGENTS.md 'Explain the change')."
+                failed=1
+              fi
+            done
+          fi
+
+          exit "$failed"
