@@ -582,3 +582,138 @@ public machine test_wired_all_typing_queries_entrypoints()
     flags.saved_is_fields_component = true;
     assert_equal_u32(|entry|::typing_queries_classify_expression_result_route(flags), |result_types|::ROUTE_UNWRAP_SAVED_SUBJECT);
 }
+
+machine fill_deep_infer_chain(
+    nodes: @mutable [|result_types|::InferTypeNode],
+    i: u64
+)
+    requires nodes.length == 146u64 && i <= 72u64
+    terminates by 72u64 - i
+{
+    transition i == 72u64 {
+        true -> {},
+        false -> {
+            let formal_next: u32 = (i + 1u64) as u32;
+            let concrete_idx: u64 = 73u64 + i;
+            let concrete_next: u32 = (concrete_idx + 1u64) as u32;
+            nodes[i] = |result_types|::InferTypeNode {
+                kind: |result_types|::TNODE_REFERENCE,
+                symbol: 0u32,
+                inner: formal_next,
+                arg_start: 0u32,
+                arg_count: 0u32
+            };
+            nodes[concrete_idx] = |result_types|::InferTypeNode {
+                kind: |result_types|::TNODE_REFERENCE,
+                symbol: 0u32,
+                inner: concrete_next,
+                arg_start: 0u32,
+                arg_count: 0u32
+            };
+            fill_deep_infer_chain(nodes, i + 1u64)
+        }
+    }
+}
+
+// 9. Scratch-backed type argument inference lifts the 64-pair seen-set cap while preserving cycle safety.
+public machine test_infer_declared_type_arguments_with_scratch_above_64_pairs()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|result_types|::InferTypeNode; 146];
+    fill_deep_infer_chain(@mutable nodes[..], 0u64);
+    nodes[72u64] = |result_types|::InferTypeNode {
+        kind: |result_types|::TNODE_NAMED,
+        symbol: 10u32,
+        inner: 0u32,
+        arg_start: 0u32,
+        arg_count: 0u32
+    };
+    nodes[145u64] = |result_types|::InferTypeNode {
+        kind: |result_types|::TNODE_NAMED,
+        symbol: 99u32,
+        inner: 0u32,
+        arg_start: 0u32,
+        arg_count: 0u32
+    };
+    let child_args: [u32; 1] = [0u32];
+    let params: [u32; 1] = [10u32];
+    mutable substs: [u32; 1] = [|result_types|::RESULT_ABSENT];
+    mutable stack: [|result_types|::TypePairWork; 4];
+    mutable seen_formal: [u32; 80];
+    mutable seen_concrete: [u32; 80];
+
+    // 73 distinct pairs succeed with caller-supplied 80-entry seen scratch.
+    let ok: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        73u32,
+        @mutable substs[..],
+        @mutable stack[..],
+        @mutable seen_formal[..],
+        @mutable seen_concrete[..]
+    );
+    assert_equal_bool(ok, true);
+    assert_equal_u32(substs[0u64], 145u32);
+
+    // Negative twin: 64-entry seen scratch fails closed on the 73-pair tree.
+    mutable substs_small: [u32; 1] = [|result_types|::RESULT_ABSENT];
+    let too_small: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        73u32,
+        @mutable substs_small[..],
+        @mutable stack[..],
+        @mutable seen_formal[0u64..64u64],
+        @mutable seen_concrete[0u64..64u64]
+    );
+    assert_equal_bool(too_small, false);
+
+    // Negative twin: mismatched seen slice lengths fail closed.
+    let mismatch: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        73u32,
+        @mutable substs_small[..],
+        @mutable stack[..],
+        @mutable seen_formal[0u64..80u64],
+        @mutable seen_concrete[0u64..79u64]
+    );
+    assert_equal_bool(mismatch, false);
+
+    // Cycle twin: closing the 72-wrapper chain into a cycle terminates via seen-set without overflow.
+    nodes[71u64] = |result_types|::InferTypeNode {
+        kind: |result_types|::TNODE_REFERENCE,
+        symbol: 0u32,
+        inner: 0u32,
+        arg_start: 0u32,
+        arg_count: 0u32
+    };
+    nodes[144u64] = |result_types|::InferTypeNode {
+        kind: |result_types|::TNODE_REFERENCE,
+        symbol: 0u32,
+        inner: 73u32,
+        arg_start: 0u32,
+        arg_count: 0u32
+    };
+    mutable substs_cycle: [u32; 1] = [|result_types|::RESULT_ABSENT];
+    let cycle_ok: bool = |result_types|::infer_declared_type_arguments_with_scratch(
+        @nodes[..],
+        @child_args[..],
+        @params[..],
+        0u32,
+        73u32,
+        @mutable substs_cycle[..],
+        @mutable stack[..],
+        @mutable seen_formal[..],
+        @mutable seen_concrete[..]
+    );
+    assert_equal_bool(cycle_ok, true);
+    assert_equal_u32(substs_cycle[0u64], |result_types|::RESULT_ABSENT);
+}
