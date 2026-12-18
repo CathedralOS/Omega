@@ -5,12 +5,13 @@ use legalized_operations::{
     LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind,
     LegalizedStructuralContract,
 };
+use register_model::RegisterOperandAccess;
 use selected_instructions::{
     SelectedBlock, SelectedFunction, SelectedInstructionKind, SelectedMemoryAccessOrigin,
     SelectedMemoryAccessRole, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::{
-    ClosedScalarType, IntegerSign, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
+    ClosedScalarType, IntegerSign, OperationId, PlaceId, ScalarType, StructuralPlaceKind, ValueId,
 };
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 
@@ -79,26 +80,57 @@ pub(super) fn fixed_shape<'a>(
     .then_some(&ty.shape)
 }
 
-/// Selection can move an invariant descriptor read to entry before any
-/// source-level length is evaluated. Only a load of the length word from
-/// the original borrowed parameter, with its own memory record, qualifies.
-fn hoisted_length(
+/// Verify that `block.instructions[at]` is a `Load64 { byte_offset: 8 }` or a
+/// `Load64Pair { byte_offset: 0 | 8 }` reading the unsigned 64-bit length word
+/// at byte offset 8 of an original borrowed parameter descriptor, with matching
+/// memory access record(s) and unique single-definition registers.
+///
+/// Any changed descriptor, load offset, operand index, or conflicting access
+/// record is rejected fail-closed.
+pub(super) fn verified_descriptor_length_load(
     function: &SelectedFunction,
-    entry: &SelectedBlock,
+    block: &SelectedBlock,
     at: usize,
     contract: &LegalizedStructuralContract,
+    allowed_inlined_place: Option<(OperationId, PlaceId)>,
 ) -> Option<(PlaceId, VirtualRegisterId)> {
-    let load = &entry.instructions[at];
-    if !matches!(
-        load.kind,
-        SelectedInstructionKind::Load64 { byte_offset: 8 }
-    ) {
+    let load = &block.instructions[at];
+    let (length_operand, expected_outputs, paired_offset) = match load.kind {
+        SelectedInstructionKind::Load64 { byte_offset: 8 } => (1usize, 1usize, None),
+        SelectedInstructionKind::Load64Pair { byte_offset: 0 } => (2usize, 2usize, Some(0u32)),
+        SelectedInstructionKind::Load64Pair { byte_offset: 8 } => (1usize, 2usize, Some(16u32)),
+        _ => return None,
+    };
+    let mut inputs = load.vreg_uses();
+    let base = inputs.next()?;
+    if inputs.next().is_some() {
         return None;
     }
-    let mut inputs = load.vreg_uses();
     let mut outputs = load.vreg_defs();
-    let base = inputs.next()?;
-    let result = outputs.next()?;
+    let first_output = outputs.next()?;
+    let second_output = outputs.next();
+    if outputs.next().is_some() {
+        return None;
+    }
+    match expected_outputs {
+        1 => {
+            if second_output.is_some() {
+                return None;
+            }
+        }
+        2 => {
+            let second = second_output?;
+            if first_output == second {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let length_def = load.operands.get(length_operand)?;
+    if length_def.access != RegisterOperandAccess::Def {
+        return None;
+    }
+    let result = length_def.virtual_register;
     let VirtualRegisterOrigin::StructuralParameter {
         place,
         parameter_index,
@@ -110,38 +142,72 @@ fn hoisted_length(
     let ScalarType::Integer(word) = register.scalar_type else {
         return None;
     };
-    if inputs.next().is_some()
-        || outputs.next().is_some()
-        || contract.parameters.get(parameter_index)?.semantic.place != place
+    if contract.parameters.get(parameter_index)?.semantic.place != place
         || word.bits() != Some(64)
         || word.sign() != IntegerSign::Unsigned
         || word.is_address()
-        || !matches!(register.origin, VirtualRegisterOrigin::InstructionScratch { instruction, operand: 1 } if instruction == load.id)
+        || !matches!(
+            register.origin,
+            VirtualRegisterOrigin::InstructionScratch { instruction, operand }
+                if instruction == load.id && operand == length_operand as u16
+        )
     {
         return None;
     }
-    let mut records = function
+    let matches_descriptor_origin = |row: &selected_instructions::SelectedMemoryAccess| -> bool {
+        if row.byte_count != 8 || row.role != SelectedMemoryAccessRole::ReadPlace {
+            return false;
+        }
+        let caller_owned = row.place == place
+            && row.origin == SelectedMemoryAccessOrigin::Block(block.source_block());
+        let inlined_owned = allowed_inlined_place.is_some_and(|(call_op, callee_place)| {
+            row.place == callee_place
+                && row.origin == SelectedMemoryAccessOrigin::Operation(call_op)
+        });
+        caller_owned || inlined_owned
+    };
+    let mut length_reads = 0usize;
+    let mut paired_reads = 0usize;
+    let mut total_records = 0usize;
+    for row in function
         .memory_accesses
         .iter()
-        .filter(|row| row.instruction == load.id);
-    let read = records.next()?;
-    if records.next().is_some()
-        || read.place != place
-        || read.byte_offset != 8
-        || read.byte_count != 8
-        || read.role != SelectedMemoryAccessRole::ReadPlace
-        || read.origin != SelectedMemoryAccessOrigin::Block(entry.source_block())
-        || entry.instructions[..at]
-            .iter()
-            .any(|row| row.vreg_uses().any(|id| id == result))
+        .filter(|row| row.instruction == load.id)
+    {
+        total_records += 1;
+        if !matches_descriptor_origin(row) {
+            return None;
+        }
+        if row.byte_offset == 8 {
+            length_reads += 1;
+        } else if paired_offset.is_some_and(|offset| row.byte_offset == offset) {
+            paired_reads += 1;
+        } else {
+            return None;
+        }
+    }
+    let expected_max_records = if paired_offset.is_some() { 2 } else { 1 };
+    if length_reads != 1
+        || paired_reads > usize::from(paired_offset.is_some())
+        || total_records == 0
+        || total_records > expected_max_records
     {
         return None;
     }
-    for block in &function.blocks {
-        for row in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+    if block.instructions[..at]
+        .iter()
+        .any(|row| row.vreg_uses().any(|id| id == result))
+    {
+        return None;
+    }
+    for candidate_block in &function.blocks {
+        for row in
+            candidate_block
+                .instructions
+                .iter()
+                .chain(std::iter::once(terminator_instruction(
+                    &candidate_block.terminator,
+                )))
         {
             if !std::ptr::eq(row, load) && row.vreg_defs().any(|id| id == base || id == result) {
                 return None;
@@ -154,7 +220,7 @@ fn hoisted_length(
 /// On canonical slices, the parameter carries the borrow and the shape
 /// carries no access. Only use this after `fixed_shape` has checked that
 /// parameter against the lowered contract and descriptor type.
-fn matching_length(
+pub(super) fn matching_length(
     shape: &StructuralTypeShape,
     instruction: &LegalizedScalarInstruction,
 ) -> Option<(PlaceId, ValueId)> {
@@ -167,6 +233,21 @@ fn matching_length(
         _ => return None,
     };
     observed_length(instruction, elements)
+}
+
+/// Return the canonical first legal observation of an immutable borrowed
+/// parameter's length in `function`.
+pub(super) fn canonical_parameter_length(
+    module: &TerminalModule,
+    function: &LegalizedScalarFunction,
+    place: PlaceId,
+) -> Option<ValueId> {
+    let contract = function.structural.as_ref()?;
+    let shape = fixed_shape(module, contract, place)?;
+    function.instructions().find_map(|row| {
+        let (source, value) = matching_length(shape, row)?;
+        (source == place).then_some(value)
+    })
 }
 
 /// The only extra identities here are immutable length words that were
@@ -182,6 +263,24 @@ pub(super) fn collect_hoisted(
         return;
     };
     let Some(selected) = plan.function(function.machine) else {
+        // Pruned inlined callees still have immutable borrowed slice parameters
+        // whose repeated legal length observations share one canonical identity.
+        for parameter in &contract.parameters {
+            let place = parameter.semantic.place;
+            let Some(shape) = fixed_shape(module, contract, place) else {
+                continue;
+            };
+            let mut names = function.instructions().filter_map(|row| {
+                let (source, value) = matching_length(shape, row)?;
+                (source == place).then_some(value)
+            });
+            let Some(first) = names.next() else {
+                continue;
+            };
+            definitions
+                .forwarded
+                .extend(names.map(|value| (function.machine, value, first)));
+        }
         return;
     };
     let Some(entry) = selected.block(selected.entry_block) else {
@@ -191,7 +290,9 @@ pub(super) fn collect_hoisted(
         return;
     }
     for at in 0..entry.instructions.len() {
-        let Some((place, register)) = hoisted_length(selected, entry, at, contract) else {
+        let Some((place, register)) =
+            verified_descriptor_length_load(selected, entry, at, contract, None)
+        else {
             continue;
         };
         let Some(shape) = fixed_shape(module, contract, place) else {

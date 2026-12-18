@@ -89,13 +89,6 @@ framework or a list of unimplemented features.
 - Cost: `mbx test --release -p lowered-program-to-checked-program --lib` fails before running any proof tests. Port the fixtures and harness to the current pipeline while preserving positive and negative assertions.
 - Reported: 2026-12-18, Codex, while verifying inline exact arithmetic
 
-### Inlined exact arithmetic loses the caller’s operand binding
-- Category: Re-deriving.
-- Where: [Register remapping](source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/call_inlining/call_inlining.rs#L2041) and [exact operand verification](source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs#L3160)
-- Saw: The inliner remaps callee registers into the caller. The audit reads caller registers under the callee’s obligation. In Prism `unmapped_batch20` on macOS arm64, caller 13 supplies a scratch output of `Load64Pair` for callee 8’s exact subtraction. The audit cannot link that output to callee value 24.
-- Cost: `--every-validator` rejects the structural rewrite. Carry and verify the call-site operand binding and reject a changed descriptor or load offset.
-- Reported: 2026-12-17, Codex, while checking borrowed slice lengths in Prism
-
 ### Reviewing the bundled system package blocks unrelated console samples
 - Category: Verifying costs more than writing.
 - Where: [Callback admission](source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs#L528) and [package review](source-rust/subsystems/package-manager/review/package_change/error.rs#L37)
