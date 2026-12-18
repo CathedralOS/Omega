@@ -53,7 +53,7 @@ public data DispatchOutcome [copy] {
     selection_count: u64;
 }
 
-data TargetBoundaryChoice [copy] {
+public data TargetBoundaryChoice [copy] {
     target_index: u64;
     boundary_id: u64;
     order: u64;
@@ -263,7 +263,7 @@ machine dedup_u64_loop(
     write_idx: u64,
     len: u64
 ) -> u64
-    requires len <= arr.length && len <= MAX_REQUIREMENTS && read_idx <= len && write_idx <= len && write_idx >= 1u64
+    requires len <= arr.length && read_idx <= len && write_idx <= len && write_idx >= 1u64
     ensures result <= len
     reaches none
     terminates by len - read_idx
@@ -407,7 +407,7 @@ machine dedup_choices_keep_last_loop(
     write_idx: u64,
     len: u64
 ) -> u64
-    requires len <= arr.length && len <= MAX_REQUIREMENTS && read_idx <= len && write_idx <= len && write_idx >= 1u64
+    requires len <= arr.length && read_idx <= len && write_idx <= len && write_idx >= 1u64
     ensures result <= len
     reaches none
     terminates by len - read_idx
@@ -492,15 +492,8 @@ machine collect_requirements_loop(
     out_selections: @mutable [ProviderSelectionRow],
     sel_count: u64
 ) -> CollectOutcome
-    requires idx <= requirements.length
-        && requirements.length <= MAX_REQUIREMENTS
-        && boundaries.length == MAX_REQUIREMENTS
-        && choices.length == MAX_REQUIREMENTS
-        && b_count <= MAX_REQUIREMENTS
-        && c_count <= MAX_REQUIREMENTS
-        && sel_count <= out_selections.length
-        && out_selections.length <= MAX_SELECTIONS
-    ensures result.boundary_count <= MAX_REQUIREMENTS && result.choice_count <= MAX_REQUIREMENTS && result.selection_count <= out_selections.length
+    requires idx <= requirements.length && b_count <= boundaries.length && c_count <= choices.length && sel_count <= out_selections.length
+    ensures result.boundary_count <= boundaries.length && result.choice_count <= choices.length && result.selection_count <= out_selections.length
     reaches none
     terminates by requirements.length - idx
 {
@@ -516,7 +509,7 @@ machine collect_requirements_loop(
             },
         false -> {
             let row: TargetRequirementRow = requirements[idx];
-            match row.target_index < target_count && b_count < MAX_REQUIREMENTS {
+            match row.target_index < target_count && b_count < boundaries.length {
                 false ->
                     CollectOutcome {
                         error: PROV_ERR_CAPACITY,
@@ -544,7 +537,7 @@ machine collect_requirements_loop(
                                         selection_count: sel_count
                                     },
                                 false ->
-                                    match c_count < MAX_REQUIREMENTS {
+                                    match c_count < choices.length {
                                         false ->
                                             CollectOutcome {
                                                 error: PROV_ERR_CAPACITY,
@@ -683,17 +676,17 @@ machine verify_boundaries_loop(
     }
 }
 
-/// 1:1 port of `constants::providers::choices`:
+/// Unbounded caller-owned slice port of `constants::providers::choices`:
 /// Rejects `Independent` providers, verifies every reached boundary agrees across all
 /// targets on the exact checked provider identity, requires the anchor target to have
 /// a unique checked implementation, and returns deduplicated selections.
-public machine resolve_provider_choices(
+public machine resolve_provider_choices_slice(
     target_count: u64,
     requirements: @[TargetRequirementRow],
+    boundaries_scratch: @mutable [u64],
+    choices_scratch: @mutable [TargetBoundaryChoice],
     out_selections: @mutable [ProviderSelectionRow]
-) -> ChoicesOutcome
-    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS
-{
+) -> ChoicesOutcome {
     match target_count == 0u64 {
         true -> ChoicesOutcome {
                 error: PROV_ERR_NO_TARGETS,
@@ -702,15 +695,13 @@ public machine resolve_provider_choices(
                 selection_count: 0u64
             },
         false -> {
-            mutable boundaries: [u64; 256];
-            mutable choices: [TargetBoundaryChoice; 256];
             let collected: CollectOutcome = collect_requirements_loop(
                 requirements,
                 0u64,
                 target_count,
-                @mutable boundaries[..],
+                boundaries_scratch,
                 0u64,
-                @mutable choices[..],
+                choices_scratch,
                 0u64,
                 out_selections,
                 0u64
@@ -727,18 +718,18 @@ public machine resolve_provider_choices(
                     let unique_b: u64 = match collected.boundary_count == 0u64 {
                         true -> 0u64,
                         false -> {
-                            sort_u64_heapsort(@mutable boundaries[..], collected.boundary_count);
-                            dedup_u64_loop(@mutable boundaries[..], 1u64, 1u64, collected.boundary_count)
+                            sort_u64_heapsort(boundaries_scratch, collected.boundary_count);
+                            dedup_u64_loop(boundaries_scratch, 1u64, 1u64, collected.boundary_count)
                         }
                     };
                     let unique_c: u64 = match collected.choice_count == 0u64 {
                         true -> 0u64,
                         false -> {
-                            sort_choices_heapsort(@mutable choices[..], collected.choice_count);
-                            dedup_choices_keep_last_loop(@mutable choices[..], 1u64, 1u64, collected.choice_count)
+                            sort_choices_heapsort(choices_scratch, collected.choice_count);
+                            dedup_choices_keep_last_loop(choices_scratch, 1u64, 1u64, collected.choice_count)
                         }
                     };
-                    let verified: AgreeOutcome = verify_boundaries_loop(@boundaries[..], 0u64, unique_b, target_count, @choices[..], unique_c);
+                    let verified: AgreeOutcome = verify_boundaries_loop(@boundaries_scratch[..], 0u64, unique_b, target_count, @choices_scratch[..], unique_c);
                     match verified.error != PROV_ERR_NONE {
                         true ->
                             ChoicesOutcome {
@@ -761,6 +752,22 @@ public machine resolve_provider_choices(
     }
 }
 
+/// 1:1 port of `constants::providers::choices`:
+/// Rejects `Independent` providers, verifies every reached boundary agrees across all
+/// targets on the exact checked provider identity, requires the anchor target to have
+/// a unique checked implementation, and returns deduplicated selections.
+public machine resolve_provider_choices(
+    target_count: u64,
+    requirements: @[TargetRequirementRow],
+    out_selections: @mutable [ProviderSelectionRow]
+) -> ChoicesOutcome
+    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS
+{
+    mutable boundaries: [u64; 256];
+    mutable choices: [TargetBoundaryChoice; 256];
+    resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
+}
+
 /// Merge newly reached selections into `supplied` and report whether the
 /// fixed-point closure grew (`true` -> continue binding, `false` -> converged).
 public machine merge_reached_selections(
@@ -769,7 +776,7 @@ public machine merge_reached_selections(
     supplied: @mutable [ProviderSelectionRow],
     supplied_count: u64
 ) -> u64
-    requires reached_count <= reached.length && supplied_count <= supplied.length && supplied.length <= MAX_SELECTIONS
+    requires reached_count <= reached.length && supplied_count <= supplied.length
     ensures result <= supplied.length && supplied_count <= result
 {
     merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
@@ -781,7 +788,7 @@ public machine merge_reached_selections(
         supplied: @mutable [ProviderSelectionRow],
         count: u64
     ) -> u64
-        requires reached_count <= reached.length && idx <= reached_count && count <= supplied.length && supplied.length <= MAX_SELECTIONS
+        requires reached_count <= reached.length && idx <= reached_count && count <= supplied.length
         ensures result <= supplied.length && count <= result
         reaches none
         terminates by reached_count - idx
