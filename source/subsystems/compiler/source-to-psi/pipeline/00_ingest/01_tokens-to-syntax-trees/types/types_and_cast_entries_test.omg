@@ -2,7 +2,7 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse.omg as expressions;
 use references.omg as refs;
-use arguments.omg;
+use arguments/arguments.omg;
 use {syntax_trees_text}/types/types.omg as references;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -11,12 +11,12 @@ use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/delimiters.omg;
 use type_reference_dispatch.omg as types;
-use cast_entries_and_suffixes.omg as casts;
-use casts.omg as casts_mod;
-use expression_lists.omg as expr_lists;
+use casts/cast_entries_and_suffixes.omg as casts;
+use casts/casts.omg as casts_mod;
+use arguments/expression_lists.omg as expr_lists;
 use mathematical_types.omg as math_types;
-use static_names.omg as snames;
-use types_and_cast_entries_entrypoints.omg as entry;
+use arguments/static_names.omg as snames;
+use types.omg as entry;
 
 public trait Stage01TypesAndCastEntriesTests {
     machine run()

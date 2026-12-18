@@ -4,7 +4,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_types_and_cast_entries}/references.omg as refs;
-use {stage01_types_and_cast_entries}/expression_lists.omg as lists;
+use {stage01_types_and_cast_entries}/arguments/expression_lists.omg as lists;
 use {source_parser_expressions}/primary/paths.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;

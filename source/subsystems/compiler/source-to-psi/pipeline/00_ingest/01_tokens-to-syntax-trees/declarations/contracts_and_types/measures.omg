@@ -3,7 +3,7 @@
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/primary/paths.omg;
 use {stage01_parameters_and_properties}/callable.omg;
-use {stage01_types_and_cast_entries}/expression_lists.omg as lists;
+use {stage01_types_and_cast_entries}/arguments/expression_lists.omg as lists;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;

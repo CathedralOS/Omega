@@ -15,9 +15,9 @@ use {source_parser_expressions}/parse.omg as expressions;
 use {source_parser_expressions}/primary/static_calls.omg as generic;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use type_reference_dispatch.omg as dispatch;
-use static_names.omg as names;
-use arguments.omg as args;
-use casts.omg;
+use arguments/static_names.omg as names;
+use arguments/arguments.omg as args;
+use casts/casts.omg;
 use {source_parser_expressions}/operators/membership.omg;
 use {source_parser_expressions}/primary/paths.omg;
 
