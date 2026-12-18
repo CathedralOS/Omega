@@ -228,8 +228,12 @@ machine OmegaScalarCompiler::statement_arm_place_u64_below_max(
             OmegaCheckedValueKind::Place -> origin_place(origin, self.value_befores[origin])
             OmegaCheckedValueKind::IndexedRead -> origin_indexed(origin, self.value_befores[origin])
             OmegaCheckedValueKind::SliceRead -> origin_indexed(origin, self.value_befores[origin])
-            _ -> 0
+            _ -> origin_stable(origin, self.value_befores[origin])
         }
+    }
+    machine origin_stable(origin: i32, origin_before: i32) {
+        return self.statement_arm_stable_goal(state_index, origin_before,
+            OmegaGuardGoal::U64BelowMax(state_index, origin_before, origin, low));
     }
     machine origin_indexed(origin: i32, origin_before: i32) {
         return self.statement_arm_indexed_goal(state_index, origin_before, origin,
