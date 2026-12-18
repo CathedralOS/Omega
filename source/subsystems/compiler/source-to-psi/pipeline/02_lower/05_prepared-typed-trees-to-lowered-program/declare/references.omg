@@ -97,63 +97,121 @@ machine row_lt(
     }
 }
 
-machine shift_key_step(
-    keys: @mutable [SymbolKey],
-    pos: u64,
-    k: SymbolKey
-) -> u64
-    terminates by pos
+machine keys_is_sorted_loop(
+    keys: @[SymbolKey],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= keys.length && idx <= len
+    terminates by len - idx
 {
-    match pos == 0u64 {
+    transition idx >= len {
+        true -> true,
+        false ->
+            match idx > 0u64 && key_lt(keys[idx], keys[idx - 1u64]) {
+                true -> false,
+                false -> keys_is_sorted_loop(keys, len, idx + 1u64)
+            }
+    }
+}
+
+machine keys_sift_down(
+    keys: @mutable [SymbolKey],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= keys.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            match 0u64 < keys.length {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match key_lt(keys[root], keys[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match key_lt(keys[best_left], keys[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
                 true -> {
-                    keys[0u64] = k;
+                    let tmp: SymbolKey = keys[root];
+                    keys[root] = keys[best];
+                    keys[best] = tmp;
+                    keys_sift_down(keys, best, heap_len, steps_remaining - 1u64)
                 },
                 false -> {}
-            };
-            0u64
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < keys.length && pos < keys.length {
-                true ->
-                    match key_lt(k, keys[prev]) {
-                        true -> {
-                            keys[pos] = keys[prev];
-                            shift_key_step(keys, prev, k)
-                        },
-                        false -> {
-                            keys[pos] = k;
-                            pos
-                        }
-                    },
-                false -> pos
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine keys_heapify_loop(
+    keys: @mutable [SymbolKey],
+    idx: u64,
+    len: u64
+)
+    requires len <= keys.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            keys_sift_down(keys, parent, len, 64u64);
+            keys_heapify_loop(keys, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine keys_extract_loop(
+    keys: @mutable [SymbolKey],
+    end: u64
+)
+    requires end <= keys.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: SymbolKey = keys[0u64];
+            keys[0u64] = keys[last];
+            keys[last] = tmp;
+            keys_sift_down(keys, 0u64, last, 64u64);
+            keys_extract_loop(keys, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_keys_step(
     keys: @mutable [SymbolKey],
     count: u64,
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires _idx <= count
 {
-    match idx == count {
+    let len: u64 = match count <= keys.length {
         true -> count,
-        false -> {
-            match idx < keys.length {
-                true -> {
-                    let k: SymbolKey = keys[idx];
-                    _ = shift_key_step(keys, idx, k);
-                },
-                false -> {}
-            };
-            sort_keys_step(keys, count, idx + 1u64)
-        }
+        false -> keys.length
+    };
+    match len > 1u64 && !keys_is_sorted_loop(keys, len, 1u64) {
+        true -> {
+            keys_heapify_loop(keys, len / 2u64, len);
+            keys_extract_loop(keys, len);
+            count
+        },
+        false -> count
     }
 }
 
@@ -306,63 +364,121 @@ public machine lowered_contains(
     }
 }
 
-machine shift_row_step(
-    rows: @mutable [ReferenceRow],
-    pos: u64,
-    r: ReferenceRow
-) -> u64
-    terminates by pos
+machine rows_is_sorted_loop(
+    rows: @[ReferenceRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
 {
-    match pos == 0u64 {
+    transition idx >= len {
+        true -> true,
+        false ->
+            match idx > 0u64 && row_lt(rows[idx], rows[idx - 1u64]) {
+                true -> false,
+                false -> rows_is_sorted_loop(rows, len, idx + 1u64)
+            }
+    }
+}
+
+machine rows_sift_down(
+    rows: @mutable [ReferenceRow],
+    root: u64,
+    heap_len: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root < heap_len
+    terminates by steps_remaining
+{
+    transition steps_remaining > 0u64 && root < 4611686018427387903u64 {
         true -> {
-            match 0u64 < rows.length {
+            let left: u64 = root * 2u64 + 1u64;
+            let right: u64 = left + 1u64;
+            let best_left: u64 = match left < heap_len {
+                true -> match row_lt(rows[root], rows[left]) {
+                    true -> left,
+                    false -> root
+                },
+                false -> root
+            };
+            let best: u64 = match right < heap_len {
+                true -> match row_lt(rows[best_left], rows[right]) {
+                    true -> right,
+                    false -> best_left
+                },
+                false -> best_left
+            };
+            match best != root {
                 true -> {
-                    rows[0u64] = r;
+                    let tmp: ReferenceRow = rows[root];
+                    rows[root] = rows[best];
+                    rows[best] = tmp;
+                    rows_sift_down(rows, best, heap_len, steps_remaining - 1u64)
                 },
                 false -> {}
-            };
-            0u64
-        },
-        false -> {
-            let prev: u64 = pos - 1u64;
-            match prev < rows.length && pos < rows.length {
-                true ->
-                    match row_lt(r, rows[prev]) {
-                        true -> {
-                            rows[pos] = rows[prev];
-                            shift_row_step(rows, prev, r)
-                        },
-                        false -> {
-                            rows[pos] = r;
-                            pos
-                        }
-                    },
-                false -> pos
             }
-        }
+        },
+        false -> {}
+    }
+}
+
+machine rows_heapify_loop(
+    rows: @mutable [ReferenceRow],
+    idx: u64,
+    len: u64
+)
+    requires len <= rows.length && idx <= len
+    terminates by idx
+{
+    transition idx > 0u64 {
+        true -> {
+            let parent: u64 = idx - 1u64;
+            rows_sift_down(rows, parent, len, 64u64);
+            rows_heapify_loop(rows, parent, len)
+        },
+        false -> {}
+    }
+}
+
+machine rows_extract_loop(
+    rows: @mutable [ReferenceRow],
+    end: u64
+)
+    requires end <= rows.length
+    terminates by end
+{
+    transition end > 1u64 {
+        true -> {
+            let last: u64 = end - 1u64;
+            let tmp: ReferenceRow = rows[0u64];
+            rows[0u64] = rows[last];
+            rows[last] = tmp;
+            rows_sift_down(rows, 0u64, last, 64u64);
+            rows_extract_loop(rows, last)
+        },
+        false -> {}
     }
 }
 
 machine sort_rows_step(
     rows: @mutable [ReferenceRow],
     count: u64,
-    idx: u64
+    _idx: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx
+    requires _idx <= count
 {
-    match idx == count {
+    let len: u64 = match count <= rows.length {
         true -> count,
-        false -> {
-            match idx < rows.length {
-                true -> {
-                    let r: ReferenceRow = rows[idx];
-                    _ = shift_row_step(rows, idx, r);
-                },
-                false -> {}
-            };
-            sort_rows_step(rows, count, idx + 1u64)
-        }
+        false -> rows.length
+    };
+    match len > 1u64 && !rows_is_sorted_loop(rows, len, 1u64) {
+        true -> {
+            rows_heapify_loop(rows, len / 2u64, len);
+            rows_extract_loop(rows, len);
+            count
+        },
+        false -> count
     }
 }
 
