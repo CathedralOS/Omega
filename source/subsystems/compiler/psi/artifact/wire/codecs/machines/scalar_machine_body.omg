@@ -93,9 +93,10 @@ public machine reference_operation(
 public machine local_record_operation(
     kind: u8
 ) -> bool {
-    kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind) || reference_operation(kind)
+    kind == |structural|::OP_BYTE_SEQUENCE_READ || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL || local_constructor(kind) || local_move(kind) || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
+        || kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || storage_observation(kind)
+        || reference_operation(kind)
 }
 
 public machine direct_call(
@@ -254,6 +255,9 @@ machine admitted_type(
 // The value is an SSA identity until native register assignment. Its
 // carrier comes from the dominating declaration, the extent from the place.
 public data RuntimeIndex [copy] {
+    // A measured view names a dominating length value. Fixed arrays
+    // retain the extent from their declaration instead.
+    measurement: u64;
     value: u64;
     obligation: u64;
     extent: u64;
@@ -1485,7 +1489,7 @@ public machine read_scalar_projection(
 // Keep the array source for dominance checking even at zero extent.
 // A borrowed byte count is the second native input of its descriptor.
 // Only this operation can select it, never a user field projection.
-public machine read_collection_length(
+public machine read_collection(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     op: @mutable ScalarOperation,
@@ -1494,7 +1498,6 @@ public machine read_collection_length(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable source: |operands|::StructuralArgument;
     transition {
-        !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
         |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) != |err|::CODEC_OK -> false,
         source.access != |tags|::ACCESS_SHARED_BORROW || source.path.len != 0 -> false,
         source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
@@ -1502,6 +1505,28 @@ public machine read_collection_length(
             let home: |local_records|::Place = locals.slots[source.place - 1];
             transition {
                 !home.live -> false,
+                op.kind == |structural|::OP_BYTE_SEQUENCE_READ -> {
+                    let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    transition {
+                        !home.byte_view || home.count != 2 || !same_type(op.result.scalar_type, unsigned_type(8)) -> false,
+                        index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
+                            false,
+                        _ -> {
+                            pos.offset = reader.offset;
+                            op.left = source.place;
+                            op.runtime_index = RuntimeIndex {
+                                value: index.value,
+                                measurement: length.value,
+                                obligation: obligation.value,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                },
+                !same_type(op.result.scalar_type, unsigned_type(64)) -> false,
                 op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH && home.byte_view && home.count == 2 -> {
                     pos.offset = reader.offset;
                     op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
@@ -1838,7 +1863,8 @@ machine read_operands(
         },
         direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR -> call_operands(bytes, pos, op, site, records, arguments, locals, entry),
         locals.closed && (case_constructor(op.kind) || op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP) -> false,
-        op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH -> read_collection_length(bytes, pos, op, locals),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH ->
+            read_collection(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> read_membership(bytes, pos, op, locals),
         op.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
             locals.ordered = true;
@@ -3750,6 +3776,16 @@ machine array_arguments(
     }
 }
 
+// A length of another descriptor, even one with the same type and
+// contents, cannot discharge this particular projection.
+machine is_view_measurement(
+    ops: @[ScalarOperation],
+    source: u64,
+    place: u64
+) -> bool {
+    source < ops.length && ops[source].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[source].left == place && ops[source].constant == 1
+}
+
 machine check_array_reads(
     params: @[ScalarValue],
     table: @ScalarBlocks,
@@ -3771,7 +3807,7 @@ machine check_array_reads(
             let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
             let observation: bool = storage_observation(operation.kind) && place > 0 && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0;
             let view: bool = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW;
-            let read: bool = view || measure || observation || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let read: bool = view || measure || observation || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let construct: bool = scalar_array_constructor(@operation);
             let slot: u64 = match read || construct || call {
                 true -> owner(table, body, index, body.block_count),
@@ -3791,6 +3827,13 @@ machine check_array_reads(
                     }
                 },
                 !read -> true,
+                operation.kind == |structural|::OP_BYTE_SEQUENCE_READ -> {
+                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let length: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let source: u64 = producer(ops, index, runtime.measurement);
+                    ops[index].runtime_index.carrier = carrier;
+                    same_type(carrier, unsigned_type(64)) && same_type(length, carrier) && is_view_measurement(ops, source, place)
+                },
                 view -> array_use(table, body, definitions, slot, operation.right, true),
                 !array_use(table, body, definitions, slot, place, runtime.value != 0) -> false,
                 measure -> {

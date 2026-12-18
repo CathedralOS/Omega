@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use integer_evidence.omg as integer;
+use measured_index_evidence.omg as measured;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
@@ -391,7 +392,9 @@ machine bind_index(
     let start: u64 = link.fingerprint_start;
     transition {
         op.obligation != 0 || start > section.length || section.length - start < 32 -> false,
-        !|integer|::encode_index_goal(@mutable expected, op.runtime_index) || !|records|::goal_matches(section, link, @expected) -> false,
+        op.runtime_index.measurement != 0 && !|measured|::encode_goal(@mutable expected, op.runtime_index) -> false,
+        op.runtime_index.measurement == 0 && !|integer|::encode_index_goal(@mutable expected, op.runtime_index) -> false,
+        !|records|::goal_matches(section, link, @expected) -> false,
         _ -> {
             let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
             |scalar|::retain_proof_bundle(op, @fingerprint)

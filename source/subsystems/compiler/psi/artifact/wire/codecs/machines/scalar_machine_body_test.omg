@@ -1012,6 +1012,40 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
     require_true(op.runtime_index.obligation == 9 && op.runtime_index.extent == 4 && op.obligation == 0);
 }
 
+public machine test_shared_byte_read_keeps_the_index_measurement_and_obligation()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 37];
+    bytes[0] = 1;
+    bytes[8] = |tags|::ACCESS_SHARED_BORROW;
+    bytes[13] = 7;
+    bytes[21] = 8;
+    bytes[29] = 9;
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place { count: 2, byte_view: true, .. };
+    mutable pos: |cursor|::Cursor;
+    mutable op: |body|::ScalarOperation;
+    op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+    op.result.scalar_type = |body|::unsigned_type(8);
+    require_true(!|body|::read_collection(@bytes[..], @mutable pos, @mutable op, @locals));
+    locals.slots[0].live = true;
+    require_true(!|body|::read_collection(@bytes[..36], @mutable pos, @mutable op, @locals));
+    bytes[21] = 7;
+    require_true(!|body|::read_collection(@bytes[..], @mutable pos, @mutable op, @locals));
+    bytes[21] = 8;
+    bytes[29] = 0;
+    require_true(!|body|::read_collection(@bytes[..], @mutable pos, @mutable op, @locals));
+    bytes[29] = 9;
+    op.result.scalar_type = |body|::signed_type(8);
+    require_true(!|body|::read_collection(@bytes[..], @mutable pos, @mutable op, @locals));
+    op.result.scalar_type = |body|::unsigned_type(8);
+    require_true(|body|::read_collection(@bytes[..], @mutable pos, @mutable op, @locals));
+    require_true(pos.offset == bytes.length && op.left == 1 && op.runtime_index.extent == 0);
+    require_true(op.runtime_index.value == 7 && op.runtime_index.measurement == 8 && op.runtime_index.obligation == 9);
+}
+
 public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
@@ -1029,18 +1063,18 @@ public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
         kind: |structural|::OP_BYTE_SEQUENCE_LENGTH,
         ..
     };
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     locals.slots[0].live = true;
     op.kind = |structural|::OP_FIXED_ARRAY_LENGTH;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     op.kind = |structural|::OP_BYTE_SEQUENCE_LENGTH;
     locals.slots[0].byte_view = false;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     locals.slots[0].byte_view = true;
     source[8] = |tags|::ACCESS_MUTABLE_BORROW;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     source[8] = |tags|::ACCESS_SHARED_BORROW;
-    require_true(|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     require_true(pos.offset == source.length && op.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.left == 1 && op.constant == 1 && op.result.id == 6);
 }
 
@@ -1062,32 +1096,32 @@ public machine test_length_requires_a_live_array_and_shared_access()
         kind: |structural|::OP_FIXED_ARRAY_LENGTH,
         ..
     };
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     locals.slots[0].live = true;
     locals.slots[0].record_element = 0;
     locals.slots[0].extent = 0;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     locals.slots[0].element = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
     locals.slots[0].extent = 17;
     source[8] = |tags|::ACCESS_OWNED;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     source[8] = |tags|::ACCESS_SHARED_BORROW;
     source[0] = 2;
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     source[0] = 1;
     op.result.scalar_type = |body|::signed_type(64);
-    require_true(!|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     op.result.scalar_type = |body|::unsigned_type(64);
-    require_true(!|body|::read_collection_length(@source[..12], @mutable pos, @mutable op, @locals));
+    require_true(!|body|::read_collection(@source[..12], @mutable pos, @mutable op, @locals));
     require_true(pos.offset == 0 && op.kind == |structural|::OP_FIXED_ARRAY_LENGTH);
-    require_true(|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     require_true(pos.offset == source.length && op.id == 9 && op.result.id == 6 && op.kind == |body|::INTEGER_CONSTANT && op.constant == 17);
 
     // A live scalar array of length zero still has a decoded element.
     locals.slots[0].extent = 0;
     pos.offset = 0;
     op.kind = |structural|::OP_FIXED_ARRAY_LENGTH;
-    require_true(|body|::read_collection_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(|body|::read_collection(@source[..], @mutable pos, @mutable op, @locals));
     require_true(pos.offset == source.length && op.kind == |body|::INTEGER_CONSTANT && op.constant == 0);
 }
 

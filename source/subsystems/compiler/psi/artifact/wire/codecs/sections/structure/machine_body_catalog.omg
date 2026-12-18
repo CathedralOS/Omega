@@ -1419,6 +1419,7 @@ machine decode_operation_payload(
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
+        operation_tag == 151u8 -> decode_byte_sequence_read(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 89u8 -> decode_projected_place_only(reader, bytes, keys, sites, psi_operation, goals),
         operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites, 0, goals),
         operation_tag <= 50u8 -> decode_operation_kind_low(reader, bytes, keys, sites, operation_tag),
@@ -1640,7 +1641,6 @@ machine decode_operation_kind_high(
         operation_tag == 144u8 -> decode_element_view_fixed_array(reader, bytes, keys, sites),
         operation_tag == 148u8 -> decode_packed_float_binary(reader, bytes, keys, sites),
         operation_tag == 149u8 -> decode_packed_float_ternary(reader, bytes, keys, sites),
-        operation_tag == 151u8 -> decode_byte_sequence_read(reader, bytes, keys, sites),
         operation_tag == 152u8 -> decode_byte_sequence_write(reader, bytes, keys, sites),
         operation_tag == 153u8 -> decode_packed_float_unary(reader, bytes, keys, sites),
         operation_tag == 154u8 -> decode_fx_state(reader, bytes, keys, sites),
@@ -2777,13 +2777,46 @@ machine decode_byte_sequence_read(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
-    sites: @mutable |evidence|::SiteMatches
+    sites: @mutable |evidence|::SiteMatches,
+    operation: u64,
+    goals: @mutable [|evidence|::GoalLink]
 ) -> u8 {
-    let source_status: u8 = skip_structural_argument(reader, bytes, keys, sites);
-    match source_status == |codec|::CODEC_OK {
-        true -> read_safety_operands(reader, bytes, keys, sites, 2),
-        false -> source_status
+    let status: u8 = skip_structural_argument(reader, bytes, keys, sites);
+    transition status != |codec|::CODEC_OK {
+        true -> status,
+        false -> {
+            let index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let length: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            transition {
+                index.status != |codec|::CODEC_OK -> index.status,
+                length.status != |codec|::CODEC_OK -> length.status,
+                obligation.status != |codec|::CODEC_OK -> obligation.status,
+                _ -> {
+                    bind_projection(keys, sites, goals, operation, index.value, obligation.value);
+                    |codec|::CODEC_OK
+                }
+            }
+        }
     }
+}
+
+machine bind_projection(
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink],
+    operation: u64,
+    index: u64,
+    obligation: u64
+) {
+    let i: u64 = |evidence|::match_index(keys, sites, obligation);
+    match operation != 0 && i < keys.length && i < goals.length {
+        true -> {
+            goals[i].psi_operation = operation;
+            goals[i].projection_index = index;
+        },
+        false -> {}
+    };
 }
 
 machine decode_byte_sequence_write(
@@ -5831,14 +5864,7 @@ machine read_path_segments(
                         _ -> {
                             match operand_only && tag_result.value == |places|::SEG_RUNTIME_INDEX {
                                 true -> {
-                                    let i: u64 = |evidence|::match_index(keys, sites, segment_result.value.u64_b);
-                                    match operation != 0 && i < keys.length && i < goals.length {
-                                        true -> {
-                                            goals[i].psi_operation = operation;
-                                            goals[i].projection_index = segment_result.value.u64_a;
-                                        },
-                                        false -> {}
-                                    };
+                                    bind_projection(keys, sites, goals, operation, segment_result.value.u64_a, segment_result.value.u64_b);
                                 },
                                 false -> {}
                             };

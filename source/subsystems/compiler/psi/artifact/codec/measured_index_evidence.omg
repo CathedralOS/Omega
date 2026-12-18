@@ -86,6 +86,24 @@ public machine push(
     push_read(input, machine_id, goal, selector, extent, 0)
 }
 
+// Reconstruct the precise question sealed by the publisher. Do not
+// substitute the interval lower bound for the measured value.
+public machine encode_goal(
+    payload: @mutable |integer|::Payload,
+    index: |scalar|::RuntimeIndex
+) -> bool {
+    transition {
+        index.value == 0 || index.measurement == 0 || index.measurement == index.value || index.extent != 0 -> false,
+        !|scalar|::same_type(index.carrier, |scalar|::unsigned_type(64)) -> false,
+        _ -> {
+            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+            payload.carrier = index.carrier;
+            relation(payload, true, index.value, 0, index.measurement, 0);
+            payload.cursor.ok
+        }
+    }
+}
+
 machine push_read(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,

@@ -92,6 +92,38 @@ machine round_trip(
     |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 3 && reader.offset == size);
 }
 
+public machine test_native_measured_goal_keeps_both_value_ids(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies MeasuredIndexTests::run
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable buffers.input);
+    mutable payload: |integer|::Payload;
+    mutable index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+        carrier: |scalar|::unsigned_type(64),
+        value: 4294967301,
+        measurement: 4294967302,
+        obligation: 17,
+        ..
+    };
+    |fixtures|::require_ok(|measured|::encode_goal(@mutable payload, index));
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    read_goal(@mutable reader, @payload.bytes[..]);
+    |fixtures|::require_ok(reader.offset == payload.cursor.next_pos);
+
+    index.extent = 4;
+    |fixtures|::require_ok(!|measured|::encode_goal(@mutable payload, index));
+    index.extent = 0;
+    index.measurement = index.value;
+    |fixtures|::require_ok(!|measured|::encode_goal(@mutable payload, index));
+    index.measurement = 0;
+    |fixtures|::require_ok(!|measured|::encode_goal(@mutable payload, index));
+    index.measurement = 4294967302;
+    index.carrier = |scalar|::unsigned_type(32);
+    |fixtures|::require_ok(!|measured|::encode_goal(@mutable payload, index));
+}
+
 public machine test_live_length_not_literal_extent(
     buffers: @mutable |fixtures|::PublishTestBufs
 )
