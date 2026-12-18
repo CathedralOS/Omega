@@ -590,3 +590,304 @@ public machine test_wired_all_calls_and_components_entrypoints()
     assert_true(|cc_ep|::cc_shared_empty_argument_prepare(true, true, false) == |comp|::EMPTY_ARG_OK);
     assert_true(|cc_ep|::cc_shared_empty_argument_prepare(false, false, false) == |comp|::EMPTY_ARG_SKIP);
 }
+
+machine fill_twelve_byte_view_args(
+    params: @mutable [|carg|::ComponentParameterSpec],
+    args: @mutable [|carg|::ComponentArgumentSliceInput],
+    arg_index: u64,
+    total_args: u64
+)
+    requires arg_index <= total_args
+    requires total_args <= 32u64
+    requires total_args <= params.length
+    requires total_args <= args.length
+    terminates by total_args - arg_index
+{
+    match arg_index < total_args {
+        false -> {},
+        true -> {
+            let is_mutable: bool = (arg_index % 2u64) == 1u64;
+            let access_mode: u8 = match is_mutable {
+                true -> |carg|::ACCESS_MUTABLE_BORROW,
+                false -> |carg|::ACCESS_SHARED_BORROW
+            };
+            params[arg_index] = |carg|::ComponentParameterSpec {
+                place_id: 100u64 + arg_index,
+                structural_type_id: 10u64 + arg_index,
+                identity_hash: 0u64,
+                access: access_mode,
+                multiplicity: |carg|::MULTIPLICITY_AFFINE,
+                owns_linear_claim: false,
+                no_code_affine_cleanup: false,
+                projected_qualification_count: 0u64,
+                shape_kind: |carg|::SHAPE_BORROWED_BYTE_VIEW,
+                byte_view_has_access: true,
+                byte_view_access: access_mode
+            };
+            mutable arg: |carg|::ComponentArgumentSliceInput;
+            arg.place_id = 500u64 + arg_index;
+            arg.access = access_mode;
+            arg.has_byte_view = true;
+            arg.byte_view_access = access_mode;
+            arg.byte_view_has_address = true;
+            arg.byte_view_namespace = 1u64;
+            arg.byte_view_root = 77u64;
+            arg.byte_view_offset = arg_index * 16u64;
+            arg.byte_view_length = 16u64;
+            args[arg_index] = arg;
+            fill_twelve_byte_view_args(params, args, arg_index + 1u64, total_args)
+        }
+    }
+}
+
+machine fill_twenty_affine_places(
+    places: @mutable [u64],
+    place_index: u64,
+    total_places: u64
+)
+    requires place_index <= total_places
+    requires total_places <= 64u64
+    requires total_places <= places.length
+    terminates by total_places - place_index
+{
+    match place_index < total_places {
+        false -> {},
+        true -> {
+            places[place_index] = 1000u64 + place_index;
+            fill_twenty_affine_places(places, place_index + 1u64, total_places)
+        }
+    }
+}
+
+machine fill_twenty_quals_and_maps(
+    source_quals: @mutable [u64],
+    maps: @mutable [|carg|::QualificationMembershipMap],
+    target_arg_index: u64,
+    qual_index: u64,
+    total_quals: u64
+)
+    requires qual_index <= total_quals
+    requires total_quals <= 64u64
+    requires total_quals <= source_quals.length
+    requires total_quals <= maps.length
+    terminates by total_quals - qual_index
+{
+    match qual_index < total_quals {
+        false -> {},
+        true -> {
+            let reverse_rank: u64 = total_quals - 1u64 - qual_index;
+            source_quals[qual_index] = 50u64 + qual_index;
+            maps[qual_index] = |carg|::QualificationMembershipMap {
+                argument_index: target_arg_index,
+                source_domain: 50u64 + qual_index,
+                destination_domain: 2000u64 + reverse_rank * 10u64,
+                active: true
+            };
+            fill_twenty_quals_and_maps(source_quals, maps, target_arg_index, qual_index + 1u64, total_quals)
+        }
+    }
+}
+
+public machine test_component_arguments_unbounded_slices()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    // 1. 12 component arguments (> legacy MAX_COMPONENT_ARGUMENTS = 8):
+    //    args 0..10: disjoint alternating Shared/Mutable byte views
+    //    arg 10: Owned Affine argument with 20 qualifications (> legacy 4) and 20 membership maps (> legacy 16), retiring place 1019 from a 20-entry affine frontier (> legacy 16)
+    //    arg 11: SharedBorrow opaque host atom
+    mutable params_12: [|carg|::ComponentParameterSpec; 12];
+    mutable args_12: [|carg|::ComponentArgumentSliceInput; 12];
+    fill_twelve_byte_view_args(@mutable params_12[..], @mutable args_12[..], 0u64, 12u64);
+
+    // Override arg 10 -> Owned Affine with 20 qualifications (reverse-mapped to verify sorting).
+    params_12[10u64] = |carg|::ComponentParameterSpec {
+        place_id: 110u64,
+        structural_type_id: 300u64,
+        identity_hash: 999u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    mutable owned_arg: |carg|::ComponentArgumentSliceInput;
+    owned_arg.place_id = 1019u64;
+    owned_arg.access = |carg|::ACCESS_OWNED;
+    owned_arg.qualification_start = 0u64;
+    owned_arg.qualification_count = 20u64;
+    args_12[10u64] = owned_arg;
+
+    // Override arg 11 -> SharedBorrow opaque host atom.
+    params_12[11u64] = |carg|::ComponentParameterSpec {
+        place_id: 111u64,
+        structural_type_id: 301u64,
+        identity_hash: 888u64,
+        access: |carg|::ACCESS_SHARED_BORROW,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    mutable opaque_arg: |carg|::ComponentArgumentSliceInput;
+    opaque_arg.place_id = 611u64;
+    opaque_arg.opaque_identity = 4242u64;
+    opaque_arg.access = |carg|::ACCESS_SHARED_BORROW;
+    opaque_arg.has_host_atom = true;
+    args_12[11u64] = opaque_arg;
+
+    mutable source_quals_20: [u64; 20];
+    mutable maps_20: [|carg|::QualificationMembershipMap; 20];
+    fill_twenty_quals_and_maps(@mutable source_quals_20[..], @mutable maps_20[..], 10u64, 0u64, 20u64);
+
+    mutable affine_places_20: [u64; 20];
+    fill_twenty_affine_places(@mutable affine_places_20[..], 0u64, 20u64);
+
+    mutable empty_entry_claims: [|carg|::EntryClaimRecord; 1];
+    mutable empty_receipts: [|carg|::CompletionReceiptRecord; 1];
+    mutable empty_live_claims: [|carg|::LiveClaimRecord; 1];
+
+    mutable out_prepared_12: [|carg|::PreparedComponentArgumentSlice; 12];
+    mutable out_quals_20: [u64; 20];
+    mutable out_byte_inputs_12: [|carg|::ComponentByteInputRecord; 12];
+    mutable out_opaque_12: [u64; 12];
+    mutable out_scalar_12: [u64; 12];
+    mutable out_empty_12: [u64; 12];
+    mutable out_content_12: [u64; 12];
+    mutable out_mutations_12: [u64; 12];
+    mutable out_affine_20: [u64; 20];
+
+    let summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @args_12[..],
+        12u64,
+        @source_quals_20[..],
+        0u64,
+        @empty_entry_claims[..],
+        0u64,
+        @empty_receipts[..],
+        0u64,
+        @empty_live_claims[..],
+        0u64,
+        @maps_20[..],
+        20u64,
+        @affine_places_20[..],
+        20u64,
+        @mutable out_prepared_12[..],
+        @mutable out_quals_20[..],
+        @mutable out_byte_inputs_12[..],
+        @mutable out_opaque_12[..],
+        @mutable out_scalar_12[..],
+        @mutable out_empty_12[..],
+        @mutable out_content_12[..],
+        @mutable out_mutations_12[..],
+        @mutable out_affine_20[..]
+    );
+    assert_true(summary.status == |carg|::ARG_PREP_OK && summary.lending && summary.needs_scalar_scope);
+    assert_true(summary.prepared_count == 12u64 && summary.byte_input_count == 10u64 && summary.content_argument_count == 1u64 && summary.opaque_argument_count == 1u64);
+    assert_true(summary.borrowed_mutation_count == 5u64 && summary.remaining_affine_count == 19u64);
+    assert_true(summary.qualification_used_count == 20u64 && out_prepared_12[10u64].qualification_count == 20u64);
+    assert_true(out_quals_20[0u64] == 2000u64 && out_quals_20[19u64] == 2190u64);
+
+    // 2. Establish 10 byte bindings + 1 opaque host atom into unbounded child slices (> legacy 8).
+    mutable bound_byte_places_12: [u64; 12];
+    mutable bound_byte_mutable_12: [bool; 12];
+    mutable lent_atom_places_12: [u64; 12];
+    mutable lent_atom_ids_12: [u64; 12];
+    let child_summary: |carg|::ChildComponentBindingsSummary = |cc_ep|::cc_establish_lent_inputs_slices(
+        @summary,
+        @out_prepared_12[..],
+        @out_byte_inputs_12[..],
+        @out_opaque_12[..],
+        @params_12[..],
+        12u64,
+        @mutable bound_byte_places_12[..],
+        @mutable bound_byte_mutable_12[..],
+        @mutable lent_atom_places_12[..],
+        @mutable lent_atom_ids_12[..]
+    );
+    assert_true(child_summary.status == |carg|::ARG_PREP_OK && child_summary.bound_byte_count == 10u64 && child_summary.lent_host_atom_count == 1u64);
+    assert_true(bound_byte_places_12[9u64] == 109u64 && bound_byte_mutable_12[9u64]);
+    assert_true(lent_atom_places_12[0u64] == 111u64 && lent_atom_ids_12[0u64] == 4242u64);
+
+    // 3. Negative twin: overlapping exclusive byte window at arg 9 (above legacy cap 8) fails closed.
+    mutable overlap_args: [|carg|::ComponentArgumentSliceInput; 12] = args_12;
+    overlap_args[9u64].byte_view_offset = 128u64;
+    let overlap_summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @overlap_args[..],
+        12u64,
+        @source_quals_20[..],
+        0u64,
+        @empty_entry_claims[..],
+        0u64,
+        @empty_receipts[..],
+        0u64,
+        @empty_live_claims[..],
+        0u64,
+        @maps_20[..],
+        20u64,
+        @affine_places_20[..],
+        20u64,
+        @mutable out_prepared_12[..],
+        @mutable out_quals_20[..],
+        @mutable out_byte_inputs_12[..],
+        @mutable out_opaque_12[..],
+        @mutable out_scalar_12[..],
+        @mutable out_empty_12[..],
+        @mutable out_content_12[..],
+        @mutable out_mutations_12[..],
+        @mutable out_affine_20[..]
+    );
+    assert_true(overlap_summary.status == |carg|::ARG_PREP_OVERLAPPING_EXCLUSIVE_BYTE_WINDOW);
+
+    // 4. Negative twin: undersized output qualification slice (8 < 20) fails closed with ARG_PREP_CAPACITY_EXCEEDED.
+    let cap_summary: |carg|::PreparedComponentArgumentsSummary = |cc_ep|::cc_prepare_component_arguments_slices(
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @params_12[..],
+        12u64,
+        @args_12[..],
+        12u64,
+        @source_quals_20[..],
+        0u64,
+        @empty_entry_claims[..],
+        0u64,
+        @empty_receipts[..],
+        0u64,
+        @empty_live_claims[..],
+        0u64,
+        @maps_20[..],
+        20u64,
+        @affine_places_20[..],
+        20u64,
+        @mutable out_prepared_12[..],
+        @mutable out_quals_20[0u64..8u64],
+        @mutable out_byte_inputs_12[..],
+        @mutable out_opaque_12[..],
+        @mutable out_scalar_12[..],
+        @mutable out_empty_12[..],
+        @mutable out_content_12[..],
+        @mutable out_mutations_12[..],
+        @mutable out_affine_20[..]
+    );
+    assert_true(cap_summary.status == |carg|::ARG_PREP_CAPACITY_EXCEEDED && cap_summary.failing_argument_index == 10u64);
+}
