@@ -135,6 +135,71 @@ public machine mprov_validate_lifecycle_profile_unbounded(
     |prof|::validate_lifecycle_profile_unbounded(request, storage_domains, storage_domain_count, completed_table, profile_regions, profile_region_count)
 }
 
+public machine mprov_decode_external_capability_into(
+    case_count: u64,
+    selected_case: u64,
+    payload_field_count: u64,
+    has_erased_field: bool,
+    read_tag_count: u64,
+    read_tag: u64,
+    write: bool,
+    array_capacity: u64,
+    raw_transfers: @[|prof|::RawTransferInput],
+    transfer_count: u64,
+    out_transfers: @mutable [|prof|::TransferRule]
+) -> |prof|::DecodeExternalHeaderOutcome
+    ensures result.header.transfer_count <= out_transfers.length
+{
+    |prof|::decode_external_capability_into(
+        case_count,
+        selected_case,
+        payload_field_count,
+        has_erased_field,
+        read_tag_count,
+        read_tag,
+        write,
+        array_capacity,
+        raw_transfers,
+        transfer_count,
+        out_transfers
+    )
+}
+
+public machine mprov_decode_atomic_capability_into(
+    case_count: u64,
+    selected_case: u64,
+    payload_field_count: u64,
+    has_erased_field: bool,
+    array_capacity: u64,
+    raw_entries: @[|prof|::RawAtomicEntryInput],
+    transfer_count: u64,
+    out_entries: @mutable [|prof|::AtomicTransferRule]
+) -> |prof|::DecodeAtomicHeaderOutcome
+    ensures result.header.transfer_count <= out_entries.length
+{
+    |prof|::decode_atomic_capability_into(
+        case_count,
+        selected_case,
+        payload_field_count,
+        has_erased_field,
+        array_capacity,
+        raw_entries,
+        transfer_count,
+        out_entries
+    )
+}
+
+public machine mprov_decode_boundary_reach_into(
+    capacity: u64,
+    count: u64,
+    raw_services: @[u64],
+    out_services: @mutable [u64]
+) -> |prof|::DecodeReachHeaderOutcome
+    ensures result.service_count <= out_services.length
+{
+    |prof|::decode_boundary_reach_into(capacity, count, raw_services, out_services)
+}
+
 public machine mprov_live_binding_and_base_slices(
     allocations: @[|ps|::AllocationSlotMeta],
     residents: @[|ps|::ResidentSlotMeta],
