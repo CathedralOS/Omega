@@ -228,24 +228,28 @@ machine finish_application(
 ) -> Outcome
     crashes? Trap
 {
-    transition {
-        portable -> {
-            let combined: |frontend|::ApplicationPublication = |installed|::publish(
+    // The native reader installs provider candidates against the selected
+    // entry contract. Give it the same sealed policy as a saved application.
+    let application: |frontend|::ApplicationPublication = match portable || workspace.publication.publication.input.candidate_count != 0 {
+        true ->
+            |installed|::publish(
                 slot,
                 published,
                 @mutable workspace.installed_policy,
                 @mutable workspace.publication.publication,
                 @mutable workspace.artifact[..]
-            );
-            verify_portable_application(combined, slot.owner, workspace)
-        },
-        !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+            ),
+        false -> published
+    };
+    transition {
+        portable -> verify_portable_application(application, slot.owner, workspace),
+        !application.ok || application.written == 0 || application.written > workspace.artifact.length -> Outcome::PublicationFailed,
         _ ->
             emit_image(
-                @workspace.artifact[..published.written],
+                @workspace.artifact[..application.written],
                 slot.owner,
-                published.entry_machine_id,
-                published.fingerprint,
+                application.entry_machine_id,
+                application.fingerprint,
                 @mutable workspace.backend_workspace,
                 @mutable workspace.verification.ids[..],
                 @mutable workspace.verification.state.inspection,

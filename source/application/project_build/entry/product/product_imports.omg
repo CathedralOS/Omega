@@ -197,8 +197,8 @@ public machine select_operand(
 }
 
 // Keep the import occurrence as the source of both the qualifier and the
-// resolved file. A child Build can also address an installed toolchain
-// declaration. A pending package request supplies neither kind of file.
+// resolved file. A child Build can also name an installed declaration
+// or retain a dependency alias until the package graph closes.
 public machine operand_import(
     source: @[u8],
     source_id: u64,
@@ -220,15 +220,15 @@ public machine request_operand(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier],
     path: @[u8],
-    allow_installed: bool,
+    allow_external: bool,
     output: @mutable |authored|::EntryImports
 ) -> bool {
     |authored|::reset(output);
     let ordinal: u64 = operand_import(source, source_id, generation, items, members, path);
     transition {
         ordinal >= items.length -> false,
-        !request(source, source_id, generation, items[ordinal], members, ordinal, allow_installed, output) -> false,
-        _ -> output.count == 1 && output.package_count == 0
+        !request(source, source_id, generation, items[ordinal], members, ordinal, allow_external, output) -> false,
+        _ -> (output.count == 1 && output.package_count == 0) || (allow_external && output.count == 0 && output.package_count == 1)
     }
 }
 
@@ -360,13 +360,13 @@ machine request(
     item: |imports|::UseItem,
     members: @[|ids|::Identifier],
     ordinal: u64,
-    allow_installed: bool,
+    allow_external: bool,
     output: @mutable |authored|::EntryImports
 ) -> bool {
     let at: u64 = (item.components.start.arena_index as u64) -| 1;
     let limit: u64 = at + (item.components.count as u64);
     transition {
-        !allow_installed && item.root.kind != |ids|::IDENT_KIND_MISSING -> false,
+        !allow_external && item.root.kind != |ids|::IDENT_KIND_MISSING -> false,
         at >= limit || limit > members.length -> false,
         _ -> |authored|::request(source, source_id, generation, item.root, @members[at..limit], ordinal, output)
     }

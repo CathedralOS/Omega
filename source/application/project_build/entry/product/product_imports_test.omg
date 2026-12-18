@@ -282,6 +282,13 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
     check(output.count == 1 && output.local_count == 0 && output.edges[0].ordinal == 1);
     check(output.edges[0].target in |authored|::Target::Installed);
     check(|bytes|::bytes_equal(|product|::selected_path(@output), "language/core/process/process_exit.omg"));
+    // Same spelling and occurrence, different root. Only the package
+    // graph may supply its identity. Never treat it as a local file.
+    let imported: @[u8] = "use old.omg; use {child}/language/core/process/process_exit.omg as proc;";
+    check(|product|::request_operand(imported, 0, 1, @items[..], @members[..], path, true, @mutable output));
+    check(output.count == 0 && output.package_count == 1 && output.packages[0].ordinal == 1);
+    check(output.packages[0].root.len == 5 && |product|::selected_path(@output).length == 0);
+    check(|product|::select_operand(imported, 0, 1, @items[..], @members[..], path, @mutable output) in |product|::Selection::Refused);
     check(|product|::select_operand(source, 0, 1, @items[..], @members[..], path, @mutable output) in |product|::Selection::Refused);
     check(!|product|::request_operand(source, 0, 2, @items[..], @members[..], path, true, @mutable output));
     check(!|product|::request_operand(source, 1, 1, @items[..], @members[..], path, true, @mutable output));

@@ -1346,6 +1346,123 @@ public machine start() reaches Value crashes? Trap {
         .unwrap();
     }
 
+    fn child_provider_cases(dir: &Path, compilers: &[PathBuf]) -> usize {
+        let mut failures = 0;
+        // A leaf needs its own key before batch binding. A parent must also
+        // keep its choice when the next Build reuses the activation workspace.
+        for (name, nested, owner, selection) in [
+            ("leaf", false, "child", Some("First")),
+            ("nested", true, "child", Some("Second")),
+            ("imported", true, "leaf", Some("First")),
+            ("missing", true, "child", None),
+        ] {
+            for (index, cli) in compilers.iter().enumerate() {
+                let case = dir.join(format!("child-provider-{name}-{index}"));
+                let child = case.join("child");
+                fs::create_dir_all(&child).unwrap();
+                let dependency = if nested {
+                    fs::create_dir(child.join("leaf")).unwrap();
+                    fs::write(
+                        child.join("leaf/build.omg"),
+                        build_source("Package", "leaf", &[], None),
+                    )
+                    .unwrap();
+                    r#"_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "leaf" }));"#
+                } else {
+                    ""
+                };
+                let (directory, import, registration) = if owner == "leaf" {
+                    (
+                        child.join("leaf"),
+                        "{leaf}/provider.omg",
+                        r#"_ = Build::dependency(builder, child);
+    let api_source: DependencyDescription = |dependency|::from_source(Source::Path { location: "child/leaf" });"#,
+                    )
+                } else {
+                    (
+                        child.clone(),
+                        "provider.omg",
+                        "let api_source: DependencyDescription = child;",
+                    )
+                };
+                let api = format!("use {{{owner}}}/provider.omg as api;");
+                fs::write(
+                    case.join("build.omg"),
+                    format!(r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+{api}
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "selected" }};
+    let child: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "child" }});
+    {registration}
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|api|::Value>(builder)];
+    _ = |dependency|::add(builder, api_source, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::start);
+}}"#),
+                ).unwrap();
+                fs::write(
+                    case.join("main.omg"),
+                    format!(
+                        r#"{api}
+public machine start() reaches |api|::Value crashes? Trap {{
+    transition |api|::Value::get() == 23u64 {{
+        true -> {{}},
+        false -> {{ crash Trap; }}
+    }}
+}}"#
+                    ),
+                )
+                .unwrap();
+                fs::write(
+                    directory.join("provider.omg"),
+                    r#"public boundary trait Value {
+    machine get() -> u64 reaches none;
+}
+public First satisfies Value {
+    machine get() -> u64 { 23 }
+}
+public Second satisfies Value {
+    machine get() -> u64 { 29 }
+}"#,
+                )
+                .unwrap();
+                let selected = selection.map_or_else(String::new, |provider| {
+                    format!("Build::select_provider::<|api|::Value, |api|::{provider}>(builder, linux_x86_64);")
+                });
+                fs::write(
+                    child.join("build.omg"),
+                    format!(
+                        r#"use {import} as api;
+use {{omega}}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "child" }};
+    {dependency}
+    {selected}
+}}"#
+                    ),
+                )
+                .unwrap();
+                if let Some(provider) = selection {
+                    let wrong = provider == "Second";
+                    failures += calls(&case, cli, "build.omg", wrong);
+                    failures += interchange(&case, "build.omg", cli, compilers, wrong);
+                } else {
+                    let output = run(
+                        &case,
+                        cli,
+                        &["--check", "--target", "linux_x86_64", "build.omg"],
+                    );
+                    if output.status.code() != Some(1) || !message(&output).contains("no provider")
+                    {
+                        eprintln!("{cli:?} {name} child provider refusal failed: {output:?}");
+                        failures += 1;
+                    }
+                }
+            }
+        }
+        failures
+    }
+
     fn provider_cases(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut failures = 0;
         for (name, selection) in [
@@ -1765,6 +1882,7 @@ public machine start() reaches Value crashes? Trap {
         fs::create_dir(&dir).unwrap();
         failures += check_products(&dir, &args);
         failures += provider_cases(&dir, &args);
+        failures += child_provider_cases(&dir, &args);
         let dir = root.0.join("closed-packages");
         fs::create_dir(&dir).unwrap();
         failures += closed_packages(&dir, &args);

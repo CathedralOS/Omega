@@ -2,6 +2,7 @@
 // The declaration list includes uncalled methods. The reachable boundary
 // applications contribute candidates separately, never the schema shape.
 use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -230,7 +231,22 @@ machine publish_one(
     transition {
         provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
         !members(program, resolved, typed, by_member, owner, provider, work, |symbols|::first_child_symbol(resolved, owner), resolved.symbol_count) -> false,
-        _ -> |surface|::publish_fused(input, target, name(resolved, owner), key, name(resolved, provider), @work.declaration, @mutable work.encoded[..])
+        slot >= resolved.symbol_parent.length -> false,
+        _ -> {
+            // The conformance's source file owns the selection, including
+            // when the selecting Build imported it from another package.
+            let scope: u32 = resolved.symbol_parent[slot];
+            let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
+            let package: [u8; 32] = match file.owner {
+                |symbols|::FileOwner::Package { key as identity } ->
+                    match |provenance|::package_key_is_valid(identity) {
+                        true -> identity.digest,
+                        false -> key
+                    },
+                _ -> key
+            };
+            |surface|::publish_fused(input, target, name(resolved, owner), package, name(resolved, provider), @work.declaration, @mutable work.encoded[..])
+        }
     }
 }
 

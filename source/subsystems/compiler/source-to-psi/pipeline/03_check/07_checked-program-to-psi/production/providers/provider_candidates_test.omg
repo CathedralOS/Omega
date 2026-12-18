@@ -4,6 +4,7 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use publish_canonical_psiart_test.omg as fixtures;
 use publish_canonical_psiart.omg as stage;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -68,7 +69,7 @@ public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()
     crashes? Trap
 {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    check_selection(@mutable bufs, false);
+    check_selection(@mutable bufs, Location::Root);
 }
 
 public machine test_publish_provider_from_an_imported_product_file()
@@ -76,12 +77,26 @@ public machine test_publish_provider_from_an_imported_product_file()
     crashes? Trap
 {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
-    check_selection(@mutable bufs, true);
+    check_selection(@mutable bufs, Location::Local);
+}
+
+public machine test_dependency_provider_preserves_the_declaring_package()
+    satisfies StaticCandidateTests::run
+    crashes? Trap
+{
+    mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
+    check_selection(@mutable bufs, Location::Dependency);
+}
+
+data Location [copy] {
+    case Root;
+    case Local;
+    case Dependency;
 }
 
 machine check_selection(
     bufs: @mutable |fixtures|::CanonicalPsiartTestBufs,
-    imported: bool
+    location: Location
 )
     crashes? Trap
 {
@@ -89,6 +104,7 @@ machine check_selection(
     mutable typed: |types|::TypedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let imported: bool = !(location in Location::Root);
     let scope: u32 = match imported {
         false -> |symbols|::ROOT_SYMBOL,
         true -> |fixtures|::declare_symbol(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, "selected")
@@ -97,7 +113,24 @@ machine check_selection(
     |fixtures|::require_ok(scope != 0 && slot < resolved.module_filename.length);
     match imported {
         true -> {
-            resolved.module_filename[slot] = |symbols|::intern_name(@mutable resolved.names, "backends/choices.omg");
+            let filename: u32 = |symbols|::intern_name(@mutable resolved.names, "backends/choices.omg");
+            match location in Location::Dependency {
+                true -> {
+                    mutable dependency: |provenance|::PackageKeyIdentity;
+                    dependency.digest[0] = 2;
+                    |fixtures|::require_ok(|symbols|::retain_file(
+                        @mutable resolved,
+                        |symbols|::ModuleFile {
+                            scope: scope,
+                            filename: filename,
+                            owner: |symbols|::FileOwner::Package { key: dependency }
+                        }
+                    ));
+                },
+                false -> {
+                    resolved.module_filename[slot] = filename;
+                }
+            };
         },
         false -> {}
     };
@@ -200,10 +233,19 @@ machine check_selection(
             let boundary: |codec|::PublishedBoundaryMachineSpec = bufs.workspace.input.boundary_machines[0];
             let owner_end: u64 = boundary.owner_start +| boundary.owner_len;
             |fixtures|::require_ok(boundary.owner_start < owner_end && owner_end <= bufs.workspace.input.name_pool.length);
-            |fixtures|::require_ok(|fixtures|::slices_equal(
-                @bufs.workspace.input.name_pool[boundary.owner_start..owner_end],
-                "nominal(package-owner(32:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b),path(backends/choices.omg::Console))"
-            ));
+            match location in Location::Dependency {
+                true -> {
+                    let offset: u64 = bufs.workspace.reopen.tables.provider_selections[0].provider_package_offset;
+                    |fixtures|::require_ok(offset < semantic.length && semantic[offset] == 2);
+                    |fixtures|::require_ok(boundary.source.package_key[0] == 2);
+                },
+                false -> {
+                    |fixtures|::require_ok(|fixtures|::slices_equal(
+                        @bufs.workspace.input.name_pool[boundary.owner_start..owner_end],
+                        "nominal(package-owner(32:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b),path(backends/choices.omg::Console))"
+                    ));
+                }
+            };
             resolved.module_in_build_scope[slot] = true;
             let foreign: |stage|::CanonicalPsiCustodyPublishResult = |stage|::publish_canonical_psiart_with_custody(
                 @resolved,
