@@ -188,6 +188,34 @@ mod tests {
         })
         .collect::<Vec<_>>();
         let mut scratch = RegionScratch::new(6);
+        let mut tails = [0; 6];
+        let outputs = [(VirtualRegisterId(5), 1)];
+        // Refuse a partial price after recording the last instruction's
+        // inputs. No stale liveness may leak into the next comparison.
+        assert_eq!(
+            placed_score(
+                &model,
+                &region,
+                &[OpCost::M4_VECTOR_MLA],
+                &outputs,
+                &mut tails
+            ),
+            None
+        );
+        assert_eq!(tails, [0; 6]);
+        let copy = rows
+            .build_vec_copy(
+                VirtualRegisterId(5),
+                VirtualRegisterId(5),
+                SelectedInstructionId(2),
+                SelectedInstructionProvenance::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            placed_score(&model, &[copy], &[], &outputs, &mut tails),
+            Some(4)
+        );
+        assert_eq!(tails, [0; 6]);
         let add = rows.vec.add_u32x4;
         for available in [true, false, true] {
             rows.vec.add_u32x4 = if available { add } else { None };

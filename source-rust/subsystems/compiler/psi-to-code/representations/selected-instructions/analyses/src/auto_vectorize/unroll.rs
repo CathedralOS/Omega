@@ -422,9 +422,11 @@ impl GroupLoop<'_> {
                 when_not_less: edge(cleanup),
             },
         });
+        // The single-vector backedge already falls through to the exit.
+        // Each block can have only one physical fallthrough predecessor.
         let compare = emit.compare(self.counter, self.cutoff)?;
         let branch = emit.instruction(
-            SelectedInstructionKind::ConditionalBranchU64LessThan,
+            SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
             keys.conditional_branch,
             &[],
         )?;
@@ -432,7 +434,7 @@ impl GroupLoop<'_> {
             id: cleanup,
             origin,
             instructions: vec![compare],
-            terminator: SelectedTerminator::ConditionalBranchU64LessThan {
+            terminator: SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
                 instruction: branch,
                 when_less: edge(self.tail),
                 when_not_less: edge(self.exit),

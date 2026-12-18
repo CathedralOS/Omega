@@ -109,7 +109,7 @@ fn selected_group_keeps_indexed_and_scalar_cleanup_and_exact_memory_widths() {
         };
         assert_eq!(when_less.block, group.id);
         let cleanup = function.block(when_not_less.block).unwrap();
-        let SelectedTerminator::ConditionalBranchU64LessThan {
+        let SelectedTerminator::ConditionalBranchU64GreaterOrEqual {
             when_less,
             when_not_less,
             ..
