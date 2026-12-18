@@ -426,12 +426,13 @@ impl Lowering<'_> {
 
         // 4. Decide block parameter slots and allocate Terminal Psi blocks.
         let mut block_ids = vec![None::<BlockId>; count];
-        let mut block_param_slots = vec![Vec::<usize>::new(); count];
-        let mut block_params = vec![Vec::<(usize, ValueId)>::new(); count];
-        let mut block_field_param_specs = vec![Vec::<AssemblyFieldParam>::new(); count];
-        let mut block_field_params = vec![Vec::<(AssemblyFieldParam, ValueId)>::new(); count];
+        let mut block_param_slots = BlockSlicePool::<usize>::new(count);
+        let mut block_params = BlockSlicePool::<(usize, ValueId)>::new(count);
+        let mut block_field_param_specs = BlockSlicePool::<AssemblyFieldParam>::new(count);
+        let mut block_field_params = BlockSlicePool::<(AssemblyFieldParam, ValueId)>::new(count);
         let mut param_slot_stamp = vec![0u32; slot_count];
         let mut param_slot_epoch = 0u32;
+        let mut param_slots: Vec<usize> = Vec::new();
 
         for (index, block) in blocks.iter().enumerate() {
             if !reachable[index] {
@@ -445,7 +446,8 @@ impl Lowering<'_> {
                 param_slot_stamp.fill(0);
                 param_slot_epoch = 1;
             }
-            let mut param_slots = written_outer_scalars.clone();
+            param_slots.clear();
+            param_slots.extend_from_slice(&written_outer_scalars);
             for &slot in &param_slots {
                 if let Some(stamp) = param_slot_stamp.get_mut(slot) {
                     *stamp = param_slot_epoch;
@@ -521,28 +523,33 @@ impl Lowering<'_> {
                 }
                 param_slots.push(slot);
             }
-            let mut params = Vec::with_capacity(param_slots.len());
-            for &slot in &param_slots {
-                let value = self.allocate_assembly_block_parameter(block_id, slot, params.len())?;
-                params.push((slot, value));
+            let params_start = block_params.begin_block();
+            for (ordinal, &slot) in param_slots.iter().enumerate() {
+                let value = self.allocate_assembly_block_parameter(block_id, slot, ordinal)?;
+                block_params.push((slot, value));
             }
+            block_params.finish_block(index, params_start);
             if let Some(slot) = block.ranking {
-                let rank = self.assembly_rank_value(slot, &params)?;
+                let rank = self.assembly_rank_value(slot, block_params.slice(index))?;
                 self.rank_assembly_block(block_id, rank)?;
             }
-            let mut field_params = Vec::with_capacity(field_specs.len());
-            for spec in &field_specs {
+            let scalar_param_count = param_slots.len();
+            let field_params_start = block_field_params.begin_block();
+            for (field_ordinal, spec) in field_specs.iter().enumerate() {
                 let value = self.allocate_assembly_field_parameter(
                     block_id,
                     spec.scalar_type,
-                    params.len() + field_params.len(),
+                    scalar_param_count + field_ordinal,
                 )?;
-                field_params.push((spec.clone(), value));
+                block_field_params.push((spec.clone(), value));
             }
-            block_param_slots[index] = param_slots;
-            block_params[index] = params;
-            block_field_param_specs[index] = field_specs;
-            block_field_params[index] = field_params;
+            block_field_params.finish_block(index, field_params_start);
+            let slots_start = block_param_slots.begin_block();
+            block_param_slots.extend_from_slice(&param_slots);
+            block_param_slots.finish_block(index, slots_start);
+            let field_specs_start = block_field_param_specs.begin_block();
+            block_field_param_specs.extend(field_specs);
+            block_field_param_specs.finish_block(index, field_specs_start);
         }
 
         let exit_block = exit_reachable.then(|| self.block(source));
@@ -565,8 +572,8 @@ impl Lowering<'_> {
             let predicate = self.substitute_assembly_clauses(
                 &block.requires,
                 scalar_clause_slots,
-                &block_params[index],
-                &block_field_params[index],
+                block_params.slice(index),
+                block_field_params.slice(index),
                 &entry_slots,
                 block.source,
             )?;
@@ -587,8 +594,8 @@ impl Lowering<'_> {
         // 6. Jump from the enclosing block into block 0.
         let entry_id = block_ids[0].expect("block 0 is reachable");
         let entry_args = self.assembly_edge_arguments(
-            &block_param_slots[0],
-            &block_field_param_specs[0],
+            block_param_slots.slice(0),
+            block_field_param_specs.slice(0),
             blocks[0].source,
         )?;
         self.jump(entry_id, entry_args, blocks[0].source)?;
@@ -607,7 +614,7 @@ impl Lowering<'_> {
                 for &slot in scratch_slots {
                     *self.slot_mut(slot)? = Some(Bound::UninitializedRegister);
                 }
-                for &(slot, param_val) in &block_params[index] {
+                for &(slot, param_val) in block_params.slice(index) {
                     if matches!(
                         self.slots.get(slot),
                         Some(Some(Bound::Scalar(_)) | Some(Bound::UninitializedRegister))
@@ -699,8 +706,8 @@ impl Lowering<'_> {
                     if idx + 1 < count {
                         (
                             block_ids[idx + 1].expect("fallthrough target is reachable"),
-                            &block_param_slots[idx + 1],
-                            &block_field_param_specs[idx + 1],
+                            block_param_slots.slice(idx + 1),
+                            block_field_param_specs.slice(idx + 1),
                         )
                     } else {
                         (
@@ -715,7 +722,7 @@ impl Lowering<'_> {
                     blocks
                         .get(target)
                         .and_then(|target_block| target_block.ranking)
-                        .map(|slot| (slot, &block_param_slots[target]))
+                        .map(|slot| (slot, block_param_slots.slice(target)))
                 };
                 match block.exit {
                     AssemblyGraphExit::Fallthrough => {
@@ -729,8 +736,8 @@ impl Lowering<'_> {
                     AssemblyGraphExit::Jump(target) => {
                         let dest = block_ids[target].expect("jump target is reachable");
                         let args = self.assembly_edge_arguments(
-                            &block_param_slots[target],
-                            &block_field_param_specs[target],
+                            block_param_slots.slice(target),
+                            block_field_param_specs.slice(target),
                             block.source,
                         )?;
                         if let Some((slot, slots)) = rank_of(target) {
@@ -752,8 +759,8 @@ impl Lowering<'_> {
                         };
                         let taken_dest = block_ids[target].expect("branch target is reachable");
                         let taken_args = self.assembly_edge_arguments(
-                            &block_param_slots[target],
-                            &block_field_param_specs[target],
+                            block_param_slots.slice(target),
+                            block_field_param_specs.slice(target),
                             block.source,
                         )?;
                         let (fall_dest, fall_params, fall_fields) = fallthrough_dest(index);
@@ -1219,10 +1226,55 @@ impl Lowering<'_> {
     }
 }
 
+/// Flat 2-allocation per-block slice pool replacing `vec![Vec::<T>::new(); count]`.
+struct BlockSlicePool<T> {
+    ranges: Vec<(u32, u32)>,
+    items: Vec<T>,
+}
+
+impl<T> BlockSlicePool<T> {
+    fn new(block_count: usize) -> Self {
+        Self {
+            ranges: vec![(0, 0); block_count],
+            items: Vec::new(),
+        }
+    }
+
+    fn begin_block(&self) -> u32 {
+        self.items.len() as u32
+    }
+
+    fn push(&mut self, item: T) {
+        self.items.push(item);
+    }
+
+    fn extend_from_slice(&mut self, slice: &[T])
+    where
+        T: Clone,
+    {
+        self.items.extend_from_slice(slice);
+    }
+
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        self.items.extend(iter);
+    }
+
+    fn finish_block(&mut self, block_idx: usize, start: u32) {
+        self.ranges[block_idx] = (start, self.items.len() as u32);
+    }
+
+    fn slice(&self, block_idx: usize) -> &[T] {
+        let Some(&(start, end)) = self.ranges.get(block_idx) else {
+            return &[];
+        };
+        &self.items[start as usize..end as usize]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        build_directed_edge_csr, mark_cyclic_reachable_blocks_scc,
+        BlockSlicePool, build_directed_edge_csr, mark_cyclic_reachable_blocks_scc,
         solve_assembly_must_init_worklist,
     };
 
@@ -1251,5 +1303,23 @@ mod tests {
             &pred_sources,
         );
         assert_eq!(in_init, vec![0u64, 1u64, 1u64, 1u64, 0u64]);
+    }
+
+    #[test]
+    fn block_slice_pool_isolates_block_slices_and_handles_empty_or_oob_blocks() {
+        let mut pool = BlockSlicePool::<usize>::new(4);
+        let s0 = pool.begin_block();
+        pool.extend_from_slice(&[2, 5]);
+        pool.finish_block(0, s0);
+
+        let s2 = pool.begin_block();
+        pool.push(9);
+        pool.finish_block(2, s2);
+
+        assert_eq!(pool.slice(0), &[2, 5]);
+        assert_eq!(pool.slice(1), &[]);
+        assert_eq!(pool.slice(2), &[9]);
+        assert_eq!(pool.slice(3), &[]);
+        assert_eq!(pool.slice(7), &[]);
     }
 }

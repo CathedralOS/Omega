@@ -704,3 +704,51 @@ public machine test_control_entrypoints_wiring()
     require_true(|entry|::outcome_invalidates_callers(|mo|::OUTCOME_AFFECTS_CALLERS));
     require_true(!|entry|::outcome_invalidates_callers(|mo|::OUTCOME_LOCAL_ONLY));
 }
+
+public machine test_assembly_block_slice_pool_and_fail_closed()
+    satisfies Stage05LoweringControlTests::run
+    crashes? Trap
+{
+    mutable ranges: [|ag|::BlockParamRange; 4] = zero_value::<[|ag|::BlockParamRange; 4]>();
+    mutable pool: [u64; 3] = [0u64, 0u64, 0u64];
+
+    require_true(|ag|::block_param_ranges_init(@mutable ranges[..], 4u64));
+    require_true(!|ag|::block_param_ranges_init(@mutable ranges[..], 5u64));
+
+    let b0_slots: [u64; 2] = [2u64, 5u64];
+    let c0: |ag|::BlockParamCommitOutcome = |ag|::block_param_ranges_commit_u64(@mutable ranges[..], @mutable pool[..], 0u64, 0u64, @b0_slots[..], 2u64);
+    require_true(c0.ok && c0.next_pool_len == 2u64);
+
+    let b2_slots: [u64; 1] = [9u64];
+    let c2: |ag|::BlockParamCommitOutcome = |ag|::block_param_ranges_commit_u64(
+        @mutable ranges[..],
+        @mutable pool[..],
+        c0.next_pool_len,
+        2u64,
+        @b2_slots[..],
+        1u64
+    );
+    require_true(c2.ok && c2.next_pool_len == 3u64);
+
+    let r0: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 0u64);
+    let r1: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 1u64);
+    let r2: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 2u64);
+    let r_oob: |ag|::BlockParamRange = |ag|::block_param_ranges_get(@ranges[..], 4u64, 7u64);
+    require_true(r0.start == 0u32 && r0.end == 2u32 && pool[0] == 2u64 && pool[1] == 5u64);
+    require_true(r1.start == 0u32 && r1.end == 0u32);
+    require_true(r2.start == 2u32 && r2.end == 3u32 && pool[2] == 9u64);
+    require_true(r_oob.start == 0u32 && r_oob.end == 0u32);
+
+    // Fail-closed twins: pool overflow and out-of-range block index.
+    let ovf: |ag|::BlockParamCommitOutcome = |ag|::block_param_ranges_commit_u64(
+        @mutable ranges[..],
+        @mutable pool[..],
+        c2.next_pool_len,
+        1u64,
+        @b2_slots[..],
+        1u64
+    );
+    require_true(!ovf.ok && ovf.next_pool_len == 3u64);
+    let bad_blk: |ag|::BlockParamCommitOutcome = |ag|::block_param_ranges_commit_u64(@mutable ranges[..], @mutable pool[..], 0u64, 9u64, @b2_slots[..], 1u64);
+    require_true(!bad_blk.ok);
+}
